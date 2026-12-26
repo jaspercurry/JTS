@@ -8,7 +8,7 @@
 //! the systemd unit sets `JASPER_OUTPUTD_BACKEND=alsa`.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -22,16 +22,13 @@ use jasper_outputd::config::{
     DAC_CONTENT_RING_SLOTS, DEFAULT_DAC_CONTENT_RING_PATH,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
-use jasper_outputd::core::OutputCore;
 use jasper_outputd::dac_content::DacContentSource;
 use jasper_outputd::reference::ReferenceSideOutputs;
 use jasper_outputd::shm_ring_source::ShmRingSource;
 use jasper_outputd::state::{OutputdState, StateServer};
-use jasper_outputd::tts::{spawn_tts_server, tts_channels, TtsBridge};
-use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
-use jasper_tts_protocol::assistant_reference;
-use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
-use jasper_tts_protocol::loudness::{AssistantLoudnessConfig, GainRamp};
+use jasper_pcm::{saturate_i64_to_i32, ProgramSample, CHANNELS, SAMPLE_RATE};
+use jasper_tts_protocol::loudness::{GainRamp, MixStage};
+use jasper_tts_protocol::mixer::{TtsConfig, TtsMixer};
 use signal_hook::consts::signal::{SIGINT, SIGTERM};
 use signal_hook::flag;
 
@@ -242,45 +239,23 @@ fn run_alsa(
     };
     let on_dac_content = matches!(content, ContentReader::DacContent(_));
 
-    // Bonded-member TTS: constructed ONLY when the reconciler set the socket env. Voice
-    // mixes at the FINAL output stage: downstream of the round trip, upstream of the
-    // reference publish. The assistant-reference writer stays alive for the run so its
-    // channel sender (inside OutputCore) has a live receiver.
-    let mut _assistant_reference_writer: Option<thread::JoinHandle<()>> = None;
-    let mut tts: Option<(OutputCore, TtsBridge)> = if let Some(path) = &config.tts_socket_path {
-        let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(MAX_PENDING_FRAMES);
-        spawn_tts_server(PathBuf::from(path), tx, flush_tx, epoch, metrics.clone())?;
-        state.set_tts(path.clone(), metrics.clone());
-        log::info!(
-            "event=outputd.tts.enabled socket={} budget_frames={} program_duck_db={}",
-            path,
-            MAX_PENDING_FRAMES,
-            config.tts_program_duck_db,
-        );
-        let mut core = OutputCore::new(config.period_frames, AssistantLoudnessConfig::default());
-        core.set_loudness_sink(Arc::clone(&metrics.loudness));
-        // Best-effort: a writer failure means no learning and never blocks final
-        // output.
-        let reference =
-            assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), EVENT_PREFIX);
-        core.set_held_assistant_reference(reference);
-        match assistant_reference::spawn_writer(
-            PathBuf::from(ASSISTANT_REFERENCE_PATH),
-            reference,
-            EVENT_PREFIX,
-        ) {
-            Ok((reference_tx, handle)) => {
-                core.set_assistant_reference_sink(reference_tx);
-                _assistant_reference_writer = Some(handle);
-            }
-            Err(e) => log::warn!(
-                "event=outputd.assistant_reference.writer_unavailable path={ASSISTANT_REFERENCE_PATH} detail={e}"
-            ),
+    // The leader of a bonded pair: started ONLY when the reconciler set the socket env.
+    // Voice mixes at the FINAL output stage: downstream of the round trip, upstream of
+    // the reference publish.
+    let mut assistant = match &config.tts_socket_path {
+        Some(path) => {
+            let (tts, metrics) = TtsMixer::start(&TtsConfig {
+                daemon: EVENT_PREFIX,
+                stage: MixStage::PostDsp,
+                period_frames: config.period_frames,
+                program_duck_db: config.tts_program_duck_db,
+                socket_path: Path::new(path),
+                reference_path: Path::new(ASSISTANT_REFERENCE_PATH),
+            })?;
+            state.set_tts(path.clone(), metrics);
+            Some((tts, vec![0i64; content_period_samples]))
         }
-        let bridge = TtsBridge::new(rx, flush_rx, metrics, config.tts_program_duck_db);
-        Some((core, bridge))
-    } else {
-        None
+        None => None,
     };
     let mut trim = GainRamp::new();
     let zero_period = vec![0 as ProgramSample; content_period_samples];
@@ -311,7 +286,6 @@ fn run_alsa(
     let mut reference_sequence = 0u64;
 
     while !shutdown.load(Ordering::Relaxed) {
-        let period_clipped_samples: u32;
         // Both arms publish their counters BEFORE the fatal-fault `?`, so `/state`'s
         // last sample stays honest.
         let period_served = match &mut content {
@@ -354,51 +328,59 @@ fn run_alsa(
             // jump.
             apply_trim(&mut content_buf, &mut trim, state.dac_content_trim_db());
         }
-        if let Some((core, bridge)) = tts.as_mut() {
-            // Duck the CONTENT before the mix so the reference carries the ducked
-            // program too.
-            bridge.drain(core);
-            apply_frame_gains(&mut content_buf, || bridge.next_duck_gain());
-            core.prepare_period_with_content(&content_buf);
-            sink.write_dac_period(core.output_period())?;
-            let dac_delay_frames = observe_dac_delay(&sink, state, &mut dac_delay_warning_logged);
-            // The ledger drains against ACTUAL DAC progress.
-            let report = core.commit_prepared_period_with_dac_delay(dac_delay_frames);
-            reference_sequence = report.reference_sequence;
-            // No fold: `config.rs` refuses a TTS socket on anything but a full-range
-            // stereo sink, so this period is already two channels.
-            ref_outputs.publish(core.output_period(), reference_sequence);
-            period_clipped_samples = report.clipped_samples;
-            state.mark_period(sink.counters(), reference_sequence, report.clipped_samples);
-        } else {
-            sink.write_dac_period(&content_buf)?;
-            observe_dac_delay(&sink, state, &mut dac_delay_warning_logged);
-            // The passthrough never clips, so a full-scale sample means CamillaDSP hit
-            // the ceiling upstream.
-            let clipped = count_full_scale_samples(&content_buf);
-            let next_reference_sequence = reference_sequence.saturating_add(1);
-            if content_channels == CHANNELS as usize {
-                // Byte-identical stereo path: the content IS the reference.
-                ref_outputs.publish(&content_buf, next_reference_sequence);
-            } else {
-                // Wide sink: fold the driven lanes to the stereo reference.
-                fold_reference(&content_buf, content_channels, &mut reference_buf);
-                ref_outputs.publish(&reference_buf, next_reference_sequence);
-            }
-            reference_sequence = next_reference_sequence;
-            period_clipped_samples = clipped;
-            state.mark_period(sink.counters(), reference_sequence, clipped);
+        // Ducks the CONTENT before it adds the voice, so the reference carries the
+        // ducked program too.
+        let mixed_clipped = assistant
+            .as_mut()
+            .map(|(tts, sum)| mix_assistant(tts, sum, &mut content_buf));
+        sink.write_dac_period(&content_buf)?;
+        let dac_delay_frames = observe_dac_delay(&sink, state, &mut dac_delay_warning_logged);
+        if let Some((tts, _)) = assistant.as_mut() {
+            tts.mark_dac_delay(dac_delay_frames);
         }
+        // The passthrough never clips, so a full-scale sample there means CamillaDSP hit
+        // the ceiling upstream.
+        let clipped_samples =
+            mixed_clipped.unwrap_or_else(|| count_full_scale_samples(&content_buf));
+        reference_sequence = reference_sequence.saturating_add(1);
+        if content_channels == CHANNELS as usize {
+            // Byte-identical stereo path: the content IS the reference.
+            ref_outputs.publish(&content_buf, reference_sequence);
+        } else {
+            // Wide sink: fold the driven lanes to the stereo reference.
+            fold_reference(&content_buf, content_channels, &mut reference_buf);
+            ref_outputs.publish(&reference_buf, reference_sequence);
+        }
+        state.mark_period(sink.counters(), reference_sequence, clipped_samples);
         if once {
             log_once(
                 sink.counters().dac_frames_written,
                 reference_sequence,
-                period_clipped_samples,
+                clipped_samples,
             );
             return Ok(());
         }
     }
     Ok(())
+}
+
+/// Run the assistant mixer over one stereo content period, in place. Returns how many
+/// samples the sum drove past the rails.
+fn mix_assistant(tts: &mut TtsMixer, sum: &mut [i64], content: &mut [ProgramSample]) -> u32 {
+    for (sum, &sample) in sum.iter_mut().zip(content.iter()) {
+        *sum = sample.into();
+    }
+    tts.mix_period(sum);
+    saturate_period(sum, content)
+}
+
+fn saturate_period(sum: &[i64], out: &mut [ProgramSample]) -> u32 {
+    let mut clipped = 0;
+    for (out, &sum) in out.iter_mut().zip(sum) {
+        *out = saturate_i64_to_i32(sum);
+        clipped += u32::from(i64::from(*out) != sum);
+    }
+    clipped
 }
 
 /// Fold an N-channel content period into the published stereo reference (L == R) as a
@@ -451,36 +433,22 @@ fn count_full_scale_samples(samples: &[ProgramSample]) -> u32 {
         .count() as u32
 }
 
-/// In-place linear attenuation for the program duck and the pair-balance trim (gain <=
-/// 1.0).
+/// Pair-balance trim on the round-trip path; <= 0 dB is enforced at config/control parse.
+/// The balance slider saves while it is dragged, and a level step in one sample is a
+/// click, so a change ramps. A gain of 1.0 leaves its frame untouched.
 ///
 /// **f64, not f32:** an f32 mantissa is 24 bits, so `sample as f32` drops the bottom
 /// bits of an i32 sample before the multiply.
-fn apply_linear_gain(samples: &mut [ProgramSample], gain: f64) {
-    for s in samples.iter_mut() {
-        *s = ((*s as f64) * gain)
-            .round()
-            .clamp(ProgramSample::MIN as f64, ProgramSample::MAX as f64)
-            as ProgramSample;
-    }
-}
-
-/// One gain per stereo frame; a gain of 1.0 leaves its frame untouched.
-fn apply_frame_gains(samples: &mut [ProgramSample], mut next_gain: impl FnMut() -> f32) {
-    for frame in samples.chunks_exact_mut(CHANNELS as usize) {
-        let gain = next_gain();
-        if gain < 1.0 {
-            apply_linear_gain(frame, f64::from(gain));
-        }
-    }
-}
-
-/// Pair-balance trim on the round-trip path; <= 0 dB is enforced at config/control parse.
-/// The balance slider saves while it is dragged, and a level step in one sample is a
-/// click, so a change ramps.
 fn apply_trim(content: &mut [ProgramSample], ramp: &mut GainRamp, trim_db: f32) {
     ramp.retarget(trim_db);
-    apply_frame_gains(content, || ramp.next_frame());
+    for frame in content.chunks_exact_mut(CHANNELS as usize) {
+        let gain = ramp.next_frame();
+        if gain < 1.0 {
+            for sample in frame {
+                *sample = (f64::from(*sample) * f64::from(gain)).round() as ProgramSample;
+            }
+        }
+    }
 }
 
 fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
@@ -722,21 +690,29 @@ mod tests {
     }
 
     #[test]
-    fn the_program_duck_gain_carries_the_low_bits_f32_would_have_dropped() {
-        // At unity it must be the exact identity even near full scale, which an f32
-        // product cannot be.
-        let mut samples = [ProgramSample::MAX - 3, ProgramSample::MIN + 3, 12_345, 0];
-        let before = samples;
-        apply_linear_gain(&mut samples, 1.0);
-        assert_eq!(samples, before, "unity duck must be the identity");
-        // Show f32 would have failed it, so the guard is not vacuous.
-        let via_f32 = ((before[0] as f32) * 1.0f32).round() as i64;
-        assert_ne!(via_f32, i64::from(before[0]));
+    fn a_unity_trim_is_the_identity_and_a_trim_keeps_the_low_bits() {
+        let samples = [ProgramSample::MAX - 3, ProgramSample::MIN + 3, 12_345, 0];
+        let mut trimmed = samples;
+        apply_trim(&mut trimmed, &mut GainRamp::new(), 0.0);
+        assert_eq!(trimmed, samples);
 
-        // A real duck attenuates and stays in range.
-        let mut samples = [ProgramSample::MAX, ProgramSample::MIN];
-        apply_linear_gain(&mut samples, 0.5);
-        assert_eq!(samples[0], (ProgramSample::MAX as f64 * 0.5).round() as i32);
-        assert_eq!(samples[1], (ProgramSample::MIN as f64 * 0.5).round() as i32);
+        // An `f32` product lands on a multiple of 64 here.
+        let gain = f64::from(jasper_tts_protocol::loudness::gain_db_to_linear(-6.0));
+        apply_trim(&mut trimmed, &mut GainRamp::new(), -6.0);
+        assert_eq!(
+            trimmed,
+            samples.map(|s| (f64::from(s) * gain).round() as i32)
+        );
+    }
+
+    /// Hearing: a sum past the rails must stay at the rail, never wrap to the other one.
+    #[test]
+    fn a_sum_past_the_rails_saturates_and_is_counted() {
+        let max = i64::from(ProgramSample::MAX);
+        let min = i64::from(ProgramSample::MIN);
+        let mut out = [0; 6];
+        let clipped = saturate_period(&[max, max + 1, 2 * max, min, min - 1, 7], &mut out);
+        assert_eq!(clipped, 3);
+        assert_eq!(out.map(i64::from), [max, max, max, min, min, 7]);
     }
 }

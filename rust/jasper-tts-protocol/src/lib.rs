@@ -6,11 +6,11 @@
 //!
 //! Newline-framed text commands with binary AUDIO32 payloads, spoken by `jasper-voice`
 //! (client) to whichever daemon owns assistant playout: `jasper-fanin` on a solo
-//! speaker, `jasper-outputd` on a bonded multiroom member.
+//! speaker, `jasper-outputd` on the leader of a passive pair.
 //!
 //! The crate also owns the K-weighted loudness policy ([`loudness`]), the on-disk
 //! learned assistant reference ([`assistant_reference`]), the [`flush`] transport and
-//! the assistant [`mixer`] that `jasper-fanin` runs.
+//! the assistant [`mixer`] that both daemons run.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
@@ -30,6 +30,7 @@ pub mod flush;
 pub mod loudness;
 pub mod mixer;
 mod playout;
+mod program_duck;
 
 /// Payload cap: ~5.5 s of stereo S32 at 48 kHz. A malformed length header cannot OOM
 /// the daemon.

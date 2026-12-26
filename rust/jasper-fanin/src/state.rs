@@ -29,7 +29,6 @@ use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
 use jasper_pcm::SAMPLE_RATE;
 use jasper_ring::PROGRAM_RING_SLOTS;
-use jasper_tts_protocol::loudness::render_assistant_loudness;
 use jasper_tts_protocol::mixer::TtsMetrics;
 use serde_json::{json, Value};
 
@@ -200,7 +199,7 @@ impl StateServer {
             "inputs": inputs,
             "sched_policy": self.sched_policy,
             "output": self.output_json(),
-            "tts": self.tts_json(),
+            "tts": self.tts_metrics.status(),
             "host_clock": host_clock,
             "watchdog": {
                 "pings_sent": self.heartbeat.pings_sent(),
@@ -232,37 +231,6 @@ impl StateServer {
                 "last_stall_ms": ring.last_stall_ms,
                 "clockless_paces": ring.clockless_paces,
             },
-        })
-    }
-
-    fn tts_json(&self) -> Value {
-        let metrics = &self.tts_metrics;
-        let counters = &metrics.counters;
-        json!({
-            // Always true; the Python readers key on it.
-            "enabled": true,
-            "pending_frames": metrics.pending_frames(),
-            "max_pending_frames": metrics.max_pending_frames(),
-            "budget_frames": metrics.budget_frames(),
-            "protocol_errors": metrics.protocol_errors(),
-            "dropped_commands": counters.dropped_commands(),
-            "connections_rejected": counters.connections_rejected(),
-            "tts_clients": counters.tts_clients(),
-            "frame_timeouts": counters.frame_timeouts(),
-            "dropped_audio_frames": counters.dropped_audio_frames(),
-            "last_drop_age_ms": counters.last_drop_age_ms(),
-            "stale_commands_dropped": metrics.stale_commands_dropped(),
-            "flush_requests": metrics.flush_requests(),
-            "flushed_frames": metrics.flushed_frames(),
-            "starved_runs": metrics.starved_runs(),
-            "starved_frames": metrics.starved_frames(),
-            "starved_max_run_frames": metrics.starved_max_run_frames(),
-            "starved_long_runs": metrics.starved_long_runs(),
-            "starved_long_frames": metrics.starved_long_frames(),
-            "boundary_gap_runs": metrics.boundary_gap_runs(),
-            "boundary_gap_frames": metrics.boundary_gap_frames(),
-            "program_duck_active": metrics.program_duck_active(),
-            "assistant_loudness": render_assistant_loudness(&metrics.loudness.read()),
         })
     }
 }

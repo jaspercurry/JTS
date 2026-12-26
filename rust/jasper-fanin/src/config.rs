@@ -33,12 +33,6 @@ pub(crate) const TTS_SOCKET_PATH: &str = "/run/jasper-fanin/tts.sock";
 /// Last-achieved assistant loudness. Fan-in is its sole writer; not the canonical
 /// speaker-volume record.
 pub(crate) const ASSISTANT_REFERENCE_PATH: &str = "/var/lib/jasper/assistant_volume_reference.json";
-/// Program-lane duck (dB, <= 0) for a standalone cue (wake/end chirps).
-pub(crate) const TTS_CUE_DUCK_DB: f32 = -6.0;
-/// Program-duck glide times (ms): a short attack so speech is not masked, a longer
-/// release so the music swells back without a click or pump.
-pub(crate) const TTS_DUCK_ATTACK_MS: u32 = 15;
-pub(crate) const TTS_DUCK_RELEASE_MS: u32 = 150;
 
 /// Render periods spanning `ms`, floored at 1 so a sub-period interval still ticks. The
 /// ONE ms→periods conversion for the period-counted cadences.

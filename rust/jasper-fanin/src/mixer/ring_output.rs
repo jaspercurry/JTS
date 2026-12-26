@@ -487,64 +487,12 @@ mod tests {
 
     use jasper_ring::{RingReader, SlotRead};
 
-    use crate::mixer::dsp::{apply_gain_to_sum, mix_into};
     use crate::mixer::tests::{
         cleanup_ring, payload_of, ring_geometry, samples_of, tmp_ring_output,
     };
 
     // These drive a real SPSC ring under the OS temp dir. `RingOutput` holds no ALSA
     // handle, so nothing is stubbed out.
-
-    /// The ring receives the FINAL mixed period, post-duck AND post-TTS, verbatim.
-    #[test]
-    fn ring_output_carries_post_duck_post_tts_period() {
-        let period_frames = 256u32; // 2 slots of 128 frames
-        let (mut ring, path) = tmp_ring_output(8, "tts_ridealong");
-        let mut reader = RingReader::create_or_attach(&path, ring_geometry(8)).unwrap();
-        // Prime the reader heartbeat so the writer takes the publish path.
-        let slot_bytes = (RING_SLOT_FRAMES as usize) * (CHANNELS as usize) * BYTES_PER_SAMPLE;
-        let mut slot_out = vec![0u8; slot_bytes];
-        assert_eq!(
-            reader.try_consume_slot_bytes(&mut slot_out),
-            SlotRead::Empty
-        );
-
-        // The SAME order `step()` uses.
-        let total = (period_frames as usize) * (CHANNELS as usize);
-        let lane = jasper_pcm::widen_i16_to_i32(10_000);
-        let mut sum = vec![0i64; total];
-        mix_into(&mut sum, &vec![lane; total]); // program lane
-        apply_gain_to_sum(&mut sum, 0.5); // duck (TTS active)
-        let tts = jasper_pcm::widen_i16_to_i32(4_000) as i64;
-        for s in sum.iter_mut() {
-            *s = s.saturating_add(tts); // stand-in for tts.mix_period
-        }
-        let payload = payload_of(&sum);
-
-        let published_frames = write_ring_period(&mut ring, &payload, period_frames);
-        assert_eq!(published_frames, period_frames);
-
-        let mut got: Vec<u8> = Vec::with_capacity(payload.len());
-        for _ in 0..(period_frames / RING_SLOT_FRAMES) {
-            assert_eq!(
-                reader.try_consume_slot_bytes(&mut slot_out),
-                SlotRead::Filled
-            );
-            got.extend_from_slice(&slot_out);
-        }
-        assert_eq!(got, payload, "ring must carry the final mixed period");
-        // 5000 + 4000 = 9000 on the i16 grid, at the wire's own scale.
-        let expected = jasper_pcm::widen_i16_to_i32(9_000);
-        assert!(
-            samples_of(&got).iter().all(|&s| s == expected),
-            "post-duck+TTS value",
-        );
-        assert_eq!(ring.obs.published.load(Ordering::Relaxed), 2);
-        assert_eq!(ring.obs.stuck_reader_drops.load(Ordering::Relaxed), 0);
-        assert_eq!(ring.obs.drop_no_reader.load(Ordering::Relaxed), 0);
-        assert!(!ring.obs.stall_active.load(Ordering::Relaxed));
-        cleanup_ring(&path);
-    }
 
     /// Silence, both spine rails, the two-full-scale-lanes sum that exceeds the rails,
     /// its negative twin, and ordinary program levels.
@@ -604,6 +552,10 @@ mod tests {
             read.contains(&i32::MAX) && read.contains(&i32::MIN),
             "the representative period must include both saturated rails"
         );
+        assert_eq!(ring.obs.published.load(Ordering::Relaxed), 2);
+        assert_eq!(ring.obs.stuck_reader_drops.load(Ordering::Relaxed), 0);
+        assert_eq!(ring.obs.drop_no_reader.load(Ordering::Relaxed), 0);
+        assert!(!ring.obs.stall_active.load(Ordering::Relaxed));
         cleanup_ring(&path);
     }
 

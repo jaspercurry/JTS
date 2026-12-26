@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use jasper_daemon::json::json_string;
 
+use crate::playout::frames_to_ms;
 use crate::{QueuedTtsCommand, SegmentKind};
 use jasper_pcm::SAMPLE_RATE;
 
@@ -27,14 +28,17 @@ pub struct QueuedFlush {
     pub ack: Option<SyncSender<FlushSummary>>,
 }
 
+/// One flushed assistant/cue segment in the ack's `events` array.
 #[derive(Debug, Clone)]
 pub struct FlushEvent {
     pub segment: u64,
     pub kind: SegmentKind,
     pub provider_item_id: Option<String>,
     pub queued_frames: u64,
+    /// Frames that the mixer took off the queue, and how many of those have played.
     pub written_frames: u64,
     pub drained_frames: u64,
+    /// Queued frames dropped by the flush, never heard.
     pub flushed_frames: u64,
 }
 
@@ -45,24 +49,20 @@ pub struct FlushSummary {
     pub flushed_frames: u64,
     pub segments: usize,
     pub max_audio_played_ms: u64,
-    // JSON formatting belongs on the socket thread, never on fan-in's mixer.
+    // JSON formatting belongs on the socket thread, never on the audio thread.
     events: Vec<FlushEvent>,
 }
 
 impl FlushSummary {
-    pub fn new(
-        requests: u64,
-        pending_frames: u64,
-        flushed_frames: u64,
-        max_audio_played_ms: u64,
-        events: Vec<FlushEvent>,
-    ) -> Self {
+    /// `flushed_frames` is what the flush found on the audio queue and dropped.
+    pub fn new(requests: u64, flushed_frames: u64, events: Vec<FlushEvent>) -> Self {
+        let played = events.iter().map(|event| event.drained_frames).max();
         Self {
             requests,
-            pending_frames,
+            pending_frames: flushed_frames,
             flushed_frames,
             segments: events.len(),
-            max_audio_played_ms,
+            max_audio_played_ms: frames_to_ms(played.unwrap_or(0)),
             events,
         }
     }
@@ -153,12 +153,13 @@ mod tests {
     #[test]
     fn flush_ack_preserves_keys_values_and_escaped_ids() {
         for id in [None, Some("cut-\"short\\\n雪")] {
-            let summary = FlushSummary::new(
-                7,
-                12,
-                9,
-                23,
-                vec![FlushEvent {
+            let summary = FlushSummary {
+                requests: 7,
+                pending_frames: 12,
+                segments: 1,
+                flushed_frames: 9,
+                max_audio_played_ms: 23,
+                events: vec![FlushEvent {
                     segment: 4,
                     kind: SegmentKind::Assistant,
                     provider_item_id: id.map(str::to_owned),
@@ -167,7 +168,7 @@ mod tests {
                     drained_frames: 3,
                     flushed_frames: 9,
                 }],
-            );
+            };
             let line = summary.to_json_line();
             assert!(line.ends_with('\n'));
             assert_eq!(line.lines().count(), 1);
@@ -189,7 +190,7 @@ mod tests {
                 assert!(parsed["events"][0].get(key).is_some());
             }
         }
-        let empty = FlushSummary::new(1, 0, 0, 0, vec![]).to_json_line();
+        let empty = FlushSummary::new(1, 0, vec![]).to_json_line();
         assert_eq!(
             serde_json::from_str::<Value>(&empty).unwrap(),
             json!({
@@ -213,7 +214,7 @@ mod tests {
         request
             .ack
             .unwrap()
-            .send(FlushSummary::new(1, 8, 8, 0, vec![]))
+            .send(FlushSummary::new(1, 8, vec![]))
             .unwrap();
         let mut line = String::new();
         BufReader::new(client).read_line(&mut line).unwrap();

@@ -95,6 +95,7 @@ later records' Status lines too.
 | [0497](0497-the-ring-protocol-keeps-its-two-implementations-until-it-next-changes.md) | The ring protocol keeps its two implementations until it next changes: the C core in the ALSA plugin and the `jasper-ring` crate both stay; the one-implementation step (the plugin links the Rust crate through a C ABI) is parked, not rejected, and is taken up when a protocol change must be made in both copies; the spike branch stays as the reference | accepted |
 | [0504](0504-the-parked-graph-is-the-only-silent-boot-graph.md) | The parked graph is the only silent boot graph: an active speaker boots its applied tune or parks; the staged startup anchor, its record and its readers are deleted, and a commissioning graph is not a legal boot graph | accepted |
 | [0518](0518-one-legal-content-format-is-a-constant.md) | One legal content format is a constant: outputd reads no sink, content-bridge or content-format key, the central ring is always `S32_LE`, and the park class `dac_content_marker_beside_bridge` is deleted | accepted |
+| [0526](0526-one-assistant-mixer-serves-both-audio-daemons.md) | One assistant mixer serves both audio daemons: `jasper-tts-protocol` owns queue, gain, duck, meter and playout ledger; `MixStage` carries what differs before and after the DSP | accepted |
 
 ### Volume & hearing
 

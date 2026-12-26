@@ -34,11 +34,10 @@ use log::{info, warn};
 use jasper_ring::{Geometry, RingWriter, PROGRAM_RING_SLOTS, SAMPLE_FORMAT_S32LE};
 
 use jasper_resampler::RMS_DBFS_FLOOR;
-use jasper_tts_protocol::mixer::{TtsInput, TtsMixer};
+use jasper_tts_protocol::mixer::TtsMixer;
 
 use crate::config::{
     Config, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES, RING_PATH, RING_SLOT_FRAMES,
-    TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS,
 };
 use crate::lane_clock::SteeredLane;
 
@@ -49,10 +48,7 @@ pub(crate) use direct_capture::DIRECT_PERIOD_FRAMES;
 // a lane's `DirectObservability`.
 #[cfg(test)]
 pub use direct_capture::DrainStats;
-use dsp::{
-    apply_gain_to_sum, duck_step_per_frame, fill_ring_payload, mix_into, ramp_program_duck,
-    saturate_to_i16, BYTES_PER_SAMPLE,
-};
+use dsp::{fill_ring_payload, mix_into, BYTES_PER_SAMPLE};
 use lane_fade::LaneFade;
 use pcm_open::open_aloop_capture;
 use ring_output::{
@@ -105,20 +101,12 @@ pub struct Mixer {
     /// `sum_buf` saturated to i32, as bytes because the wire is explicitly
     /// LITTLE-endian.
     ring_payload: Vec<u8>,
-    /// Pre-duck program for the assistant loudness meter.
-    content_meter_buf: Vec<i16>,
     pub frames_written: Arc<AtomicU64>,
     /// -2 passes no renderer lane; non-negative passes only that source's lane. The
     /// correction/test lane is always mixed.
     selected_input_index: Arc<AtomicI32>,
     period_frames: u32,
     tts: TtsMixer,
-    /// Smoothed program-lane duck gain (linear), persisted across periods; 1.0 = no
-    /// duck. A ~25 dB duck applied as a hard per-period step clicks and pumps the music
-    /// around every earcon/cue.
-    program_duck_current: f32,
-    program_duck_attack_step: f32,
-    program_duck_release_step: f32,
     host_clock_ladder_l0: Arc<AtomicBool>,
     usb_connection_epoch: Arc<AtomicU64>,
     host_clock_timing_failed: Arc<AtomicBool>,
@@ -276,7 +264,7 @@ impl Input {
 }
 
 impl Mixer {
-    pub fn new(config: &Config, tts: TtsInput) -> Result<Self> {
+    pub fn new(config: &Config, tts: TtsMixer) -> Result<Self> {
         let period_samples = (PERIOD_FRAMES as usize) * (CHANNELS as usize);
 
         let mut inputs = Vec::with_capacity(INPUT_LANES.len());
@@ -333,14 +321,10 @@ impl Mixer {
             output,
             sum_buf: vec![0i64; period_samples],
             ring_payload: vec![0u8; period_samples * BYTES_PER_SAMPLE],
-            content_meter_buf: vec![0i16; period_samples],
             frames_written: Arc::new(AtomicU64::new(0)),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
             period_frames: PERIOD_FRAMES,
-            tts: TtsMixer::new(tts),
-            program_duck_current: 1.0,
-            program_duck_attack_step: duck_step_per_frame(TTS_DUCK_ATTACK_MS, SAMPLE_RATE),
-            program_duck_release_step: duck_step_per_frame(TTS_DUCK_RELEASE_MS, SAMPLE_RATE),
+            tts,
             host_clock_ladder_l0: Arc::new(AtomicBool::new(false)),
             usb_connection_epoch: Arc::new(AtomicU64::new(0)),
             host_clock_timing_failed: Arc::new(AtomicBool::new(false)),
@@ -423,12 +407,6 @@ impl Mixer {
     fn step(&mut self) -> Result<()> {
         self.sum_buf.fill(0);
 
-        // TTS is mixed after the program duck, so it stays unattenuated.
-        let mut program_target = 1.0f32;
-        if self.tts.prepare_period() {
-            program_target = self.tts.program_duck_gain();
-        }
-
         let period_frames = self.period_frames as usize;
 
         let decay_l0 = self.host_clock_ladder_l0.load(Ordering::Relaxed);
@@ -509,25 +487,6 @@ impl Mixer {
                 continue;
             }
             mix_into(&mut self.sum_buf[..active], &input.read_buf[..active]);
-        }
-        // While the meter is paused, `observe_content_period` would only discard it.
-        if !self.tts.content_meter_paused() {
-            saturate_to_i16(&self.sum_buf, &mut self.content_meter_buf);
-            self.tts.observe_content_period(&self.content_meter_buf);
-        }
-        if program_target == 1.0 && self.program_duck_current == 1.0 {
-            // no duck — common path, nothing to do
-        } else if program_target == self.program_duck_current {
-            apply_gain_to_sum(&mut self.sum_buf, self.program_duck_current);
-        } else {
-            self.program_duck_current = ramp_program_duck(
-                &mut self.sum_buf,
-                CHANNELS as usize,
-                self.program_duck_current,
-                program_target,
-                self.program_duck_attack_step,
-                self.program_duck_release_step,
-            );
         }
         self.tts.mix_period(&mut self.sum_buf);
 
@@ -845,11 +804,9 @@ mod tests {
     }
 
     use jasper_ring::{RingReader, SlotRead};
-    use jasper_tts_protocol::loudness::{gain_db_to_linear, AssistantLoudnessConfig};
-    use jasper_tts_protocol::mixer::tts_channels;
-    use jasper_tts_protocol::{flush::QueuedFlush, QueuedTtsCommand, TtsCommand};
+    use jasper_tts_protocol::loudness::MixStage;
+    use jasper_tts_protocol::mixer::TtsConfig;
     use std::sync::atomic::AtomicU64 as TestAtomicU64;
-    use std::sync::mpsc::SyncSender;
 
     use crate::lane_resampler::{DecayParams, LaneResampler};
 
@@ -907,123 +864,60 @@ mod tests {
         }
     }
 
-    /// Keep the returned senders alive for the mixer's whole life.
-    fn ducking_tts_mixer(
-        payload: &[i32],
-        program_duck_db: f32,
-    ) -> (
-        TtsMixer,
-        SyncSender<QueuedTtsCommand>,
-        SyncSender<QueuedFlush>,
-    ) {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 48_000,
-            program_duck_db,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        for command in [
-            TtsCommand::ProgramDuckOn,
-            TtsCommand::AudioWide(payload.to_vec()),
-        ] {
-            tx.send(QueuedTtsCommand { epoch: 0, command }).unwrap();
-        }
-        (mixer, tx, flush_tx)
-    }
-
-    /// `step()` ducks the summed renderer lanes and mixes TTS on top, so a voice turn
-    /// is never attenuated by its own duck.
-    ///
-    /// The mixer runs with NO program lane, which still separates the two orders: a
-    /// duck applied AFTER the TTS mix scales the published TTS period. The
-    /// ducked-program half is pinned by
-    /// `ring_output_carries_post_duck_post_tts_period`.
+    /// The one path of a solo speaker's voice: the assistant socket to the ring.
     #[test]
-    fn step_mixes_the_tts_period_after_the_program_duck() {
-        const PROGRAM_DUCK_DB: f32 = -25.0;
-        // 96 of the period's 128 frames, so the tail carries no TTS at all.
-        const TTS_FRAMES: usize = 96;
+    fn a_published_period_carries_the_assistant_audio() {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
 
-        let period_frames = RING_SLOT_FRAMES;
-        let period_samples = (period_frames as usize) * (CHANNELS as usize);
-
-        let (output, out_path) = tmp_ring_output(8, "duck_order");
-        let mut reader = RingReader::create_or_attach(&out_path, ring_geometry(8)).unwrap();
+        let period_samples = (RING_SLOT_FRAMES as usize) * (CHANNELS as usize);
+        let (output, ring_path) = tmp_ring_output(8, "tts");
+        let mut reader = RingReader::create_or_attach(&ring_path, ring_geometry(8)).unwrap();
         let mut slot = vec![0u8; period_samples * BYTES_PER_SAMPLE];
         // Prime the reader heartbeat so the writer takes the publish path.
         assert_eq!(reader.try_consume_slot_bytes(&mut slot), SlotRead::Empty);
 
-        let payload = vec![30_000 << 16; TTS_FRAMES * (CHANNELS as usize)];
-        let (tts, _tx, _flush_tx) = ducking_tts_mixer(&payload, PROGRAM_DUCK_DB);
-        let duck_gain = gain_db_to_linear(PROGRAM_DUCK_DB);
-
+        let socket_path = std::path::Path::new(&ring_path).with_file_name("tts.sock");
+        let (tts, _metrics) = TtsMixer::start(&TtsConfig {
+            daemon: "test",
+            stage: MixStage::PreDsp,
+            period_frames: RING_SLOT_FRAMES,
+            program_duck_db: -25.0,
+            socket_path: &socket_path,
+            reference_path: &socket_path.with_extension("json"),
+        })
+        .unwrap();
         let mut mixer = Mixer {
             inputs: Vec::new(),
             output,
             sum_buf: vec![0i64; period_samples],
             ring_payload: vec![0u8; period_samples * BYTES_PER_SAMPLE],
-            content_meter_buf: vec![0i16; period_samples],
             frames_written: Arc::new(AtomicU64::new(0)),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
-            period_frames,
+            period_frames: RING_SLOT_FRAMES,
             tts,
-            // A SETTLED duck: target and persisted gain already agree.
-            program_duck_current: duck_gain,
-            program_duck_attack_step: duck_step_per_frame(20, 48_000),
-            program_duck_release_step: duck_step_per_frame(200, 48_000),
             host_clock_ladder_l0: Arc::new(AtomicBool::new(false)),
             usb_connection_epoch: Arc::new(AtomicU64::new(0)),
             host_clock_timing_failed: Arc::new(AtomicBool::new(false)),
         };
 
-        // The UNATTENUATED TTS period: what `tts.mix_period` adds to a ZERO sum.
-        let (mut reference, _ref_tx, _ref_flush_tx) = ducking_tts_mixer(&payload, PROGRAM_DUCK_DB);
-        let mut tts_only = vec![0i64; period_samples];
-        assert!(reference.prepare_period());
-        reference.observe_content_period(&vec![0i16; period_samples]);
-        reference.mix_period(&mut tts_only);
-        assert!(
-            tts_only
-                .iter()
-                .any(|&t| t > ((jasper_pcm::widen_i16_to_i32(i16::MAX) as f32) * duck_gain) as i64),
-            "fixture: the TTS period must ride above a ducked full-scale sample, or a \
-             duck applied after the TTS mix would be indistinguishable from one applied \
-             before it"
-        );
+        let mut client = std::os::unix::net::UnixStream::connect(&socket_path).unwrap();
+        writeln!(client, "AUDIO32 {}", slot.len()).unwrap();
+        client
+            .write_all(&payload_of(&vec![30_000 << 16; period_samples]))
+            .unwrap();
 
-        mixer.step().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while slot.iter().all(|byte| *byte == 0) {
+            assert!(Instant::now() < deadline, "the ring carried no speech");
+            mixer.step().unwrap();
+            assert_eq!(reader.try_consume_slot_bytes(&mut slot), SlotRead::Filled);
+        }
+        assert!(samples_of(&slot).iter().all(|sample| *sample > 0));
 
-        assert_eq!(reader.try_consume_slot_bytes(&mut slot), SlotRead::Filled);
-        assert_eq!(
-            slot,
-            payload_of(&tts_only),
-            "the ring must carry the UNATTENUATED TTS period"
-        );
-        assert!(
-            samples_of(&slot)[TTS_FRAMES * (CHANNELS as usize)..]
-                .iter()
-                .all(|&s| s == 0),
-            "past the TTS period nothing but the (silent) ducked sum is published"
-        );
-        // What a duck applied AFTER the TTS mix would have published instead.
-        let ducked_tts: Vec<i64> = tts_only
-            .iter()
-            .map(|&t| ((t as f32) * duck_gain).round() as i64)
-            .collect();
-        assert_ne!(
-            slot,
-            payload_of(&ducked_tts),
-            "the TTS period must not carry the program duck"
-        );
-
-        cleanup_ring(&out_path);
+        drop(mixer);
+        let _ = std::fs::remove_file(&socket_path);
+        cleanup_ring(&ring_path);
     }
 
     /// The gadget-shaped input stream the byte-identity golden runs on.

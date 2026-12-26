@@ -21,12 +21,12 @@ use crate::alsa_backend::{IoCounters, NegotiatedPcm};
 use crate::chip_ref_stats::{ChipRefStats, ChipRefWrite};
 use crate::config::{Config, ContentSource};
 use crate::dac_content::DacContentMetrics;
-use crate::tts::TtsMetrics;
 use crate::types::SampleFormat;
 use jasper_daemon::json::{round_to, NEVER_MS};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
 use jasper_ring::RingMetrics;
+use jasper_tts_protocol::mixer::TtsMetrics;
 use serde_json::json;
 
 /// What one control exchange may cost outputd's single server thread. The longest
@@ -529,8 +529,8 @@ pub(crate) mod tests {
                 fifo_periods: 23,
             });
             let metrics = TtsMetrics::new(96_000);
-            metrics.pending_frames.store(123, Ordering::Relaxed);
-            metrics.flushed_frames.store(7, Ordering::Relaxed);
+            metrics.mark_pending(123);
+            metrics.mark_flush(1, 7);
             state.set_tts("/run/jasper-outputd/tts.sock".to_string(), metrics);
             state.mark_reference_udp_active(true);
             state.mark_reference_udp_dropped();

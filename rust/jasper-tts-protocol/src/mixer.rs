@@ -3,37 +3,47 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The assistant mixer: accepts 48 kHz stereo S32_LE speech and cue audio from the
-//! assistant socket, applies the peak-capped assistant gain, and adds it to one period
-//! of the program.
+//! assistant socket and, for each period of the program, meters it, ducks it, and adds
+//! the assistant audio at its peak-capped gain.
+//!
+//! [`MixStage`] says where the daemon runs it: before CamillaDSP in `jasper-fanin`, or
+//! after it in `jasper-outputd` on the leader of a bonded pair (ADR-0526).
 
 use std::collections::VecDeque;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use log::{info, warn};
+use serde_json::{json, Value};
 
-use crate::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
+use crate::assistant_reference;
+use crate::flush::{self, FlushSummary, QueuedFlush, MAX_PENDING_FRAMES};
 use crate::loudness::{
-    apply_gain, gain_db_to_linear, linear_to_db, sanitize_tts_gain_db, AssistantGainDecision,
-    AssistantLoudness, AssistantLoudnessConfig, AssistantProfile, GainRamp, HeldLoudnessReference,
-    LoudnessCell, SegmentKind, DEFAULT_TTS_GAIN_DB, MIN_TTS_GAIN_DB,
+    apply_gain, gain_db_to_linear, linear_to_db, render_assistant_loudness, sanitize_tts_gain_db,
+    AssistantGainDecision, AssistantLoudness, AssistantLoudnessConfig, AssistantProfile, GainRamp,
+    HeldLoudnessReference, LoudnessCell, MixStage, SegmentKind, DEFAULT_TTS_GAIN_DB,
+    MIN_TTS_GAIN_DB,
 };
-use crate::playout::{frames_to_ms, PlayoutEvent, PlayoutLedger};
+use crate::playout::{frames_to_ms, PlayoutLedger};
+use crate::program_duck::ProgramDuck;
 use crate::{
     command_name, serve_client, QueuedTtsCommand, TtsCommand, TtsCommandSink, TtsServerCounters,
     VolumeContext, TTS_FRAME_DEADLINE,
 };
-use jasper_pcm::{CHANNELS, SAMPLE_RATE};
+use jasper_pcm::{narrow_i32_to_i16_round, saturate_i64_to_i32, CHANNELS};
 
-// Must stay above voice's `JASPER_IDLE_TIMEOUT_SEC` (default 20 s): fan-in sees only
+// Must stay above voice's `JASPER_IDLE_TIMEOUT_SEC` (default 20 s): the mixer sees only
 // the one-shot duck IPC, not the provider turn state, so a shorter TTL could un-duck
 // program audio during a legitimate quiet turn.
 const PROGRAM_DUCK_IDLE_RELEASE_TTL: Duration = Duration::from_secs(30);
+/// Program duck (dB, <= 0) for a standalone cue (wake/end chirps).
+const CUE_DUCK_DB: f32 = -6.0;
 /// Shortest starved run that earns a log line, so a chronically underfed lane cannot
 /// write one per 5 ms period. STATUS counts every dropout regardless.
 const STARVED_LOG_MIN_MS: u64 = 10;
@@ -68,6 +78,36 @@ impl TtsMetrics {
             .budget_frames
             .store(budget_frames, Ordering::Relaxed);
         metrics
+    }
+
+    /// The STATUS `tts` block.
+    pub fn status(&self) -> Value {
+        let counters = &self.counters;
+        json!({
+            "enabled": true,
+            "pending_frames": self.pending_frames(),
+            "max_pending_frames": self.max_pending_frames(),
+            "budget_frames": self.budget_frames(),
+            "protocol_errors": counters.protocol_errors(),
+            "dropped_commands": counters.dropped_commands(),
+            "connections_rejected": counters.connections_rejected(),
+            "tts_clients": counters.tts_clients(),
+            "frame_timeouts": counters.frame_timeouts(),
+            "dropped_audio_frames": counters.dropped_audio_frames(),
+            "last_drop_age_ms": counters.last_drop_age_ms(),
+            "stale_commands_dropped": self.stale_commands_dropped(),
+            "flush_requests": self.flush_requests(),
+            "flushed_frames": self.flushed_frames(),
+            "starved_runs": self.starved_runs(),
+            "starved_frames": self.starved_frames(),
+            "starved_max_run_frames": self.starved_max_run_frames(),
+            "starved_long_runs": self.starved_long_runs(),
+            "starved_long_frames": self.starved_long_frames(),
+            "boundary_gap_runs": self.boundary_gap_runs(),
+            "boundary_gap_frames": self.boundary_gap_frames(),
+            "program_duck_active": self.program_duck_active(),
+            "assistant_loudness": render_assistant_loudness(&self.loudness.read()),
+        })
     }
 
     pub fn pending_frames(&self) -> u64 {
@@ -173,28 +213,19 @@ impl TtsMetrics {
     }
 }
 
-pub struct TtsInput {
-    /// The name that starts this mixer's journal events.
+/// What differs between the daemons that mix assistant audio.
+pub struct TtsConfig<'a> {
+    /// Starts the journal events and names the helper threads.
     pub daemon: &'static str,
-    pub rx: Receiver<QueuedTtsCommand>,
-    pub flush_rx: Receiver<QueuedFlush>,
-    pub metrics: TtsMetrics,
-    pub max_pending_frames: u64,
+    pub stage: MixStage,
+    pub period_frames: u32,
+    /// Depth of an explicit program duck, and of the duck under speech; <= 0.
     pub program_duck_db: f32,
-    pub cue_duck_db: f32,
-    pub assistant_loudness: AssistantLoudnessConfig,
-    pub assistant_reference: Option<HeldLoudnessReference>,
-    pub assistant_reference_tx: Option<Sender<HeldLoudnessReference>>,
+    pub socket_path: &'a Path,
+    /// Where the daemon keeps the assistant level that it learned. No other daemon
+    /// writes this file.
+    pub reference_path: &'a Path,
 }
-
-pub type TtsChannelBundle = (
-    SyncSender<QueuedTtsCommand>,
-    Receiver<QueuedTtsCommand>,
-    SyncSender<QueuedFlush>,
-    Receiver<QueuedFlush>,
-    TtsMetrics,
-    Arc<AtomicU64>,
-);
 
 pub struct TtsMixer {
     daemon: &'static str,
@@ -204,13 +235,15 @@ pub struct TtsMixer {
     queue: VecDeque<QueuedAudioBlock>,
     pending_samples: u64,
     active_epoch: u64,
-    max_pending_frames: u64,
+    program_duck: ProgramDuck,
     program_duck_gain: f32,
-    cue_duck_gain: f32,
     program_duck_active: bool,
     program_duck_last_refresh: Option<Instant>,
     program_duck_idle_release_ttl: Duration,
+    /// A measurement or commissioning run owns the speaker.
     content_meter_paused: bool,
+    /// The period's program narrowed for the loudness meter, sized once.
+    content_meter_buf: Vec<i16>,
     active_segment_gain_db: Option<f32>,
     active_segment_kind: Option<SegmentKind>,
     active_segment_decision: Option<Arc<AssistantGainDecision>>,
@@ -222,6 +255,7 @@ pub struct TtsMixer {
     assistant_reference_disqualified_serial: Option<u64>,
     gain_ramp: GainRamp,
     assistant_reference_tx: Option<Sender<HeldLoudnessReference>>,
+    assistant_reference_writer: Option<JoinHandle<()>>,
     loudness: AssistantLoudness,
     volume_context_rejected: u64,
     /// Behind the FLUSH_SYNC ack (see [`crate::playout`]).
@@ -236,24 +270,68 @@ pub struct TtsMixer {
 }
 
 impl TtsMixer {
-    pub fn new(input: TtsInput) -> Self {
-        let mut loudness = AssistantLoudness::new(input.assistant_loudness);
-        loudness.set_held_assistant(input.assistant_reference);
+    /// Load the learned assistant level, start the threads that save it and that serve
+    /// the socket, and return the mixer for the daemon's audio thread.
+    ///
+    /// Best-effort for the learned level: without its writer nothing is learned, and
+    /// the audio still plays.
+    pub fn start(config: &TtsConfig) -> Result<(Self, TtsMetrics)> {
+        let daemon = config.daemon;
+        let path = config.reference_path;
+        let held = assistant_reference::load(path, daemon);
+        let writer = assistant_reference::spawn_writer(path.into(), held, daemon)
+            .inspect_err(|error| {
+                warn!(
+                    "event={daemon}.assistant_reference.writer_unavailable path={} detail={error}",
+                    path.display()
+                );
+            })
+            .ok();
+        let (tx, rx, flush_tx, flush_rx, epoch) = flush::channels();
+        let metrics = TtsMetrics::new(MAX_PENDING_FRAMES);
+        spawn_tts_server(
+            daemon,
+            config.socket_path,
+            tx,
+            flush_tx,
+            epoch,
+            metrics.clone(),
+        )?;
+        let mut mixer = Self::new(config, rx, flush_rx, metrics.clone(), held);
+        if let Some((tx, handle)) = writer {
+            mixer.assistant_reference_tx = Some(tx);
+            mixer.assistant_reference_writer = Some(handle);
+        }
+        Ok((mixer, metrics))
+    }
+
+    fn new(
+        config: &TtsConfig,
+        rx: Receiver<QueuedTtsCommand>,
+        flush_rx: Receiver<QueuedFlush>,
+        metrics: TtsMetrics,
+        held: Option<HeldLoudnessReference>,
+    ) -> Self {
+        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
+            mix_stage: config.stage,
+            ..Default::default()
+        });
+        loudness.set_held_assistant(held);
         Self {
-            daemon: input.daemon,
-            rx: input.rx,
-            flush_rx: input.flush_rx,
-            metrics: input.metrics,
+            daemon: config.daemon,
+            rx,
+            flush_rx,
+            metrics,
             queue: VecDeque::new(),
             pending_samples: 0,
             active_epoch: 0,
-            max_pending_frames: input.max_pending_frames,
-            program_duck_gain: gain_db_to_linear(input.program_duck_db),
-            cue_duck_gain: gain_db_to_linear(input.cue_duck_db),
+            program_duck: ProgramDuck::default(),
+            program_duck_gain: gain_db_to_linear(config.program_duck_db),
             program_duck_active: false,
             program_duck_last_refresh: None,
             program_duck_idle_release_ttl: PROGRAM_DUCK_IDLE_RELEASE_TTL,
             content_meter_paused: false,
+            content_meter_buf: vec![0; config.period_frames as usize * CHANNELS as usize],
             active_segment_gain_db: None,
             active_segment_kind: None,
             active_segment_decision: None,
@@ -262,56 +340,80 @@ impl TtsMixer {
             assistant_segment_playback: None,
             assistant_reference_disqualified_serial: None,
             gain_ramp: GainRamp::default(),
-            assistant_reference_tx: input.assistant_reference_tx,
+            assistant_reference_tx: None,
+            assistant_reference_writer: None,
             loudness,
             volume_context_rejected: 0,
-            ledger: PlayoutLedger::new(SAMPLE_RATE),
+            ledger: PlayoutLedger::default(),
             starved_run_samples: 0,
             starved_run_segment: 0,
             played_segment: None,
         }
     }
 
-    pub fn prepare_period(&mut self) -> bool {
+    /// Turn one period of the program into what this daemon sends downstream: take the
+    /// waiting commands, meter the program, duck it, and add the assistant audio, which
+    /// the duck never touches. Never blocks. `sum` keeps its `i64` headroom; the caller
+    /// saturates it.
+    pub fn mix_period(&mut self, sum: &mut [i64]) {
+        let active = self.prepare_period();
+        self.meter_program(sum);
+        let target = if active { self.duck_target() } else { 1.0 };
+        self.program_duck.apply(sum, target);
+        self.mix_speech(sum);
+    }
+
+    /// How many frames of the output the DAC has not played yet, read after the period
+    /// was written. Only a [`MixStage::PostDsp`] daemon knows it.
+    pub fn mark_dac_delay(&mut self, frames: u64) {
+        self.ledger.advance_played(frames);
+    }
+
+    /// Whether the program must be ducked in this period.
+    fn prepare_period(&mut self) -> bool {
         self.drain_flushes();
         self.drain_commands();
         self.release_expired_program_duck();
         self.program_duck_active || self.pending_frames() > 0
     }
 
-    pub fn program_duck_gain(&self) -> f32 {
+    /// Before the duck, so the loudness reference tracks the program and not its
+    /// temporary level under speech.
+    fn meter_program(&mut self, sum: &[i64]) {
+        if self.content_meter_paused {
+            return;
+        }
+        // PANIC-AUDITED: both buffers have the daemon's one fixed period size
+        debug_assert_eq!(sum.len(), self.content_meter_buf.len());
+        for (out, &sample) in self.content_meter_buf.iter_mut().zip(sum) {
+            *out = narrow_i32_to_i16_round(saturate_i64_to_i32(sample));
+        }
+        self.loudness
+            .observe_content_period(&self.content_meter_buf);
+    }
+
+    fn duck_target(&self) -> f32 {
         // An explicit PROGRAM_DUCK_ON (a voice turn or a spoken cue) ducks hard,
         // because speech has to stay intelligible over the music for seconds at a time.
         // A standalone earcon or chirp is quick and self-loud, so it ducks lightly;
         // assistant audio without an explicit duck still ducks hard.
-        if self.program_duck_active {
-            return self.program_duck_gain;
-        }
-        match self.active_segment_kind {
-            Some(SegmentKind::Assistant) => self.program_duck_gain,
-            _ => self.cue_duck_gain,
+        if self.program_duck_active || self.active_segment_kind == Some(SegmentKind::Assistant) {
+            self.program_duck_gain
+        } else {
+            gain_db_to_linear(CUE_DUCK_DB)
         }
     }
 
-    /// A measurement or commissioning run owns the speaker, so the mixer skips
-    /// narrowing a period the meter would discard.
-    pub fn content_meter_paused(&self) -> bool {
-        self.content_meter_paused
-    }
-
-    pub fn observe_content_period(&mut self, samples: &[i16]) {
-        if !self.content_meter_paused {
-            self.loudness.observe_content_period(samples);
-        }
-    }
-
-    pub fn mix_period(&mut self, sum: &mut [i64]) {
+    fn mix_speech(&mut self, sum: &mut [i64]) {
         let queued_samples_before = self.pending_samples;
         let resumed_segment = self.queue.front().map(|block| block.segment_serial);
         // `prepare_period` drained the volume context and nothing in this loop moves
         // it.
         let playout_context = self.loudness.current_volume_context();
-        let muted = playout_context.is_some_and(|context| context.muted);
+        // After the DSP nothing else applies the volume, so speech without a volume
+        // context stays silent.
+        let muted =
+            playout_context.map_or(self.loudness.mix_stage() == MixStage::PostDsp, |c| c.muted);
         // The ramp TARGET changes only when the queue head does;
         // `gain_ramp.next_frame()` stays per frame, because that is the glide.
         let mut head_target_gain_db: Option<f32> = None;
@@ -409,10 +511,15 @@ impl TtsMixer {
                 }
             }
         }
-        // See [`crate::playout`] for what this commit point means.
         let popped_samples = queued_samples_before.saturating_sub(self.pending_samples);
-        self.ledger
-            .advance_played(popped_samples / (CHANNELS as u64));
+        self.ledger.note_written(
+            popped_samples / (CHANNELS as u64),
+            sum.len() as u64 / (CHANNELS as u64),
+        );
+        if self.loudness.mix_stage() == MixStage::PreDsp {
+            // Nothing reports what is still on its way to the DAC. See `playout.rs`.
+            self.ledger.advance_played(0);
+        }
         self.metrics.mark_pending(self.pending_frames());
         if played_segment.is_some() {
             self.played_segment = played_segment;
@@ -446,7 +553,7 @@ impl TtsMixer {
             if resumed_segment != Some(self.starved_run_segment) {
                 self.metrics.mark_boundary_gap(frames);
             } else {
-                let ms = frames_to_ms(frames, SAMPLE_RATE);
+                let ms = frames_to_ms(frames);
                 if ms > STARVED_DROPOUT_MAX_MS {
                     self.metrics.mark_starved_long_run(frames);
                 } else {
@@ -470,8 +577,10 @@ impl TtsMixer {
         }
     }
 
-    fn apply_volume_context(&mut self, context: VolumeContext) {
-        if self.loudness.update_volume_context(context) {
+    /// Whether the context was accepted.
+    fn apply_volume_context(&mut self, context: VolumeContext) -> bool {
+        let accepted = self.loudness.update_volume_context(context);
+        if accepted {
             info!(
                 "event={}.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={}",
                 self.daemon,
@@ -492,6 +601,7 @@ impl TtsMixer {
                     .map_or(0, |accepted| accepted.stamp_boot_ns),
             );
         }
+        accepted
     }
 
     fn drain_commands(&mut self) {
@@ -524,9 +634,8 @@ impl TtsMixer {
                     if samples.is_empty() {
                         continue;
                     }
-                    if self.pending_frames().saturating_add(incoming_frames)
-                        > self.max_pending_frames
-                    {
+                    let budget_frames = self.metrics.budget_frames();
+                    if self.pending_frames().saturating_add(incoming_frames) > budget_frames {
                         self.metrics.counters.mark_dropped_audio(incoming_frames);
                         warn!(
                             "event={}.tts_command_dropped reason=pending_budget_exceeded command=audio epoch={} frames={} pending_frames={} budget_frames={}",
@@ -534,7 +643,7 @@ impl TtsMixer {
                             queued.epoch,
                             incoming_frames,
                             self.pending_frames(),
-                            self.max_pending_frames
+                            budget_frames
                         );
                         continue;
                     }
@@ -594,8 +703,15 @@ impl TtsMixer {
                     tts_envelope_lufs,
                     volume_context,
                 } => {
-                    if let Some(context) = volume_context {
-                        self.apply_volume_context(context);
+                    let accepted =
+                        volume_context.is_some_and(|context| self.apply_volume_context(context));
+                    if !accepted && self.loudness.mix_stage() == MixStage::PostDsp {
+                        // Fail closed: the volume may have changed since the last turn.
+                        warn!(
+                            "event={}.volume_context_cleared reason=prepare_without_fresh_context action=silent",
+                            self.daemon
+                        );
+                        self.loudness.clear_volume_context();
                     }
                     self.loudness
                         .prepare_context(provider, model, voice, tts_envelope_lufs);
@@ -740,9 +856,8 @@ impl TtsMixer {
             return;
         }
         self.active_epoch = newest_epoch;
-        let pending = self.pending_frames();
-        // BEFORE clearing the queue: the events carry the per-segment played/flushed
-        // split and the provider item ids that barge-in truncation needs.
+        // The events carry the per-segment played/flushed split and the provider item ids
+        // that barge-in truncation needs.
         let events = self.ledger.flush();
         let flushed = self.clear_queue();
         // PANIC-AUDITED: both totals come from the one flush performed two lines above
@@ -757,10 +872,15 @@ impl TtsMixer {
         self.assistant_segment_playback = None;
         self.metrics.mark_flush(requests, flushed);
         self.metrics.mark_pending(0);
-        let summary = flush_summary(requests, pending, flushed, events);
+        let summary = FlushSummary::new(requests as u64, flushed, events);
         info!(
             "event={}.tts_flush requests={} pending_frames={} flushed_frames={} segments={} max_audio_played_ms={}",
-            self.daemon, requests, pending, flushed, summary.segments, summary.max_audio_played_ms,
+            self.daemon,
+            requests,
+            summary.pending_frames,
+            flushed,
+            summary.segments,
+            summary.max_audio_played_ms,
         );
         for ack in ack_txs {
             let _ = ack.send(summary.clone());
@@ -779,6 +899,17 @@ impl TtsMixer {
         self.played_segment = None;
         self.gain_ramp = GainRamp::default();
         frames
+    }
+}
+
+impl Drop for TtsMixer {
+    /// The writer ends when its sender is gone; wait for it, so that a level learned
+    /// just before a shutdown is saved.
+    fn drop(&mut self) {
+        self.assistant_reference_tx = None;
+        if let Some(writer) = self.assistant_reference_writer.take() {
+            let _ = writer.join();
+        }
     }
 }
 
@@ -808,9 +939,9 @@ struct AssistantSegmentPlayback {
     context: VolumeContext,
 }
 
-pub fn spawn_tts_server(
+fn spawn_tts_server(
     daemon: &'static str,
-    path: PathBuf,
+    path: &Path,
     tx: SyncSender<QueuedTtsCommand>,
     flush_tx: SyncSender<QueuedFlush>,
     epoch: Arc<AtomicU64>,
@@ -818,7 +949,7 @@ pub fn spawn_tts_server(
 ) -> Result<()> {
     let slots = metrics.counters.slots().clone();
     let sink = tts_sink(daemon, tx, epoch, &metrics);
-    crate::serve(daemon, &path, slots, move |stream| {
+    crate::serve(daemon, path, slots, move |stream| {
         handle_tts_client(stream, &sink, &flush_tx, TTS_FRAME_DEADLINE)
     })?;
     info!(
@@ -826,12 +957,6 @@ pub fn spawn_tts_server(
         path.display()
     );
     Ok(())
-}
-
-pub fn tts_channels(max_pending_frames: u64) -> TtsChannelBundle {
-    let (tx, rx, flush_tx, flush_rx, epoch) = flush::channels();
-    let metrics = TtsMetrics::new(max_pending_frames);
-    (tx, rx, flush_tx, flush_rx, metrics, epoch)
 }
 
 fn tts_sink(
@@ -861,33 +986,6 @@ fn handle_tts_client(
         || {},
         |reader| flush::queue_flush(reader, flush_tx, &sink.epoch),
     );
-}
-
-fn flush_summary(
-    requests: usize,
-    pending_frames: u64,
-    flushed_frames: u64,
-    events: Vec<PlayoutEvent>,
-) -> FlushSummary {
-    let max_audio_played_ms = events.iter().map(|e| e.audio_played_ms).max().unwrap_or(0);
-    FlushSummary::new(
-        requests as u64,
-        pending_frames,
-        flushed_frames,
-        max_audio_played_ms,
-        events
-            .into_iter()
-            .map(|event| FlushEvent {
-                segment: event.local_segment_id,
-                kind: event.kind,
-                provider_item_id: event.provider_item_id,
-                queued_frames: event.queued_frames,
-                written_frames: event.played_frames,
-                drained_frames: event.played_frames,
-                flushed_frames: event.flushed_frames,
-            })
-            .collect(),
-    )
 }
 
 fn fetch_max(cell: &AtomicU64, value: u64) {
@@ -950,12 +1048,12 @@ mod tests {
     use std::thread;
 
     use crate::read_command;
-    use jasper_pcm::widen_i16_to_i32;
+    use jasper_pcm::{widen_i16_to_i32, SAMPLE_RATE};
 
     /// One i16 LSB at spine scale.
     const I16_STEP: i64 = 1 << 16;
     const PROGRAM_DUCK_DB: f32 = -25.0;
-    const CUE_DUCK_DB: f32 = -6.0;
+    const PERIOD_FRAMES: u32 = 128;
 
     static TEST_LOGGER: TestLogger = TestLogger;
     static LOG_INIT: Once = Once::new();
@@ -1007,7 +1105,7 @@ mod tests {
 
     impl Harness {
         fn new() -> Self {
-            Self::build(48_000, None, None)
+            Self::build(MixStage::PreDsp, 48_000, None, None)
         }
 
         /// The receiver gets each reference that the mixer learns.
@@ -1015,27 +1113,30 @@ mod tests {
             held: Option<HeldLoudnessReference>,
         ) -> (Self, Receiver<HeldLoudnessReference>) {
             let (learned_tx, learned) = mpsc::channel();
-            (Self::build(12_000, held, Some(learned_tx)), learned)
+            (
+                Self::build(MixStage::PreDsp, 12_000, held, Some(learned_tx)),
+                learned,
+            )
         }
 
         fn build(
+            stage: MixStage,
             budget_frames: u64,
-            assistant_reference: Option<HeldLoudnessReference>,
-            assistant_reference_tx: Option<Sender<HeldLoudnessReference>>,
+            held: Option<HeldLoudnessReference>,
+            learned_tx: Option<Sender<HeldLoudnessReference>>,
         ) -> Self {
-            let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(budget_frames);
-            let mixer = TtsMixer::new(TtsInput {
+            let config = TtsConfig {
                 daemon: "fanin",
-                rx,
-                flush_rx,
-                metrics: metrics.clone(),
-                max_pending_frames: budget_frames,
+                stage,
+                period_frames: PERIOD_FRAMES,
                 program_duck_db: PROGRAM_DUCK_DB,
-                cue_duck_db: CUE_DUCK_DB,
-                assistant_loudness: AssistantLoudnessConfig::default(),
-                assistant_reference,
-                assistant_reference_tx,
-            });
+                socket_path: Path::new(""),
+                reference_path: Path::new(""),
+            };
+            let (tx, rx, flush_tx, flush_rx, epoch) = flush::channels();
+            let metrics = TtsMetrics::new(budget_frames);
+            let mut mixer = TtsMixer::new(&config, rx, flush_rx, metrics.clone(), held);
+            mixer.assistant_reference_tx = learned_tx;
             Self {
                 mixer,
                 metrics,
@@ -1080,7 +1181,7 @@ mod tests {
 
         fn mix(&mut self, frames: usize) -> Vec<i64> {
             let mut sum = vec![0i64; frames * CHANNELS as usize];
-            self.mixer.mix_period(&mut sum);
+            self.mixer.mix_speech(&mut sum);
             sum
         }
 
@@ -1228,8 +1329,89 @@ mod tests {
             h.audio(1);
             assert!(h.mixer.prepare_period());
             let expected = gain_db_to_linear(expected_db);
-            assert!((h.mixer.program_duck_gain() - expected).abs() < 1e-6);
+            assert!((h.mixer.duck_target() - expected).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn the_duck_attenuates_the_program_and_never_the_speech() {
+        let program = 8_000i64 << 16;
+        let render = |program: i64| {
+            let mut h = Harness::new();
+            h.send(TtsCommand::ProgramDuckOn);
+            h.start(SegmentKind::Assistant);
+            h.audio(16 * PERIOD_FRAMES as usize);
+            let mut sum = vec![];
+            for _ in 0..16 {
+                sum = vec![program; PERIOD_FRAMES as usize * CHANNELS as usize];
+                h.mixer.mix_period(&mut sum);
+            }
+            sum
+        };
+
+        let speech = render(0);
+        assert!(speech.iter().all(|sample| *sample > 0));
+        let duck = f64::from(gain_db_to_linear(PROGRAM_DUCK_DB));
+        let ducked = (program as f64 * duck).round() as i64;
+        let expected: Vec<i64> = speech.iter().map(|sample| sample + ducked).collect();
+        assert_eq!(render(program), expected);
+    }
+
+    /// The loudness reference must not follow the duck down.
+    #[test]
+    fn the_meter_hears_the_program_before_the_duck() {
+        let measure = |ducked: bool| {
+            let mut h = Harness::new();
+            if ducked {
+                h.send(TtsCommand::ProgramDuckOn);
+            }
+            for _ in 0..200 {
+                let mut program: Vec<i64> = (0..PERIOD_FRAMES as i64)
+                    .flat_map(|frame| [(frame % 48 - 24) * (400 << 16); 2])
+                    .collect();
+                h.mixer.mix_period(&mut program);
+            }
+            h.metrics.loudness.read().content_short_lufs
+        };
+        assert!(measure(false).is_some());
+        assert_eq!(measure(true), measure(false));
+    }
+
+    /// Hearing: after the DSP nothing else turns the speech down, so it stays silent
+    /// until the turn brings a volume that is newer than the last one.
+    #[test]
+    fn post_dsp_speech_is_silent_without_a_fresh_volume_context() {
+        let accepted = volume(-30.0, -41.0, false, 5);
+        let stale = volume(-30.0, -41.0, false, 4);
+        for (context, audible) in [(Some(accepted), true), (None, false), (Some(stale), false)] {
+            let mut h = Harness::build(MixStage::PostDsp, 48_000, None, None);
+            h.audio(2);
+            assert!(h.period(2).iter().all(|sample| *sample == 0));
+
+            h.send(TtsCommand::SegmentEnd);
+            h.send(prepare(-41.0, Some(accepted)));
+            h.send(prepare(-41.0, context));
+            h.audio(2);
+            assert!(
+                h.period(2).iter().all(|sample| (*sample != 0) == audible),
+                "{context:?}"
+            );
+        }
+    }
+
+    /// The barge-in answer after the DSP counts what the DAC has played (ADR-0115).
+    #[test]
+    fn post_dsp_flush_ack_leaves_out_what_the_dac_still_holds() {
+        let mut h = Harness::build(MixStage::PostDsp, 48_000, None, None);
+        h.audio(14_400);
+        h.period(9_600);
+        h.mixer.mark_dac_delay(4_800);
+        let answer = h.flush();
+        h.mixer.prepare_period();
+
+        let ack = answer.try_recv().unwrap();
+        assert_eq!(ack.max_audio_played_ms, 100);
+        assert_eq!(ack.flushed_frames, 4_800);
     }
 
     #[test]
@@ -1681,7 +1863,7 @@ mod tests {
     #[test]
     fn a_wide_payload_is_accounted_as_audio_by_the_pending_budget() {
         // Two frames of budget; a four-frame payload must be dropped.
-        let mut h = Harness::build(2, None, None);
+        let mut h = Harness::build(MixStage::PreDsp, 2, None, None);
         h.audio(4);
         h.mixer.prepare_period();
         assert_eq!(
