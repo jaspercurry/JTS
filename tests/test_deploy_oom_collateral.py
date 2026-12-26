@@ -11,6 +11,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from jasper.cli.doctor.units import UNITS
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "scripts" / "_lib.sh"
@@ -112,13 +113,8 @@ def test_oom_parsers_are_pipefail_safe_on_no_match():
 
 
 def test_oom_unit_is_production_true_for_live_daemons():
-    for unit in (
-        "jasper-voice.service",
-        "jasper-outputd.service",
-        "nginx.service",
-        "shairport-sync.service",
-        "librespot.service",
-    ):
+    services = {unit.name for unit in UNITS if unit.name.endswith(".service")}
+    for unit in services | {"jasper-outputd.service"}:
         assert _lib_predicate("oom_unit_is_production", unit) == 0, unit
 
 

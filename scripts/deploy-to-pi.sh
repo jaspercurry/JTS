@@ -44,10 +44,6 @@ DEPLOY_DIRECTION=""
 
 cd "$REPO_ROOT"
 
-ssh_remote_tty() {
-    ssh -tt "${SSH_BATCH_OPTS[@]}" "$SSH_TARGET" "$@"
-}
-
 run_remote_sudo() {
     local command="$1"
     if [[ "$SUDO_INTERACTIVE" == "1" ]]; then
@@ -159,50 +155,6 @@ EOF
         exit 1
     fi
     REMOTE_REPO_DIR="${remote_home}/jts"
-}
-
-resolve_speaker_hostname() {
-    local normalized remote_hostname
-    if [[ -n "${JASPER_HOSTNAME:-}" ]]; then
-        if ! normalized="$(normalize_speaker_hostname "$JASPER_HOSTNAME")"; then
-            echo "deploy-to-pi: JASPER_HOSTNAME must be a hostname, not an IP: ${JASPER_HOSTNAME}" >&2
-            exit 2
-        fi
-        HOSTNAME_FOR_INSTALL="$normalized"
-        return 0
-    fi
-
-    if ! is_ipv4_host "$PI_HOST"; then
-        HOSTNAME_FOR_INSTALL="$(normalize_speaker_hostname "$PI_HOST")"
-        return 0
-    fi
-
-    echo "==> Resolving speaker hostname from ${SSH_TARGET}"
-    if ! remote_hostname="$(ssh_remote 'hostname -s 2>/dev/null || hostname')"; then
-        cat <<EOF >&2
-deploy-to-pi: PI_HOST is an IP address and the Pi hostname could not be queried.
-
-Set the speaker identity explicitly so the IP address is not used for
-JASPER_HOSTNAME:
-
-    PI_HOST=${PI_HOST} JASPER_HOSTNAME=jts.local bash scripts/deploy-to-pi.sh
-EOF
-        exit 1
-    fi
-    remote_hostname="${remote_hostname%%$'\n'*}"
-    if ! normalized="$(normalize_speaker_hostname "$remote_hostname")"; then
-        cat <<EOF >&2
-deploy-to-pi: PI_HOST is an IP address and the Pi reported an unusable hostname:
-    ${remote_hostname}
-
-Set the speaker identity explicitly:
-
-    PI_HOST=${PI_HOST} JASPER_HOSTNAME=jts.local bash scripts/deploy-to-pi.sh
-EOF
-        exit 1
-    fi
-    HOSTNAME_FOR_INSTALL="$normalized"
-    echo "    speaker hostname: ${HOSTNAME_FOR_INSTALL} (from remote hostname '${remote_hostname}')"
 }
 
 preflight_sudo() {
@@ -381,20 +333,22 @@ deploy_fail() {
 }
 
 # Each path must answer 200 as a browser reaches it: nginx, then a socket-activated wizard, or
-# jasper-control behind its host guard, under the speaker's own name. The retries cover a restart
-# and a cold start of the wizard.
+# jasper-control behind its host guard, under the speaker's own name. The /system/ page must link the
+# stylesheet of this build. The retries cover a restart and a cold start of the wizard. A request may
+# take 8 s, because /sources/state waits up to 5 s for a hung BlueZ and then answers.
 verify_surface() {
-    local body
-    echo "==> Verifying management surface (Host: ${HOSTNAME_FOR_INSTALL}): $*"
+    local body css="/assets/app.css?v=${SHA}${DIRTY}"
+    echo "==> Verifying management surface (Host: ${HOSTNAME_FOR_INSTALL}): $*, and ${css}"
     remote_body body \
-        'host="$1"; shift; n=5' \
-        'while :; do bad=""; for u in "$@"; do code=$(curl -s -o /dev/null -w "%{http_code}" -m 4 -H "Host: $host" "http://127.0.0.1$u") || code=000; [ "$code" = 200 ] || bad="$bad $u=$code"; done; [ -n "$bad" ] || exit 0; n=$(( n - 1 )); [ "$n" -gt 0 ] || break; sleep 3; done' \
+        'host="$1"; css="$2"; shift 2; n=5' \
+        'get() { curl -s -m 8 -H "Host: $host" "$@"; }' \
+        'while :; do bad=""; for u in "$@"; do code=$(get -o /dev/null -w "%{http_code}" "http://127.0.0.1$u") || code=000; [ "$code" = 200 ] || bad="$bad $u=$code"; done; get -f http://127.0.0.1/system/ | grep -Fq "$css" || bad="$bad /system/=not_this_build"; [ -n "$bad" ] || exit 0; n=$(( n - 1 )); [ "$n" -gt 0 ] || break; sleep 3; done' \
         'echo "event=deploy.surface_probe status=fail$bad" >&2; exit 1'
-    ssh_remote "$(remote_sh jts-surface "$body" "$HOSTNAME_FOR_INSTALL" "$@")" || \
+    ssh_remote "$(remote_sh jts-surface "$body" "$HOSTNAME_FOR_INSTALL" "${css}\"" "$@")" || \
         deploy_fail 1 \
-            "DEPLOY VERIFICATION FAILED: the management surface is not" \
-            "answering at http://${HOSTNAME_FOR_INSTALL}/ (codes above)."
-    echo "  ✓ all answer 200 via nginx"
+            "DEPLOY VERIFICATION FAILED: the management surface at" \
+            "http://${HOSTNAME_FOR_INSTALL}/ does not answer, or is not of this build (see above)."
+    echo "  ✓ all answer 200 via nginx, and /system/ is of this build"
 }
 
 # Prints what the OOM killer took in the install window, also when the install succeeded, and sets
@@ -645,7 +599,12 @@ fi
 
 resolve_remote_repo_dir
 if [[ "${SKIP_INSTALL:-}" != "1" ]]; then
-    resolve_speaker_hostname
+    HOSTNAME_FOR_INSTALL="$(resolve_speaker_hostname "${JASPER_HOSTNAME:-}")" || {
+        rc=$?
+        echo "deploy-to-pi: set the speaker's name explicitly:" >&2
+        echo "    PI_HOST=${PI_HOST} JASPER_HOSTNAME=jts.local bash scripts/deploy-to-pi.sh" >&2
+        exit "$rc"
+    }
 fi
 
 echo "==> deploy-to-pi: ${SSH_TARGET}"
@@ -663,10 +622,9 @@ preflight_sudo
 #
 # A caller who names a host other than .env.local's gets no state file: to record that peer_id would
 # make the checkout's next plain deploy abort against its own Pi.
-identity_env_file="${REPO_ROOT}/.env.local"
-if [[ "${JTS_TARGET_FROM:-}" == "caller" \
-    && "$PI_HOST" != "${JTS_TARGET_FILE_HOST:-}" ]]; then
-    identity_env_file=""
+identity_env_file=""
+if target_is_on_record; then
+    identity_env_file="${REPO_ROOT}/.env.local"
 fi
 publish_root_facts pre
 remote_peer_id="$(read_pi_file peer_id 2>/dev/null | tail -n1 || true)"
@@ -818,24 +776,7 @@ case "$REMOTE_INSTALL_PROFILE" in
 esac
 echo "==> Installed profile: ${REMOTE_INSTALL_PROFILE}"
 
-if [[ "$REMOTE_INSTALL_PROFILE" == "streambox" ]]; then
-    verify_surface :8780/healthz / /system/data.json /sources/state /sound/speaker/ /spotify/
-else
-    verify_surface /system/data.json
-fi
-
-# The HTML page carries the stylesheet's cache key, which /system/data.json does not: it must be that
-# of this build. The retries cover a cold start of the wizard.
-echo "==> Verifying Status asset version (${SHA}${DIRTY})"
-asset_probe="for attempt in 1 2 3 4 5; do \
-curl -fsS -m 4 \
--H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
-http://127.0.0.1/system/ | grep -Fq $(shell_quote "/assets/app.css?v=${SHA}${DIRTY}\"") && exit 0; \
-sleep 3; done; exit 1"
-ssh_remote "$asset_probe" || deploy_fail 1 \
-    "DEPLOY VERIFICATION FAILED: /system/ does not answer with the current asset version." \
-    "Expected /assets/app.css?v=${SHA}${DIRTY}"
-echo "  ✓ /system/ advertises current design assets"
+verify_surface :8780/healthz / /system/data.json /sources/state /sound/speaker/ /spotify/
 
 verify_manifest_advanced "$BUILD_MANIFEST"
 HEALTH_START_EPOCH="$(ssh_remote 'date +%s' 2>/dev/null | tr -dc '0-9')" || true

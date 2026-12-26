@@ -97,15 +97,18 @@ def test_whitespace_in_remote_id_is_normalized(tmp_path):
     assert proc.stdout.strip() == "match"
 
 
-def test_mismatch_returns_1(tmp_path):
+@pytest.mark.parametrize("before", [b"", b"# caf\xe9\n"], ids=["ascii", "not-utf8"])
+def test_mismatch_returns_1(tmp_path, monkeypatch, before):
+    # The macOS tr and sed stop at a byte that is not UTF-8.
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
     env = tmp_path / ".env.local"
-    env.write_text(f"PI_PEER_ID={ONE}\n")
+    env.write_bytes(before + f"PI_PEER_ID={ONE}\n".encode())
     proc = _run(OTHER, env)
     assert proc.returncode == 1
     assert proc.stdout.strip().startswith("mismatch")
     assert ONE in proc.stdout and OTHER in proc.stdout
     # The recorded identity is NOT silently replaced.
-    assert f"PI_PEER_ID={ONE}\n" in env.read_text()
+    assert env.read_bytes() == before + f"PI_PEER_ID={ONE}\n".encode()
 
 
 def test_accept_new_rerecords(tmp_path):

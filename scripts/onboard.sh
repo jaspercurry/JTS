@@ -125,7 +125,8 @@ if [[ -z "$HOST" ]]; then
     exit 2
 fi
 
-# --user wins over the PI_USER of _lib.sh.
+# This script's arguments are the target of ssh_remote, whatever _lib.sh resolved.
+export PI_HOST="$HOST"
 if [[ -n "$USER_ARG" ]]; then
     PI_USER="$USER_ARG"
 fi
@@ -153,36 +154,32 @@ log_event() {
     fi
 }
 
-# True if sudo needs no password. A caller falls back to `ssh -tt`.
+# True if sudo needs no password. A caller falls back to ssh_remote_tty.
 pi_has_passwordless_sudo() {
-    local host="$1" user="$2"
-    ssh -o BatchMode=yes "${user}@${host}" 'sudo -n true' >/dev/null 2>&1
+    ssh_remote 'sudo -n true' >/dev/null 2>&1
 }
 
 # The wait for a reboot (#2110): first until the link drops, then until SSH and jasper-control answer
 # again. Each is bounded, because a link that never drops must not block the second: ~30 s and ~4 min,
 # above the usual reboot of a Pi 5.
 wait_for_pi_down() {
-    local host="$1" attempt
+    local attempt
     local attempts="${JTS_ONBOARD_REBOOT_DOWN_ATTEMPTS:-15}"
     local sleep_s="${JTS_ONBOARD_REBOOT_DOWN_SLEEP:-2}"
     for ((attempt = 1; attempt <= attempts; attempt++)); do
-        ping -c 1 -W 2 "$host" >/dev/null 2>&1 || return 0
+        ping -c 1 -W 2 "$HOST" >/dev/null 2>&1 || return 0
         sleep "$sleep_s"
     done
     return 0
 }
 
 wait_for_pi_up() {
-    local host="$1" user="$2" attempt
+    local attempt
     local attempts="${JTS_ONBOARD_REBOOT_UP_ATTEMPTS:-48}"
     local sleep_s="${JTS_ONBOARD_REBOOT_UP_SLEEP:-5}"
     for ((attempt = 1; attempt <= attempts; attempt++)); do
-        if ping -c 1 -W 2 "$host" >/dev/null 2>&1 \
-                && ssh -o BatchMode=yes -o ConnectTimeout=5 \
-                    -o StrictHostKeyChecking=accept-new "${user}@${host}" \
-                    'curl -fsS -m 3 http://127.0.0.1:8780/healthz' \
-                    >/dev/null 2>&1; then
+        if ping -c 1 -W 2 "$HOST" >/dev/null 2>&1 \
+                && ssh_remote 'curl -fsS -m 3 http://127.0.0.1:8780/healthz' >/dev/null 2>&1; then
             return 0
         fi
         sleep "$sleep_s"
@@ -282,11 +279,8 @@ if [[ "$ADOPT" == "1" ]]; then
 fi
 
 echo "==> verify pubkey SSH"
-# BatchMode=yes: fail at once, without a password prompt. Only ssh's stderr says that the host key
-# CHANGED and not that the auth failed (#2114), so keep it.
-AUTH_ERR=""
-if ! AUTH_ERR="$(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
-       "${PI_USER}@${HOST}" true 2>&1 >/dev/null)"; then
+# Only ssh's stderr says that the host key CHANGED and not that the auth failed (#2114), so keep it.
+if ! AUTH_ERR="$(ssh_remote true 2>&1 >/dev/null)"; then
     if ssh_host_key_changed_advice "${PI_USER}@${HOST}" "$AUTH_ERR"; then
         log_event auth fail "reason=host_key_changed host=${HOST}"
         exit 1
@@ -314,52 +308,12 @@ fi
 echo "    ok"
 log_event auth ok "mode=pubkey"
 
-resolve_speaker_hostname() {
-    local normalized remote_hostname
-    if [[ -n "$SPEAKER_HOSTNAME_ARG" ]]; then
-        if ! normalized="$(normalize_speaker_hostname "$SPEAKER_HOSTNAME_ARG")"; then
-            echo "onboard: --speaker-hostname must be a hostname, not an IP: ${SPEAKER_HOSTNAME_ARG}" >&2
-            exit 2
-        fi
-        printf '%s\n' "$normalized"
-        return 0
-    fi
-
-    if [[ "$IS_IP" == "0" ]]; then
-        normalize_speaker_hostname "$HOST"
-        return 0
-    fi
-
-    echo "==> resolve speaker hostname from ${PI_USER}@${HOST}" >&2
-    if ! remote_hostname="$(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
-            "${PI_USER}@${HOST}" 'hostname -s 2>/dev/null || hostname' 2>/dev/null)"; then
-        cat <<EOF >&2
-onboard: connected by IP, but could not query the Pi hostname.
-
-Re-run with the speaker's intended mDNS hostname so deploy does not
-use the IP address as the speaker name:
-
-    bash scripts/onboard.sh ${HOST} --speaker-hostname jts.local
-EOF
-        exit 1
-    fi
-    remote_hostname="${remote_hostname%%$'\n'*}"
-    if ! normalized="$(normalize_speaker_hostname "$remote_hostname")"; then
-        cat <<EOF >&2
-onboard: connected by IP, but the Pi reported an unusable hostname:
-    ${remote_hostname}
-
-Re-run with the intended speaker hostname:
-
-    bash scripts/onboard.sh ${HOST} --speaker-hostname jts.local
-EOF
-        exit 1
-    fi
-    echo "    speaker hostname: ${normalized} (from remote hostname '${remote_hostname}')" >&2
-    printf '%s\n' "$normalized"
+SPEAKER_HOSTNAME="$(resolve_speaker_hostname "$SPEAKER_HOSTNAME_ARG")" || {
+    rc=$?
+    echo "onboard: re-run with the speaker's intended hostname:" >&2
+    echo "    bash scripts/onboard.sh ${HOST} --speaker-hostname jts.local" >&2
+    exit "$rc"
 }
-
-SPEAKER_HOSTNAME="$(resolve_speaker_hostname)"
 log_event identity ok "ssh_target=${HOST} speaker_hostname=${SPEAKER_HOSTNAME}"
 
 echo "==> persist laptop state"
@@ -420,8 +374,7 @@ log_event install ok
 # The memory cgroup and the zram size need a reboot. memory-resilience.sh writes that to a /run marker,
 # which the reboot itself clears (#2110). An ordinary deploy prints the marker and never reboots.
 REBOOT_MARKER="$(
-    ssh -o BatchMode=yes "${PI_USER}@${HOST}" \
-        'cat /run/jasper-install/reboot_required 2>/dev/null' 2>/dev/null \
+    ssh_remote 'cat /run/jasper-install/reboot_required 2>/dev/null' 2>/dev/null \
         | tr -d '\r' || true
 )"
 
@@ -430,10 +383,10 @@ if [[ -n "$REBOOT_MARKER" ]]; then
     echo "==> reboot required: ${REBOOT_MARKER}"
     log_event reboot start "host=${HOST}"
 
-    if pi_has_passwordless_sudo "$HOST" "$PI_USER"; then
-        ssh -o BatchMode=yes "${PI_USER}@${HOST}" 'sudo -n reboot' >/dev/null 2>&1 || true
+    if pi_has_passwordless_sudo; then
+        ssh_remote 'sudo -n reboot' >/dev/null 2>&1 || true
     elif [[ -t 0 ]]; then
-        ssh -tt "${PI_USER}@${HOST}" 'sudo reboot' >/dev/null 2>&1 || true
+        ssh_remote_tty 'sudo reboot' >/dev/null 2>&1 || true
     else
         echo "    cannot reboot automatically: sudo needs a password and this" >&2
         echo "    is not an interactive terminal. Reboot ${HOST} manually, then" >&2
@@ -443,8 +396,8 @@ if [[ -n "$REBOOT_MARKER" ]]; then
     fi
 
     echo "    waiting for ${HOST} to go down and come back..."
-    wait_for_pi_down "$HOST"
-    if ! wait_for_pi_up "$HOST" "$PI_USER"; then
+    wait_for_pi_down
+    if ! wait_for_pi_up; then
         echo "    ${HOST} did not come back within the wait window" >&2
         log_event reboot fail "reason=timeout host=${HOST}"
         exit 1
@@ -455,8 +408,7 @@ fi
 
 # The installer owns the policy from board to profile, so read its result.
 INSTALLED_PROFILE="$(
-    ssh -o BatchMode=yes "${PI_USER}@${HOST}" \
-        'cat /var/lib/jasper/install_profile 2>/dev/null' 2>/dev/null \
+    ssh_remote 'cat /var/lib/jasper/install_profile 2>/dev/null' 2>/dev/null \
         | tr -d '\r' | head -n1 || true
 )"
 PROFILE_STATUS="ok"
@@ -472,16 +424,13 @@ case "$INSTALLED_PROFILE" in
 esac
 
 PI_MODEL="$(
-    ssh -o BatchMode=yes "${PI_USER}@${HOST}" \
-        "tr -d '\\000\\r\\n' < /proc/device-tree/model 2>/dev/null" \
-        2>/dev/null || true
+    ssh_remote "tr -d '\\000\\r\\n' < /proc/device-tree/model 2>/dev/null" 2>/dev/null || true
 )"
 [[ -n "$PI_MODEL" ]] || PI_MODEL="unknown Raspberry Pi model"
 
 OUTPUT_STATUS_CMD="/opt/jasper/.venv/bin/python -c 'from jasper.output.classify import load_state; s = load_state(); print(\"\" if s is None else s.status)'"
 OUTPUT_STATUS="$(
-    ssh -o BatchMode=yes "${PI_USER}@${HOST}" "$OUTPUT_STATUS_CMD" \
-        2>/dev/null | tr -d '\r' | head -n1 || true
+    ssh_remote "$OUTPUT_STATUS_CMD" 2>/dev/null | tr -d '\r' | head -n1 || true
 )"
 
 echo
@@ -494,20 +443,19 @@ echo
 echo "==> validate with jasper-doctor"
 # A finding of the doctor (2-channel firmware, no API key yet) does not fail the onboarding.
 DOCTOR_CMD="sudo -n /opt/jasper/.venv/bin/jasper-doctor --probe"
-if pi_has_passwordless_sudo "$HOST" "$PI_USER"; then
-    DOCTOR_SSH=(ssh "${PI_USER}@${HOST}")
+DOCTOR_SSH=""
+if pi_has_passwordless_sudo; then
+    DOCTOR_SSH=ssh_remote
 elif [[ -t 0 ]]; then
     DOCTOR_CMD="sudo /opt/jasper/.venv/bin/jasper-doctor --probe"
-    DOCTOR_SSH=(ssh -tt "${PI_USER}@${HOST}")
-else
-    DOCTOR_SSH=()
+    DOCTOR_SSH=ssh_remote_tty
 fi
 
-if [[ "${#DOCTOR_SSH[@]}" -eq 0 ]]; then
+if [[ -z "$DOCTOR_SSH" ]]; then
     echo
     echo "    (skipping doctor: sudo needs a password and this is not an interactive terminal)"
     log_event validate warn "reason=sudo_requires_tty"
-elif "${DOCTOR_SSH[@]}" "$DOCTOR_CMD"; then
+elif "$DOCTOR_SSH" "$DOCTOR_CMD"; then
     log_event validate ok
 else
     echo

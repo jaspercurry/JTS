@@ -22,13 +22,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 . "${SCRIPT_DIR}/_diagnostic_redaction.sh"
 
-units=(jasper-camilla jasper-voice shairport-sync)
-for u in "${units[@]}"; do
+units=()
+while IFS= read -r u; do
+    units+=("$u")
     journalctl -u "$u" --since "$since" --no-pager --output=short-iso \
         2>/dev/null | redact_jasper_diagnostics > "$DIR/${u}.log" || true
-done
-journalctl --since "$since" --no-pager --output=short-iso \
-    -u jasper-camilla -u jasper-voice -u shairport-sync \
+done < <(jts_log_unit_names)
+journalctl --since "$since" --no-pager --output=short-iso "${JTS_LOG_UNITS[@]/#/--unit=}" \
     2>/dev/null | redact_jasper_diagnostics > "$DIR/combined.log" || true
 
 dmesg -T --since "$since" 2>/dev/null | redact_jasper_diagnostics \
@@ -62,8 +62,7 @@ done
     echo; echo "== arecord -l =="; arecord -l 2>&1
 } > "$DIR/alsa-devices.txt"
 
-systemctl status --no-pager \
-    jasper-camilla jasper-voice shairport-sync \
+systemctl status --no-pager "${units[@]}" \
     2>&1 | redact_jasper_diagnostics > "$DIR/systemctl-status.txt" || true
 
 sqlite3 /var/lib/jasper/usage.db \

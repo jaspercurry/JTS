@@ -27,8 +27,12 @@ INVOCATIONS = {
     "tail-pi-logs.sh": (["jasper-voice"], 0),
     "jasper-trace.sh": ([], 0),
     "rename-speaker.sh": (["jts4", "--no-deploy"], 0),
+    "fetch-pi-logs.sh": ([], 0),
 }
 
+
+LOG_UNITS = ["jasper-*", "librespot", "shairport-sync", "nqptp", "bluealsa",
+             "bluealsa-aplay", "bt-agent"]
 
 # sysexits EX_CONFIG: _lib.sh refuses rather than guess a speaker (#3498).
 NO_TARGET_EXIT = 78
@@ -74,6 +78,7 @@ def script_repo(tmp_path: Path) -> tuple[Path, Path, Path]:
     for name in (
         *SCRIPT_NAMES,
         "rename-speaker.sh",
+        "fetch-pi-logs.sh",
         "_lib.sh",
         "_diagnostic_redaction.sh",
     ):
@@ -143,7 +148,7 @@ def _run_script(
         ],
         cwd=repo.parent / "foreign-cwd",
         env=env,
-        timeout=10,
+        timeout=30,
     )
     calls = log.read_text(encoding="utf-8") if log.exists() else ""
     return result, calls
@@ -172,12 +177,63 @@ printf 'event=kept\\n'
     expected = (
         ["--output=short-iso", "-f", "--since", since, "-u", "jasper-*"]
         if name == "jasper-trace.sh" else ["-f", "--output=short-iso", *(
-            arg for unit in (units or ["jasper-*", "librespot", "shairport-sync",
-                                      "nqptp", "bluealsa", "bluealsa-aplay", "bt-agent"])
-            for arg in ("-u", unit)
+            arg for unit in (units or LOG_UNITS) for arg in ("-u", unit)
         )]
     )
     assert log.read_bytes().split(b"\0")[:-1] == [arg.encode() for arg in expected]
+
+
+@pytest.mark.parametrize("names", [
+    ["jasper-web", "jasper-usbmic", "jasper-recover@", "librespot"], [],
+], ids=["units-listed", "systemd-hung"])
+def test_fetch_collects_every_unit_the_speaker_has_and_redacts_every_file(
+    script_repo, names,
+):
+    """The speaker names the units: a script's own list left out most of them. The fake
+    ssh runs each remote body here, and every tool prints a secret."""
+    repo, fake_bin, _log = script_repo
+    asked = repo / "combined-units"
+    _write_executable(fake_bin / "ssh", '#!/bin/bash\nexec bash -c "${!#}"\n')
+    secret = "OPENAI_API_KEY=sk-live1234567890"
+    for tool in ("sudo", "curl", "aplay", "arecord", "sqlite3"):
+        _write_executable(fake_bin / tool, f"#!/bin/bash\necho ' {secret}'\n")
+    _write_executable(fake_bin / "cat", f"""#!/bin/bash
+[[ "${{1-}}" != /etc/* ]] || {{ echo ' {secret}'; exit 0; }}
+exec /bin/cat "$@"
+""")
+    _write_executable(fake_bin / "systemctl", f"""#!/bin/bash
+[[ "$1" == list-unit-files ]] || exit 0
+for unit in {" ".join(names)}; do
+    printf '%s.service enabled enabled\\n' "$unit"
+done
+exit {int(not names)}
+""")
+    _write_executable(fake_bin / "journalctl", f"""#!/bin/bash
+[[ "$1 $2" != "-u jasper-usbmic" ]] || {{ echo '-- No entries --'; exit 0; }}
+[[ "$*" != *--unit=* ]] || printf '%s\\n' "$@" | sed -n 's/^--unit=//p' > '{asked}'
+echo "2026-01-01T00:00:00+00:00 jts x[1]: $2 {secret}"
+""")
+    logs = repo / "logs"
+    logs.mkdir()
+    (logs / "jasper-usbmic-latest.log").symlink_to("an-older-fetch.log")
+
+    result, _ = _run_script(
+        script_repo, "fetch-pi-logs.sh", env_local=None,
+        inherited={"PI_HOST": "explicit.invalid"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert asked.read_text().splitlines() == LOG_UNITS
+    latest = {path.name.replace("-latest.", "."): path.read_text()
+              for path in logs.glob("*-latest.*")}
+    assert {"combined.log", "reboot-summary.txt", "systemctl.txt"} <= latest.keys()
+    for unit in {"jasper-web", "librespot"} & set(names):
+        assert f"]: {unit} OPENAI_API_KEY=<redacted>" in latest[f"{unit}.log"]
+    assert not {"jasper-usbmic.log", "jasper-recover@.log"} & latest.keys()
+    assert not [name for name, text in latest.items() if "sk-live" in text]
+    for config in ("jasper.env.txt", "camilladsp.yml", "camilladsp-statefile.yml",
+                   "asoundrc.txt", "alsa-devices.txt", "sessions.txt"):
+        assert "OPENAI_API_KEY=<redacted>" in latest[config], config
 
 
 @pytest.mark.parametrize("name", SCRIPT_NAMES)
