@@ -4,7 +4,7 @@
 
 """Decision-class + band-specific SNR verdicts.
 
-docs/active-crossover-information-design.md ("Level control and SNR") splits SNR trust by what
+docs/active-speaker-tuning.md ("Level control and SNR") splits SNR trust by what
 the number is used FOR: magnitude/trim decisions need 25 dB SNR (confident), 20-25 dB (reduced
 confidence), refused below 20 dB; null/alignment decisions need roughly 35 dB in the overlap
 band (a null of depth D needs about D + 10 dB), and a scalar noise-floor reading is NOT

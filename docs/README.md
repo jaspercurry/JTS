@@ -36,10 +36,8 @@ for the question at hand:
 
 - [Rear document example](examples/rear_calibration_electrical_example.json):
   the recipe for one cabinet; `jts-tune schema rear_calibration` owns the fields.
-- [Crossover](active-crossover-information-design.md): its product boundary.
-  Room is a layer of the same toolbox
-  ([ADR-0259](adr/0259-room-correction-and-bass-extension-are-layers-of-the-one-tuning-toolbox.md)).
-- [Layers](active-speaker-tuning-layers-design.md): fitting and composition rationale.
+- [Layers and rules](active-speaker-tuning.md) of an active speaker's tuning, with
+  the reason for each rule.
 
 The measurement door holds the fader and the graph for a run
 ([ADR-0510](adr/0510-one-owner-holds-the-fader-and-the-graph-during-a-measurement.md));
