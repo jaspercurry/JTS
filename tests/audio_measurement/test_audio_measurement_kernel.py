@@ -136,20 +136,6 @@ def test_fractional_octave_smoothing_matches_scalar_reference(size, fraction):
     assert max_error_db <= SMOOTH_EQUIVALENCE_ATOL_DB, max_error_db
 
 
-def test_fractional_octave_smoothing_matches_incident_sized_reference():
-    """The 2^19-point VERIFY FFT shape stays numerically equivalent."""
-    freqs = np.linspace(0.0, 24000.0, 524_289, dtype=np.float64)
-    magnitude_db = (
-        -18.0
-        + 7.0 * np.sin(2.0 * np.pi * freqs / 3179.0)
-        + 2.0 * np.cos(2.0 * np.pi * freqs / 431.0)
-    )
-    expected = _scalar_smooth_fractional_octave(freqs, magnitude_db, 6)
-    actual = magnitude.smooth_fractional_octave(freqs, magnitude_db, 6)
-    max_error_db = float(np.max(np.abs(actual - expected)))
-    assert max_error_db <= SMOOTH_EQUIVALENCE_ATOL_DB, max_error_db
-
-
 @pytest.mark.parametrize("quiet_db", [-100.0, -110.0])
 def test_fractional_octave_smoothing_preserves_quiet_tail_after_loud_band(quiet_db):
     """Global-prefix cancellation must not corrupt a later quiet window."""

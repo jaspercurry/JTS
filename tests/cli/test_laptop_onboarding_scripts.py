@@ -288,11 +288,13 @@ def isolated_checkout(env_local: str | None, *, dirty: bool = False):
                 "--quiet",
                 "--shared",
                 "--no-tags",
+                "--sparse",
                 str(ROOT),
                 str(checkout),
             ],
             check=True,
         )
+        subprocess.run(["git", "sparse-checkout", "set", "scripts", "deploy"], cwd=checkout, check=True)
 
         scripts = checkout / "scripts"
         for source in ISOLATED_SCRIPTS:
