@@ -150,6 +150,7 @@ def test_the_args_file_is_published_whole_or_not_at_all(tmp_path, monkeypatch):
 
 SOURCES = "start-owner:jasper-source-intent-reconcile.service"
 AEC_KICK = "restart:jasper-aec-reconcile.service:no_block"
+VOICE_KICK = "try-restart:jasper-voice.service:no_block"
 AIRPLAY_KICK = "try-restart:shairport-sync.service"
 OUTPUTD_ENV, VOICE_ENV, AIRPLAY_ENV = (
     "grouping-outputd.env", "grouping-voice.env", "grouping-airplay.env")
@@ -243,6 +244,9 @@ SOLO_FIRST = ["write", "camilla_restore_check", "apply", SOURCES]
     [
         pytest.param(_leader(), None, 0, LEADER_FIRST, id="leader"),
         pytest.param(_follower(), None, 0, FOLLOWER_FIRST, id="follower"),
+        pytest.param(
+            _leader(), _answer("voice_follows_accessory_mic", True),
+            0, [VOICE_KICK if e == AEC_KICK else e for e in LEADER_FIRST], id="leader-streambox"),
         pytest.param(_disabled(), None, 0, SOLO_FIRST, id="solo"),
         pytest.param(_invalid(), None, 0, SOLO_FIRST, id="invalid"),
         pytest.param(

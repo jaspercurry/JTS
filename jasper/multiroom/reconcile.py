@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from jasper.accessories.reconcile import voice_follows_accessory_mic
 from jasper.platform import atomic_io
 from jasper.platform.env_file import parse_env_mapping, read_env_file_text
 from jasper.fanin import tts_routing as _tts_routing
@@ -41,7 +42,7 @@ from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV, RING_ACTIVE_PLAYBACK_DEV
 from jasper.platform.log_event import log_event
 from jasper.route.ring_assets import RING_ACTIVE_CONTENT_FILE, ring_writer_lock_path
 from jasper.platform.service_units import (
-    AEC_RECONCILE_SERVICE, CAMILLA_SERVICE, OUTPUTD_SERVICE,
+    AEC_RECONCILE_SERVICE, CAMILLA_SERVICE, JASPER_VOICE_SERVICE, OUTPUTD_SERVICE,
     SHAIRPORT_SYNC_SERVICE, run_systemctl,
 )
 from jasper.platform.source_intent_units import (
@@ -632,6 +633,15 @@ def _restart_unit(
     return True
 
 
+def _refresh_voice() -> bool:
+    """Make voice re-read its grouping env through the owner of the unit. A streambox has
+    no jasper-aec-reconcile, and its accessory reconciler alone starts or stops voice
+    (ADR-0217), so there only a running voice restarts."""
+    if voice_follows_accessory_mic():
+        return _restart_unit(JASPER_VOICE_SERVICE, no_block=True, active_only=True)
+    return _restart_unit(AEC_RECONCILE_UNIT, no_block=True)
+
+
 def _source_reconciler_activation_busy() -> bool | None:
     """Return whether the source owner has an activation that can absorb a start.
     ``None`` when unknown; the caller handles that in the safe direction."""
@@ -1035,7 +1045,7 @@ def main(argv: list[str] | None = None) -> int:
             consumer="voice",
         )
         if voice_cleared and voice_ok:
-            _restart_unit(AEC_RECONCILE_UNIT, no_block=True)
+            _refresh_voice()
         return 1
 
     # Installs the snapcast binaries when they are missing. BEFORE the
@@ -1297,8 +1307,7 @@ def main(argv: list[str] | None = None) -> int:
             rc = 1
 
     # 3b. Voice's grouping-derived env (TTS socket flip + park flag). A voice restart
-    # costs ~10-15 s and must happen only on a real bond/unbond. The kick goes to
-    # jasper-aec-reconcile.
+    # costs ~10-15 s and must happen only on a real bond/unbond.
     voice_env = voice_grouping_env(
         role.cfg,
         active_endpoint=role.active_endpoint,
@@ -1321,16 +1330,7 @@ def main(argv: list[str] | None = None) -> int:
     if not voice_ok:
         rc = 1
     voice_refresh_ok = True
-    if (
-        voice_changed
-        and voice_ok
-        and not (
-            voice_refresh_ok := _restart_unit(
-                AEC_RECONCILE_UNIT,
-                no_block=True,
-            )
-        )
-    ):
+    if voice_changed and voice_ok and not (voice_refresh_ok := _refresh_voice()):
         rc = 1
 
     # 3c. shairport's bonded-leader AirPlay offset delta. jasper-apply-airplay-mode
