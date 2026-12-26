@@ -27,6 +27,9 @@ libc = "0.2"
 
 serde_json = "1"
 
+[dev-dependencies]
+jasper-ring = { path = "../jasper-ring", features = ["test-support"] }
+
 [[bin]]
 name = "jasper-fanin"
 path = "src/main.rs"

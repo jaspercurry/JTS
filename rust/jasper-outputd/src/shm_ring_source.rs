@@ -213,10 +213,20 @@ impl ShmRingSource {
     }
 }
 
+/// Publish one S16 slot as its little-endian wire bytes.
+#[cfg(test)]
+pub(crate) fn publish_s16(writer: &mut jasper_ring::RingWriter, samples: &[i16]) {
+    let wire: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    assert_eq!(
+        writer.publish_bytes(&wire),
+        jasper_ring::PublishOutcome::Published
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jasper_ring::{PublishOutcome, RingWriter, TestRingWriter};
+    use jasper_ring::{PublishOutcome, RingWriter};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -242,9 +252,7 @@ mod tests {
         ShmRingSource::new(path, 128, 2, SampleFormat::S16Le, 2).unwrap()
     }
 
-    /// `TestRingWriter` publishes only S16 samples, so a wide ring needs the product
-    /// writer's byte entry point.
-    fn byte_writer(path: &str, geometry: Geometry) -> RingWriter {
+    fn ring_writer(path: &str, geometry: Geometry) -> RingWriter {
         RingWriter::create_or_attach(path, geometry).unwrap()
     }
 
@@ -264,9 +272,9 @@ mod tests {
     fn consumes_a_published_slot() {
         let path = tmp_path();
         let mut src = narrow(&path);
-        let mut writer = TestRingWriter::create_or_attach(&path, src.reader.geometry()).unwrap();
+        let mut writer = ring_writer(&path, src.reader.geometry());
         let payload: Vec<i16> = (0..256).map(|i| i as i16).collect();
-        assert!(writer.try_publish_slot(&payload));
+        publish_s16(&mut writer, &payload);
 
         let mut out = vec![0 as ProgramSample; 256];
         assert_eq!(src.read_period(&mut out).unwrap(), 128);
@@ -295,16 +303,16 @@ mod tests {
             let path = tmp_path();
             let mut src = narrow(&path);
             let geometry = src.reader.geometry();
-            let mut old_writer = byte_writer(&path, geometry);
+            let mut old_writer = ring_writer(&path, geometry);
             let old_wire = vec![1u8; geometry.slot_bytes().unwrap()];
             let new_wire = vec![2u8; geometry.slot_bytes().unwrap()];
             let periods = link_check_periods(geometry.period_frames);
 
             std::fs::remove_file(&path).unwrap();
             let mut successor_writer = match successor {
-                Successor::Ready => Some(byte_writer(&path, geometry)),
+                Successor::Ready => Some(ring_writer(&path, geometry)),
                 Successor::Missing => None,
-                Successor::Invalid => Some(byte_writer(
+                Successor::Invalid => Some(ring_writer(
                     &path,
                     Geometry {
                         period_frames: geometry.period_frames / 2,
@@ -338,7 +346,7 @@ mod tests {
                 if std::path::Path::new(&path).exists() {
                     std::fs::remove_file(&path).unwrap();
                 }
-                successor_writer = Some(byte_writer(&path, geometry));
+                successor_writer = Some(ring_writer(&path, geometry));
 
                 for period in 0..periods {
                     assert_eq!(
@@ -386,10 +394,10 @@ mod tests {
     fn occupancy_visible_in_metrics() {
         let path = tmp_path();
         let mut src = narrow(&path);
-        let mut writer = TestRingWriter::create_or_attach(&path, src.reader.geometry()).unwrap();
+        let mut writer = ring_writer(&path, src.reader.geometry());
         let payload = vec![1i16; 256];
-        assert!(writer.try_publish_slot(&payload));
-        assert!(writer.try_publish_slot(&payload));
+        publish_s16(&mut writer, &payload);
+        publish_s16(&mut writer, &payload);
         let mut out = vec![0 as ProgramSample; 256];
         src.read_period(&mut out).unwrap();
         assert_eq!(src.metrics().occupancy, 1); // 2 written, 1 read
@@ -406,7 +414,7 @@ mod tests {
             period_frames: 128,
             n_slots: 2,
         };
-        let _writer = TestRingWriter::create_or_attach(&path, g).unwrap();
+        let _writer = ring_writer(&path, g);
         let err = match ShmRingSource::new(&path, 256, 2, SampleFormat::S16Le, 2) {
             Ok(_) => panic!("geometry mismatch must be a hard error"),
             Err(e) => e,
@@ -432,7 +440,7 @@ mod tests {
                 period_frames: 128,
                 n_slots: 2,
             };
-            let _writer = byte_writer(&path, g);
+            let _writer = ring_writer(&path, g);
             let err = match ShmRingSource::new(&path, 128, 2, declared, 2) {
                 Ok(_) => panic!("format mismatch must be a hard error (ring={ring_format})"),
                 Err(e) => e,
@@ -443,16 +451,15 @@ mod tests {
         }
     }
 
-    /// Pins the `<< 16` shift, both rails and the sign, NOT the byte order: writer and
-    /// reader share the crate's S16-typed view, so a swap would be symmetric.
+    /// Pins the little-endian wire, the `<< 16` shift, both rails and the sign.
     #[test]
     fn golden_s16_slot_reaches_the_spine_left_justified() {
         let path = tmp_path();
         let mut src = ShmRingSource::new(&path, 4, 2, SampleFormat::S16Le, 2).unwrap();
-        let mut writer = TestRingWriter::create_or_attach(&path, src.reader.geometry()).unwrap();
+        let mut writer = ring_writer(&path, src.reader.geometry());
         // Both rails, both signs, and values a truncation or a half-shift would move.
         let payload: Vec<i16> = vec![i16::MAX, i16::MIN, 1, -1, 0, 0x0100, 0x3412, 0x00FF];
-        assert!(writer.try_publish_slot(&payload));
+        publish_s16(&mut writer, &payload);
 
         let mut out = vec![0 as ProgramSample; 8];
         assert_eq!(src.read_period(&mut out).unwrap(), 4);
@@ -478,7 +485,7 @@ mod tests {
         let path = tmp_path();
         let mut src = ShmRingSource::new(&path, 4, 2, SampleFormat::S32Le, 2).unwrap();
         let geometry = src.reader.geometry();
-        let mut writer = byte_writer(&path, geometry);
+        let mut writer = ring_writer(&path, geometry);
         let period: Vec<ProgramSample> = vec![
             0x7FFF_0000u32 as ProgramSample,
             i32::MIN,

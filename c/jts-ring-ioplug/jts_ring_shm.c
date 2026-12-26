@@ -662,7 +662,6 @@ static void writer_take_mapping(jts_ring_writer_t *out, ring_mapping_t *mapping)
     out->fd = mapping->fd;
     out->geometry = mapping->geometry;
     out->slot_bytes = jts_ring_slot_bytes(&out->geometry);
-    out->samples_per_slot = jts_ring_samples_per_slot(&out->geometry);
     ring_mapping_reset(mapping);
 }
 
@@ -672,7 +671,6 @@ static void reader_take_mapping(jts_ring_reader_t *out, ring_mapping_t *mapping)
     out->fd = mapping->fd;
     out->geometry = mapping->geometry;
     out->slot_bytes = jts_ring_slot_bytes(&out->geometry);
-    out->samples_per_slot = jts_ring_samples_per_slot(&out->geometry);
     ring_mapping_reset(mapping);
 }
 
@@ -772,6 +770,15 @@ static void release_writer_lock(int *lock_fd) {
     *lock_fd = -1;
 }
 
+// A pid with no heartbeat is dead: its owner stopped between the two stamps.
+static int peer_is_live(uint64_t pid, uint64_t hb, uint64_t now_ns) {
+    if (pid == 0 || hb == 0) return 0;
+    // Saturating: a heartbeat stamped AFTER the caller sampled now_ns means age
+    // 0, not an unsigned underflow that would make a live peer look dead.
+    uint64_t age = (now_ns > hb) ? (now_ns - hb) : 0;
+    return age < JTS_RING_WRITER_LIVENESS_TIMEOUT_NS;
+}
+
 // True iff a live FOREIGN writer already owns the ring. A stale one (a crashed
 // writer, or a ring left by a previous boot) does NOT block us.
 //
@@ -781,12 +788,8 @@ static void release_writer_lock(int *lock_fd) {
 // process whose pid is in a header it holds no C lock for.
 static int foreign_writer_is_live(const jts_ring_header_t *h, uint64_t now_ns) {
     uint64_t pid = atomic_load_explicit(&h->writer_pid, memory_order_relaxed);
-    if (pid == 0) return 0;
-    if (pid == (uint64_t)getpid()) return 0;
     uint64_t hb = atomic_load_explicit(&h->writer_heartbeat_ns, memory_order_relaxed);
-    if (hb == 0) return 0; // stamped a pid but never a heartbeat: treat as dead
-    uint64_t age = (now_ns > hb) ? (now_ns - hb) : 0;
-    return age < JTS_RING_WRITER_LIVENESS_TIMEOUT_NS;
+    return pid != (uint64_t)getpid() && peer_is_live(pid, hb, now_ns);
 }
 
 int jts_ring_writer_open(const char *path, const jts_ring_geometry_t *expected,
@@ -860,13 +863,8 @@ int jts_ring_writer_open(const char *path, const jts_ring_geometry_t *expected,
 
 static int reader_is_live(const jts_ring_header_t *h, uint64_t now_ns) {
     uint64_t pid = atomic_load_explicit(&h->reader_pid, memory_order_relaxed);
-    if (pid == 0) return 0;
     uint64_t hb = atomic_load_explicit(&h->reader_heartbeat_ns, memory_order_relaxed);
-    if (hb == 0) return 0;
-    // Saturating: a heartbeat stamped AFTER the caller sampled now_ns means age
-    // 0, not an unsigned underflow that would make a live peer look dead.
-    uint64_t age = (now_ns > hb) ? (now_ns - hb) : 0;
-    return age < JTS_RING_WRITER_LIVENESS_TIMEOUT_NS;
+    return peer_is_live(pid, hb, now_ns);
 }
 
 jts_ring_publish_result_t jts_ring_writer_publish(jts_ring_writer_t *w,
@@ -972,16 +970,6 @@ static jts_ring_header_t *rdr_hdr(const jts_ring_reader_t *r) {
     return (jts_ring_header_t *)r->base;
 }
 
-static int writer_is_live(const jts_ring_header_t *h, uint64_t now_ns) {
-    uint64_t pid = atomic_load_explicit(&h->writer_pid, memory_order_relaxed);
-    if (pid == 0) return 0;
-    uint64_t hb = atomic_load_explicit(&h->writer_heartbeat_ns, memory_order_relaxed);
-    if (hb == 0) return 0;
-    // Saturating, as in reader_is_live.
-    uint64_t age = (now_ns > hb) ? (now_ns - hb) : 0;
-    return age < JTS_RING_WRITER_LIVENESS_TIMEOUT_NS;
-}
-
 // True iff a live FOREIGN reader already owns the ring. A stale one (a crashed
 // arecord) does NOT block us, and neither does our own pid (re-prepare of the
 // same process).
@@ -992,12 +980,8 @@ static int writer_is_live(const jts_ring_header_t *h, uint64_t now_ns) {
 // CamillaDSP is the only controlled capture opener.
 static int foreign_reader_is_live(const jts_ring_header_t *h, uint64_t now_ns) {
     uint64_t pid = atomic_load_explicit(&h->reader_pid, memory_order_relaxed);
-    if (pid == 0) return 0;
-    if (pid == (uint64_t)getpid()) return 0;
     uint64_t hb = atomic_load_explicit(&h->reader_heartbeat_ns, memory_order_relaxed);
-    if (hb == 0) return 0; // stamped a pid but never a heartbeat: treat as dead
-    uint64_t age = (now_ns > hb) ? (now_ns - hb) : 0;
-    return age < JTS_RING_WRITER_LIVENESS_TIMEOUT_NS;
+    return pid != (uint64_t)getpid() && peer_is_live(pid, hb, now_ns);
 }
 
 int jts_ring_reader_open(const char *path, const jts_ring_geometry_t *expected,
@@ -1034,7 +1018,6 @@ int jts_ring_reader_open(const char *path, const jts_ring_geometry_t *expected,
     atomic_store_explicit(&h->reader_pid, (uint64_t)getpid(), memory_order_relaxed);
     atomic_store_explicit(&h->reader_heartbeat_ns, jts_ring_monotonic_ns(),
                           memory_order_relaxed);
-    out->attach_resyncs = (wseq > 0) ? 1 : 0;
     out->saw_filled = 0;
     return 0;
 }
@@ -1080,7 +1063,6 @@ jts_ring_slot_read_t jts_ring_reader_consume(jts_ring_reader_t *r, void *out) {
         } else {
             r->startup_empty_reads++;
         }
-        r->occupancy = 0;
         return JTS_RING_SLOT_EMPTY;
     }
 
@@ -1099,7 +1081,6 @@ jts_ring_slot_read_t jts_ring_reader_consume(jts_ring_reader_t *r, void *out) {
 
     r->saw_filled = 1;
     r->frames_read_slots++;
-    r->occupancy = wseq - next;
     return JTS_RING_SLOT_FILLED;
 }
 
@@ -1111,7 +1092,10 @@ uint64_t jts_ring_reader_occupancy_slots(const jts_ring_reader_t *r) {
 
 int jts_ring_reader_writer_is_live(const jts_ring_reader_t *r) {
     const jts_ring_header_t *h = (const jts_ring_header_t *)r->base;
-    return writer_is_live(h, jts_ring_monotonic_ns());
+    uint64_t now = jts_ring_monotonic_ns();
+    uint64_t pid = atomic_load_explicit(&h->writer_pid, memory_order_relaxed);
+    uint64_t hb = atomic_load_explicit(&h->writer_heartbeat_ns, memory_order_relaxed);
+    return peer_is_live(pid, hb, now);
 }
 
 void jts_ring_reader_close(jts_ring_reader_t *r) {

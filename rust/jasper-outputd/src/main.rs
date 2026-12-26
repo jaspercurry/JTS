@@ -572,7 +572,7 @@ mod tests {
     /// turns into a park.
     #[test]
     fn a_ring_wire_mismatch_classifies_as_a_config_fault_not_a_restart() {
-        use jasper_ring::{Geometry, TestRingWriter, SAMPLE_FORMAT_S16LE};
+        use jasper_ring::{Geometry, RingWriter, SAMPLE_FORMAT_S16LE};
 
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -585,7 +585,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("content.ring").to_string_lossy().into_owned();
 
-        let _writer = TestRingWriter::create_or_attach(
+        let _writer = RingWriter::create_or_attach(
             &path,
             Geometry {
                 rate: jasper_pcm::SAMPLE_RATE,
