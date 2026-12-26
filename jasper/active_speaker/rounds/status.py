@@ -309,6 +309,7 @@ class _Speaker:
         topology = load_output_topology()
         self.programs = programs_for_topology(topology)
         self.topology = classify_output_contract(topology).classification
+        self.three_way = any(group.mode == "active_3_way" for group in topology.speaker_groups)
         self.rounds = latest_banked_rounds(_identity(self.profile), programs=self.programs, include_stale=True)
         self.action = next_program_action(self.profile, self.rounds, programs=self.programs)
         self.layers = applied_layers(self.profile)
@@ -362,7 +363,10 @@ class _Speaker:
         action = self.action
         program = str(action.get("program"))
         setup = [*mic, *geometry]
-        if action["reason_code"] == "complete":
+        if self.three_way:  # Remove once the measurement programs support three driver roles (#5396).
+            setup, tail = [], [_call("status", "--rounds", why="a three-way speaker plays on its declared crossover; its "
+                                                               "tuning is not built yet: the banked rounds")]
+        elif action["reason_code"] == "complete":
             done = "every program is applied" if self.layers.get(PURPOSE_BASS) else \
                 "every program is applied but the bass boost, which is optional"
             tail = [_call("status", "--rounds", why=f"{done}: the banked rounds")]

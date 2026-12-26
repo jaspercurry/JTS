@@ -129,7 +129,7 @@ function layoutCard() {
         { value: 2, label: 'Two' }, { value: 3, label: 'Three' }] }),
     choices.crossover === 'active' && choices.channels === 3 && field('Driver arrangement', choices.cardioid,
       value => changeLayout('cardioid', value === 'true'), { options: [
-        { value: false, label: 'Woofer, midrange, tweeter' },
+        { value: false, label: 'Woofer, midrange, tweeter — plays on its declared crossover. Tuning is not built yet.' },
         { value: true, label: 'Front woofer, tweeter, rear woofer (cardioid)' }] }),
     field('Speakers', choices.layout, value => changeLayout('layout', value), { options: [
       { value: 'mono', label: 'One mono speaker' }, { value: 'stereo', label: 'Stereo pair on this device' }] }),
