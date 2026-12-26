@@ -50,8 +50,8 @@ echo "  Archive target: ${ARCHIVE_DIR}" >&2
 
 ssh_remote "set -euo pipefail
 # Sanity-check before we touch anything destructive. Needs sudo
-# because /var/lib/jasper is 0750 root:root — pi user can't even
-# stat the wake-events subdir without it.
+# because /var/lib/jasper is 0770, group jasper, and the SSH user is
+# not in that group.
 if ! sudo test -d '${LIVE_DIR}'; then
     echo 'wake-events dir does not exist; nothing to reset' >&2
     exit 1

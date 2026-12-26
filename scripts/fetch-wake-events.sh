@@ -45,11 +45,9 @@ dst.close()
 ssh_remote "
 sudo rm -rf /tmp/wake-events-fetch
 sudo mkdir -p /tmp/wake-events-fetch
-# Glob expansion must run as root because /var/lib/jasper/ is mode
-# 0750 root:root — the unprivileged shell that builds the cp command
-# silently fails to expand ${REMOTE_SRC}/*.wav, leaving us with an
-# empty staging dir. Wrap in 'sudo bash -c' so the shell that does
-# the expansion is the root shell.
+# The glob must expand in a root shell: /var/lib/jasper is 0770, group
+# jasper, and the SSH user is not in that group. A shell without root
+# leaves ${REMOTE_SRC}/*.wav as it is, and the staging dir stays empty.
 sudo bash -c 'cp -a ${REMOTE_SRC}/*.wav /tmp/wake-events-fetch/ 2>/dev/null || true'
 sudo chown -R ${PI_USER}:${PI_USER} /tmp/wake-events-fetch
 "
