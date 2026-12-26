@@ -21,12 +21,8 @@ CORRECTION_SUBSTREAM = "correction_substream"
 CORRECTION_TONE_DIR = Path("/var/lib/jasper/correction/tones")
 
 
-def correction_play_device() -> str:
-    return CORRECTION_SUBSTREAM
-
-
 def correction_play_argv(wav_path: str | os.PathLike[str]) -> list[str]:
-    return ["aplay", "-D", correction_play_device(), "-q", str(wav_path)]
+    return ["aplay", "-D", CORRECTION_SUBSTREAM, "-q", str(wav_path)]
 
 
 def popen_correction_play(

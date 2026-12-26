@@ -17,9 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.active_speaker.capture import (
-    admission as capture_admission, playback as capture_playback,
-)
+from jasper.active_speaker.capture import admission as capture_admission, wiring
 from jasper.active_speaker.tune import (
     applied as tune_applied, bank as tune_bank, base as tune_base,
 )
@@ -403,7 +401,7 @@ async def test_scoped_startup_recovery_matches_real_graph_and_retained_anchor(
     async def play_wav(*_args, **_kwargs):
         return played
 
-    monkeypatch.setattr(capture_playback, "verified_program_aplay", play_wav)
+    monkeypatch.setattr(wiring, "play_wav_bytes", play_wav)
     monkeypatch.setattr(capture_admission, "readmit_program_from_wav", lambda *a, **kw: SimpleNamespace(allowed=True))
     (tmp_path / "program.wav").write_bytes(b"RIFF")
     playback = bind_program_playback_seams(

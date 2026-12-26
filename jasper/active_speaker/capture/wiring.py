@@ -31,6 +31,7 @@ from jasper.active_speaker.graph.running_graph import ActiveCommissioningAdmissi
 from jasper.active_speaker.plan.phases import PHASE_CHECK
 from jasper.active_speaker.plan.spec import GRAPH_SCOPE_DRIVERS
 from jasper.active_speaker.takes.manifest import RecordStore
+from jasper.audio_measurement.stimulus.playback import play_wav_bytes
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
 from jasper.camilla.client import CamillaConfigRejected
 from jasper.output.speaker_layout import measurement_target_id
@@ -131,9 +132,6 @@ def bind_program_playback_seams(
     from jasper.active_speaker.capture.admission import (  # lazy: test_crossover_v2_program_transaction patches capture.admission
         readmit_program_from_wav, readmit_summed_program_from_wav,
     )
-    from jasper.active_speaker.capture.playback import (  # lazy: test_crossover_v2_program_transaction patches capture.playback
-        verified_program_aplay,
-    )
     from jasper.camilla.apply import (  # lazy: test_crossover_v2_program_transaction patches camilla.apply.dsp_writer_lock
         dsp_writer_lock,
     )
@@ -150,7 +148,7 @@ def bind_program_playback_seams(
         await confirm_graph_is_live(cam, graph_yaml)
         if before_play is not None:
             await before_play(program, artifact, phase or program.phase)
-        play = partial(verified_program_aplay, wav, wav_path, timeout_s=timeout_s)
+        play = partial(play_wav_bytes, wav, wav_path=Path(wav_path), timeout_s=timeout_s)
         observer = playback_observer.get()
         return await observer(program, play) if observer else await play()
 

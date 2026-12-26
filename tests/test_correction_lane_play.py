@@ -11,7 +11,6 @@ from pathlib import Path
 from jasper.audio_measurement.stimulus.playback_lane import (
     CORRECTION_SUBSTREAM,
     correction_play_argv,
-    correction_play_device,
     popen_correction_play,
     run_correction_play,
 )
@@ -32,12 +31,6 @@ def test_builder_produces_the_one_true_argv() -> None:
 def test_builder_stringifies_path_objects() -> None:
     """Sites passed str(Path) inline; the builder owns that conversion now."""
     assert correction_play_argv(Path("/tmp/x.wav"))[-1] == "/tmp/x.wav"
-
-
-def test_device_is_the_aloop_lane() -> None:
-    """The correction lane's PCM, and the argv builder riding the same answer."""
-    assert correction_play_device() == CORRECTION_SUBSTREAM
-    assert correction_play_argv("/tmp/x.wav")[2] == CORRECTION_SUBSTREAM
 
 
 def test_popen_wizard_shape(monkeypatch) -> None:

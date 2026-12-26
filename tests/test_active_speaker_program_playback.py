@@ -69,7 +69,7 @@ class Boundary:
         if not self.play_ok:
             raise RuntimeError("aplay failed")
         return PlaybackResult(
-            wav_path=Path("prog.wav"), alsa_device="correction_substream", returncode=0
+            wav_path=Path("prog.wav"), returncode=0
         )
 
     @contextlib.asynccontextmanager
