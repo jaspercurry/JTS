@@ -617,38 +617,14 @@ def locked_update_env_file(
     *,
     mode: int = 0o644,
     owner: str | None = None,
-    group_from_parent: bool = True,
-    lock_mode: int = SHARED_LOCK_MODE,
     max_bytes: int | None = None,
     lock_timeout_sec: float | None = None,
-) -> dict[str, str]:
-    """Serialize a read-modify-write update of a systemd EnvironmentFile.
-
-    The advisory flock spans the read, the update and the replace, so cooperating
-    writers preserve each other's keys. Returns the merged mapping as systemd
-    would see it: a quoted value from another writer arrives resolved.
-    """
-    fspath = os.fspath(path)
-    parent = os.path.dirname(fspath) or "."
-    os.makedirs(parent, exist_ok=True)
-    lock_path = env_lock_path(fspath)
-    with advisory_file_lock(
-        lock_path,
-        mode=lock_mode,
-        group_from_parent=group_from_parent,
-        timeout_sec=lock_timeout_sec,
-    ):
-        try:
-            state = _read_env_state_nofollow(fspath, max_bytes=max_bytes)
-        except FileNotFoundError:
-            state = {}
-        state.update(dict(updates))
-        text = format_env_text(state, owner=owner)
-        atomic_write_text(
-            fspath, text, mode=mode, group_from_parent=group_from_parent,
-            preserve_target_owner=True,
-        )
-        return dict(state)
+) -> None:
+    """:func:`locked_transform_env_file` for a writer that only sets keys."""
+    locked_transform_env_file(
+        path, lambda state: {**state, **updates}, mode=mode, owner=owner,
+        max_bytes=max_bytes, lock_timeout_sec=lock_timeout_sec,
+    )
 
 
 def locked_transform_env_file(
@@ -657,30 +633,22 @@ def locked_transform_env_file(
     *,
     mode: int = 0o644,
     owner: str | None = None,
-    group_from_parent: bool = True,
-    lock_mode: int = SHARED_LOCK_MODE,
     max_bytes: int | None = None,
     lock_timeout_sec: float | None = None,
 ) -> dict[str, str] | None:
     """Serialize a full read-transform-write (or delete) of an EnvironmentFile.
 
-    For writers that must DROP keys or DELETE the file. ``transform`` receives
-    the current parsed dict (empty when the file is absent) and returns the
-    COMPLETE new dict, or ``None`` to delete the file; its read runs under the
-    lock, which closes the check-then-act race. Holds the SAME flock as
-    :func:`locked_update_env_file`. Returns the written dict, or ``None`` when
-    the file was deleted or left absent.
+    ``transform`` receives the current parsed dict (empty when the file is
+    absent) and returns the COMPLETE new dict, or ``None`` to delete the file.
+    The advisory flock spans the read, the transform and the replace, so
+    cooperating writers preserve each other's keys. Returns the written dict as
+    systemd would see it: a quoted value from another writer arrives resolved.
     """
     fspath = os.fspath(path)
     parent = os.path.dirname(fspath) or "."
     os.makedirs(parent, exist_ok=True)
     lock_path = env_lock_path(fspath)
-    with advisory_file_lock(
-        lock_path,
-        mode=lock_mode,
-        group_from_parent=group_from_parent,
-        timeout_sec=lock_timeout_sec,
-    ):
+    with advisory_file_lock(lock_path, timeout_sec=lock_timeout_sec):
         try:
             state = _read_env_state_nofollow(fspath, max_bytes=max_bytes)
         except FileNotFoundError:
@@ -693,10 +661,7 @@ def locked_transform_env_file(
                 pass
             return None
         text = format_env_text(new_state, owner=owner)
-        atomic_write_text(
-            fspath, text, mode=mode, group_from_parent=group_from_parent,
-            preserve_target_owner=True,
-        )
+        atomic_write_text(fspath, text, mode=mode, preserve_target_owner=True)
         return dict(new_state)
 
 
