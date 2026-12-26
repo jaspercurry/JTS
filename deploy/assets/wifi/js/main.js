@@ -27,6 +27,7 @@ let hasScanned = false;
 let autoScanned = false;
 let openSsid = null;     // available-list inline panel currently open
 let openSavedName = null;// saved-list inline panel currently open
+let savedKey = null;     // what the saved list was last built from
 function signalBars(sig) {
   if (sig == null) return '';
   if (sig >= 70) return '●●●●';
@@ -114,15 +115,17 @@ function renderSaved() {
   const list = document.getElementById('saved-list');
   const countEl = document.getElementById('saved-count');
   const saved = state.saved || [];
+  const curName = state.current ? state.current.profileName : null;
+  const key = JSON.stringify([saved, curName, state.hasEthernet]);
+  // A rebuild would replace the panel of a running or refused Forget.
+  if (key === savedKey || list.querySelector('[data-locked="1"]')) return;
+  savedKey = key;
   countEl.textContent = saved.length ? `(${saved.length})` : '(none)';
   if (!saved.length) {
     list.replaceChildren(h("div.empty", null, "No saved networks yet."));
     return;
   }
-  const curName = state.current ? state.current.profileName : null;
   list.replaceChildren(...saved.map(p => savedRow(p, curName)));
-
-  // A poll must not yank an in-flight Forget confirmation.
   if (openSavedName) {
     openForget(openSavedName, /*keepOpen*/true);
   }
@@ -491,8 +494,7 @@ async function submitForget(name) {
       slot.replaceChildren(h("div.panel", null,
         h("div.result.ok", null, `✓ ${data.message || 'Forgotten'}`)));
       setTimeout(function() {
-        slot.dataset.locked = '';
-        openSavedName = null;
+        dismissForget(name);
         fetchState();
       }, 800);
     } else {

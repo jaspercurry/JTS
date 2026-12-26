@@ -73,6 +73,11 @@ class El {
       ? this.attributes[key] : null;
   }
   addEventListener() {}
+  // The one selector the module uses on an element.
+  querySelector(selector) {
+    assert.equal(selector, '[data-locked="1"]');
+    return findAll(this, (n) => n.dataset.locked === "1")[0] || null;
+  }
 }
 
 globalThis.Node = El;
@@ -115,6 +120,7 @@ let fixtureScan = null;
 // Set by the connect-failure and state-fetch-failure cases below; both
 // reset their flag once done so they don't leak into a later case.
 let connectResponse = null;
+let forgetResponse = null;
 let stateFailure = null;
 globalThis.fetch = async (url) => {
   if (url === "./state") return stateFailure ? stateFailure() : { ok: true, json: async () => fixtureState };
@@ -123,6 +129,7 @@ globalThis.fetch = async (url) => {
     return { ok, status: ok ? 200 : 502, json: async () => fixtureScan };
   }
   if (url === "./connect") return { ok: true, json: async () => connectResponse || {} };
+  if (url === "./forget") return forgetResponse;
   return { ok: true, json: async () => ({}) };
 };
 
@@ -131,7 +138,9 @@ const domUrl = pathToFileURL(repoPath("deploy/assets/shared/js/dom.js")).href;
 const escapeUrl = pathToFileURL(repoPath("deploy/assets/shared/js/escape.js")).href;
 const modulePath = process.argv[2] || repoPath("deploy/assets/wifi/js/main.js");
 
-const { fetchState, rescan, openConnect, closeConnect, togglePw, submitConnect } = await loadEsm(modulePath, {
+const {
+  fetchState, rescan, openConnect, closeConnect, togglePw, submitConnect, openForget, submitForget,
+} = await loadEsm(modulePath, {
   rewrite: [
     [/"\/assets\/shared\/js\/http\.js"/, `"${httpUrl}"`],
     [/^import \{ jtsConfirm, jtsAlert \} from "\/assets\/shared\/js\/dialog\.js";\n/m, ""],
@@ -145,7 +154,8 @@ const { fetchState, rescan, openConnect, closeConnect, togglePw, submitConnect }
   // this harness calls fetchState()/rescan() directly and never wants the
   // module reaching for a real network timer.
   truncateBefore: "\n// Bootstrap",
-  exportNames: ["fetchState", "rescan", "openConnect", "closeConnect", "togglePw", "submitConnect"],
+  exportNames: ["fetchState", "rescan", "openConnect", "closeConnect", "togglePw", "submitConnect",
+    "openForget", "submitForget"],
 });
 
 // ---- current-network card + radio toggle, parametrized over states ----
@@ -247,6 +257,23 @@ for (const c of SAVED_CASES) {
     assert.equal(forgetBtn.getAttribute("data-action"), "open-forget", `${c.name}: Forget data-action`);
     assert.equal(forgetBtn.getAttribute("data-name"), p.name, `${c.name}: Forget data-name`);
   }
+}
+
+// ---- a poll leaves the panel of a running or refused Forget alone ----
+{
+  let answer;
+  forgetResponse = new Promise((resolve) => { answer = resolve; });
+  const shown = (pred) => findAll(elements.savedList, pred).length;
+  openForget("guest-profile");
+  const done = submitForget("guest-profile");
+  fixtureState = { ...fixtureState, saved: [...fixtureState.saved, { name: "new", ssid: "New" }] };
+  await fetchState();
+  assert.equal(shown((n) => n.getAttribute && n.getAttribute("data-action") === "submit-forget"), 0,
+    "running-forget: no second Forget control");
+  answer({ ok: false, status: 502, json: async () => ({ ok: false, message: "nope" }) });
+  await done;
+  await fetchState();
+  assert.equal(shown((n) => hasClass(n, "err")), 1, "refused-forget: the reason stays on the page");
 }
 
 // ---- scan health notice ----
