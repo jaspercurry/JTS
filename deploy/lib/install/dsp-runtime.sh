@@ -50,11 +50,6 @@ while time.monotonic() < deadline:
         data = json.loads(body.decode("utf-8", errors="replace"))
         if data.get("backend") != "alsa":
             raise RuntimeError(f"backend={data.get('backend')!r}, expected 'alsa'")
-        expected_dac = "outputd_dac"
-        if data.get("dac", {}).get("pcm") != expected_dac:
-            raise RuntimeError(
-                f"dac.pcm={data.get('dac', {}).get('pcm')!r}, expected {expected_dac!r}"
-            )
         sys.exit(0)
     except Exception as e:
         last_error = e

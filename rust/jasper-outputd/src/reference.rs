@@ -294,7 +294,6 @@ mod tests {
         Config {
             backend: BackendMode::Alsa,
             content_channels: 2,
-            dac_pcm: "outputd_dac".to_string(),
             declared_dac_format: SampleFormat::S16Le,
             sample_rate: 48_000,
             period_frames: 128,

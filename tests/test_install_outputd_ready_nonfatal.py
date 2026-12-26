@@ -112,7 +112,7 @@ def test_the_readiness_probe_makes_no_content_lane_claim():
         assert claim not in code, (claim, code)
     # ...and it still checks the edge it does own, so "no content claim" cannot
     # be satisfied by a probe that checks nothing.
-    assert '"backend"' in code and '"dac"' in code, code
+    assert '"backend"' in code, code
 
 
 def _require_outputd_ready_body(text: str) -> str:

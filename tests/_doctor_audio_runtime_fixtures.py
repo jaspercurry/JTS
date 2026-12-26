@@ -6,7 +6,7 @@
 
 import json
 
-from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_outputd
+from jasper.cli.doctor import _evidence, audio_runtime_fanin
 from jasper.cli.doctor._evidence import evidence
 
 #: Every unit the audio-runtime checks ask about, so a seeded run never falls
@@ -114,7 +114,6 @@ def _fanin_status_payload(
 def _outputd_status_payload(
     *,
     backend: str = "alsa",
-    dac_pcm: str = audio_runtime_outputd._OUTPUTD_EXPECTED_DAC_PCM,
     # Period-sized, because that is the honest synthetic every box publishes:
     # outputd opens no content ALSA PCM at all, so there is no negotiated
     # content buffer behind this number (ADR-0100).
@@ -149,7 +148,7 @@ def _outputd_status_payload(
         "sink_mode": "single_alsa",
         "content": content,
         "dac": {
-            "pcm": dac_pcm,
+            "pcm": "outputd_dac",
             "sample_rate": 48000,
             "period_frames": period_frames,
             "buffer_frames": 3072,

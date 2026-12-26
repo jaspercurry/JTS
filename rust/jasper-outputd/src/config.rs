@@ -41,6 +41,10 @@ impl BackendMode {
     }
 }
 
+/// The physical DAC: the PCM that deploy/lib/jasper-asound-render.sh renders for the
+/// detected card. tests/test_outputd_sole_dac_writer.py pins outputd as its one writer.
+pub const DAC_PCM: &str = "outputd_dac";
+
 /// The CENTRAL ring's file. No other geometry axis is an env: the slot is
 /// `jasper_ring::RING_SLOT_FRAMES`, the depth is `jasper_ring::RING_SLOTS` and
 /// the wire is [`CONTENT_FORMAT`].
@@ -74,7 +78,6 @@ pub const CONTENT_FORMAT: SampleFormat = SampleFormat::S32Le;
 pub struct Config {
     pub backend: BackendMode,
     pub content_channels: u16,
-    pub dac_pcm: String,
     /// The format of the final hardware edge, from the DAC registry
     /// (`DacProfile.final_edge_format`) through `JASPER_OUTPUTD_DAC_FORMAT`. The ALSA
     /// backend REQUESTS it and then checks the installed `hw_params`.
@@ -166,7 +169,6 @@ impl Config {
         Ok(Self {
             backend,
             content_channels,
-            dac_pcm: env_str("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
             declared_dac_format,
             sample_rate,
             period_frames,
@@ -428,7 +430,6 @@ mod tests {
             let cfg = Config::from_env().unwrap();
             assert_eq!(cfg.backend, BackendMode::Fake);
             assert_eq!(cfg.content_channels, 2);
-            assert_eq!(cfg.dac_pcm, "outputd_dac");
             assert_eq!(cfg.sample_rate, SAMPLE_RATE);
             assert_eq!(cfg.period_frames, FAKE_PERIOD_FRAMES);
             assert_eq!(cfg.dac_buffer_frames, DEFAULT_DAC_BUFFER_FRAMES);

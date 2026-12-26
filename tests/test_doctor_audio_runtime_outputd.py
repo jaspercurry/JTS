@@ -330,9 +330,7 @@ def _transport_health(env: dict[str, str], *, content_source: str):
     return audio_runtime_outputd._outputd_transport_health(
         payload,
         payload["content"],
-        payload["dac"],
         outputd_env=env,
-        active_channels=None,
     )
 
 
@@ -373,45 +371,33 @@ _OUTPUTD_DAC_NULL = "pcm.outputd_dac {\n    type null\n}\n"
 
 
 @pytest.mark.parametrize(
-    "backend,dac_pcm_env,conf,status,reason",
+    "backend,conf,status,reason",
     [
         (
             "alsa",
-            "outputd_dac",
             _OUTPUTD_DAC_NULL,
             "fail",
             audio_runtime_outputd.REASON_OUTPUTD_DAC_RENDERED_NULL,
         ),
-        ("alsa", "outputd_dac", _OUTPUTD_DAC_HW, "ok", ""),
+        ("alsa", _OUTPUTD_DAC_HW, "ok", ""),
         (
             # No outputd.env yet (fresh install): the unit runs alsa.
             None,
-            "outputd_dac",
             _OUTPUTD_DAC_NULL,
             "fail",
             audio_runtime_outputd.REASON_OUTPUTD_DAC_RENDERED_NULL,
         ),
         (
             "fake",
-            "outputd_dac",
             _OUTPUTD_DAC_NULL,
             "skipped",
             audio_runtime_outputd.REASON_OUTPUTD_DAC_RENDER_NOT_OPENED,
         ),
         (
             "alsa",
-            "outputd_dac",
             None,
             "skipped",
             audio_runtime_outputd.REASON_OUTPUTD_DAC_RENDER_UNRESOLVED,
-        ),
-        (
-            # outputd opens another PCM, so /etc/asound.conf says nothing about it.
-            "alsa",
-            "hw:CARD=Other,DEV=0",
-            _OUTPUTD_DAC_NULL,
-            "skipped",
-            audio_runtime_outputd.REASON_OUTPUTD_DAC_RENDER_NOT_OPENED,
         ),
     ],
     ids=[
@@ -420,18 +406,16 @@ _OUTPUTD_DAC_NULL = "pcm.outputd_dac {\n    type null\n}\n"
         "backend-unset-is-alsa",
         "not-alsa",
         "conf-absent",
-        "other-pcm-skip",
     ],
 )
 def test_outputd_dac_render_reads_the_rendered_alsa_config(
-    monkeypatch, tmp_path, backend, dac_pcm_env, conf, status, reason
+    monkeypatch, tmp_path, backend, conf, status, reason
 ):
     """A null-rendered DAC PCM is invisible in outputd's STATUS (#4605)."""
     env_path = tmp_path / "outputd.env"
-    lines = [f"JASPER_OUTPUTD_DAC_PCM={dac_pcm_env}"]
-    if backend is not None:
-        lines.insert(0, f"JASPER_OUTPUTD_BACKEND={backend}")
-    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    env_path.write_text(
+        f"JASPER_OUTPUTD_BACKEND={backend}\n" if backend else "", encoding="utf-8",
+    )
     monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(env_path))
     asound = tmp_path / "asound.conf"
     if conf is not None:
@@ -474,10 +458,7 @@ def _case_daemon_lags_its_own_env(monkeypatch, tmp_path):
 
 def _case_single_alsa_active_lane(monkeypatch, tmp_path):
     _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(dac_pcm=audio_runtime_outputd._OUTPUTD_EXPECTED_DAC_PCM),
-    )
+    _patch_status_reader(monkeypatch, _outputd_status_payload())
     _patch_ring_coupled_box(monkeypatch, tmp_path, active_endpoint=True, active_channels=2)
 
 

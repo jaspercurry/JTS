@@ -144,7 +144,6 @@ pub struct OutputdState {
     /// The DECLARED content-hop channel count (`Config::content_channels`): what
     /// `shm_ring.channels` reports before the reader attaches.
     declared_content_channels: u64,
-    dac_pcm: String,
     /// The registry-DECLARED format of the final hardware edge. `dac.format` reports it
     /// only UNTIL outputd opens an edge of its own; the fake backend never does.
     declared_dac_format: String,
@@ -286,7 +285,6 @@ impl OutputdState {
             backend: config.backend.as_str().to_string(),
             sched_policy: OnceLock::new(),
             declared_content_channels: u64::from(config.content_channels),
-            dac_pcm: config.dac_pcm.clone(),
             declared_dac_format: config.declared_dac_format.as_str().to_string(),
             negotiated_dac_format: OnceLock::new(),
             negotiated_dac_channels: OnceLock::new(),
@@ -738,7 +736,6 @@ pub(crate) mod tests {
         Config {
             backend: BackendMode::Alsa,
             content_channels: 2,
-            dac_pcm: "outputd_dac".to_string(),
             declared_dac_format: SampleFormat::S16Le,
             sample_rate: 48_000,
             period_frames: 1024,

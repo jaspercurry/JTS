@@ -6,7 +6,7 @@ use super::{
     frames_to_ms_opt, rate_per_hour, unpack_optional_u64, OutputdState, CHIP_REF_RECENT_WRITES,
 };
 use crate::aec_clock::{verdict_reason_for, AecClockVerdict, SroStatus};
-use crate::config::CONTENT_FORMAT;
+use crate::config::{CONTENT_FORMAT, DAC_PCM};
 use jasper_daemon::json::{event_age_ms, round_to};
 use jasper_tts_protocol::loudness::render_assistant_loudness;
 use serde_json::{json, Value};
@@ -165,7 +165,7 @@ impl OutputdState {
             unpack_optional_u64(self.dac_snd_pcm_delay_frames.load(Ordering::Relaxed));
         let xrun_count = self.dac_xrun_count.load(Ordering::Relaxed);
         json!({
-            "pcm": self.dac_pcm,
+            "pcm": DAC_PCM,
             // The declaration, until outputd opens an edge of its own: this
             // socket binds before the sink opens.
             "format": self
