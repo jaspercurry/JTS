@@ -167,13 +167,13 @@ def _parse_terse(line: str) -> list[str]:
 
 
 def _devices() -> list[tuple[str, str]]:
-    """(type, state) of each device NetworkManager sees; [] when nmcli fails."""
+    """(type, state) of each device NetworkManager sees; raises when nmcli fails."""
     proc = _run_nmcli(
         ["nmcli", "-t", "-f", "TYPE,STATE", "device", "status"],
         timeout=5, log_argv=False,
     )
     if proc.returncode != 0:
-        return []
+        raise RuntimeError((proc.stderr or proc.stdout or "").strip() or "nmcli failed")
     rows = map(_parse_terse, proc.stdout.splitlines())
     return [(row[0], row[1]) for row in rows if len(row) >= 2]
 

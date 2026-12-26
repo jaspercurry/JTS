@@ -13,7 +13,7 @@
 // flows show the rollback warning; the server rolls the previous profile back up on a failed
 // connect.
 
-import { jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
+import { getJSON, jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
@@ -38,8 +38,7 @@ function signalBars(sig) {
 
 async function fetchState() {
   try {
-    const r = await fetch('./state', { cache: 'no-store' });
-    state = await r.json();
+    state = await getJSON('./state');
     renderCurrent();
     renderScanHealth();
     renderSaved();
@@ -48,7 +47,7 @@ async function fetchState() {
     document.getElementById('current').replaceChildren(
       h("div.current-card.disconnected", null,
         h("div.ssid", null, "Status unavailable"),
-        h("div.meta", null, "Could not reach the Wi-Fi backend.")));
+        h("div.meta", null, e.status ? e.message : "Could not reach the Wi-Fi backend.")));
   }
 }
 

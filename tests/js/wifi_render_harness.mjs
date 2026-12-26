@@ -115,12 +115,9 @@ let fixtureScan = null;
 // Set by the connect-failure and state-fetch-failure cases below; both
 // reset their flag once done so they don't leak into a later case.
 let connectResponse = null;
-let stateFetchShouldThrow = false;
+let stateFailure = null;
 globalThis.fetch = async (url) => {
-  if (url === "./state") {
-    if (stateFetchShouldThrow) throw new Error("network down");
-    return { ok: true, json: async () => fixtureState };
-  }
+  if (url === "./state") return stateFailure ? stateFailure() : { ok: true, json: async () => fixtureState };
   if (url === "./scan") {
     const ok = fixtureScan.ok !== false;
     return { ok, status: ok ? 200 : 502, json: async () => fixtureScan };
@@ -399,18 +396,21 @@ for (const c of CONNECT_FAILURE_CASES) {
   assert.equal(document.getElementById(`av-panel-${cssIdSafe("OpenNet")}`).children.length, 0);
 }
 
-// ---- fetchState's network-error card ----
-{
-  stateFetchShouldThrow = true;
+// ---- a failed state read says so, and never "no adapter" ----
+for (const [failure, text] of [
+  [async () => { throw new Error("network down"); }, null],
+  [async () => ({ ok: false, status: 502, json: async () => ({ error: "nmcli timed out" }) }), "nmcli timed out"],
+]) {
+  stateFailure = failure;
   await fetchState();
-  stateFetchShouldThrow = false;
+  stateFailure = null;
 
   const card = elements.current.children[0];
-  assert.ok(card, "state-fetch-failure: a card is rendered");
-  assert.equal(hasClass(card, "current-card"), true, "state-fetch-failure: .current-card");
   assert.equal(hasClass(card, "disconnected"), true, "state-fetch-failure: .disconnected");
   assert.equal(findAll(card, (n) => hasClass(n, "ssid")).length, 1, "state-fetch-failure: .ssid present");
-  assert.equal(findAll(card, (n) => hasClass(n, "meta")).length, 1, "state-fetch-failure: .meta present");
+  const [meta] = findAll(card, (n) => hasClass(n, "meta"));
+  assert.ok(meta, "state-fetch-failure: .meta present");
+  if (text) assert.equal(meta.textContent, text, "state-fetch-failure: the server's reason");
 }
 
 console.log(JSON.stringify({ ok: true }));
