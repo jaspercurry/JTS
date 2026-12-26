@@ -46,6 +46,7 @@ _REAL_VERIFY_SYNC = ha_setup.verify_sync
         ("ftp://x", ""),
         ("", ""),
         ("[::1", ""),
+        (f"eyJhbGciOiJIUzI1NiJ9.{'a' * 100}.{'b' * 43}", ""),
     ],
 )
 def test_normalize_url(raw, expected):

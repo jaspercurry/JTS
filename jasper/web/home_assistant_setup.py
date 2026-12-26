@@ -145,6 +145,10 @@ def _normalize_url(raw: str) -> str:
     bare_host = host_part.split(":")[0].lstrip("[").rstrip("]")
     if not bare_host or not bare_host[0].isalnum():
         return ""
+    # A DNS label holds 63 characters at most. A pasted access token has longer
+    # parts; saved as an address, it would show on the page.
+    if max(map(len, bare_host.split("."))) > 63:
+        return ""
     # Add the default port when missing. urllib.parse.urlsplit doesn't
     # give us "port absent" cleanly — check the netloc for a colon.
     if ":" not in host_part.split("]")[-1]:  # not [ipv6]

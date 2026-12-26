@@ -914,7 +914,8 @@ def _handle_start(
     registry = Registry.load(cfg["registry_path"])
     cache_path = default_cache_path_for(name)
     registry.add_or_update(Account(name=name, cache_path=cache_path))
-    registry.save()
+    with saving(render=page):
+        registry.save()
 
     nonce = new_nonce()
     auth = _pkce_flow(cfg, cache_path, state=nonce)
@@ -1034,7 +1035,8 @@ def _handle_remove(
         delete_env_file(removed.cache_path)
     except OSError as e:
         raise Refused(failure_text(f"Could not remove {name}", e)) from e
-    registry.save()
+    with saving():
+        registry.save()
     _invalidate_health_cache()
     outcome = _restart_spotify_consumers()
     log_event(logger, "spotify.unlink", client=handler.address_string())
@@ -1048,7 +1050,8 @@ def _handle_default(
     registry = Registry.load(cfg["registry_path"])
     if not registry.set_default(name):
         raise Refused("Account not found")
-    registry.save()
+    with saving():
+        registry.save()
     outcome = _restart_spotify_consumers()
     # Account-identity config (which account voice cold-starts from)
     # + a 3-daemon restart — same audit category as link/unlink.
@@ -1103,7 +1106,8 @@ def _handle_playlist_add(
     registry = Registry.load(cfg["registry_path"])
     if not registry.add_playlist(account_name, uri, name):
         raise Refused("Account not found", render=page)
-    registry.save()
+    with saving(render=page):
+        registry.save()
     return Flash(f"Added {name} to {account_name}.", restart=restart_voice_daemon().outcome)
 
 
@@ -1117,7 +1121,8 @@ def _handle_playlist_remove(
     registry = Registry.load(cfg["registry_path"])
     if not registry.remove_playlist(account_name, uri):
         raise Refused("Playlist not found")
-    registry.save()
+    with saving():
+        registry.save()
     return Flash(
         f"Removed playlist from {account_name}.", restart=restart_voice_daemon().outcome,
     )

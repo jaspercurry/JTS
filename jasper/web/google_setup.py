@@ -790,7 +790,8 @@ def _post_start(
     registry = GoogleRegistry.load(cfg["registry_path"])
     token_path = default_token_path_for(name)
     registry.add_or_update(GoogleAccount(name=name, token_path=token_path))
-    registry.save()
+    with saving(render=page):
+        registry.save()
     nonce = new_nonce()
     try:
         flow = _build_flow(cfg, creds, state=nonce)
@@ -831,7 +832,8 @@ def _post_remove(
         delete_env_file(removed.token_path)
     except OSError as e:
         raise Refused(failure_text(f"Could not remove {name}", e)) from e
-    registry.save()
+    with saving():
+        registry.save()
     outcome = restart_voice_daemon().outcome
     log_event(logger, "google.unlink", client=handler.address_string())
     return Flash(f"Removed {name}.", restart=outcome)
@@ -844,7 +846,8 @@ def _post_default(
     registry = GoogleRegistry.load(cfg["registry_path"])
     if not registry.set_default(name):
         raise Refused("Account not found")
-    registry.save()
+    with saving():
+        registry.save()
     # Account-identity config — symmetric with spotify.default.
     # (No restart here: Google's default is read lazily, but the
     # config change is still worth the audit line.)
