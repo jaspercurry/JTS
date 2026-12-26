@@ -1052,6 +1052,15 @@ def test_a_requested_frequency_outside_that_band_is_not_classified(tmp_path):
     assert caught.value.detail["requested"] == [15500.0]
 
 
+def test_requests_in_one_whole_hz_read_as_one_feature(tmp_path):
+    bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
+    captures = fx_takes.load_kept_captures(bundle)
+    alone = fx_classify.classify_round(captures, at=[1000.4])
+    asked = fx_classify.classify_round(captures, at=[1000.0, 1000.4, 1000.4])
+    assert asked["rows"] == alone["rows"]
+    assert asked["controls"] == alone["controls"]
+
+
 def test_a_quiet_delayed_copy_stays_minimum_phase():
     """``|g| < 1`` keeps every zero inside the unit circle."""
     from scipy.signal import tf2zpk

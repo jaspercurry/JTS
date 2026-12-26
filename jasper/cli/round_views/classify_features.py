@@ -78,8 +78,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     )
     classify.add_argument(
         "--at", type=float, action="append", default=None, metavar="HZ",
-        help="classify this frequency, repeatable. Omitted, features are "
-             "detected from the round's own pooled response",
+        help="classify this frequency, repeatable; the last one counts for each whole Hz. "
+             "Omitted, features are detected from the round's own pooled response",
     )
     classify.add_argument(
         "--gate-ms", type=float, default=DEFAULT_GATE_MS,

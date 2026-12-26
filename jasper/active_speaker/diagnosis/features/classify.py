@@ -80,9 +80,10 @@ def classify_round(
     """Classify one round's features and return the artifact to bank.
 
     ``captures`` are the round's kept takes (:func:`load_kept_captures`). ``at``
-    pins the frequencies to classify; omitted, they are detected from the
-    round's pooled response. ``gate_ms`` is the PRIMARY window (phase test,
-    feature detector and trusted band); ``gates_ms`` is the window LADDER.
+    pins the frequencies to classify, the last one for each whole Hz; omitted,
+    they are detected from the round's pooled response. ``gate_ms`` is the
+    PRIMARY window (phase test, feature detector and trusted band); ``gates_ms``
+    is the window LADDER.
     Without ``pose_curves`` the artifact carries a
     ``pose_bank``/``pose_persistence`` NOT-RUN pair rather than a refusal.
 
@@ -118,9 +119,10 @@ def classify_round(
     if at is None:
         features = _detect_features(detrended, curves.mean(axis=0), grid, band_hz)
     else:
-        features = sorted(
-            float(fc) for fc in at if band_hz[0] <= float(fc) <= band_hz[1]
-        )
+        # The controls and the ladder file each reading under its whole Hz.
+        features = sorted({
+            f"{fc:.0f}": float(fc) for fc in at if band_hz[0] <= float(fc) <= band_hz[1]
+        }.values())
     if not features:
         raise EvidenceUnavailable(
             NO_FEATURES_DETECTED,
