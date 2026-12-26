@@ -8,7 +8,7 @@
 // only as an h() text child or a DOM property, never innerHTML, and cssIdSafe()/iconSlug()
 // keep MAC- and icon-derived id and class fragments syntactically safe.
 
-import { jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
+import { getJSON, jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
@@ -43,24 +43,8 @@ async function fetchState(force = false) {
   if (stateFetchPromise !== null) return stateFetchPromise;
   stateFetchPromise = (async () => {
     try {
-      const r = await fetch('state', { cache: 'no-store' });
-      const payload = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        state = {
-          ...state,
-          available: false,
-          effective: 'unavailable',
-          powered: null,
-          discoverable: false,
-          discovering: false,
-          error: payload.error || `Bluetooth state request failed (${r.status})`,
-        };
-        renderToggles();
-        return;
-      }
-      state = payload;
+      state = await getJSON('state');
       powerIntentUnknown = false;
-      renderToggles();
     } catch (e) {
       state = {
         ...state,
@@ -69,9 +53,10 @@ async function fetchState(force = false) {
         powered: null,
         discoverable: false,
         discovering: false,
+        error: e.body && e.body.error,
       };
-      renderToggles();
     }
+    renderToggles();
   })();
   try {
     return await stateFetchPromise;
@@ -167,6 +152,12 @@ async function finishMutation() {
   }
 }
 
+function failureText(what, err) {
+  return err.status
+    ? `${what} failed: ${err.message}`
+    : 'Network error talking to the Bluetooth backend.';
+}
+
 // HID profile fragments: 0x1124 (BR/EDR HID) and 0x1812 (BLE HOGP). VK-01-class knobs
 // advertise HOGP only. Mirrors jasper.bluetooth.models.is_hid_uuids.
 const HID_UUID_FRAGMENTS = ['00001124-', '00001812-'];
@@ -220,26 +211,20 @@ async function togglePower() {
   powerIntentUnknown = true;
   renderToggles();
   try {
-    const r = await fetch('power', {
-      method: 'POST', headers: jsonHeaders(),
-      body: JSON.stringify({on: target}),
-    });
-    if (!r.ok) {
-      const data = await r.json().catch(() => ({}));
-      if (data.state && typeof data.state === 'object') {
-        state = data.state;
-        powerIntentUnknown = false;
-        renderToggles();
-      } else {
-        restoreToggle();
-      }
-      await jtsAlert('Bluetooth toggle failed: ' + (data.error || data.message || r.status));
-    }
+    await postJSON('power', {on: target});
   } catch (e) {
-    // The POST may have landed even when its response was lost: never invent a rollback.
-    powerIntentUnknown = true;
-    renderToggles();
-    await jtsAlert('Network error talking to the Bluetooth backend.');
+    if (!e.status) {
+      // The POST may have landed even when its response was lost: never invent a rollback.
+      powerIntentUnknown = true;
+      renderToggles();
+    } else if (e.body && e.body.state) {
+      state = e.body.state;
+      powerIntentUnknown = false;
+      renderToggles();
+    } else {
+      restoreToggle();
+    }
+    await jtsAlert(failureText('Bluetooth toggle', e));
   } finally {
     await finishMutation();
   }
@@ -264,18 +249,10 @@ async function toggleDisc() {
     return;
   }
   try {
-    const r = await fetch('discoverable', {
-      method: 'POST', headers: jsonHeaders(),
-      body: JSON.stringify({on: target}),
-    });
-    if (!r.ok) {
-      const data = await r.json().catch(() => ({}));
-      restoreToggle();
-      jtsAlert('Pairing mode toggle failed: ' + (data.error || data.message || r.status));
-    }
+    await postJSON('discoverable', {on: target});
   } catch (e) {
     restoreToggle();
-    jtsAlert('Network error talking to the Bluetooth backend.');
+    jtsAlert(failureText('Pairing mode toggle', e));
   } finally {
     await finishMutation();
   }

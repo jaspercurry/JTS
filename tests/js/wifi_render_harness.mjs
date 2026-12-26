@@ -128,7 +128,9 @@ globalThis.fetch = async (url) => {
     const ok = fixtureScan.ok !== false;
     return { ok, status: ok ? 200 : 502, json: async () => fixtureScan };
   }
-  if (url === "./connect") return { ok: true, json: async () => connectResponse || {} };
+  if (url === "./connect") {
+    return { ok: connectResponse.ok, status: connectResponse.ok ? 200 : 502, json: async () => connectResponse };
+  }
   if (url === "./forget") return forgetResponse;
   return { ok: true, json: async () => ({}) };
 };
@@ -413,7 +415,7 @@ for (const c of CONNECT_FAILURE_CASES) {
   assert.ok(panel, `${c.name}: a panel is rendered`);
   assert.equal(hasClass(panel, "panel"), true, `${c.name}: .panel wrapper`);
   const [errDiv] = findAll(panel, (n) => hasClass(n, "result") && hasClass(n, "err"));
-  assert.ok(errDiv, `${c.name}: .result.err present`);
+  assert.equal(errDiv.textContent, c.response.message, `${c.name}: the server's reason`);
   const [dismissBtn] = findAll(panel, (n) => n.tagName === "button" && hasClass(n, "btn--ghost"));
   assert.ok(dismissBtn, `${c.name}: Dismiss button present`);
   assert.equal(dismissBtn.getAttribute("data-action"), "dismiss-connect", `${c.name}: Dismiss data-action`);
@@ -423,7 +425,7 @@ for (const c of CONNECT_FAILURE_CASES) {
 // ---- a good join closes its panel and scans again ----
 {
   fixtureScan = { networks: [{ ssid: "OpenNet", secured: false, security: "Open", channel: 6, signal: 60, inUse: true }] };
-  connectResponse = { ok: true };
+  connectResponse = { ok: true, message: "Connected" };
   const timers = [];
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (fn) => { timers.push(fn); };

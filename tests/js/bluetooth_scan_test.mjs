@@ -341,7 +341,7 @@ async function openPage() {
     __cssIdSafe: String,
     __postJSON: async (path, body) => { page.posts.push([path, body]); return {}; },
     __startPolling: () => () => {},
-    __fetch: async () => ({ok: true, json: async () => ({powered: true, desired: true})}),
+    __getJSON: async () => ({powered: true, desired: true}),
     __setTimeout: (fn) => page.timers.push(fn),
     __EventSource: class {
       constructor(url) { this.url = url; page.sources.push(this); }
@@ -352,7 +352,7 @@ async function openPage() {
     stripImports: true,
     guardNoImports: true,
     prelude: aliasGlobals([
-      "h", "appendChildren", "cssIdSafe", "postJSON", "startPolling", "fetch",
+      "h", "appendChildren", "cssIdSafe", "postJSON", "startPolling", "getJSON",
       "setTimeout", "EventSource",
     // Node caches a module by its text, and each page needs a fresh one.
     ]) + `// page ${pagesOpened += 1}\n`,

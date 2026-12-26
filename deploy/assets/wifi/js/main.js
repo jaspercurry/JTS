@@ -13,7 +13,7 @@
 // flows show the rollback warning; the server rolls the previous profile back up on a failed
 // connect.
 
-import { getJSON, jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
+import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
@@ -269,6 +269,12 @@ function errorPanel(message, action, dataAttr, dataValue) {
         "Dismiss")));
 }
 
+// A refusal carries its reason in `message`, not in `error`.
+function failureText(err) {
+  if (!err.status) return 'Network error talking to the Wi-Fi backend.';
+  return (err.body && err.body.message) || err.message;
+}
+
 function connectingSpinner(ssid) {
   return h("div", null,
     h("span.spinner"), ` Connecting to ${ssid}… `,
@@ -357,32 +363,17 @@ async function submitConnect(ssid, secured) {
   slot.dataset.locked = '1';
   slot.replaceChildren(h("div.panel", null, connectingSpinner(ssid)));
   try {
-    const r = await fetch('./connect', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify(password === null ? {ssid: ssid} : {ssid: ssid, password: password}),
-    });
-    const data = await r.json();
-    if (r.ok && data.ok) {
-      slot.replaceChildren(h("div.panel", null,
-        h("div.result.ok", null, `✓ ${data.message || 'Connected'}`)));
-      setTimeout(fetchState, 500);
-      setTimeout(function() {
-        slot.dataset.locked = '';
-        closeConnect(ssid);
-        rescan();
-      }, 3000);
-    } else {
-      slot.replaceChildren(errorPanel(
-        data.message || data.error || 'Connection failed', 'dismiss-connect', 'data-ssid', ssid));
-      slot.dataset.locked = '1';
-      setTimeout(fetchState, 500);
-    }
+    const data = await postJSON('./connect', password === null ? {ssid} : {ssid, password});
+    slot.replaceChildren(h("div.panel", null, h("div.result.ok", null, `✓ ${data.message}`)));
+    setTimeout(function() {
+      slot.dataset.locked = '';
+      closeConnect(ssid);
+      rescan();
+    }, 3000);
   } catch (e) {
-    slot.replaceChildren(errorPanel(
-      'Network error talking to the Wi-Fi backend.', 'dismiss-connect', 'data-ssid', ssid));
-    slot.dataset.locked = '1';
+    slot.replaceChildren(errorPanel(failureText(e), 'dismiss-connect', 'data-ssid', ssid));
   }
+  setTimeout(fetchState, 500);
 }
 
 function dismissPanel(ssid) {
@@ -410,32 +401,19 @@ async function submitManualConnect() {
   }
   if (!await confirmManualLockoutRisk(ssid)) return;
 
-  const payload = {ssid: ssid, hidden: hidden};
+  const payload = {ssid, hidden};
   if (password) payload.password = password;
   if (btn) btn.disabled = true;
   result.replaceChildren(connectingSpinner(ssid));
   try {
-    const r = await fetch('./connect', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify(payload),
-    });
-    const data = await r.json();
-    if (r.ok && data.ok) {
-      result.replaceChildren(h("div.result.ok", null, `✓ ${data.message || 'Connected'}`));
-      setTimeout(fetchState, 500);
-      rescan();
-    } else {
-      result.replaceChildren(h("div.result.err", null,
-        data.message || data.error || 'Connection failed'));
-      setTimeout(fetchState, 500);
-    }
+    const data = await postJSON('./connect', payload);
+    result.replaceChildren(h("div.result.ok", null, `✓ ${data.message}`));
+    rescan();
   } catch (e) {
-    result.replaceChildren(h("div.result.err", null,
-      "Network error talking to the Wi-Fi backend."));
-  } finally {
-    if (btn) btn.disabled = false;
+    result.replaceChildren(h("div.result.err", null, failureText(e)));
   }
+  setTimeout(fetchState, 500);
+  if (btn) btn.disabled = false;
 }
 
 function openForget(name, keepOpen) {
@@ -484,26 +462,14 @@ async function submitForget(name) {
   slot.replaceChildren(h("div.panel", null,
     h("div", null, h("span.spinner"), " Forgetting…")));
   try {
-    const r = await fetch('./forget', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify({name: name}),
-    });
-    const data = await r.json();
-    if (r.ok && data.ok) {
-      slot.replaceChildren(h("div.panel", null,
-        h("div.result.ok", null, `✓ ${data.message || 'Forgotten'}`)));
-      setTimeout(function() {
-        dismissForget(name);
-        fetchState();
-      }, 800);
-    } else {
-      slot.replaceChildren(errorPanel(
-        data.message || data.error || 'Failed', 'dismiss-forget', 'data-name', name));
-    }
+    const data = await postJSON('./forget', {name});
+    slot.replaceChildren(h("div.panel", null, h("div.result.ok", null, `✓ ${data.message}`)));
+    setTimeout(function() {
+      dismissForget(name);
+      fetchState();
+    }, 800);
   } catch (e) {
-    slot.replaceChildren(errorPanel(
-      'Network error talking to the Wi-Fi backend.', 'dismiss-forget', 'data-name', name));
+    slot.replaceChildren(errorPanel(failureText(e), 'dismiss-forget', 'data-name', name));
   }
 }
 
@@ -552,21 +518,12 @@ async function toggleRadio() {
     }
   }
   try {
-    const r = await fetch('./radio', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify({on: target}),
-    });
-    if (!r.ok) {
-      const data = await r.json().catch(() => ({}));
-      restoreToggle();
-      jtsAlert('Radio toggle failed: ' + (data.message || data.error || r.status));
-    }
+    await postJSON('./radio', {on: target});
   } catch (e) {
-    // Expected when Wi-Fi just went off without ethernet: the fetch never returns.
-    if (target || state.hasEthernet) {
+    // No answer is expected when Wi-Fi just went off without ethernet.
+    if (e.status || target || state.hasEthernet) {
       restoreToggle();
-      jtsAlert('Network error talking to the Wi-Fi backend.');
+      jtsAlert('Radio toggle failed: ' + failureText(e));
     }
   }
   setTimeout(fetchState, 600);

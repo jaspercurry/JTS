@@ -440,12 +440,13 @@ def test_no_route_returns_the_stored_token(monkeypatch):
     assert h.status == int(http.HTTPStatus.NOT_FOUND)
 
 
-def test_confirm_and_copy_via_node():
+@pytest.mark.parametrize("script", ["confirm_forms_copy_test", "home_assistant_discover_test"])
+def test_page_scripts_via_node(script):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not on PATH")
     result = subprocess.run(
-        [node, "tests/js/confirm_forms_copy_test.mjs"],
+        [node, f"tests/js/{script}.mjs"],
         capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stderr

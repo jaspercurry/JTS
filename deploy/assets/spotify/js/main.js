@@ -4,6 +4,7 @@
 
 import { wireConfirmForms } from "/assets/shared/js/confirm-forms.js";
 import { wireCopyButtons } from "/assets/shared/js/copy.js";
+import { getJSON } from "/assets/shared/js/http.js";
 
 wireConfirmForms();
 wireCopyButtons();
@@ -55,8 +56,7 @@ document.querySelectorAll("form.pl-add").forEach((form) => {
       url.searchParams.set("account", account);
       url.searchParams.set("url", value);
       try {
-        const response = await fetch(url, { cache: "no-store" });
-        const data = await response.json();
+        const data = await getJSON(url);
         if (mySeq !== seq) return; // a newer keystroke superseded this lookup
         if (data.error) {
           preview.textContent = data.error;
@@ -69,7 +69,7 @@ document.querySelectorAll("form.pl-add").forEach((form) => {
         submit.disabled = false;
       } catch (err) {
         if (mySeq !== seq) return;
-        preview.textContent = "Couldn't reach speaker.";
+        preview.textContent = err.status ? err.message : "Couldn't reach speaker.";
         preview.classList.add("error");
       }
     }, 350);
