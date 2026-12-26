@@ -28,10 +28,8 @@ from tests._provider_fakes import GeminiConnect
 from tests.test_openai_session import _FakeConnectFactory
 
 
-# Per catalog provider: the connection `daemon_main._make_connection` builds
-# and the turn class it drives. Grok defines no turn class of its own —
-# `GrokRealtimeConnection` inherits OpenAI's `acquire_turn`, which
-# `test_grok_inherits_openai_seam` pins.
+# Per catalog provider: the connection `daemon_main._make_connection` builds and its turn
+# class. Grok has no turn class of its own: it inherits OpenAI's `acquire_turn`.
 PROVIDER_CLASSES = {
     "gemini": (GeminiLiveConnection, GeminiLiveTurn),
     "openai": (OpenAIRealtimeConnection, OpenAIRealtimeTurn),
@@ -43,37 +41,20 @@ TURN_CLASSES = (OpenAIRealtimeTurn, GeminiLiveTurn)
 
 
 def _make_turn(cls):
-    """Construct a turn adapter for shape and no-op behaviour checks.
-
-    The seam methods are pure no-ops and never touch the connection, so a
-    bare ``object()`` stand-in is sufficient. ``started_at`` is loop time
-    (a float); 0.0 is fine for a turn we never drive."""
+    """The no-op paths never touch the connection. ``started_at`` is loop time."""
     return cls(conn=object(), started_at=0.0)
 
 
-# ---------------------------------------------------------------------------
-# Shape: every adapter conforms, and the catalog names no provider that
-# doesn't.
-# ---------------------------------------------------------------------------
-
-
 def test_fake_live_turn_conforms_to_the_protocol():
-    """`FakeLiveTurn` (tests/_live_turn_fake.py) is hand-maintained rather
-    than derived from `LiveTurn`, so a member added to the Protocol can
-    leave the fake silently half-implemented — tests built on it would
-    still pass, having exercised a shape the real seam no longer has. Pin
-    conformance here so a Protocol change fails loudly instead."""
+    """`FakeLiveTurn` is hand-maintained: a member added to the Protocol could leave it
+    half-implemented, and tests built on it would still pass."""
     from tests._live_turn_fake import FakeLiveTurn
 
     assert isinstance(FakeLiveTurn(), LiveTurn)
 
 
 def test_every_catalog_provider_ships_a_conforming_connection_and_turn():
-    """The daemon reaches a provider only through `LiveConnection` and its
-    turns, and the catalog's `interrupt_reconcile` is a REQUIRED field, so
-    declaring one is the same act as promising the seam. A provider added to
-    the catalog, or a class that drops part of `LiveConnection`, `LiveTurn`
-    or `Interruptible`, fails here rather than at the first wake."""
+    """A provider that drops part of the seam must fail here, not at the first wake."""
     assert set(PROVIDER_CLASSES) == {p.id for p in PROVIDERS}
     for provider_id, (connection_cls, cls) in PROVIDER_CLASSES.items():
         assert issubclass(connection_cls, LiveConnection), provider_id
@@ -85,59 +66,36 @@ def test_every_catalog_provider_ships_a_conforming_connection_and_turn():
         )
         turn = _make_turn(cls)
         assert isinstance(turn, LiveTurn), provider_id
-        # `ProviderTurn` groups only the adapter-supplied half; pin it on its
-        # own name so it keeps teeth independent of the rest of `LiveTurn`.
+        # The adapter-supplied half on its own, apart from the rest of `LiveTurn`.
         assert isinstance(turn, ProviderTurn), provider_id
         entry = next(p for p in PROVIDERS if p.id == provider_id)
         assert turn.continuous_input is entry.continuous_input
-        # Only a provider that stops generating on the user's own voice is
-        # exempt from the host's barge-in flush. Every other turn carries the
-        # default, so a fifth adapter cannot inherit the exemption by accident.
+        # Only a provider that stops generating on the user's own voice is exempt from
+        # the host's barge-in flush.
         assert turn.continuous_input is (provider_id == "openai_live")
-        # The two halves are exclusive: an exempt turn carries no reconcile
-        # seam for the host to call, and every other turn carries all of it.
+        # An exempt turn carries no reconcile seam for the host to call.
         assert isinstance(turn, Interruptible) is not turn.continuous_input, provider_id
-
-
-# ---------------------------------------------------------------------------
-# The cross-provider no-op paths are genuine no-ops.
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("cls", TURN_CLASSES)
 async def test_cancel_response_is_noop(cls):
     turn = _make_turn(cls)
     assert await turn.cancel_response("local-barge-in") is None
-    # Idempotent: a second call is still a clean no-op.
     assert await turn.cancel_response("again") is None
 
 
 @pytest.mark.parametrize("cls", TURN_CLASSES)
 async def test_truncate_tolerates_missing_item_id(cls):
-    """Adapters MUST tolerate a missing provider_item_id (Gemini has none;
-    OpenAI may not have observed one yet) — for any played-ms, with or
-    without a ledger value, and never raise.
-
-    A *populated* id is no longer a universal no-op: the OpenAI pack sends a
-    real conversation.item.truncate for an owned item and valid played-ms. That
-    provider-specific behaviour (and its ownership and cancel guards) is
-    pinned in tests/test_openai_session.py; here we pin only the
-    cross-provider tolerance of a *missing* id."""
+    """Gemini has no provider_item_id, and OpenAI may not have seen one yet. The truncate
+    of a known id is pinned in tests/test_openai_session.py."""
     turn = _make_turn(cls)
     assert await turn.truncate_assistant_audio(None, 0) is None
     assert await turn.truncate_assistant_audio(None, 1500) is None
 
 
 def test_grok_inherits_openai_seam():
-    """Grok reuses the OpenAI adapter rather than reimplementing the seam.
-
-    Same function objects ⇒ Grok's barge-in behaviour follows OpenAI's,
-    which is why the catalog declares Grok's ``interrupt_reconcile`` as
-    ``NEEDS_CLIENT_TRUNCATE`` directly rather than reimplementing it."""
-    # Grok overrides neither acquire_turn (which constructs the turn) nor the
-    # turn class itself, so it drives OpenAIRealtimeTurn verbatim and the
-    # per-turn seam (cancel/truncate) is inherited unchanged. Same function
-    # object ⇒ not overridden.
+    """Grok's barge-in follows OpenAI's, so its catalog row says
+    ``NEEDS_CLIENT_TRUNCATE``."""
     assert (
         GrokRealtimeConnection.acquire_turn
         is OpenAIRealtimeConnection.acquire_turn

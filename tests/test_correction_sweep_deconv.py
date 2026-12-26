@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Sweep + deconvolution math: synthetic-IR roundtrips."""
 from __future__ import annotations
 
 import logging
@@ -13,9 +12,6 @@ from scipy.signal import fftconvolve
 
 from jasper.audio_measurement import deconv, sweep
 from tests._deconvolve import deconvolve
-
-
-# ---------- sweep generation ------------------------------------------------
 
 
 def test_synchronized_swept_sine_basic_shape():
@@ -29,7 +25,6 @@ def test_synchronized_swept_sine_basic_shape():
     assert abs(meta.duration_s - 2.0) < 0.5
     assert meta.sample_rate == 48000
     assert len(sig) == meta.n_samples
-    # Peak amplitude matches the requested dBFS within ~0.5 dB.
     expected_peak = 10 ** (-12.0 / 20)  # ≈ 0.251
     actual_peak = float(np.max(np.abs(sig)))
     assert actual_peak <= expected_peak + 0.01
@@ -73,13 +68,10 @@ def test_synchronized_sweep_metadata_does_not_allocate_pcm(monkeypatch):
 
 
 def test_synchronized_swept_sine_starts_and_ends_near_zero():
-    """The sweep has a 5 ms quadratic fade at each end. Verify the
-    boundary samples are near zero — guards against the
-    discontinuity click that would put a transient into the sweep."""
+    """A step at either end is a click, so the sweep has a 5 ms fade at each end."""
     sig, _ = sweep.synchronized_swept_sine(
         duration_approx_s=2.0, sample_rate=48000,
     )
-    # First and last sample should be exactly 0 from the fade.
     assert abs(float(sig[0])) < 1e-3
     assert abs(float(sig[-1])) < 1e-3
 
@@ -96,16 +88,11 @@ def test_synchronized_swept_sine_rejects_invalid_params():
 
 
 def test_synchronized_swept_sine_instantaneous_frequency_monotonic():
-    """The phase derivative (instantaneous frequency) must be
-    monotonically increasing from f1 to f2 — that's what makes it
-    a "swept sine." Catches a sign-flip / direction bug at code-
-    review time."""
     sig, meta = sweep.synchronized_swept_sine(
         f1=100.0, f2=2000.0, duration_approx_s=1.0,
         sample_rate=48000, amplitude_dbfs=-3.0,
     )
-    # Sample the analytic phase by counting zero-crossings within
-    # rolling windows. Frequency = zero-crossings / (2 * window_s).
+    # Frequency = zero-crossings / (2 * window_s).
     sr = meta.sample_rate
     win = sr // 50  # 20 ms windows
     freqs_est = []
@@ -114,32 +101,19 @@ def test_synchronized_swept_sine_instantaneous_frequency_monotonic():
         zcs = int(np.sum(np.diff(np.sign(chunk)) != 0))
         freqs_est.append(zcs * sr / (2 * win))
     freqs_est = np.array(freqs_est[2:-2])  # drop edges (fades skew the count)
-    # Must be approximately monotonic — small downward jitter from
-    # zero-crossing window quantization is OK.
+    # The zero-crossing count is quantized, so a small downward jitter is OK.
     diffs = np.diff(freqs_est)
-    # At least 80% of consecutive windows should show non-decreasing freq.
     assert (diffs >= -5).mean() > 0.8
 
 
-# ---------- deconvolution roundtrips ----------------------------------------
-
-
 def _convolve_with_ir(signal: np.ndarray, ir: np.ndarray) -> np.ndarray:
-    """Linear convolution. The "captured" signal is what the sweep
-    looks like after passing through a synthetic 'room' represented
-    by `ir`."""
     return fftconvolve(signal, ir, mode="full")
 
 
 def test_deconv_recovers_delta_ir():
-    """Sweep convolved with delta → deconv should recover delta. The
-    direct-arrival peak should be within a few samples of the delta
-    offset.
-    """
     sig, meta = sweep.synchronized_swept_sine(
         duration_approx_s=2.0, sample_rate=48000,
     )
-    # Synthetic 'room' = direct sound at 100 ms + nothing else.
     delay_samples = 4800  # 100 ms at 48 kHz
     ir_truth = np.zeros(delay_samples + 100, dtype=np.float32)
     ir_truth[delay_samples] = 1.0
@@ -149,14 +123,10 @@ def test_deconv_recovers_delta_ir():
         captured.astype(np.float64), sig.astype(np.float64),
         sample_rate=48000,
     )
-    # The peak in the recovered IR should exist (we trim a window
-    # around the peak, so position 0 is offset_in_full_h - pre).
     peak_idx = int(np.argmax(np.abs(ir)))
-    # Within the IR window, the peak should be at the pre-arrival
-    # offset (default 5 ms = 240 samples).
+    # The IR window starts 5 ms before the peak by default.
     expected_peak = int(round(0.005 * 48000))
     assert abs(peak_idx - expected_peak) < 10
-    # The rest of the IR should be much smaller than the peak.
     peak_val = float(np.abs(ir[peak_idx]))
     rest = np.abs(ir).copy()
     rest[max(0, peak_idx - 5):peak_idx + 6] = 0
@@ -164,9 +134,6 @@ def test_deconv_recovers_delta_ir():
 
 
 def test_deconv_recovers_short_decay_ir():
-    """Synthesize an IR with one direct arrival + one reflection
-    + exponential decay. Verify the recovered IR has the right
-    structure (two peaks at the right offsets)."""
     sig, _ = sweep.synchronized_swept_sine(
         duration_approx_s=2.0, sample_rate=48000,
     )
@@ -182,26 +149,19 @@ def test_deconv_recovers_short_decay_ir():
         captured.astype(np.float64), sig.astype(np.float64),
         sample_rate=sr, post_arrival_ms=100.0,
     )
-    # Direct peak first
     peak_idx = int(np.argmax(np.abs(ir)))
-    # Reflection should be visible 1500 samples later, ~0.4x peak
     refl_window_start = peak_idx + 1500 - 50
     refl_window_end = peak_idx + 1500 + 50
     if refl_window_end <= len(ir):
         refl_peak = float(np.max(np.abs(ir[refl_window_start:refl_window_end])))
         direct_peak = float(np.abs(ir[peak_idx]))
         ratio = refl_peak / direct_peak
-        # Allow ±50% margin — the deconv ε regularizer + finite
-        # FFT length introduce small distortions in the relative
-        # amplitude, but the ordering and approximate shape is what
-        # matters for room-correction magnitude analysis.
+        # The ε regularizer and the finite FFT length distort the relative amplitude.
         assert 0.2 < ratio < 0.6
 
 
 def test_cap_capture_length_truncates_floors_and_disables(caplog):
-    """The shared length bound: no-op within bounds (same object back),
-    truncate-with-warning when over, never below the sweep length, and a
-    ≤ 0 cap disables it entirely."""
+    """The bound is never below the sweep length, and a cap ≤ 0 disables it."""
     sr = 8000
     sweep_len = 8000
 
@@ -218,21 +178,18 @@ def test_cap_capture_length_truncates_floors_and_disables(caplog):
     assert len(capped) == 2 * sr
     assert any("truncating" in r.getMessage() for r in caplog.records)
 
-    # Floor: a tiny cap never drops below one sweep length.
     floored = deconv.cap_capture_length(
         overlong, sweep_len=sweep_len, sample_rate=sr, max_capture_seconds=0.1,
     )
     assert len(floored) == sweep_len
 
-    # Disabled: ≤ 0 returns the input untouched.
     assert deconv.cap_capture_length(
         overlong, sweep_len=sweep_len, sample_rate=sr, max_capture_seconds=0,
     ) is overlong
 
 
 def test_deconv_caps_overlong_capture(caplog):
-    """A capture far longer than the cap is truncated before the FFT,
-    so an oversized upload can't drive a multi-GB FFT working set."""
+    """An oversized upload must not drive a multi-GB FFT working set."""
     sr = 8000
     sig, _ = sweep.synchronized_swept_sine(
         f1=20.0, f2=3500.0, duration_approx_s=1.0, sample_rate=sr,
@@ -244,8 +201,6 @@ def test_deconv_caps_overlong_capture(caplog):
 
     cap_s = 2.0
     cap_samples = max(len(sig), int(round(cap_s * sr)))
-    # Append a long silent tail well past the cap — kept, it would
-    # balloon n_pad and the complex FFT buffers it sizes.
     overlong = np.concatenate([base, np.zeros(20 * sr, dtype=np.float64)])
     assert len(overlong) > cap_samples
 
@@ -267,9 +222,6 @@ def test_deconv_caps_overlong_capture(caplog):
 
 
 def test_deconv_default_cap_leaves_normal_capture_untouched(caplog):
-    """A real-length capture (well under the default 30 s cap) is not
-    truncated: no warning, and the result matches the uncapped
-    deconvolution."""
     sr = 8000
     sig, _ = sweep.synchronized_swept_sine(
         f1=20.0, f2=3500.0, duration_approx_s=1.0, sample_rate=sr,
@@ -293,20 +245,14 @@ def test_deconv_default_cap_leaves_normal_capture_untouched(caplog):
 
 
 def test_magnitude_response_basic_shape():
-    """A delta IR should give a flat magnitude response (within
-    smoothing artifacts at the band edges)."""
     sr = 48000
     ir = np.zeros(8192, dtype=np.float32)
     ir[100] = 1.0
     freqs, mag_db = deconv.magnitude_response(ir, sr)
-    # At the design midband (200–10000 Hz), magnitude should be
-    # within a small band around 0 dB. (We normalize so peak = 0.)
+    # magnitude_response normalizes the peak to 0 dB.
     band = (freqs >= 200) & (freqs <= 10000)
     midband_mag = mag_db[band]
-    # Spread should be small (< 0.5 dB) because the IR is a clean
-    # delta — the only deviation is FFT bin quantization at the band
-    # edges from the windowing shape.
-    assert float(np.max(midband_mag)) <= 0.001  # peak normalize → ≤ 0
+    assert float(np.max(midband_mag)) <= 0.001
     assert float(np.min(midband_mag)) > -0.5
 
 

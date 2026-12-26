@@ -40,7 +40,6 @@ _IMPORTED_FIXTURES = (_wizard_harness_fixture,)
 
 @pytest.fixture(autouse=True)
 def _saved_passive_layout(tmp_path, monkeypatch):
-    """HTTP tests that drive correction apply declare flat-graph authority."""
     from tests.active_speaker_fixtures import _full_range_stereo
 
     path = tmp_path / "output_topology.json"
@@ -56,11 +55,9 @@ def _render() -> str:
 
 
 def _drive(path: str, method: str = "GET", *, headers=None, body: bytes = b"", wfile=None):
-    """Construct the wizard's Handler without binding a socket and drive a
-    single request through it. Returns the raw response bytes."""
-    # Same shape make_server builds: a route that spawns background work reads
-    # the idle-exit hold off the handler class. nullcontext is the no-tracker
-    # default, so driving a handler here behaves exactly as before.
+    """Drives one request through the wizard's Handler with no socket. Returns the
+    raw response bytes."""
+    # A route that spawns background work reads the idle-exit hold off the class.
     Handler = correction_setup._make_handler_class(
         hostname="jts.local", idle_hold=nullcontext,
     )
@@ -102,8 +99,8 @@ def test_get_crossover_subpath_renders_secure_capture_ui():
 
 
 def test_the_crossover_page_shell_copy_is_hardware_blind():
-    """Household copy generalizes by measured evidence, never by device
-    taxonomy: no speaker-part or room-furniture noun on the page."""
+    """No speaker part or room furniture is named: household copy speaks of measured
+    evidence, not of device types."""
     page = correction_crossover_flow.render_page("jts.local").decode().lower()
     for noun in (
         "horn", "rim", "baffle", "cabinet", "waveguide", "dome", "tweeter",
@@ -155,8 +152,7 @@ def test_get_measurement_data_dispatches_a_and_b(monkeypatch):
 
 
 def test_measurement_data_answers_a_round_that_refuses_by_name(monkeypatch):
-    """A round banked before a field its takes now need refuses with its code
-    and the field, never a bare 500 (#2902)."""
+    """A named code and the missing field, never a bare 500 (#2902)."""
     from jasper.web import correction_measurements
 
     def refuse(**_kwargs):
@@ -198,8 +194,8 @@ class _HungUp(io.BytesIO):
 
 
 def test_a_poller_that_hung_up_ends_quietly(monkeypatch, caplog):
-    """#5632 F13: a tab closed mid-envelope raised out of the write, and the
-    route's 500 net wrote again to the dead socket and journaled a traceback."""
+    """#5632: a tab closed mid-envelope must not make the route's 500 net write again
+    to the dead socket and journal a traceback."""
     from jasper.web import correction_crossover_flow
 
     monkeypatch.setattr(correction_crossover_flow, "handle_status", lambda **_kw: ({"ok": True}, 200))
@@ -218,38 +214,28 @@ def test_unknown_get_route_404():
 
 
 def test_post_without_csrf_is_rejected():
-    """Every state-changing POST must fail CSRF before doing any work — the
-    resilience guard must survive the restyle."""
+    """Every state-changing POST must fail CSRF before it does any work."""
     resp = _drive("/crossover/reset", method="POST", body=b"{}")
     assert b"403" in resp.split(b"\r\n", 1)[0]
 
 
 def test_unknown_post_route_404_before_csrf():
-    """Unknown POST paths 404 without revealing CSRF state (route-check
-    precedes the CSRF check)."""
+    """The route check runs first, so an unknown path does not reveal CSRF state."""
     resp = _drive("/bogus", method="POST", body=b"{}")
     assert b"404" in resp.split(b"\r\n", 1)[0]
 
 
 def test_known_post_routes_reach_csrf_guard():
-    """Lock the full POST surface so the migration can't silently drop a
-    route: each known route reaches the CSRF guard (403 without a token),
-    proving it is still registered."""
+    """Locks the full POST surface: a 403 without a token proves the route exists."""
     known = {
         "/crossover/capture-cancel",
         "/crossover/reset", "/crossover/recover-volume",
-        # v2 conductor flow (Wave 5a) — the only crossover-measurement flow
-        # since W5b retired the legacy per-driver flow and the
-        # JASPER_CROSSOVER_FLOW selector.
         "/crossover/v2/session", "/crossover/v2/apply",
-        # A gated session's position release — an external driver's POST, or a
-        # person's on a hand-walked wired round, and CSRF-guarded exactly like
-        # every other mutating route here.
+        # An external driver's or a person's position release.
         "/crossover/v2/position-ready",
-        # The wired session's all-spots-measured confirmation (#2662 W2b) —
-        # same driver-facing shape as position-ready, same CSRF guard.
+        # The wired session's all-spots-measured confirmation (#2662).
         "/crossover/v2/complete",
-        # The wired session's per-take retake (#2879) — same shape again.
+        # The wired session's per-take retake (#2879).
         "/crossover/v2/retake",
     }
     assert known == set(correction_setup._POST_ROUTES)
@@ -259,17 +245,14 @@ def test_known_post_routes_reach_csrf_guard():
             f"{route} should reach the CSRF guard (403)"
         )
 
-    # Driver evidence requires the capture's signal-bounded quiet crop + repeat
-    # state machine. The former raw-WAV single-shot route had no product caller
-    # and is deliberately absent rather than implicitly accepting null SNR.
+    # Absent on purpose: driver evidence needs the capture's quiet crop and repeat
+    # state machine, and a raw single WAV has no SNR.
     response = _drive("/crossover/driver-capture", method="POST", body=b"wav")
     assert b"404" in response.split(b"\r\n", 1)[0]
 
 
 def test_crossover_v2_refusal_is_logged_not_silent(monkeypatch, caplog):
-    """W6 finding: a refused v2 session/verify start (CrossoverV2Refused or any
-    other precondition ValueError) mapped straight to a 400 with NO journal
-    signal — the failed session-start was invisible in journalctl."""
+    """A refused session start must be visible in the journal."""
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
@@ -287,7 +270,7 @@ def test_crossover_v2_refusal_is_logged_not_silent(monkeypatch, caplog):
 def test_flow_error_reaching_the_500_arm_is_copy_not_a_programmer_string(
     monkeypatch,
 ):
-    """#1833 leak 1."""
+    """#1833"""
     from jasper.active_speaker.crossover_v2.refusal_copy import (
         REASON_PROGRAM_UNPLAYABLE,
         REASON_REGISTRY,
@@ -317,9 +300,8 @@ def test_flow_error_reaching_the_500_arm_is_copy_not_a_programmer_string(
 
 
 def test_the_500_arm_still_reports_unmapped_failures_verbatim(monkeypatch):
-    """Scope guard for the fix above: the mapper is the identity outside the
-    families it knows, so a plain transport failure must keep saying what it
-    said. Containing every 500 behind one sentence would hide real breakage."""
+    """The mapper leaves unknown failures alone: one sentence for every 500 would
+    hide real breakage."""
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
@@ -340,7 +322,6 @@ def test_the_500_arm_still_reports_unmapped_failures_verbatim(monkeypatch):
 def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     monkeypatch, caplog,
 ):
-    """Issues #1820/#1821 review, S1."""
     from jasper.active_speaker.crossover_v2.refusal_copy import (
         REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
         REASON_REGISTRY,
@@ -366,10 +347,9 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     assert b"400" in resp.split(b"\r\n", 1)[0]
     body = json.loads(resp.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
     assert body["error"] == spec.message
-    # Same registry entry the hard-stop screen would have rendered.
+    # The registry entry that the hard-stop screen renders.
     assert body["next_action"] == dict(spec.next_action)
     assert body["next_action"]["href"] == "/sound/speaker/#driver-safety-issues"
-    # And the code is on the journal line beside the reason.
     assert (
         event_fields(caplog, "correction.crossover_v2_refused")["code"]
         == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
@@ -390,11 +370,8 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
 
 
 def test_a_start_time_refusal_is_a_clean_400_not_a_500(monkeypatch, caplog):
-    """A ``ValueError`` raised inside ``register_session`` before a session
-    exists — the position every precondition refusal occupies — pins the
-    shape the dispatcher answers with: a clean 400 carrying the operator's
-    remedy, not a 500 with a traceback.
-    """
+    """A ``ValueError`` before a session exists, as every precondition refusal is,
+    must carry the operator's remedy."""
     def _refuse(*_a, **_k):
         raise ValueError(
             "the measurement mic is not ready — reconnect it and try again."
@@ -410,7 +387,6 @@ def test_a_start_time_refusal_is_a_clean_400_not_a_500(monkeypatch, caplog):
 
     assert b"400" in resp.split(b"\r\n", 1)[0]
     assert b"reconnect it and try again" in resp
-    # And it is on the journal like every other refused start.
     assert event_records(caplog, "correction.crossover_v2_refused")
 
 
@@ -427,8 +403,7 @@ def test_apply_blocked_status_maps_to_409_with_named_issue(monkeypatch, status, 
 
 
 def test_apply_applied_status_still_maps_to_200(monkeypatch):
-    """The 409 mapping is status-content-driven, not blanket — a successful
-    apply must still read 200."""
+    """The 409 mapping depends on the status content."""
     from jasper.web import correction_crossover_v2_apply as v2host_mod
 
     monkeypatch.setattr(
@@ -450,9 +425,7 @@ def test_apply_applied_status_still_maps_to_200(monkeypatch):
 def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     monkeypatch, caplog,
 ):
-    """#2839 gate round: the apply 400 arm answered with a raw string and
-    journaled nothing.
-    """
+    """#2839"""
     from jasper.web import correction_crossover_v2_apply as v2host_mod
 
     monkeypatch.setattr(
@@ -465,11 +438,9 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
         return _handler
 
     def _levels(event: str) -> list[str]:
-        """Levels of THIS arm's records for ``event``."""
         return [r.levelname for r in event_records(caplog, event)]
 
-    # The fault half: a bare ValueError, exactly what json's non-finite
-    # refusal is.
+    # The fault: json's non-finite refusal is a bare ValueError.
     monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
         ValueError("Out of range float values are not JSON compliant: nan")
     ))
@@ -482,8 +453,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     assert not event_records(caplog, "correction.crossover_v2_refused")
     assert _levels("correction.crossover_v2_apply_fault") == ["ERROR"]
 
-    # The refusal half: same 400, recorded, one level down and under the
-    # vocabulary that already answers "a v2 route refused".
+    # The refusal: the same 400, one level down.
     caplog.clear()
     monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
         refusal_copy.CrossoverV2Refused("nothing to apply")
@@ -497,8 +467,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     assert not event_records(caplog, "correction.crossover_v2_apply_fault")
     assert _levels("correction.crossover_v2_refused") == ["WARNING"]
 
-    # A malformed body takes the refusal arm too, because the sibling this
-    # borrows from exempts it no more than a typed refusal.
+    # A malformed body is a refusal too.
     caplog.clear()
     monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
         correction_runtime.BadRequest("apply body must be an object")
@@ -508,11 +477,6 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     assert b"400" in resp.split(b"\r\n", 1)[0]
     assert event_records(caplog, "correction.crossover_v2_refused")
     assert _levels("correction.crossover_v2_refused") == ["WARNING"]
-
-
-# ---------------------------------------------------------------------------
-# Public surface unchanged.
-# ---------------------------------------------------------------------------
 
 
 def test_make_server_smoke():
@@ -550,7 +514,6 @@ def test_service_start_recovers_volume_before_program_graph(monkeypatch):
 def test_program_graph_startup_recovery_is_exact_and_fail_closed(
     monkeypatch, tmp_path, caplog,
 ):
-    """A fresh process converges a REAL abandoned program graph to its anchor."""
     import asyncio
     from contextlib import asynccontextmanager
     from jasper.active_speaker.camilla_yaml import (
@@ -566,8 +529,7 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
         protection_sections_by_role=_confirmed_protection(),
     )
     mutated = program_yaml.replace("gain: 0.0", "gain: -3.0", 1)
-    # The fixture is only honest if the real classifier really sees the two
-    # states this function is being asked to tell apart.
+    # The fixture must hold the two states that the classifier tells apart.
     assert protected_neutral_program_origin(program_yaml) is True
     assert protected_neutral_program_origin(mutated) is False
     assert protected_neutral_program_origin("devices: {}\n") is None
@@ -613,7 +575,7 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
         with caplog.at_level(logging.INFO):
             caplog.clear()
             asyncio.run(correction_setup._restore_protected_neutral_program_graph())
-        # The speaker is left running the persisted anchor's EXACT content.
+        # The persisted anchor's EXACT content runs.
         assert cam.active == anchor.read_text(encoding="utf-8")
         assert event_records(caplog, event), [
             r.getMessage() for r in caplog.records
@@ -632,10 +594,8 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
 
 
 def test_main_configures_root_logging_at_info(wizard_harness):
-    """``event=correction.crossover_apply_succeeded`` (and every other INFO
-    event this process logs) needs a root handler at INFO, or Python's
-    ``lastResort`` floors at WARNING and drops it silently.
-    """
+    """Without a root handler at INFO, Python's ``lastResort`` drops every INFO
+    event of this process."""
 
     wizard_harness(correction_setup, [])
     with bare_root_logger() as root:
@@ -778,11 +738,6 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     ] == results
 
 
-# ---------------------------------------------------------------------------
-# P4 auto-revert wiring (the verify-upload handler → session.auto_revert).
-# ---------------------------------------------------------------------------
-
-
 class _RecordingCam:
     def __init__(self) -> None:
         self.loads: list[str] = []
@@ -796,8 +751,7 @@ class _RecordingCam:
 
 
 class _CleanSessionVolumePlan:
-    """A benign session-volume plan for GET-envelope drives (no drain, no
-    recovery) so the lazy-ceiling read + status block stay no-ops."""
+    """No drain and no recovery: the lazy-ceiling read and status block are no-ops."""
 
     needs_recovery = False
 
@@ -806,10 +760,8 @@ class _CleanSessionVolumePlan:
 
 
 def test_crossover_envelope_surfaces_the_v2_capture_slot(monkeypatch):
-    """Finding D: /crossover/envelope's capture lookup must match crossover_v2:*
-    — it filtered only crossover_sweep:/level_ramp:crossover, so ``capture`` came
-    back null during a live v2 session and a page reload lost the session's
-    status (and the failure copy never reached the household)."""
+    """Without the slot, a page reload loses a live session's status and its failure
+    copy."""
     import json
 
     from jasper.web import correction_crossover_v2 as v2host
@@ -832,10 +784,8 @@ def test_crossover_envelope_surfaces_the_v2_capture_slot(monkeypatch):
 
 
 def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
-    """Finding E2: when the v2 conductor owns the unresolved session volume, the
-    recover-volume endpoint must drive SessionVolumePlan.recover_unresolved — the
-    legacy-lease path 409'd crossover_volume_recovery_not_required (the volume
-    holds no lease-unresolved state), leaving the recovery button dead."""
+    """The v2 plan owns the unresolved volume, so a 409 here leaves the recovery
+    button dead."""
     import json
 
     from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
@@ -864,8 +814,7 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
             return -15.0
 
     monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: _Cam())
-    # Production installs a fader owner before serving, and the v2 drains now
-    # refuse without one rather than falling back to a second authority.
+    # The v2 drains refuse without an installed fader owner.
     _owned = _Cam()
     seat_process_volume_owner(
         monkeypatch,
@@ -905,10 +854,8 @@ def _write_legacy_volume_safety_file(tmp_path) -> None:
 def test_crossover_reset_ignores_a_legacy_volume_safety_file(
     monkeypatch, tmp_path,
 ) -> None:
-    """The pre-v2 per-step leveler's read side used to hydrate
-    active_speaker_crossover_volume_safety.json as an unresolved latch even
-    after its writer was deleted, so a box that had not re-run install got
-    /crossover/reset refused forever."""
+    """The file has no writer now; a box that still holds it must not refuse the
+    reset forever."""
     import json
 
     _write_legacy_volume_safety_file(tmp_path)
@@ -928,9 +875,7 @@ def test_crossover_reset_ignores_a_legacy_volume_safety_file(
 def test_recover_volume_ignores_a_legacy_volume_safety_file(
     monkeypatch, tmp_path,
 ) -> None:
-    """Same legacy file as test_crossover_reset_ignores_a_legacy_volume_safety_file,
-    the other route: /crossover/recover-volume stays decided by the v2
-    session-volume plan alone, never by the retired file."""
+    """Only the v2 session-volume plan decides this route."""
     import json
 
 
