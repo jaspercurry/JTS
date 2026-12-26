@@ -77,8 +77,8 @@ def test_importing_wake_has_no_openwakeword_side_effect() -> None:
 
 
 @pytest.mark.skipif(
-    not (_module_installed("openwakeword") and _module_installed("sklearn")),
-    reason="openwakeword or scikit-learn is not installed here; CI installs both",
+    not _module_installed("openwakeword"),
+    reason="openwakeword is not installed here; CI installs it",
 )
 @pytest.mark.parametrize("use", [
     pytest.param(
@@ -93,19 +93,19 @@ def test_importing_wake_has_no_openwakeword_side_effect() -> None:
         id="doctor",
     ),
 ])
-def test_an_openwakeword_import_site_does_not_load_sklearn(use: str) -> None:
+def test_an_openwakeword_import_site_works_without_sklearn(use: str) -> None:
     """One process per product import site, so no site rides on another's
     guard. See jasper/voice/openwakeword_guard.py."""
     probe = (
         "import sys\n"
+        "sys.modules['sklearn'] = None  # not installed on a speaker\n"
         "try:\n"
         f"    {use}\n"
         "except BaseException:\n"
         "    pass  # missing model files are fine; the import already ran\n"
-        "assert 'openwakeword' in sys.modules, 'probe never reached openwakeword'\n"
-        "print('sklearn_loaded=' + str('sklearn' in sys.modules).lower())\n"
+        "print('imported=' + str('openwakeword' in sys.modules).lower())\n"
     )
-    assert _run_probe(probe).get("sklearn_loaded") is False
+    assert _run_probe(probe).get("imported") is True
 
 
 @pytest.mark.parametrize("module", ["sounddevice", "numpy"])

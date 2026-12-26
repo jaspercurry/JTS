@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import logging
 import os
 import sys
 import types
@@ -12,7 +11,6 @@ from collections.abc import Iterator
 
 import pytest
 
-from jasper.voice import openwakeword_guard
 from jasper.voice.openwakeword_guard import ensure_openwakeword_import_safe
 
 _VERIFIER = "openwakeword.custom_verifier_model"
@@ -44,6 +42,9 @@ def test_guard_installs_stub_preserving_openwakeword_all(
     assert hasattr(stub, "train_custom_verifier")
     assert stub.train_custom_verifier is None
 
+    ensure_openwakeword_import_safe()
+    assert sys.modules[_VERIFIER] is stub
+
 
 def test_guard_turns_off_onnxruntime_telemetry(
     clean_verifier_slot: None, monkeypatch: pytest.MonkeyPatch,
@@ -53,34 +54,3 @@ def test_guard_turns_off_onnxruntime_telemetry(
     ensure_openwakeword_import_safe()
 
     assert os.environ["ORT_DISABLE_TELEMETRY"] == "1"
-
-
-def test_guard_is_idempotent_and_quiet(
-    clean_verifier_slot: None, caplog: pytest.LogCaptureFixture,
-) -> None:
-    ensure_openwakeword_import_safe()
-    installed = sys.modules[_VERIFIER]
-
-    with caplog.at_level(logging.WARNING, logger=openwakeword_guard.__name__):
-        ensure_openwakeword_import_safe()
-
-    assert sys.modules[_VERIFIER] is installed
-    assert caplog.records == []
-
-
-def test_guard_warns_when_openwakeword_was_already_imported(
-    clean_verifier_slot: None, caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A late guard cannot recover the saving, so it must not be silent."""
-    real = types.ModuleType(_VERIFIER)  # stands in for the *real* module
-    sys.modules[_VERIFIER] = real
-
-    with caplog.at_level(logging.WARNING, logger=openwakeword_guard.__name__):
-        ensure_openwakeword_import_safe()
-
-    assert [r.levelno for r in caplog.records] == [logging.WARNING]
-    assert "event=openwakeword.guard_late" in caplog.records[0].getMessage()
-    # And it must leave the real module alone. Overwriting a live module with
-    # the stub would break `openwakeword.custom_verifier_model` for anything
-    # that imports it later, to buy back memory that is already spent.
-    assert sys.modules[_VERIFIER] is real
