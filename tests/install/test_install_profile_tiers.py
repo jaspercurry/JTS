@@ -255,7 +255,7 @@ _FULL_ONLY_STEPS = ("audio_cues",)
 _REQUIRED_ORDER = (
     ("support_files", "renderers"),
     ("support_files", "systemd_units"),
-    # The heal resolves the `jasper` gid and is a silent no-op without the group.
+    # The heal resolves the `jasper` gid.
     ("service_users", "state_modes"),
     # Directories are created with `install -g jasper`, so the group must exist.
     ("service_users", "alsa"),
@@ -271,9 +271,9 @@ _REQUIRED_ORDER = (
     # The step drops outputd.env lines that an older outputd exits 78 without, so the
     # new binary must be in place first (ADR-0529).
     ("outputd", "retired"),
-    # Before service_users the compartment re-assert is a silent no-op; before the
-    # python step there is no jasper.env to sweep a key out of; after the unit
-    # install the daemons that read the compartments already run.
+    # The compartment re-assert needs its group; before the python step there is no
+    # jasper.env to sweep a key out of; after the unit install the daemons that read
+    # the compartments already run.
     ("service_users", "secrets_perms"),
     ("jasper", "secrets_perms"),
     ("secrets_perms", "systemd_units"),

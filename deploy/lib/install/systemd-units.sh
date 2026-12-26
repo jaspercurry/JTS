@@ -377,11 +377,6 @@ enable_usbmic_relay() {
 
 activate_staged_unit_files() {
     local distro_unit
-    systemctl disable --now jasper-wiim-remote-mic.service \
-        >/dev/null 2>&1 || true
-    rm -f "${SYSTEMD_DIR}/jasper-wiim-remote-mic.service" \
-          "${SYSTEMD_DIR}/multi-user.target.wants/jasper-wiim-remote-mic.service"
-    rm -f "${LOCAL_SBIN_DIR}/jasper-outputd-unpark"
     # Distro Snapcast competes with the JTS-owned server on port 1704.
     for distro_unit in snapserver.service snapclient.service; do
         if systemctl list-unit-files "${distro_unit}" 2>/dev/null \

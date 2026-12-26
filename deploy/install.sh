@@ -30,8 +30,6 @@ STATE_DIR="/var/lib/jasper"
 SECRETS_DIR="/var/lib/jasper-secrets"
 INTSECRETS_DIR="/var/lib/jasper-intsecrets"
 SYSTEMD_DIR="/etc/systemd/system"
-# A variable, so that a test can confine the `rm` there to a temporary root.
-LOCAL_SBIN_DIR="/usr/local/sbin"
 INSTALL_PROFILE_DEFAULT="full"
 INSTALL_PROFILE_MARKER="${STATE_DIR}/install_profile"
 

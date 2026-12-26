@@ -685,6 +685,7 @@ def _run_install_jasper_on_a_streambox(
         'python3() { case "$2" in'
         ' venv) mkdir -p "$3/lib/python3.13/site-packages" ;;'
         ' *) command python3 "$@" ;; esac; }',
+        "ensure_secrets_dir() { :; }; ensure_intsecrets_dir() { :; }",
         "trap '_call_if_defined remove_staged_install_tree' EXIT",
     ]
     run = "install_jasper streambox >/dev/null"
