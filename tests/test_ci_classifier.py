@@ -486,8 +486,8 @@ def test_workflow_keeps_one_fail_closed_required_aggregate() -> None:
     assert "python3 scripts/ci-classify.py --docs-pytest-targets" in workflow
     # The pytest shards leave the static gates to this job.
     static = "\n".join(step.get("run", "") for step in jobs["python-policy"]["steps"])
-    for gate in ("ruff check .", "lint-imports", "mypy"):
-        assert f".venv/bin/{gate}" in static
+    for gate in ("bin/ruff check .", "bin/lint-imports", "bin/mypy", "scripts/docs-linkcheck.py"):
+        assert gate in static
 
     # Branch protection requires the check named `ci`, and it must be able to
     # observe every conditional lane and preflight.

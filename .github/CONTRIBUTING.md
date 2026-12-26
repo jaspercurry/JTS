@@ -146,8 +146,9 @@ blockers fixed before merge
   hardware-free suite in parallel (paid `tests/voice_eval` is never collected
   by default). A call with arguments runs pytest alone.
   Full CI's `pytest` job runs this lane in three shards, by file name.
-- **Python static checks** — CI's `python policy` job runs `ruff check .`,
-  `lint-imports` and `mypy` once. `scripts/test-fast` and `pre-commit` also run
+- **Static checks** — CI's `python policy` job runs `ruff check .`,
+  `lint-imports`, `mypy` and `python3 scripts/docs-linkcheck.py` (a dead local
+  Markdown link fails) once. `scripts/test-fast` and `pre-commit` also run
   ruff. Existing type debt is baselined; a new error fails.
 - **Rust gate** — `scripts/check-rust.sh` owns the pinned-toolchain formatting
   and Clippy pass for the whole workspace, on Linux and on macOS; use it before

@@ -38,24 +38,13 @@ jobs:
 
   docs:
     name: docs
-    # Documentation-only changes: inert prose under docs/, the root
-    # operational docs, the PR template, and the doc routing map.
+    # Markdown shipped inside the package tree is product data, not a document, so no
+    # change this lane can carry reaches it.
     #
-    # "Inert" is load-bearing. Markdown shipped inside the package tree is
-    # product data, not a document, so no change this lane can carry reaches it.
-    #
-    # The bundle is the registered set of tests that READ documentation --
-    # the tests AGENTS.md's Defaults -> Tests section calls for, which assert
-    # that a doc still says what the code does. Those are exactly the tests a
-    # prose edit can break, and they are pure text assertions. Counts are
-    # deliberately not quoted here; the bundle is expected to grow, and
-    # `scripts/ci-classify.py --docs-pytest-targets` is the one source of
-    # truth for its membership.
-    #
-    # The bundle RUNS tests/test_ci_classifier.py, so every docs PR
-    # re-validates the lane's own registration guard -- but that file is a
-    # bundle member, NOT an allowed companion, so a docs PR cannot edit the
-    # guard while only the edited guard runs.
+    # The bundle is the registered set of tests that read documentation: the ones a prose
+    # edit can break. It runs tests/test_ci_classifier.py, so every docs PR re-validates the
+    # lane's own registration guard -- but that file is NOT an allowed companion, so a docs
+    # PR cannot edit the guard while only the edited guard runs.
     needs: classify
     if: ${{ needs.classify.outputs.lane == 'docs' }}
     runs-on: ubuntu-latest
@@ -64,9 +53,6 @@ jobs:
       JASPER_VOICE_PROVIDER: gemini
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          # docs-linkcheck diffs base...head to find changed Markdown.
-          fetch-depth: 0
 
       - uses: ./.github/actions/setup-python-uv
 
@@ -75,11 +61,8 @@ jobs:
           python3 -m py_compile scripts/ci-classify.py
           .venv/bin/ruff check .
 
-      - name: Changed-Markdown local link check
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/docs-linkcheck.py --base "$BASE_SHA" --head "$HEAD_SHA"
+      - name: Local Markdown links
+        run: python3 scripts/docs-linkcheck.py
 
       - name: Complete registered documentation contract bundle
         run: |
@@ -182,6 +165,9 @@ jobs:
 
       - name: Types (mypy)
         run: .venv/bin/mypy
+
+      - name: Local Markdown links
+        run: python3 scripts/docs-linkcheck.py
 
   pytest:
     name: pytest (${{ matrix.shard }})

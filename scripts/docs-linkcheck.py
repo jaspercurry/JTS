@@ -4,20 +4,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Check local Markdown links and anchors in changed Markdown files.
+"""Check the local links and anchors of every Markdown file in the repository.
 
-This is a PR-fast check. It intentionally ignores external URLs and only
-checks links in Markdown files touched by the diff unless --all is passed,
-or the diff renames or deletes a file (an inbound link from an untouched
-file would otherwise go unchecked).
+External URLs are ignored.
 """
 
 from __future__ import annotations
 
-import argparse
 import html
 import re
-import subprocess
 import sys
 import unicodedata
 from bisect import bisect_right
@@ -61,57 +56,9 @@ class Issue:
         return f"{rel}:{self.line}: {self.message}: {self.target}"
 
 
-def repo_path(path: str) -> str:
-    return path.strip().removeprefix("./")
-
-
-def changed_files_from_git(base: str | None, head: str | None) -> tuple[tuple[str, ...], bool]:
-    """Touched paths, and whether any change is a rename or delete.
-
-    A renamed or deleted file of any type can break an inbound Markdown link
-    from a file this diff never touches, so the caller falls back to --all.
-    """
-    if base and head:
-        args = ["git", "diff", "--name-status", f"{base}...{head}"]
-    elif base:
-        args = ["git", "diff", "--name-status", base]
-    else:
-        args = ["git", "diff", "--name-status", "HEAD"]
-    result = subprocess.run(
-        args,
-        cwd=ROOT,
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    paths: list[str] = []
-    has_rename_or_delete = False
-    for line in result.stdout.splitlines():
-        if not line.strip():
-            continue
-        status, _, rest = line.partition("\t")
-        if status[:1] in "RD":
-            has_rename_or_delete = True
-        paths.extend(repo_path(path) for path in rest.split("\t") if path)
-    return tuple(paths), has_rename_or_delete
-
-
-def markdown_files(paths: tuple[str, ...]) -> tuple[Path, ...]:
-    files: list[Path] = []
-    for raw in paths:
-        path = ROOT / repo_path(raw)
-        if path.suffix.lower() not in MARKDOWN_SUFFIXES:
-            continue
-        if path.exists() and path.is_file():
-            files.append(path)
-    return tuple(sorted(set(files)))
-
-
 # Directories whose Markdown is third-party or generated, not the repo's own
-# docs. Excluded from `--all` so a populated `.venv` (e.g. site-packages docs
-# like the openai SDK's) or node_modules can't inject false link failures. The
-# default (diff) mode is unaffected — it only ever sees git-changed files.
+# docs. Excluded so a populated `.venv` (e.g. site-packages docs like the
+# openai SDK's) or node_modules can't inject false link failures.
 _EXCLUDED_DIRS = frozenset(
     {
         ".git",
@@ -288,55 +235,22 @@ def check_file(path: Path) -> tuple[Issue, ...]:
     return tuple(issues)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", help="base ref/SHA for git diff")
-    parser.add_argument("--head", help="head ref/SHA for git diff")
-    parser.add_argument(
-        "--changed-file",
-        action="append",
-        default=[],
-        help="repo-relative changed file; may be repeated",
-    )
-    parser.add_argument("--all", action="store_true", help="check every Markdown file")
-    args = parser.parse_args(argv)
-
+def main() -> int:
     try:
-        if args.all:
-            files = all_markdown_files()
-        else:
-            changed = tuple(repo_path(path) for path in args.changed_file)
-            if changed:
-                files = markdown_files(changed)
-            else:
-                changed, has_rename_or_delete = changed_files_from_git(
-                    args.base, args.head
-                )
-                files = (
-                    all_markdown_files()
-                    if has_rename_or_delete
-                    else markdown_files(changed)
-                )
-
-        if not files:
-            print("docs-linkcheck: no changed Markdown files to check")
-            return 0
-
-        issues: list[Issue] = []
-        for file in files:
-            issues.extend(check_file(file))
-
-        if issues:
-            print("docs-linkcheck: broken local Markdown links found", file=sys.stderr)
-            for issue in issues:
-                print(issue.format(), file=sys.stderr)
-            return 1
-
-        print(f"docs-linkcheck: checked {len(files)} Markdown file(s)")
-        return 0
-    except (OSError, UnicodeDecodeError, subprocess.CalledProcessError) as exc:
+        files = all_markdown_files()
+        issues = [issue for file in files for issue in check_file(file)]
+    except (OSError, UnicodeDecodeError) as exc:
         print(f"docs-linkcheck: {exc}", file=sys.stderr)
         return 2
+
+    if issues:
+        print("docs-linkcheck: broken local Markdown links found", file=sys.stderr)
+        for issue in issues:
+            print(issue.format(), file=sys.stderr)
+        return 1
+
+    print(f"docs-linkcheck: checked {len(files)} Markdown file(s)")
+    return 0
 
 
 if __name__ == "__main__":
