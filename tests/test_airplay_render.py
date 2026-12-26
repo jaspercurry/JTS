@@ -429,8 +429,8 @@ def test_airplay_ignores_garbage_bonded_delay(tmp_path: Path):
 
 
 def test_airplay_renderer_pins_ring_topology_offset_formula(tmp_path: Path):
-    """chunksize = target_level = 128, as in deploy/camilladsp/outputd-cutover.yml, so the
-    Camilla term is one chunk (ADR-0100)."""
+    """chunksize = target_level = 128, as in the flat startup graph, so the Camilla term
+    is one chunk (ADR-0100)."""
     dac_live = 248
     with JsonStatusSocket(
         {"dac": {"snd_pcm_delay_frames": dac_live}}, name="outputd.sock"

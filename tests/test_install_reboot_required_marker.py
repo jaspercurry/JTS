@@ -19,6 +19,7 @@ from .systemd_unit_helpers import value_for
 REPO_ROOT = Path(__file__).parent.parent
 MEMORY_RESILIENCE_SH = REPO_ROOT / "deploy" / "lib" / "install" / "memory-resilience.sh"
 BUILD_SANDBOX_SH = REPO_ROOT / "deploy" / "lib" / "install" / "build-sandbox.sh"
+RENDERERS_SH = REPO_ROOT / "deploy" / "lib" / "install" / "renderers.sh"
 INSTALL_SH = REPO_ROOT / "deploy" / "install.sh"
 GATED_UNIT = REPO_ROOT / "deploy" / "systemd" / "jasper-audio-hardware-reconcile.service"
 WIFI_RECOVER = REPO_ROOT / "deploy" / "bin" / "jasper-wifi-recover"
@@ -83,6 +84,38 @@ def test_two_migrations_dont_clobber_each_others_reason(tmp_path: Path) -> None:
     assert marker.read_text(encoding="utf-8") == "zram=resize pending\n"
     assert "resize pending" in r.stdout
     assert "cmdline updated" not in r.stdout
+
+
+@pytest.mark.parametrize(
+    ("lib", "variable", "step", "old", "added"),
+    [
+        (MEMORY_RESILIENCE_SH, "JTS_BOOT_CMDLINE_FILE", "migrate_cgroup_memory_enabled",
+         "console=tty1 cgroup_disable=memory rootwait\n",
+         "console=tty1 rootwait cgroup_enable=memory cgroup_memory=1 psi=1\n"),
+        (RENDERERS_SH, "JTS_BOOT_CONFIG_FILE", "reconcile_headless_boot_config",
+         "arm_64bit=1\n", "\nusb_max_current_enable=1\n"),
+    ],
+    ids=["cmdline", "config"],
+)
+def test_a_boot_file_is_on_the_card_before_it_replaces_the_old_one(
+    tmp_path: Path, lib, variable, step, old, added
+) -> None:
+    """The firmware partition has no journal: a power cut can leave an empty file."""
+    live = tmp_path / "boot.txt"
+    live.write_text(old, encoding="utf-8")
+    script = (
+        f"export {variable}={shlex.quote(str(live))}; cd {shlex.quote(str(tmp_path))}; n=0; "
+        "sync() { n=$((n + 1)); cp boot.txt live$n; [[ $# == 0 ]] || cp -- \"$2\" staged; }; "
+        f"{step}; {step}; echo syncs=$n"
+    )
+    r = _run(script, tmp_path / "reboot_required", source=lib)
+    assert r.returncode == 0, r.stderr
+    assert "syncs=2" in r.stdout.splitlines()
+    new = live.read_text(encoding="utf-8")
+    assert added in new
+    assert [
+        (tmp_path / name).read_text(encoding="utf-8") for name in ("live1", "staged", "live2")
+    ] == [old, new, new]
 
 
 def test_install_in_progress_marker_survives_the_window_and_the_exit_trap_clears_it(

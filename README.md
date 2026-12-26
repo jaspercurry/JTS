@@ -155,7 +155,7 @@ rust/              jasper-fanin (mixer), jasper-outputd (final output owner),
                      jasper-ring, jasper-pcm (format), jasper-resampler and crates
 c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
-                     ALSA/CamillaDSP templates, web assets (app.css)
+                     ALSA templates, web assets (app.css)
 scripts/           Laptop-side operator tools (deploy, logs, diagnostics)
 tests/             Hardware-free pytest suite; voice_eval/ makes paid calls
 docs/              Operator manuals, ADRs, designs

@@ -11,7 +11,10 @@ import pytest
 import yaml
 from yaml.nodes import MappingNode, ScalarNode
 
+from jasper.output.topology_store import new_topology_draft
+from jasper.sound.camilla_yaml import render_flat_cutover_configs
 from jasper.voice.tts_playout import TtsPlayout
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -66,7 +69,7 @@ def _single_mapping_value(node: MappingNode, key: str, *, label: str):
     return values[0]
 
 
-def _static_devices_volume_limit(text: str, *, label: str) -> float:
+def _devices_volume_limit(text: str, *, label: str) -> float:
     root = yaml.compose(text, Loader=yaml.SafeLoader)
     assert isinstance(root, MappingNode), f"{label}: root must be a YAML mapping"
     devices = _single_mapping_value(root, "devices", label=label)
@@ -93,17 +96,22 @@ def _static_devices_volume_limit(text: str, *, label: str) -> float:
     return value
 
 
-def test_every_static_camilladsp_config_caps_volume_at_zero_db() -> None:
-    yamls = sorted((REPO / "deploy" / "camilladsp").glob("*.yml"))
-    assert yamls, "deploy/camilladsp/*.yml not found (moved?)"
-    for path in yamls:
-        rel = path.relative_to(REPO)
-        text = path.read_text()
-        value = _static_devices_volume_limit(text, label=str(rel))
-        assert value <= 0.0, (
-            f"{rel}: devices.volume_limit {value} is positive — the project "
-            "safety ceiling caps the main fader at full scale (0 dB)."
-        )
+@pytest.mark.parametrize(
+    ("topology", "mutes_output_1"),
+    [
+        (new_topology_draft(), False),
+        (saved_topology(saved_group("mono"), hardware=saved_hardware("innomaker_hifi_amp_pro")), True),
+    ],
+    ids=["default", "mono"],
+)
+def test_the_flat_startup_graph_caps_volume_at_zero_db(
+    tmp_path, topology, mutes_output_1
+) -> None:
+    render_flat_cutover_configs(config_dir=tmp_path, topology=topology)
+    (path,) = tmp_path.iterdir()
+    text = path.read_text(encoding="utf-8")
+    assert ("as_out1_commission_mute" in text) is mutes_output_1
+    assert _devices_volume_limit(text, label=path.name) == 0.0
 
 
 @pytest.mark.parametrize(
@@ -118,8 +126,8 @@ def test_every_static_camilladsp_config_caps_volume_at_zero_db() -> None:
         "devices:\n  volume_limit: .nan\n",
     ],
 )
-def test_static_camilla_volume_limit_pin_rejects_ambiguous_ownership(
+def test_the_volume_limit_pin_rejects_ambiguous_ownership(
     text: str,
 ) -> None:
     with pytest.raises(AssertionError):
-        _static_devices_volume_limit(text, label="synthetic.yml")
+        _devices_volume_limit(text, label="synthetic.yml")

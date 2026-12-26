@@ -110,8 +110,11 @@ reconcile_headless_boot_config() {
 # JTS install — headless speaker: no desktop, no HDMI audio. The bare
 # dtoverlay= returns dtparam scope to the base DTB, which a preceding
 # overlay line would otherwise capture. Reboot required to apply.
+# usb_max_current_enable: a Pi 5 behind a USB-C power/data splitter gets no 5 A
+# PD answer, and must boot with full USB current without it.
 [all]
 gpu_mem=16
+usb_max_current_enable=1
 dtoverlay=
 dtparam=audio=off
 # END JTS HEADLESS BOOT
@@ -119,6 +122,7 @@ EOF
         sed -E \
             -e '/^[[:space:]]*# BEGIN JTS HEADLESS BOOT[[:space:]]*$/,/^[[:space:]]*# END JTS HEADLESS BOOT[[:space:]]*$/d' \
             -e '/^[[:space:]]*gpu_mem(_256|_512|_1024)?=[0-9]+[[:space:]]*(#.*)?$/d' \
+            -e '/^[[:space:]]*usb_max_current_enable=[0-9]+[[:space:]]*(#.*)?$/d' \
             -e '/^[[:space:]]*dtparam=audio(=[A-Za-z0-9]+)?[[:space:]]*(#.*)?$/d' \
             -e 's/^([[:space:]]*dtoverlay=vc4-kms-v3d)(,cma-[A-Za-z0-9]+)?([[:space:]]+#.*)?[[:space:]]*$/\1,cma-64\3/' \
             "$cfg"
@@ -133,7 +137,7 @@ EOF
     fi
     # The firmware partition is vfat with no journal, and a reboot comes next.
     mode="$(stat -c '%a' "$cfg" 2>/dev/null || stat -f '%Lp' "$cfg" 2>/dev/null || true)"
-    if ! { chmod "${mode:-644}" "$tmp" && mv -f "$tmp" "$cfg"; }; then
+    if ! { chmod "${mode:-644}" "$tmp" && sync -- "$tmp" && mv -f "$tmp" "$cfg"; }; then
         rm -f "$tmp"
         echo "  WARN: could not publish $cfg; boot config left as packaged."
         return 0
@@ -151,22 +155,6 @@ reconcile_usb_data_role() {
         echo "  $cfg not present; skipping USB data-role reconciliation."
         return 0
     fi
-    if grep -qE '^[[:space:]]*usb_max_current_enable=1' "$cfg"; then
-        echo "  usb_max_current_enable already present in $cfg."
-    else
-        cat >> "$cfg" <<'EOF'
-
-# JTS install — allow full USB current without 5A PD confirmation so a Pi 5
-# gadget box boots when powered through a USB-C power/data splitter (which
-# doesn't pass PD negotiation). No-op with a normal PD supply; safe with a
-# capable supply — undervoltage protection still guards a marginal one.
-# Reboot required to take effect. See reconcile_usb_data_role().
-[all]
-usb_max_current_enable=1
-EOF
-        echo "  usb_max_current_enable=1 added to $cfg (reboot required to apply)."
-    fi
-
     # Last in the file, so that the parser sees one final [all] decision.
     local python="${JASPER_SYSTEM_PYTHON:-python3}"
     # Not fatal: exit 74 already wrote the file, and the boot service runs this
@@ -177,30 +165,4 @@ EOF
         --boot-config "$cfg" \
         --udc-class-dir "${JASPER_UDC_CLASS_DIR:-/sys/class/udc}" ||
         echo "event=install.usb_role_reconcile_incomplete status=$?" >&2
-}
-
-tune_wifi_for_airplay() {
-    # powersave 2 = off: radio sleeps stall AirPlay 2's UDP, which has no
-    # retransmit. autoconnect-retries 0 = for ever. ipv6 link-local keeps fast
-    # .local resolution on iOS and macOS.
-    if ! command -v nmcli >/dev/null 2>&1; then
-        echo "  nmcli not present; skipping WiFi power-save tweak."
-        return 0
-    fi
-    local wlan_conn
-    wlan_conn=$(nmcli -t -f NAME,DEVICE c show --active 2>/dev/null \
-        | awk -F: '$2=="wlan0" {print $1; exit}')
-    if [[ -z "$wlan_conn" ]]; then
-        echo "  no active wlan0 connection; skipping WiFi power-save tweak."
-        return 0
-    fi
-    nmcli c modify "$wlan_conn" \
-        connection.autoconnect yes \
-        connection.autoconnect-retries 0 \
-        802-11-wireless.powersave 2 \
-        ipv6.method link-local \
-        2>/dev/null || true
-    # Some brcmfmac variants refuse this; the change then waits for a reconnect.
-    nmcli dev reapply wlan0 2>/dev/null || true
-    echo "  WiFi power-save disabled, autoconnect retries set to forever, and link-local IPv6 enabled on connection '$wlan_conn'."
 }

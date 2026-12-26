@@ -300,8 +300,12 @@ migrate_cgroup_memory_enabled() {
         done
         printf '\n'
     } > "${cmdline_file}.tmp"
+    chmod 0644 "${cmdline_file}.tmp"
+    # The firmware partition is vfat with no journal, and a Pi with an empty
+    # cmdline.txt does not boot.
+    sync -- "${cmdline_file}.tmp"
     mv "${cmdline_file}.tmp" "${cmdline_file}"
-    chmod 0644 "${cmdline_file}"
+    sync
     local added="${to_add[*]}"
     [[ -n "${added}" ]] || added="none"
     local reason

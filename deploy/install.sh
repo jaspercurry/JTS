@@ -167,7 +167,6 @@ INSTALL_STEPS=(
     "renderers|both|install_renderers|build/install shairport-sync, nqptp, librespot and bluez-alsa"
     "headless_boot|both|reconcile_headless_boot_config|trim the Pi boot config for headless operation"
     "usb_role|both|reconcile_usb_data_role|reconcile the USB data role from board topology"
-    "wifi_airplay|both|tune_wifi_for_airplay|disable WiFi power-save on the active wlan0 connection"
     "jasper|both|install_jasper|copy the Python package and build the venv of the profile"
     # nginx and jasper-web share one table of public paths, so the routes follow
     # the code at once: an install that stops further down keeps its pages.
@@ -176,6 +175,8 @@ INSTALL_STEPS=(
     # its no-provider park needs the cue WAVs (AGENTS.md non-negotiable 6, #4814). A
     # row that makes something a unit needs comes before the unit rows.
     "audio_cues|full|regenerate_audio_cues|regenerate the local audio cues"
+    # Before secrets_perms, which gives the stash to jasper-web.
+    "wifi|both|adopt_active_wifi|turn off power-save on the active Wi-Fi profile and seed the recovery stash"
     "secrets_perms|both|reassert_secrets_compartment_perms|re-assert the /var/lib/jasper-secrets compartment"
     "intsecrets_perms|both|reassert_intsecrets_compartment_perms|re-assert the /var/lib/jasper-intsecrets compartment"
     "output_hw_state|both|ensure_output_hardware_state|write output hardware state before the Camilla statefile seed"
@@ -194,7 +195,6 @@ INSTALL_STEPS=(
     "state_modes|both|heal_shared_state_modes|heal the group modes on shared state files an upgrade left behind"
     "retired|both|retire_leftovers|retire the files earlier releases left behind"
     "systemd_units|both|install_systemd_units|install, enable and start the systemd units of the profile"
-    "wifi_guardian|both|migrate_wifi_guardian|seed the WiFi guardian recovery stash"
     "memory_resilience|both|migrate_memory_resilience|apply the sysctl, MGLRU and zram memory resilience"
     "cgroup_memory|both|migrate_cgroup_memory_enabled|add the memory cgroup/PSI kernel args"
     "journald|both|install_journald_persistent_storage|enable persistent journald storage"

@@ -788,11 +788,15 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         else ""
     )
     requirements = paths["repo"] / "deploy/.requirements-streambox.txt"
-    editable = f"--no-deps -e {install_dir}[streambox]"
-    staged_requirements = f"--require-hashes --no-deps -r {requirements}"
+    editable = f"--no-deps --no-build-isolation -e {install_dir}[streambox]"
+    staged_requirements = (
+        f"--require-hashes --no-deps --no-build-isolation -r {requirements}"
+    )
 
     if scenario in ("published", "orphaned_done_tree"):
         assert result.returncode == 0, result.stdout + result.stderr
+        tools = pip_calls.split("install --upgrade ")[1].splitlines()[0].split()
+        assert all("==" in tool for tool in tools), tools
         assert f"install {staged_requirements}" in pip_calls
         assert f"install {editable}" in pip_calls
         assert {p.name for p in install_dir.iterdir()} == {".venv", *_LIVE_ENTRIES}
@@ -1188,7 +1192,10 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
 def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fetches):
     camilla = tmp_path / "opt/camilladsp/camilladsp"
     camilla.parent.mkdir(parents=True)
-    (tmp_path / "etc/camilladsp").mkdir(parents=True)
+    # Only render_flat_cutover_configs writes it: the muted output of a mono layout.
+    graph = tmp_path / "etc/camilladsp/outputd-cutover.yml"
+    graph.parent.mkdir(parents=True)
+    graph.write_text("rendered\n", encoding="utf-8")
     camilla.write_text(f"#!/bin/sh\necho CamillaDSP {reports}\n", encoding="utf-8")
     camilla.chmod(0o755)
     stamped = f"stamp_artifact {shlex.quote(str(camilla))} {stamp}\n" if stamp else ""
@@ -1197,13 +1204,15 @@ def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fe
         f"set -euo pipefail\nROOT={shlex.quote(str(tmp_path))}\nREPO_DIR={shlex.quote(str(REPO_ROOT))}\n"
         f"SYSTEMD_DIR=\"$ROOT/systemd\"\nsource {shlex.quote(str(_SYSTEMD_UNITS_LIB))}\n"
         f"source {shlex.quote(str(_BUILD_SANDBOX_LIB))}\n"
-        f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'dsp-runtime.sh'))}\ninstall() {{ :; }}\n{stamped}"
+        f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'dsp-runtime.sh'))}\n{stamped}"
+        'install() { [[ "$1" == -d ]] || cp -- "${@: -2}"; }\n'
         + _CAMILLA_SITE.replace("curl() {", f"curl() {{ : > {shlex.quote(str(fetched))};")
     )
 
     result = run_bash(["-c", script], timeout=30)
 
     assert result.returncode == 0, result.stderr
+    assert graph.read_text(encoding="utf-8") == "rendered\n"
     assert fetched.exists() is fetches
     assert (camilla.read_text(encoding="utf-8") == "new\n") is fetches
     assert Path(f"{camilla}.jts-key").read_text(encoding="utf-8").split()[0] == "0"
@@ -1463,6 +1472,7 @@ def _run_reconcile_headless_boot_config(cfg_path: Path) -> None:
         "dtoverlay=vc4-kms-v3d,cma-256\ngpu_mem=64\n[pi5]\ngpu_mem=128\n",
         "dtparam=audio  # bare form means on\ngpu_mem_512=64\n",
         "dtparam=audio=on # codec\ndtoverlay=vc4-kms-v3d  # display\n",
+        "arm_64bit=1\nusb_max_current_enable=0\n",
         "arm_64bit=1",
     ],
 )
@@ -1480,6 +1490,9 @@ def test_reconcile_headless_boot_config_owns_directives_and_is_idempotent(
 
     lines = [line.strip() for line in once.splitlines()]
     assert lines.count("gpu_mem=16") == 1
+    assert [line for line in lines if line.startswith("usb_max_current_enable=")] == [
+        "usb_max_current_enable=1"
+    ]
     assert lines.count("dtparam=audio=off") == 1
     assert lines.count("dtoverlay=") == 1
     assert lines.index("dtoverlay=") == lines.index("dtparam=audio=off") - 1
@@ -1526,7 +1539,7 @@ def _run_reconcile_usb_data_role(
     return result.stdout
 
 
-def test_reconcile_usb_data_role_keeps_pi5_peripheral_and_power_fix(tmp_path):
+def test_reconcile_usb_data_role_keeps_pi5_peripheral(tmp_path):
     cfg = tmp_path / "config.txt"
     cfg.write_text("# stock\ndtparam=audio=on\n", encoding="utf-8")
     _run_reconcile_usb_data_role(
@@ -1535,7 +1548,6 @@ def test_reconcile_usb_data_role_keeps_pi5_peripheral_and_power_fix(tmp_path):
     )
     text = cfg.read_text(encoding="utf-8")
     assert "dtoverlay=dwc2,dr_mode=peripheral" in text
-    assert "usb_max_current_enable=1" in text
 
 
 def test_reconcile_usb_data_role_migrates_zero_to_output_safe_host(tmp_path):
@@ -1551,7 +1563,6 @@ def test_reconcile_usb_data_role_migrates_zero_to_output_safe_host(tmp_path):
     text = cfg.read_text(encoding="utf-8")
     assert "dtoverlay=dwc2,dr_mode=host" in text
     assert "dtoverlay=dwc2,dr_mode=peripheral" not in text
-    assert "usb_max_current_enable=1" in text
 
 
 def test_reconcile_usb_data_role_zero_i2s_keeps_peripheral(tmp_path):
@@ -1574,7 +1585,6 @@ def test_reconcile_usb_data_role_is_idempotent(tmp_path):
     twice = cfg.read_text(encoding="utf-8")
     assert once == twice
     assert twice.count("dtoverlay=dwc2,dr_mode=peripheral") == 1
-    assert twice.count("usb_max_current_enable=1") == 1
 
 
 def test_install_enables_wifi_recover_timer_with_now():
@@ -1775,16 +1785,6 @@ def test_install_curl_fetches_are_bounded_and_retried():
                 assert "--max-time" in stripped, (path, stripped)
 
 
-def test_pip_toolchain_bootstrap_is_exact_pinned():
-    """An unpinned `--upgrade pip wheel` resolves a new toolchain on every deploy."""
-    text = "\n".join(_installer_shell_texts().values())
-    assert re.search(
-        r'pip" install --upgrade pip==\d+\.\d+(\.\d+)? wheel==\d+\.\d+(\.\d+)?',
-        text,
-    )
-    assert 'install --upgrade pip wheel' not in text
-
-
 @pytest.mark.parametrize("exported", [True, False])
 def test_install_stops_without_the_exported_requirements(tmp_path, exported):
     """There is no fallback to open version ranges."""
@@ -1865,8 +1865,7 @@ def test_write_build_manifest_records_sha_and_verified_status(tmp_path):
     assert "JASPER_INSTALL_STATUS=ok" in manifest
 
 
-def test_write_build_manifest_preserves_prior_full_and_branch(tmp_path):
-    """The `[[ -z x ]] && x=$(grep ...)` fallback lines must not abort under set -e."""
+def test_a_manifest_of_an_unknown_build_does_not_name_the_previous_one(tmp_path):
     state = tmp_path / "state"
     state.mkdir()
     (state / "build.txt").write_text(
@@ -1878,14 +1877,15 @@ def test_write_build_manifest_preserves_prior_full_and_branch(tmp_path):
     result = _run_install_snippet(
         "write_build_manifest",
         state_dir=state,
-        repo_dir=tmp_path / "not-a-git-repo",  # no env, no git: prior manifest
+        repo_dir=tmp_path / "not-a-git-repo",
     )
     assert result.returncode == 0, result.stderr
-    manifest = (state / "build.txt").read_text(encoding="utf-8")
-    assert "JASPER_GIT_SHA=cafe123" in manifest
-    assert "JASPER_GIT_SHA_FULL=cafe123456789" in manifest
-    assert "JASPER_GIT_BRANCH=release" in manifest
-    assert "JASPER_INSTALL_STATUS=ok" in manifest
+    manifest = (state / "build.txt").read_text(encoding="utf-8").splitlines()
+    assert manifest[:3] == [
+        "JASPER_GIT_SHA=unknown",
+        "JASPER_GIT_SHA_FULL=unknown",
+        "JASPER_GIT_BRANCH=unknown",
+    ]
 
 
 def test_write_build_manifest_is_atomic_tempfile_rename():
@@ -1939,33 +1939,6 @@ def test_resolve_build_sha_short_prefers_deploy_env(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "feedface"
-
-
-def test_resolve_build_sha_short_falls_back_to_prior_manifest(tmp_path):
-    state = tmp_path / "state"
-    state.mkdir()
-    (state / "build.txt").write_text(
-        "JASPER_GIT_SHA=deadbee\nJASPER_GIT_SHA_FULL=deadbeef00\n"
-        "JASPER_GIT_BRANCH=main\nJASPER_INSTALL_STATUS=ok\n",
-        encoding="utf-8",
-    )
-    result = _run_install_snippet(
-        "resolve_build_sha_short",
-        state_dir=state,
-        repo_dir=tmp_path / "not-a-git-repo",  # no env, no git: prior manifest
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "deadbee"
-
-
-def test_resolve_build_sha_short_unknown_when_nothing_available(tmp_path):
-    result = _run_install_snippet(
-        "resolve_build_sha_short",
-        state_dir=tmp_path,
-        repo_dir=tmp_path / "not-a-git-repo",
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "unknown"
 
 
 def test_build_manifest_not_written_during_python_runtime_install():
@@ -2194,42 +2167,29 @@ def test_a_low_memory_host_parks_its_audio_once(tmp_path, memtotal_kb, calls):
 
 
 @pytest.mark.parametrize(
-    ("source", "artifact", "step", "did"),
+    ("source", "artifact", "step"),
     [
         (
             "rust/src",
             "cache/target/release/jasper-fanin",
             "build_install_rust_daemon jasper-fanin $ROOT/cache",
-            ["park", "build"],
         ),
         (
             "c/jts-ring-ioplug/src",
             "cache/libasound_module_pcm_jts_ring.so",
             "build_install_jts_ring_ioplug $ROOT/cache",
-            ["park", "build"],
-        ),
-        (
-            "deploy/.requirements-full.txt",
-            "opt/.venv/pyvenv.cfg",
-            "install_staged_dependencies full",
-            ["park"],
         ),
     ],
 )
 def test_only_an_unchanged_source_and_artifact_skip_the_build_and_the_park(
-    tmp_path, source, artifact, step, did
+    tmp_path, source, artifact, step
 ):
     """`replaced`: another installer built into the same path without a stamp."""
     inputs = tmp_path / "repo" / source
     inputs.parent.mkdir(parents=True)
     inputs.write_text("one\n", encoding="utf-8")
-    pip = tmp_path / "opt/.venv/bin/pip"
-    pip.parent.mkdir(parents=True)
-    pip.write_text("#!/bin/sh\n", encoding="utf-8")
-    pip.chmod(0o755)
-    (tmp_path / "opt/.venv/pyvenv.cfg").touch()
     script = f"""
-ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo; INSTALL_DIR=$ROOT/opt
+ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo
 JTS_RING_IOPLUG_PROVENANCE=$ROOT/record; JTS_RING_ALSA_PLUGIN_DIR=$ROOT; FANIN_BIN=$ROOT/bin/fanin
 artifact=$ROOT/{artifact}
 chown() {{ :; }}; install_file_atomic() {{ :; }}; record_ring_ioplug_provenance() {{ :; }}
@@ -2252,7 +2212,88 @@ done
         for line in result.stdout.splitlines()
         if line.startswith("event ")
     ]
+    did = ["park", "build"]
     assert events == ["first", *did, "unchanged", "changed", *did, "replaced", *did]
+
+
+@pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
+def test_pip_runs_only_for_a_new_input_or_a_damaged_venv(tmp_path):
+    """`reverted`: a failed run changed the venv, so the stamp of the old lock is
+    not true any more."""
+    (tmp_path / "repo/jasper").mkdir(parents=True)
+    (tmp_path / "repo/deploy").mkdir()
+    # An install that stopped while it made the venv.
+    (tmp_path / "opt/.venv/bin").mkdir(parents=True)
+    fake_pip = tmp_path / "pip"
+    fake_pip.write_text(
+        """#!/usr/bin/env bash
+site="$ROOT/opt/.venv/lib/python3.13/site-packages"
+case "$*" in
+    --version) exit ;;
+    *" -r "*) echo "event locked"; mkdir -p "$site/dep-1.dist-info" ;;
+    *" -e "*) echo "event editable"; [[ ! -e "$ROOT/fail" ]] || exit 1
+              touch "$ROOT/opt/.venv/bin/jasper-voice" ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    fake_pip.chmod(0o755)
+    script = f"""
+export ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo; INSTALL_DIR=$ROOT/opt; ENV_DIR=$ROOT/etc
+venv=$INSTALL_DIR/.venv; lock=$REPO_DIR/deploy/.requirements-streambox.txt
+echo one >"$lock"; echo one >"$REPO_DIR/pyproject.toml"
+for step in ensure_state_dir ensure_secrets_dir ensure_intsecrets_dir _seed_streambox_env; do
+    eval "$step() {{ :; }}"
+done
+install() {{ mkdir -p "${{@: -1}}"; }}
+python3() {{
+    [[ "$2" == venv ]] || return 0
+    echo "event venv"; cp "$ROOT/pip" "$3/bin/pip"; touch "$3/pyvenv.cfg"
+}}
+park_units_before_build() {{ echo "event park"; }}
+JASPER_RETIRED_PYTHON_PACKAGES=(old "old-*.dist-info")
+mkdir -p "$venv"/lib/python3.13/site-packages/{{old,old-1.dist-info}}
+for pass in first unchanged source lock pyproject tools wakeword package script failed reverted; do
+    echo "event $pass"
+    case $pass in
+        source) echo new >"$REPO_DIR/jasper/new.py" ;;
+        lock) echo two >"$lock" ;;
+        pyproject) echo two >"$REPO_DIR/pyproject.toml" ;;
+        tools) PYTHON_BUILD_TOOLS=(pip==0) ;;
+        wakeword) OPENWAKEWORD_REQUIREMENT=openwakeword==0 ;;
+        package) rm -r "$venv"/lib/python3.13/site-packages/dep-1.dist-info ;;
+        script) rm "$venv/bin/jasper-voice" ;;
+        failed) echo three >"$lock"; touch "$ROOT/fail" ;;
+        reverted) echo two >"$lock"; rm "$ROOT/fail" ;;
+    esac
+    ( set -e; install_jasper streambox ); rc=$?; (( rc == 0 )) || echo "event rc=$rc"
+done
+ls "$venv/lib/python3.13/site-packages" | sed 's/^/event /'
+"""
+
+    result = _run_contained_build(f"{{ set +e; {script} }}")
+
+    assert result.returncode == 0, result.stderr
+    events = [
+        line.split()[1]
+        for line in result.stdout.splitlines()
+        if line.startswith("event ")
+    ]
+    ran = ["park", "locked", "editable"]
+    assert events == [
+        "first", "park", "venv", "locked", "editable",
+        "unchanged",
+        "source",
+        "lock", *ran,
+        "pyproject", *ran,
+        "tools", *ran,
+        "wakeword", *ran,
+        "package", *ran,
+        "script", *ran,
+        "failed", *ran, "rc=1",
+        "reverted", *ran,
+        "dep-1.dist-info",
+    ]
 
 
 def test_a_failed_rust_build_installs_and_stamps_nothing(tmp_path):

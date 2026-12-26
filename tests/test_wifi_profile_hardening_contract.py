@@ -41,13 +41,3 @@ def test_guardian_harden_profile_matches_contract():
         assert f"{key} {value}" in body, (
             f"jasper-wifi-guardian harden_profile is missing `{key} {value}`"
         )
-
-
-def test_install_tune_wifi_matches_contract():
-    body = _bash_func_body(
-        ROOT / "deploy/lib/install/renderers.sh", "tune_wifi_for_airplay"
-    )
-    for key, value in REQUIRED_PAIRS:
-        assert f"{key} {value}" in body, (
-            f"tune_wifi_for_airplay is missing `{key} {value}`"
-        )

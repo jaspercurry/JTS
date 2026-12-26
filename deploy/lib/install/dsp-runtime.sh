@@ -80,12 +80,6 @@ install_camilladsp() {
         rm -rf "${tmpdir}"
         echo "Installed CamillaDSP to ${CAMILLA_DIR}/camilladsp"
     fi
-
-    # A template: render_outputd_cutover_config writes the real one when the
-    # Python package and the output hardware state are there.
-    install -m 0644 \
-        "${REPO_DIR}/deploy/camilladsp/outputd-cutover.yml" \
-        "${CAMILLA_CONF}/outputd-cutover.yml"
 }
 
 ensure_output_hardware_state() {
