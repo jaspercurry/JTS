@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import signal as scipy_signal
+import scipy
 
 from jasper.audio_measurement.response.band_ladders import OCTAVE_BAND_CENTERS_HZ, OCTAVE_BANDS_HZ
 
@@ -60,12 +60,12 @@ def octave_band(samples: np.ndarray, sample_rate: int, edges_hz: tuple[float, fl
     rather than in its decay; the lead is how far before a sound that
     ringing reaches, so an integral started that early holds the whole of it.
     """
-    sos = scipy_signal.butter(FILTER_ORDER, edges_hz, btype="bandpass", fs=sample_rate, output="sos")
+    sos = scipy.signal.butter(FILTER_ORDER, edges_hz, btype="bandpass", fs=sample_rate, output="sos")
     probe = np.zeros(sample_rate // 2)
     probe[0] = 1.0
-    spread = np.cumsum(scipy_signal.sosfilt(sos, probe) ** 2)
+    spread = np.cumsum(scipy.signal.sosfilt(sos, probe) ** 2)
     lead = int(np.argmax(spread >= FILTER_ENERGY_SHARE * spread[-1]))
-    return scipy_signal.sosfilt(sos, np.asarray(samples, dtype=np.float64)[::-1])[::-1], lead
+    return scipy.signal.sosfilt(sos, np.asarray(samples, dtype=np.float64)[::-1])[::-1], lead
 
 
 def _slope_db_per_s(level_db: np.ndarray, sample_rate: int) -> tuple[float, float]:

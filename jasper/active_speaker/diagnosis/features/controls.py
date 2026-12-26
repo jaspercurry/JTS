@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
-from scipy.signal import group_delay as _scipy_group_delay
+import scipy
 
 from jasper.active_speaker.diagnosis.feature_optics import biquad_peaking
 from jasper.audio_measurement.response.excess_phase import (
@@ -117,7 +117,7 @@ def _run_controls(
         far = (ep.freqs < f0 * 2**-2) | (ep.freqs > f0 * 2**2)
         offset = float(np.nanmedian(difference[far])) if far.any() else 0.0
         recovered = float(np.interp(f0, ep.freqs, difference) - offset)
-        _, filter_gd = _scipy_group_delay(coeffs, w=2 * np.pi * ep.freqs / sample_rate)
+        _, filter_gd = scipy.signal.group_delay(coeffs, w=2 * np.pi * ep.freqs / sample_rate)
         filter_gd_us = filter_gd / sample_rate * 1e6
         expected = float(
             np.interp(f0, ep.freqs, filter_gd_us)

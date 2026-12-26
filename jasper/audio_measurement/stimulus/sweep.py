@@ -2,11 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synchronized swept-sine (ESS) generation per Novak et al. 2015.
+"""Synchronized swept-sine (ESS) generation: Novak, Lotton and Simon, JAES 63(10), 2015.
 
-Synchronized rather than vanilla Farina ESS: harmonic-distortion impulses fall
-at integer-fraction offsets of the linear IR, so deconvolution can discard them
-(JAES 61(7), Novak, Lotton, Simon). The sweep only, no inverse filter:
+Deconvolution puts harmonic N's impulse ``L·ln(N)`` ahead of the linear IR, where
+a window can take it or leave it. The sweep only, no inverse filter:
 :mod:`jasper.audio_measurement.response.deconv` inverts at IR-extract time.
 """
 from __future__ import annotations
@@ -98,7 +97,7 @@ def synchronized_sweep_metadata(
             f"increase sample_rate or lower f2"
         )
 
-    # The integer cycle count at f1 makes the harmonic-impulse offsets predictable.
+    # A whole number of cycles at f1 keeps each harmonic in phase with the sweep; L alone sets its offset.
     L_initial = duration_approx_s / math.log(f2 / f1)
     n_cycles_at_f1 = round(L_initial * f1)
     if n_cycles_at_f1 < 1:
