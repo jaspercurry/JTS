@@ -5,11 +5,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 
 import pytest
 
 from jasper.platform.atomic_io import flock_held
+from jasper.platform.systemd import no_hold
 from jasper.volume.volume_carrier import CamillaCarrier
 from jasper.camilla import apply as dsp_apply
 from jasper.camilla.volume_owner import install_volume_owner
@@ -58,10 +60,26 @@ def audition(tmp_path, monkeypatch):
     return volume_floor_tone.VolumeFloorToneSession(), camilla, carrier.volume_owner
 
 
-async def _start(session, camilla) -> dict:
+async def _start(session, camilla, idle_hold=no_hold) -> dict:
     return await session.start_or_update(
-        {"volume_floor_db": -40.0}, camilla_factory=lambda: camilla,
+        {"volume_floor_db": -40.0}, camilla_factory=lambda: camilla, idle_hold=idle_hold,
     )
+
+
+async def test_a_tone_holds_the_idle_exit_until_the_fader_is_back(audition):
+    """A tone may play as long as the idle limit of jasper-web after its last request."""
+    session, camilla, _owner = audition
+    fader_at_release = []
+
+    @contextlib.contextmanager
+    def idle_hold(_label):
+        yield
+        fader_at_release.append(camilla._db)
+
+    await _start(session, camilla, idle_hold)
+    assert fader_at_release == []
+    await session.stop(reason="stop")
+    assert fader_at_release == [pytest.approx(HOUSEHOLD_DB)]
 
 
 @pytest.mark.parametrize(
@@ -146,7 +164,7 @@ async def test_an_update_that_fails_stops_the_tone(audition, caplog, failure: st
     caplog.set_level(logging.INFO, logger="jasper")
     await _start(session, camilla)
     update = asyncio.create_task(session.start_or_update(
-        {"volume_floor_db": -30.0}, camilla_factory=lambda: camilla,
+        {"volume_floor_db": -30.0}, camilla_factory=lambda: camilla, idle_hold=no_hold,
     ))
     if failure == "refused":
         camilla.mute_accepted = False

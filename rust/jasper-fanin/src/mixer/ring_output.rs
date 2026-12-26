@@ -105,7 +105,7 @@ pub(super) struct RingOutput {
 
 /// Turn a `RingWriter::create_or_attach` failure into the error `Mixer::new` returns,
 /// logging the matching journal event. `config_error` means the declared geometry
-/// cannot work, and carries the [`crate::ConfigClassError`] marker that parks the unit;
+/// cannot work, and carries the [`jasper_daemon::ConfigClassError`] marker that parks the unit;
 /// `open_error` means the ring could not be opened right now.
 ///
 /// Apart from `Mixer::new`, which needs ALSA, so a hardware-free test reaches the park
@@ -116,7 +116,7 @@ pub(crate) fn ring_open_error(path: &str, error: std::io::Error) -> anyhow::Erro
             "event=fanin.ring.config_error path={} detail={}",
             path, error,
         );
-        anyhow::Error::new(error).context(crate::ConfigClassError)
+        anyhow::Error::new(error).context(jasper_daemon::ConfigClassError)
     } else {
         warn!(
             "event=fanin.ring.open_error path={} kind={:?} detail={} — \

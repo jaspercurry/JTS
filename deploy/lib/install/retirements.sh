@@ -90,6 +90,7 @@ JASPER_RETIRED_FILES=(
     "/usr/local/sbin/jasper-camilla-crossover-guard"
     "/etc/systemd/system/jasper-usbsink-volume.service"
     "/etc/systemd/system/multi-user.target.wants/jasper-usbsink-volume.service"
+    "/etc/nginx/snippets/jts-proxy-headers.conf"
 )
 
 # Names in site-packages that earlier locks installed: pip deletes nothing that left the

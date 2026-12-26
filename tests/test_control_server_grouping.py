@@ -143,9 +143,11 @@ def test_a_request_that_the_config_rules_refuse_changes_nothing(box, body):
 
 @pytest.mark.parametrize(("field", "value", "message"), [
     ("trim_db", "loud", "trim_db must be a number"),
+    ("trim_db", float("inf"), "trim_db must be a number"),
     ("client_latency_ms", "soon", "client_latency_ms must be an integer"),
     ("client_latency_ms", float("inf"), "client_latency_ms must be an integer"),
     ("left_delay_ms", {}, "left_delay_ms must be a number"),
+    ("left_delay_ms", float("nan"), "left_delay_ms must be a number"),
     ("right_delay_ms", None, "right_delay_ms must be a number"),
 ])
 def test_grouping_set_optional_field_invalid_type_returns_exact_400(box, field, value, message):

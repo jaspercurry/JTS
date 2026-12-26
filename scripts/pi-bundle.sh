@@ -43,10 +43,11 @@ dmesg -T --since "$since" 2>/dev/null | redact_jasper_diagnostics \
     done
 } | redact_jasper_diagnostics > "$DIR/jasper.env.txt" 2>/dev/null || true
 # The shipped baseline. config_path in /var/lib/camilladsp/outputd-statefile.yml names the graph in use.
-cp /etc/camilladsp/outputd-cutover.yml "$DIR/camilladsp.yml" 2>/dev/null || true
-cp /var/lib/camilladsp/outputd-statefile.yml "$DIR/camilladsp-statefile.yml" 2>/dev/null || true
-cp /etc/asound.conf "$DIR/asoundrc" 2>/dev/null || true
-cp /etc/modules-load.d/snd-aloop.conf "$DIR/snd-aloop.conf" 2>/dev/null || true
+cat /etc/camilladsp/outputd-cutover.yml 2>&1 | redact_jasper_diagnostics > "$DIR/camilladsp.yml" || true
+cat /var/lib/camilladsp/outputd-statefile.yml 2>&1 \
+    | redact_jasper_diagnostics > "$DIR/camilladsp-statefile.yml" || true
+cat /etc/asound.conf 2>&1 | redact_jasper_diagnostics > "$DIR/asoundrc" || true
+cat /etc/modules-load.d/snd-aloop.conf 2>&1 | redact_jasper_diagnostics > "$DIR/snd-aloop.conf" || true
 
 # Redacted: an operator's hotfix can have a secret in an inline Environment=.
 for unit in jasper-camilla.service jasper-voice.service; do
@@ -60,14 +61,14 @@ done
     echo; echo "== arecord -L =="; arecord -L 2>&1
     echo; echo "== aplay -l =="; aplay -l 2>&1
     echo; echo "== arecord -l =="; arecord -l 2>&1
-} > "$DIR/alsa-devices.txt"
+} | redact_jasper_diagnostics > "$DIR/alsa-devices.txt" || true
 
 systemctl status --no-pager "${units[@]}" \
     2>&1 | redact_jasper_diagnostics > "$DIR/systemctl-status.txt" || true
 
 sqlite3 /var/lib/jasper/usage.db \
     'SELECT id, started_at, ended_at, input_tokens, output_tokens, cost_usd FROM sessions ORDER BY id DESC LIMIT 50' \
-    > "$DIR/recent-sessions.txt" 2>/dev/null || true
+    2>/dev/null | redact_jasper_diagnostics > "$DIR/recent-sessions.txt" || true
 
 {
     echo "== uname =="; uname -a
@@ -75,7 +76,7 @@ sqlite3 /var/lib/jasper/usage.db \
     echo; echo "== camilladsp =="; /opt/camilladsp/camilladsp --version 2>/dev/null
     echo; echo "== python pkgs =="; /opt/jasper/.venv/bin/pip freeze 2>/dev/null | grep -E '^(google-genai|pycamilladsp|openwakeword|sounddevice|spotipy|httpx|onnxruntime|numpy)='
     echo; echo "== meminfo =="; head -3 /proc/meminfo
-} > "$DIR/versions.txt" 2>/dev/null || true
+} 2>/dev/null | redact_jasper_diagnostics > "$DIR/versions.txt" || true
 
 TARBALL="/tmp/jasper-bundle-${TS}.tar.gz"
 tar czf "$TARBALL" -C /tmp "$(basename "$DIR")"

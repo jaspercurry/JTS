@@ -637,7 +637,7 @@ def test_every_location_keeps_the_shared_proxy_headers(profile) -> None:
     """A location with a proxy_set_header of its own inherits none from the server."""
     conf = nginx_site.conf_text(profile)
     [(_ports, locations)] = nginx_site.servers(conf)
-    assert "\nproxy_set_header Host $host;" in conf
+    assert "\n    proxy_set_header Host $host;" in conf
     assert [key for key, body in locations.items() if "proxy_set_header" in body] == []
 
 

@@ -189,6 +189,19 @@ mod tests {
         }
     }
 
+    /// The daemons add context layers above the marker, so a downcast that read only the
+    /// outermost error would restart-loop into a reboot instead of parking.
+    #[test]
+    fn the_config_class_marker_parks_from_any_depth_and_nothing_else_does() {
+        let error = anyhow::anyhow!("ring geometry mismatch").context("reading the header");
+        assert_eq!(config_class_exit_code(&error), None);
+        let error = error
+            .context(ConfigClassError)
+            .context("opening the ring")
+            .context("opening ALSA PCMs");
+        assert_eq!(config_class_exit_code(&error), Some(EXIT_CONFIG));
+    }
+
     /// The test process is never real-time, so this pins the call, not the drop from
     /// FIFO; `/proc` on a speaker shows that.
     #[cfg(target_os = "linux")]

@@ -499,17 +499,6 @@ mod tests {
     use jasper_tts_protocol::loudness::LIVE_VOLUME_RAMP_FRAMES;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    #[test]
-    fn final_sink_startup_fault_uses_configuration_exit() {
-        let error = anyhow::anyhow!("synthetic sink open failure").context(ConfigClassError);
-
-        assert_eq!(config_class_exit_code(&error), Some(EXIT_CONFIG));
-        assert_eq!(
-            config_class_exit_code(&anyhow::anyhow!("transient runtime fault")),
-            None
-        );
-    }
-
     /// A writer and this reader can disagree on format or channels, which no
     /// slot/period check would notice. Exit 78 is what `RestartPreventExitStatus=78`
     /// turns into a park.

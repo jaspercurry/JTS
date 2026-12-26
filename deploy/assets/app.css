@@ -145,9 +145,8 @@ svg { display: block; }
 @media (min-width: 768px) {
   .page { padding: 3rem 2.5rem 6rem; }
 }
-/* The space between the blocks of a page, and of a form on it. A page block can set its
-   own space with one class. A form block and a .form-actions row cannot: their rules
-   are stronger. */
+/* The space between the blocks of a page, and of a form on it. One class in a page's own
+   sheet overrides the first rule; the other two are stronger than one class. */
 .page > * + *,
 .page > .form-actions,
 .page > form > :not([type="hidden"]) ~ * { margin-top: 16px; }

@@ -1,7 +1,7 @@
 [project]
 name = "jasper-speaker"
 version = "0.1.0"
-description = "Voice-controlled smart speaker on Raspberry Pi 5 with CamillaDSP and a swappable real-time voice backend (Gemini Live, OpenAI Realtime, xAI Grok)"
+description = "Smart speaker on a Raspberry Pi, with CamillaDSP and a real-time voice provider that you choose"
 requires-python = ">=3.13"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "LICENSE-third-party.md"]

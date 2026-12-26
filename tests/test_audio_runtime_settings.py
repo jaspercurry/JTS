@@ -75,6 +75,8 @@ _OVERRIDE = ("lab_override", DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH)
         (FANIN_INPUT_BUFFER_KEY, None, "8192", None, 8192, _OPERATOR, 0),
         (FANIN_INPUT_BUFFER_KEY, None, "8192", "6144", 6144, _FANIN_ENV, 1),
         (FANIN_INPUT_BUFFER_KEY, None, "8192", "bad", 8192, _OPERATOR, 2),
+        # Fan-in raises a value that cannot hold one of its stalls.
+        (FANIN_INPUT_BUFFER_KEY, None, "1024", None, 3584, _OPERATOR, 0),
         (FANIN_INPUT_BUFFER_KEY, None, None, None, 4096, _FANIN_PACKAGED, 0),
         # No daemon reads an override of a fan-in key, so the plan shows none.
         (FANIN_INPUT_BUFFER_KEY, "8192", None, None, 4096, _FANIN_PACKAGED, 0),
