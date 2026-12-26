@@ -23,9 +23,8 @@ from jasper.platform.log_event import json_mode_enabled
     ("value", "expected", "log_expected"),
     [
         *((v, True, True) for v in ("1", "true", "yes", "on", "enabled", " TrUe ", "ENABLED\n")),
-        *((v, False, False) for v in ("0", "false", "no", "off", "disabled", " Off ", "n", "disable")),
-        *((v, None, False) for v in (None, "", "  ", "unknown", "2", "\"yes\"", "'1'", "'on", "on'", "'on\"")),
-        *((v, True, False) for v in ("y", "enable")),
+        *((v, False, False) for v in ("0", "false", "no", "off", "disabled", " Off ")),
+        *((v, None, False) for v in (None, "", "  ", "unknown", "2", "\"yes\"", "'1'", "'on", "on'", "'on\"", "y", "n", "enable", "disable")),
     ],
 )
 def test_parse_bool_value_reads_the_shared_vocabulary(
@@ -143,8 +142,8 @@ def test_outputd_env_readability_preserves_layering_and_optional_files(
 @pytest.mark.parametrize(
     ("raw", "default", "expected"),
     [
-        *((raw, False, True) for raw in ("1", "on", "true", "yes", "y", "enabled", "ON", "'1'", '"yes"', "'on", "on'")),
-        *((raw, True, False) for raw in ("0", "off", "false", "no", "n", "disabled", "", "  ", " 0 ")),
+        *((raw, False, True) for raw in ("1", "on", "true", "yes", "enabled", "ON", "'1'", '"yes"', "'on", "on'")),
+        *((raw, True, False) for raw in ("0", "off", "false", "no", "disabled", "", "  ", " 0 ")),
         ("garbage", True, True),
         ("garbage", False, False),
     ],

@@ -115,8 +115,9 @@ class EnvFileState:
         return self.status == "loaded"
 
 
-_TRUE_VALUES = frozenset({"1", "true", "yes", "y", "on", "enabled", "enable"})
-_FALSE_VALUES = frozenset({"0", "false", "no", "n", "off", "disabled", "disable"})
+# The words both Rust daemons take (``env_switch``, rust/jasper-env/src/lib.rs).
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on", "enabled"})
+_FALSE_VALUES = frozenset({"0", "false", "no", "off", "disabled"})
 
 
 @overload
