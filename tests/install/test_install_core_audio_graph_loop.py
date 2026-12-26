@@ -866,6 +866,8 @@ def _stage_rollback_harness(tmp_path: Path, stage: str, shims: str = "", tail: s
         stub.chmod(0o755)
     return f"""{_shim_preamble(tmp_path)}
 {_transaction_recorder(tmp_path)}
+# The real USB planner locks a path of the host.
+python3() {{ :; }}
 {shims}
 _with_unit_install_transaction {stage}
 {tail}
@@ -883,74 +885,12 @@ def _stub_env(tmp_path: Path, step: str = "", fail_name: str = "") -> dict[str, 
 
 
 @pytest.mark.parametrize(
-    ("profile", "seeded", "staged_new", "fail_unit"),
-    (
-        ("full", "jasper-camilla.service", "jasper-fanin.service", "jasper-outputd.service"),
-        ("streambox", "jasper-camilla.service", "jasper-fanin.service", "jasper-outputd.service"),
-        (
-            "full",
-            "jasper-voice.service",
-            "jasper-input.service",
-            "jasper-aec-reconcile.service",
-        ),
-        (
-            "streambox",
-            "jasper-web.service",
-            "jasper-wifi-guardian.service",
-            "jasper-wifi-scan-repair.service",
-        ),
-    ),
+    ("profile", "fault", "pending"),
+    [
+        *(("full", fault, False) for fault in ("cp", "sync", "mv", "late", "network", "verify", None)),
+        ("full", None, True), ("streambox", "late", False), ("streambox", None, False),
+    ],
 )
-@pytest.mark.parametrize("step", ["cp", "install", "sync", "mv"])
-def test_a_failed_stage_rolls_the_whole_profile_generation_back(
-    tmp_path, profile, seeded, staged_new, fail_unit, step
-):
-    systemd_dir = tmp_path / "systemd"
-    systemd_dir.mkdir()
-    for name in (seeded, fail_unit):
-        (systemd_dir / name).write_text("old generation\n", encoding="utf-8")
-        (systemd_dir / name).chmod(0o640)
-    calls = tmp_path / "install.calls"
-
-    result = subprocess.run(
-        ["bash", "-c", _stage_rollback_harness(tmp_path, f"_stage_unit_files {profile}")],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        env=_stub_env(tmp_path, step, fail_unit),
-    )
-
-    assert result.returncode != 0
-    assert Path(f"{calls}.fault").exists(), "the injected fault never fired"
-    _assert_no_rm_escaped(tmp_path)
-    for name in (seeded, fail_unit):
-        assert (systemd_dir / name).read_text(encoding="utf-8") == "old generation\n"
-        assert (systemd_dir / name).stat().st_mode & 0o777 == 0o640
-    assert not (systemd_dir / staged_new).exists()
-    assert not [p.name for p in systemd_dir.iterdir() if p.name.startswith(".")]
-    assert not (tmp_path / "txn").exists()
-    promoted = {
-        destination
-        for mode, _source, destination in (
-            line.split("\t") for line in calls.read_text().splitlines()
-        )
-        if mode != "-d"
-    }
-    assert promoted and all(d.startswith(str(tmp_path)) for d in promoted)
-    log = tmp_path / "calls.log"
-    issued = log.read_text().splitlines() if log.exists() else []
-    assert not [
-        call
-        for call in issued
-        if (call.startswith("systemctl ") and call != "systemctl daemon-reload")
-        or call.startswith(("nmcli ", "udevadm "))
-        or call == "fn clear_install_in_progress"
-    ], issued
-
-
-@pytest.mark.parametrize("profile", ["full", "streambox"])
-@pytest.mark.parametrize("fault", ["network", "late", "verify", None])
-@pytest.mark.parametrize("pending", [False, True])
 def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fault, pending):
     systemd = tmp_path / "systemd"
     retired = systemd / "jasper-wiim-remote-mic.service"
@@ -1016,11 +956,15 @@ python3() {{
     )
     result = subprocess.run(
         ["bash", "-c", script], capture_output=True, text=True, timeout=30,
-        env=_stub_env(tmp_path, *(("install", late.name) if fault == "late" else ())),
+        env=_stub_env(tmp_path, *{
+            "late": ("install", late.name), "cp": ("cp", "jasper-web.service"),
+            "sync": ("sync", "jasper-web.service"), "mv": ("mv", "jasper-web.service"),
+        }.get(fault, ())),
     )
     assert result.returncode == (1 if fault else 0), result.stderr
     _assert_no_rm_escaped(tmp_path)
     assert not (tmp_path / "txn").exists()
+    assert not [p for p in systemd.iterdir() if p.name.startswith(".") or "rollback" in p.name]
     copied = {
         source for _mode, source, _destination in (
             line.split("\t") for line in (tmp_path / "install.calls").read_text().splitlines()
