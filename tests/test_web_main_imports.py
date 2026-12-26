@@ -176,6 +176,29 @@ def test_a_path_no_page_owns_answers_404(host, path, method):
     assert _exchange(host, _request(path, method)).split()[1] == b"404"
 
 
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("/assets/shared/a.js?v=1", b"200"),
+        ("/assets/missing.js", b"404"),
+        ("/assets/../install.sh", b"404"),
+        ("/assets/%2e%2e/install.sh", b"404"),
+        ("/assets//etc/hosts", b"404"),
+    ],
+)
+def test_a_checkout_serves_its_assets_and_nothing_beside_them(
+    host, monkeypatch, tmp_path, path, status,
+):
+    (tmp_path / "assets" / "shared").mkdir(parents=True)
+    (tmp_path / "assets" / "shared" / "a.js").write_text("export {};")
+    (tmp_path / "install.sh").write_text("")
+    monkeypatch.setattr(web_main.CheckoutAssets, "directory", str(tmp_path / "assets"))
+
+    assert _exchange(host, _request(path)).split()[1] == status
+    monkeypatch.setattr(web_main.CheckoutAssets, "directory", str(tmp_path / "absent"))
+    assert _exchange(host, _request(path)).split()[1] == b"404"
+
+
 def test_a_connection_carries_one_request(host):
     """The host hands the connection to the page, so a second request on it
     would reach that page whatever its path says."""

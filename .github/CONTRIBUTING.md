@@ -75,8 +75,13 @@ The `openwakeword-onnx` group lock-covers the ONNX-only openWakeWord helper pack
 only `openwakeword==0.6.0` itself with `--no-deps`, mirroring the Pi
 installer's ONNX-only setup.
 
-Hardware-only work (audio playback, the AEC bridge, the wizards in a
-browser) is covered by [docs/quickstart.md](../docs/quickstart.md), which walks
+The settings pages run without a speaker: start
+`.venv/bin/python -m jasper.web --port 18772` and open
+`http://127.0.0.1:18772/sound/`. The parts that `jasper-control` feeds
+(volume, microphone, system data) stay empty there.
+
+Hardware-only work (audio playback, the AEC bridge) is covered by
+[docs/quickstart.md](../docs/quickstart.md), which walks
 from blank SD card to working speaker, and [docs/bringup.md](../docs/bringup.md)
 (optional setup and troubleshooting).
 
