@@ -16,7 +16,6 @@ _DETAIL_HARNESS = Path("tests/js/tools_detail_harness.mjs")
 _ACTIONS_HARNESS = Path("tests/js/tools_actions_test.mjs")
 _ESCAPE = Path("deploy/assets/shared/js/escape.js")
 _RENDER = Path("deploy/assets/tools/js/render.js")
-_DETAIL = Path("deploy/assets/tools/js/detail.js")
 _ACTIONS = Path("deploy/assets/tools/js/actions.js")
 
 pytestmark = pytest.mark.skipif(_NODE is None, reason="node not on PATH")
@@ -53,7 +52,7 @@ def test_render_escapes_every_untrusted_tool_field():
     assert out["unavailableRendered"] is True, "no Unavailable badge for a urlless needs_setup tool"
     assert out["noDeadToggle"] is True, "a urlless needs_setup tool rendered a toggle"
     assert out["noOnOffBadges"] is True, "active/off status badges should not render"
-    assert out["packCardsClickable"] is True, "pack cards should expose full-card navigation"
+    assert out["packCardsAreLinks"] is True, "a pack card should link to its page"
     assert out["toolCountInTitleRow"] is True, "pack/detail tool counts should sit by the title"
     assert out["noDuplicateDetailBack"] is True, "detail cards should not duplicate the header back link"
     assert out["guideLinkRendered"] is True, "pack details should link to the authoring guide"
@@ -68,9 +67,9 @@ def test_render_escapes_every_untrusted_tool_field():
     assert out["cancelStartsHidden"] is True, "cancel should start hidden"
 
 
-def test_prompt_editor_actions_follow_view_and_edit_modes():
+def test_pack_page_keeps_typed_prompts_and_follows_edit_modes():
     proc = subprocess.run(
-        [_NODE, str(_DETAIL_HARNESS), str(_ACTIONS), str(_DETAIL)],
+        [_NODE, str(_DETAIL_HARNESS)],
         capture_output=True, text=True, timeout=30,
     )
     assert proc.returncode == 0, f"detail harness errored:\n{proc.stderr}"

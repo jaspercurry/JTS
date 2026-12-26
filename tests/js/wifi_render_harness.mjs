@@ -115,17 +115,18 @@ let fixtureScan = null;
 // Set by the connect-failure and state-fetch-failure cases below; both
 // reset their flag once done so they don't leak into a later case.
 let connectResponse = null;
-let stateFetchShouldThrow = false;
+let forgetResponse = null;
+let stateFailure = null;
 globalThis.fetch = async (url) => {
-  if (url === "./state") {
-    if (stateFetchShouldThrow) throw new Error("network down");
-    return { ok: true, json: async () => fixtureState };
-  }
+  if (url === "./state") return stateFailure ? stateFailure() : { ok: true, json: async () => fixtureState };
   if (url === "./scan") {
     const ok = fixtureScan.ok !== false;
     return { ok, status: ok ? 200 : 502, json: async () => fixtureScan };
   }
-  if (url === "./connect") return { ok: true, json: async () => connectResponse || {} };
+  if (url === "./connect") {
+    return { ok: connectResponse.ok, status: connectResponse.ok ? 200 : 502, json: async () => connectResponse };
+  }
+  if (url === "./forget") return forgetResponse;
   return { ok: true, json: async () => ({}) };
 };
 
@@ -134,7 +135,9 @@ const domUrl = pathToFileURL(repoPath("deploy/assets/shared/js/dom.js")).href;
 const escapeUrl = pathToFileURL(repoPath("deploy/assets/shared/js/escape.js")).href;
 const modulePath = process.argv[2] || repoPath("deploy/assets/wifi/js/main.js");
 
-const { fetchState, rescan, openConnect, closeConnect, togglePw, submitConnect } = await loadEsm(modulePath, {
+const {
+  fetchState, rescan, openConnect, closeConnect, togglePw, submitConnect, openForget, submitForget,
+} = await loadEsm(modulePath, {
   rewrite: [
     [/"\/assets\/shared\/js\/http\.js"/, `"${httpUrl}"`],
     [/^import \{ jtsConfirm, jtsAlert \} from "\/assets\/shared\/js\/dialog\.js";\n/m, ""],
@@ -148,7 +151,8 @@ const { fetchState, rescan, openConnect, closeConnect, togglePw, submitConnect }
   // this harness calls fetchState()/rescan() directly and never wants the
   // module reaching for a real network timer.
   truncateBefore: "\n// Bootstrap",
-  exportNames: ["fetchState", "rescan", "openConnect", "closeConnect", "togglePw", "submitConnect"],
+  exportNames: ["fetchState", "rescan", "openConnect", "closeConnect", "togglePw", "submitConnect",
+    "openForget", "submitForget"],
 });
 
 // ---- current-network card + radio toggle, parametrized over states ----
@@ -252,6 +256,27 @@ for (const c of SAVED_CASES) {
   }
 }
 
+// ---- the panel of a running or refused Forget stays, and the list follows each poll ----
+{
+  let answer;
+  forgetResponse = new Promise((resolve) => { answer = resolve; });
+  const shown = (pred) => findAll(elements.savedList, pred).length;
+  openForget("guest-profile");
+  const done = submitForget("guest-profile");
+  fixtureState = { ...fixtureState, saved: [...fixtureState.saved, { name: "new", ssid: "New" }] };
+  await fetchState();
+  assert.equal(shown((n) => n.getAttribute && n.getAttribute("data-action") === "submit-forget"), 0,
+    "running-forget: no second Forget control");
+  answer({ ok: false, status: 502, json: async () => ({ ok: false, message: "nope" }) });
+  await done;
+  openForget("new");
+  fixtureState = { ...fixtureState, saved: fixtureState.saved.filter((p) => p.name !== "new") };
+  await fetchState();
+  assert.equal(shown((n) => hasClass(n, "banner--danger")), 1, "refused-forget: the reason stays on the page");
+  assert.deepEqual(elements.savedList.children.map((row) => row.id),
+    fixtureState.saved.map((p) => `sv-${cssIdSafe(p.name)}`), "refused-forget: the list is current");
+}
+
 // ---- scan health notice ----
 const SCAN_HEALTH_CASES = [
   { name: "clean", scan: { degraded: false, suspect: false, debug: {} }, note: null },
@@ -349,6 +374,20 @@ for (const c of AVAIL_CASES) {
   }
 }
 
+// ---- names that differ only in punctuation keep their own rows ----
+{
+  const names = ["Home-5G", "Home 5G"];
+  fixtureScan = { networks: names.map((ssid) => (
+    { ssid, secured: true, channel: 36, signal: 60, inUse: false })), scan: {} };
+  await rescan();
+  for (const name of names) {
+    openConnect(name);
+    const open = elements.availList.children.map((row) => findAll(row, (n) => hasClass(n, "panel")).length);
+    assert.deepEqual(open, names.map((n) => (n === name ? 1 : 0)), `${name}: the panel opens under its own row`);
+    closeConnect(name);
+  }
+}
+
 // ---- connect failure renders errorPanel() ----
 const CONNECT_FAILURE_CASES = [
   { name: "server-rejects-connect", response: { ok: false, message: "nope" } },
@@ -361,7 +400,8 @@ for (const c of CONNECT_FAILURE_CASES) {
   };
   await fetchState();
   fixtureScan = {
-    networks: [{ ssid: "OpenNet", secured: false, channel: 6, signal: 40, inUse: false }],
+    networks: ["OpenNet", "Other"].map((ssid) => (
+      { ssid, secured: false, channel: 6, signal: 40, inUse: false })),
     scan: { degraded: false, suspect: false, debug: {} },
   };
   await rescan();
@@ -369,13 +409,14 @@ for (const c of CONNECT_FAILURE_CASES) {
   connectResponse = c.response;
   await submitConnect("OpenNet", false);
   connectResponse = null;
+  openConnect("Other");
 
   const slot = document.getElementById(`av-panel-${cssIdSafe("OpenNet")}`);
   const [panel] = slot.children;
   assert.ok(panel, `${c.name}: a panel is rendered`);
   assert.equal(hasClass(panel, "panel"), true, `${c.name}: .panel wrapper`);
   const [errDiv] = findAll(panel, (n) => hasClass(n, "banner--danger"));
-  assert.ok(errDiv, `${c.name}: .banner--danger present`);
+  assert.equal(errDiv.textContent, c.response.message, `${c.name}: the server's reason`);
   const [dismissBtn] = findAll(panel, (n) => n.tagName === "button" && hasClass(n, "btn--ghost"));
   assert.ok(dismissBtn, `${c.name}: Dismiss button present`);
   assert.equal(dismissBtn.getAttribute("data-action"), "dismiss-connect", `${c.name}: Dismiss data-action`);
@@ -385,7 +426,7 @@ for (const c of CONNECT_FAILURE_CASES) {
 // ---- a good join closes its panel and scans again ----
 {
   fixtureScan = { networks: [{ ssid: "OpenNet", secured: false, security: "Open", channel: 6, signal: 60, inUse: true }] };
-  connectResponse = { ok: true };
+  connectResponse = { ok: true, message: "Connected" };
   const timers = [];
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (fn) => { timers.push(fn); };
@@ -399,18 +440,21 @@ for (const c of CONNECT_FAILURE_CASES) {
   assert.equal(document.getElementById(`av-panel-${cssIdSafe("OpenNet")}`).children.length, 0);
 }
 
-// ---- fetchState's network-error card ----
-{
-  stateFetchShouldThrow = true;
+// ---- a failed state read says so, and never "no adapter" ----
+for (const [failure, text] of [
+  [async () => { throw new Error("network down"); }, null],
+  [async () => ({ ok: false, status: 502, json: async () => ({ error: "nmcli timed out" }) }), "nmcli timed out"],
+]) {
+  stateFailure = failure;
   await fetchState();
-  stateFetchShouldThrow = false;
+  stateFailure = null;
 
   const card = elements.current.children[0];
-  assert.ok(card, "state-fetch-failure: a card is rendered");
-  assert.equal(hasClass(card, "current-card"), true, "state-fetch-failure: .current-card");
   assert.equal(hasClass(card, "disconnected"), true, "state-fetch-failure: .disconnected");
   assert.equal(findAll(card, (n) => hasClass(n, "ssid")).length, 1, "state-fetch-failure: .ssid present");
-  assert.equal(findAll(card, (n) => hasClass(n, "meta")).length, 1, "state-fetch-failure: .meta present");
+  const [meta] = findAll(card, (n) => hasClass(n, "meta"));
+  assert.ok(meta, "state-fetch-failure: .meta present");
+  if (text) assert.equal(meta.textContent, text, "state-fetch-failure: the server's reason");
 }
 
 console.log(JSON.stringify({ ok: true }));

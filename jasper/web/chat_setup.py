@@ -10,6 +10,7 @@ from dataclasses import asdict
 from http import HTTPStatus
 from typing import Any
 
+from jasper.voice.catalog import provider_label
 from jasper.voice.conversation_history import ConversationStore, read_settings, write_settings
 from ._common import (
     Refused,
@@ -83,7 +84,10 @@ def _get_data(handler: _Handler) -> dict[str, Any]:
             "since": since,
             "stats": asdict(stats) if stats is not None else None,
             "retention": settings.retention,
-            "turns": [asdict(turn) for turn in turns],
+            "turns": [
+                asdict(turn) | {"provider_label": provider_label(turn.provider or "")}
+                for turn in turns
+            ],
         }
     finally:
         store.close()

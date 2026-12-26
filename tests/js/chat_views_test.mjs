@@ -3,65 +3,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { loadEsm, repoPath } from "./_loader.mjs";
 import { FakeElement } from "./_dom.mjs";
 
 const modulePath = process.argv[2];
 if (!modulePath) throw new Error("usage: node chat_views_test.mjs <views.js>");
 
-const expectedImports = [
-  'import { h } from "/assets/shared/js/dom.js";',
-  'import { appHeader } from "/assets/shared/js/chrome.js";',
-  'import { actionButton, livePill, titledCard } from "/assets/shared/js/ui.js";',
-];
-const expectedExports = [
-  "buildPage",
-  "dateValueToSince",
-  "sinceToDateValue",
-  "normalizeSince",
-  "updateError",
-  "update",
-];
-
-const rawSource = readFileSync(modulePath, "utf8");
-const importLines = rawSource.match(/^import .*;$/gm) || [];
-assert.deepEqual(importLines, expectedImports, "views.js import surface changed");
-
-const exportNames = Array.from(
-  rawSource.matchAll(/^export function ([A-Za-z0-9_]+)\(/gm),
-  (match) => match[1],
-);
-assert.deepEqual(exportNames, expectedExports, "views.js export surface changed");
-
-const strippedSource = rawSource
-  .replace(/^import .*;\n/gm, "")
-  .replace(/^export (?=function )/gm, "");
-assert.doesNotMatch(strippedSource, /^\s*(?:import|export)\s/m);
-
-function extractFunction(source, name, nextName = null) {
-  const marker = `function ${name}(`;
-  assert.equal(source.split(marker).length - 1, 1, `${name} must exist exactly once`);
-  const start = source.indexOf(marker);
-  const end = nextName === null
-    ? source.length
-    : source.indexOf(`\n\nfunction ${nextName}(`, start);
-  assert.ok(end > start, `could not find the end of ${name}`);
-  return source.slice(start, end).trim();
-}
-
-const evaluatedSource = [
-  extractFunction(strippedSource, "dateValueToSince", "sinceToDateValue"),
-  extractFunction(strippedSource, "sinceToDateValue", "normalizeSince"),
-  extractFunction(strippedSource, "normalizeSince", "updateError"),
-  extractFunction(strippedSource, "localDateValue", "isoNoMillis"),
-  extractFunction(strippedSource, "isoNoMillis"),
-  "return { dateValueToSince, sinceToDateValue, normalizeSince };",
-].join("\n\n");
-
-const { dateValueToSince, sinceToDateValue, normalizeSince } = Function(
-  evaluatedSource,
-)();
+const { dateValueToSince, sinceToDateValue, normalizeSince } = await loadEsm(modulePath, {
+  stripImports: true, guardNoImports: true,
+});
 
 assert.equal(process.env.TZ, "America/New_York");
 assert.equal(

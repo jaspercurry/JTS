@@ -95,7 +95,7 @@ function run(text) {
     turns: TURNS.map((i) => ({
       id: text(`id#${i}`),
       ts_utc: text(`ts_utc#${i}`),
-      provider: text(`provider#${i}`),
+      provider_label: text(`provider#${i}`),
       user_text: text(`user_text#${i}`),
       assistant_text: text(`assistant_text#${i}`),
       tool_calls_json: text(`tool_calls_json#${i}`),

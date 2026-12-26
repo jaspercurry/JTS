@@ -182,7 +182,7 @@ export function softwareList(snap, cur) {
     ["Branch", build.JASPER_GIT_BRANCH || "unknown"],
     ["Installed", build.JASPER_INSTALL_AT ? fmtAgo(build.JASPER_INSTALL_AT) : "unknown"],
     ["Uptime", fmtDur(cur.uptime_sec)],
-    ["Voice provider", snap.voice_provider || "—"],
+    ["Voice provider", snap.voice_provider_label || "—"],
   ]);
 }
 
@@ -217,8 +217,7 @@ export function haBody(ha) {
   const out = [defList([["Status", statusNode], ["URL", url], ["Version", version]])];
   if (detail) out.push(h("p.info-card__note", null, detail));
   out.push(h("p.info-card__note", null,
-    "Configure at ", h("a.link", { href: "/assistant/ha/" },
-      "jts.local/assistant/ha"), "."));
+    "Configure at ", h("a.link", { href: "/assistant/ha/" }, "/assistant/ha/"), "."));
   return out;
 }
 

@@ -13,7 +13,7 @@
 // textContent / escaped data-* attributes, never innerHTML.
 
 import { copyText } from "/assets/shared/js/copy.js";
-import { csrfHeaders } from "/assets/shared/js/http.js";
+import { postJSON } from "/assets/shared/js/http.js";
 import { wireConfirmForms } from "/assets/shared/js/confirm-forms.js";
 
 function spinner() {
@@ -24,10 +24,6 @@ function spinner() {
 
 function setLoading(el, label) {
   el.replaceChildren(spinner(), document.createTextNode(label));
-}
-
-async function postForm(path) {
-  return fetch(path, { method: "POST", headers: csrfHeaders({}) });
 }
 
 // ---- state 1: discover + recent-URL fill
@@ -75,9 +71,7 @@ function wireDiscover() {
     if (status) setLoading(status, "Scanning the network…");
     results.replaceChildren();
     try {
-      const r = await postForm("./discover");
-      const data = await r.json();
-      const items = (data && data.instances) || [];
+      const items = (await postJSON("./discover")).instances;
       if (items.length === 0) {
         const empty = document.createElement("p");
         empty.className = "discover-empty";
@@ -124,17 +118,14 @@ function wireConnected() {
   // the agent picker.
   async function pollReady() {
     try {
-      const r = await postForm("./ready");
-      const data = await r.json();
-      return Boolean(data && data.ok);
+      return (await postJSON("./ready")).ok;
     } catch (e) {
       return false;
     }
   }
   async function fullVerify() {
     try {
-      const r = await postForm("./verify");
-      return await r.json();
+      return await postJSON("./verify");
     } catch (e) {
       return null;
     }
@@ -217,8 +208,7 @@ function wireConnected() {
       testBtn.disabled = true;
       if (testStatus) setLoading(testStatus, "Checking…");
       try {
-        const r = await postForm("./verify");
-        const data = await r.json();
+        const data = await postJSON("./verify");
         if (testStatus) {
           testStatus.className = "form-hint";
           if (data.ok) {
@@ -234,7 +224,7 @@ function wireConnected() {
           }
         }
       } catch (e) {
-        if (testStatus) testStatus.textContent = "Network error: " + e.message;
+        if (testStatus) testStatus.textContent = "Test failed: " + e.message;
       }
       testBtn.disabled = false;
     });

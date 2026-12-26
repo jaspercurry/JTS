@@ -849,13 +849,13 @@ let nextTimer = 0;
 const requests = [];
 const run = buildFunction(repoPath('deploy/assets/spotify/js/main.js'), {
   stripImports: true, guardNoImports: true,
-  params: ['document', 'window', 'wireConfirmForms', 'wireCopyButtons', 'setTimeout', 'clearTimeout', 'fetch'],
+  params: ['document', 'window', 'wireConfirmForms', 'wireCopyButtons', 'setTimeout', 'clearTimeout', 'getJSON'],
 });
 run({ querySelectorAll: (selector) => selector === 'form.pl-add' ? [form] : [] },
   { location: { href: 'http://jts.local/spotify/' } }, () => {}, () => {},
   (fn, ms) => { assert.equal(ms, 350); timers.set(++nextTimer, fn); return nextTimer; },
   (id) => timers.delete(id),
-  (url, opts) => new Promise((resolve) => requests.push({ url, opts, resolve })));
+  (url) => new Promise((resolve) => requests.push({ url, resolve })));
 input.value = 'https://open.spotify.com/playlist/old';
 edit();
 const old = timers.get(nextTimer)();
@@ -863,19 +863,18 @@ assert.equal(requests.length, 1);
 assert.equal(requests[0].url.pathname, '/spotify/playlist-preview');
 assert.equal(requests[0].url.searchParams.get('account'), 'dummy account');
 assert.equal(requests[0].url.searchParams.get('url'), input.value);
-assert.equal(requests[0].opts.cache, 'no-store');
 input.value = process.argv[1];
 edit();
 assert.equal(preview.textContent, '');
 assert.equal(submit.disabled, true);
-requests[0].resolve({ json: async () => ({ name: 'Old playlist' }) });
+requests[0].resolve({ name: 'Old playlist' });
 await old;
 assert.equal(preview.textContent, '');
 assert.equal(submit.disabled, true);
 if (input.value) {
   const fresh = timers.get(nextTimer)();
   assert.equal(requests[1].url.searchParams.get('url'), input.value);
-  requests[1].resolve({ json: async () => ({ name: '<b>Fresh playlist</b>' }) });
+  requests[1].resolve({ name: '<b>Fresh playlist</b>' });
   await fresh;
   assert.equal(preview.textContent, '✓ <b>Fresh playlist</b>');
   assert.equal(submit.disabled, false);

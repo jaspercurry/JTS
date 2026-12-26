@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { jtsConfirm } from '/assets/shared/js/dialog.js';
+import { h } from '/assets/shared/js/dom.js';
 import { getJSON, postJSON } from '/assets/shared/js/http.js';
 import { positionDiagram, positionCaption } from './position-diagram.js';
 import { UNIT_IMPERIAL, UNIT_METRIC, currentUnits, formatDistances, setUnits } from './units.js';
@@ -70,18 +71,6 @@ const CAPTURE_STOPPABLE = new Set(['awaiting_join', 'starting', 'awaiting_captur
 const CAPTURE_WINDING_DOWN = new Set(['stopping']);
 const CAPTURE_IN_FLIGHT = new Set([...CAPTURE_STOPPABLE, ...CAPTURE_WINDING_DOWN]);
 
-function el(tag, attrs = {}, children = []) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (key === 'class') node.className = value;
-    else if (key === 'text') node.textContent = String(value);
-    else if (key === 'disabled') node.disabled = Boolean(value);
-    else node.setAttribute(key, String(value));
-  }
-  for (const child of children) node.append(child);
-  return node;
-}
-
 // `action` renders the refusal's own resolution control beside the message: a SESSION-OPEN
 // refusal never reaches the envelope, because the pre-flight refuses before any state is
 // written. The server sends it in the 400 body as `next_action` (#1820, #1821).
@@ -98,11 +87,7 @@ function setStatus(message, tone = '', action = null) {
   }
   els.status.replaceChildren(
     document.createTextNode(message || ''),
-    el('a', {
-      class: 'btn btn--primary capture-status__action',
-      href,
-      text: action.label || 'Continue',
-    }),
+    h('a.btn.btn--primary.capture-status__action', {href}, action.label || 'Continue'),
   );
 }
 
@@ -122,17 +107,17 @@ function clearFetchError() {
 
 function renderRoundChoice() {
   const choice = (envelope?.round_choices || []).find(row => row.id === els.roundSelect.value);
-  els.roundSummary.replaceChildren(...(choice?.lines || []).map(text => el('p', {class: 'form-hint', text})));
+  els.roundSummary.replaceChildren(...(choice?.lines || []).map(text => h('p.form-hint', null, text)));
   els.roundStart.replaceChildren();
   if (choice?.action) {
-    const button = el('button', {class: 'btn btn--primary', type: 'button', text: choice.action.label, disabled: busy});
+    const button = h('button.btn.btn--primary', {type: 'button', disabled: busy}, choice.action.label);
     button.addEventListener('click', () => runAction(choice.action, button));
     els.roundStart.append(button);
   }
 }
 
 function renderRound(env) {
-  els.roundLines?.replaceChildren(...(env.round_lines || []).map(text => el('p', {class: 'form-hint', text})));
+  els.roundLines?.replaceChildren(...(env.round_lines || []).map(text => h('p.form-hint', null, text)));
   if (!els.roundChoice) return;
   const choices = env.round_choices || [];
   els.roundChoice.hidden = !choices.length;
@@ -141,7 +126,7 @@ function renderRound(env) {
   els.roundChoice.dataset.key = key;
   if (!choices.length) return;
   const selected = els.roundSelect.value || choices.find(row => row.default)?.id;
-  els.roundSelect.replaceChildren(...choices.map(row => el('option', {value: row.id, text: row.label})));
+  els.roundSelect.replaceChildren(...choices.map(row => h('option', {value: row.id}, row.label)));
   els.roundSelect.value = selected;
   els.roundSelect.disabled = busy;
   renderRoundChoice();
@@ -157,14 +142,10 @@ function renderKind(env) {
 }
 
 function renderSteps(steps) {
-  const rows = (Array.isArray(steps) ? steps : []).map((step) => {
-    const item = el('li', {class: `wizard-step ${step.status || 'pending'}`});
-    item.append(
-      el('span', {class: 'wizard-step__dot', 'aria-hidden': 'true'}),
-      el('span', {class: 'wizard-step__label', text: step.label || step.id || 'Step'}),
-    );
-    return item;
-  });
+  const rows = (Array.isArray(steps) ? steps : []).map((step) =>
+    h(`li.wizard-step.${step.status || 'pending'}`, null,
+      h('span.wizard-step__dot', {'aria-hidden': 'true'}),
+      h('span.wizard-step__label', null, step.label || step.id || 'Step')));
   els.steps.replaceChildren(...rows);
 }
 
@@ -181,11 +162,7 @@ function renderApplied(applied) {
 
 function renderNudges(nudges) {
   const rows = (Array.isArray(nudges) ? nudges : []).map((nudge) =>
-    el('p', {
-      class: `banner banner--${nudge.severity === 'warn' ? 'warn' : 'info'}`,
-      text: nudge.text || '',
-    }),
-  );
+    h(`p.banner.banner--${nudge.severity === 'warn' ? 'warn' : 'info'}`, null, nudge.text || ''));
   els.nudges.replaceChildren(...rows);
 }
 
@@ -193,72 +170,21 @@ function renderActions(primary, alternates = [], note = '', timing = {}) {
   els.action.replaceChildren();
   const actions = [primary, ...(Array.isArray(alternates) ? alternates : [])]
     .filter(Boolean);
-  actions.forEach((action, index) => {
+  for (const action of actions) {
     const className = action === primary ? 'btn btn--primary' : 'btn btn--ghost';
-    let control;
+    const label = action.label || 'Continue';
     if (action.href && !action.endpoint) {
-      control = el('a', {
-        class: className,
-        href: action.href,
-        text: action.label || 'Continue',
-      });
-    } else {
-      const fields = Array.isArray(action.fields) ? action.fields : [];
-      if (!fields.length) {
-        const button = el('button', {
-          class: className,
-          type: 'button',
-          disabled: busy || action.enabled === false,
-          text: action.label || 'Continue',
-        });
-        button.addEventListener('click', () => runAction(action, button));
-        control = button;
-      } else {
-        const form = el('form', {class: 'action-form'});
-        const inputs = [];
-        fields.forEach((field, fieldIndex) => {
-          const inputId = `crossover-action-${index}-${fieldIndex}`;
-          const inputAttrs = {
-            id: inputId,
-            type: field.type || 'text',
-            name: field.name || '',
-            step: field.step || 'any',
-          };
-          if (field.required) inputAttrs.required = '';
-          const input = el('input', inputAttrs);
-          inputs.push({field, input});
-          form.append(el('div', {class: 'field'}, [
-            el('label', {
-              for: inputId,
-              text: field.label || field.name || 'Value',
-            }),
-            input,
-          ]));
-        });
-        const button = el('button', {
-          class: className,
-          type: 'submit',
-          disabled: busy || action.enabled === false,
-          text: action.label || 'Continue',
-        });
-        form.append(button);
-        form.addEventListener('submit', (event) => {
-          event.preventDefault();
-          if (!form.reportValidity()) return;
-          const body = {...(action.body || {})};
-          inputs.forEach(({field, input}) => {
-            body[field.name] = field.type === 'number'
-              ? Number(input.value) : input.value;
-          });
-          runAction({...action, body}, button);
-        });
-        control = form;
-      }
+      els.action.append(h('a', {class: className, href: action.href}, label));
+      continue;
     }
-    els.action.append(control);
-  });
+    const button = h('button', {
+      class: className, type: 'button', disabled: busy || action.enabled === false,
+    }, label);
+    button.addEventListener('click', () => runAction(action, button));
+    els.action.append(button);
+  }
   for (const text of [timing.saved, timing.verification, note]) {
-    if (text) els.action.append(el('p', {class: 'form-hint', text}));
+    if (text) els.action.append(h('p.form-hint', null, text));
   }
 }
 
@@ -347,21 +273,15 @@ function renderWalk(capture, {yielded, round = null}) {
     els.walkAction.replaceChildren();
   } else if (pending && pending.actions?.length) {
     els.walkAction.replaceChildren(...pending.actions.map((action, index) => {
-      const button = el('button', {
-        class: index === 0 ? 'btn btn--primary' : 'btn btn--ghost',
-        type: 'button',
-        disabled: busy,
-        text: action.label,
-      });
+      const button = h(`button.btn.btn--${index === 0 ? 'primary' : 'ghost'}`, {
+        type: 'button', disabled: busy,
+      }, action.label);
       button.addEventListener('click', () => runAction(action, button));
       return button;
     }));
   } else {
     els.walkAction.replaceChildren(
-      el('p', {
-        class: 'measurement-row__meta',
-        text: 'Recording this spot — keep still until the tone stops.',
-      }),
+      h('p.measurement-row__meta', null, 'Recording this spot — keep still until the tone stops.'),
     );
   }
 }
@@ -573,7 +493,7 @@ function schedulePoll(delayMs) {
     clearTimeout(pollTimer);
     pollTimer = null;
   }
-  const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  const hidden = document.visibilityState === 'hidden';
   if (delayMs === null || (hidden && renderedIdle)) return;
   const effectiveDelay = hidden ? Math.max(delayMs, HIDDEN_POLL_MS) : delayMs;
   pollTimer = setTimeout(() => {
@@ -611,37 +531,35 @@ function refresh() {
   return refreshInFlight;
 }
 
-if (typeof document !== 'undefined') {
-  els.captureStop.addEventListener('click', stopCapture);
-  els.roundSelect?.addEventListener('change', () => {
-    renderRoundChoice();
-    renderEpoch += 1;
-    renderedKey = null;
-    refresh().catch(showFetchError);
+els.captureStop.addEventListener('click', stopCapture);
+els.roundSelect?.addEventListener('change', () => {
+  renderRoundChoice();
+  renderEpoch += 1;
+  renderedKey = null;
+  refresh().catch(showFetchError);
+});
+setUnitsButtons(currentUnits());
+els.walkUnitsImperial.addEventListener('click', () => {
+  setUnits(UNIT_IMPERIAL);
+  setUnitsButtons(UNIT_IMPERIAL);
+  refreshUnitsDisplay();
+});
+els.walkUnitsMetric.addEventListener('click', () => {
+  setUnits(UNIT_METRIC);
+  setUnitsButtons(UNIT_METRIC);
+  refreshUnitsDisplay();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    // schedulePoll() stretches the current cadence to HIDDEN_POLL_MS; null stays null.
+    schedulePoll(lastPollDelayMs);
+    return;
+  }
+  refresh().catch((error) => {
+    showFetchError(error);
+    schedulePoll(RETRY_MS);
   });
-  setUnitsButtons(currentUnits());
-  els.walkUnitsImperial.addEventListener('click', () => {
-    setUnits(UNIT_IMPERIAL);
-    setUnitsButtons(UNIT_IMPERIAL);
-    refreshUnitsDisplay();
-  });
-  els.walkUnitsMetric.addEventListener('click', () => {
-    setUnits(UNIT_METRIC);
-    setUnitsButtons(UNIT_METRIC);
-    refreshUnitsDisplay();
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      // schedulePoll() stretches the current cadence to HIDDEN_POLL_MS; null stays null.
-      schedulePoll(lastPollDelayMs);
-      return;
-    }
-    refresh().catch((error) => {
-      showFetchError(error);
-      schedulePoll(RETRY_MS);
-    });
-  });
-}
+});
 
 refresh().catch((error) => {
   showFetchError(error);

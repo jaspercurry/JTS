@@ -9,6 +9,8 @@ import logging
 import re
 import subprocess
 
+import pytest
+
 from jasper.net import wifi
 from tests import nginx_site
 from tests._log_events import leaked_lines
@@ -39,6 +41,13 @@ def test_gather_state_shape(monkeypatch):
     assert st["radioOn"] is True
     assert st["hasEthernet"] is False
     assert st["lockoutRisk"] == "high"
+
+
+def test_gather_state_raises_when_nmcli_fails(monkeypatch):
+    """A failed read is not a speaker without a Wi-Fi adapter."""
+    monkeypatch.setattr(wifi, "_run_nmcli", lambda cmd, **_kw: _completed(cmd, returncode=124))
+    with pytest.raises(RuntimeError):
+        wifi.gather_state()
 
 
 def test_connect_new_rolls_back_on_failure(monkeypatch):

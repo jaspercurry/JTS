@@ -18,13 +18,32 @@ export function h(tag, props, ...children) {
   const el = document.createElement(tagName);
   if (id) el.id = id;
   if (classes.length) el.className = classes.join(" ");
+  return fill(el, props, children, setProp);
+}
 
+// Same API, but an SVG element's own properties are read-only: every prop is an attribute.
+export function svg(tag, props, ...children) {
+  const { tagName, classes, id } = parseTag(tag);
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tagName);
+  if (id) el.setAttribute("id", id);
+  if (classes.length) el.setAttribute("class", classes.join(" "));
+  return fill(el, props, children, (node, key, value) => node.setAttribute(key, value));
+}
+
+function fill(el, props, children, set) {
   if (props && typeof props === "object" && !isChildLike(props)) {
-    applyProps(el, props);
+    for (const key in props) {
+      const value = props[key];
+      if (value == null || value === false) continue;
+      if (key.startsWith("on") && typeof value === "function") {
+        el.addEventListener(key.slice(2).toLowerCase(), value);
+      } else {
+        set(el, key, value);
+      }
+    }
   } else if (props !== undefined) {
     children.unshift(props);
   }
-
   appendChildren(el, children);
   return el;
 }
@@ -57,29 +76,23 @@ function isChildLike(v) {
   );
 }
 
-function applyProps(el, props) {
-  for (const key in props) {
-    const value = props[key];
-    if (value == null || value === false) continue;
-    if (key === "class" || key === "className") {
-      el.className = el.className ? `${el.className} ${value}` : value;
-    } else if (key === "style" && typeof value === "object") {
-      for (const prop in value) {
-        // Dashed names (custom props like --tone) must go through setProperty.
-        if (prop.includes("-")) el.style.setProperty(prop, value[prop]);
-        else el.style[prop] = value[prop];
-      }
-    } else if (key === "dataset" && typeof value === "object") {
-      Object.assign(el.dataset, value);
-    } else if (key.startsWith(ATTR_PREFIX)) {
-      el.setAttribute(key.slice(ATTR_PREFIX.length), value);
-    } else if (key.startsWith("on") && typeof value === "function") {
-      el.addEventListener(key.slice(2).toLowerCase(), value);
-    } else if (key in el) {
-      try { el[key] = value; } catch { el.setAttribute(key, value); }
-    } else {
-      el.setAttribute(key, value);
+function setProp(el, key, value) {
+  if (key === "class" || key === "className") {
+    el.className = el.className ? `${el.className} ${value}` : value;
+  } else if (key === "style" && typeof value === "object") {
+    for (const prop in value) {
+      // Dashed names (custom props like --tone) must go through setProperty.
+      if (prop.includes("-")) el.style.setProperty(prop, value[prop]);
+      else el.style[prop] = value[prop];
     }
+  } else if (key === "dataset" && typeof value === "object") {
+    Object.assign(el.dataset, value);
+  } else if (key.startsWith(ATTR_PREFIX)) {
+    el.setAttribute(key.slice(ATTR_PREFIX.length), value);
+  } else if (key in el) {
+    try { el[key] = value; } catch { el.setAttribute(key, value); }
+  } else {
+    el.setAttribute(key, value);
   }
 }
 
@@ -91,34 +104,4 @@ export function appendChildren(el, children) {
     else if (c instanceof Node) el.appendChild(c);
     else el.appendChild(document.createTextNode(String(c)));
   }
-}
-
-// Same API minus the property fast-path.
-const SVG_NS = "http://www.w3.org/2000/svg";
-export function svg(tag, props, ...children) {
-  const { tagName, classes, id } = parseTag(tag);
-  const el = document.createElementNS(SVG_NS, tagName);
-  if (id) el.setAttribute("id", id);
-  if (classes.length) el.setAttribute("class", classes.join(" "));
-  if (props && typeof props === "object" && !isChildLike(props)) {
-    for (const key in props) {
-      const value = props[key];
-      if (value == null || value === false) continue;
-      if (key === "class" || key === "className") {
-        el.setAttribute("class", value);
-      } else if (key.startsWith("on") && typeof value === "function") {
-        el.addEventListener(key.slice(2).toLowerCase(), value);
-      } else {
-        el.setAttribute(key, value);
-      }
-    }
-  } else if (props !== undefined) {
-    children.unshift(props);
-  }
-  for (const c of children) {
-    if (c == null || c === false) continue;
-    if (c instanceof Node) el.appendChild(c);
-    else el.appendChild(document.createTextNode(String(c)));
-  }
-  return el;
 }

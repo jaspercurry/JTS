@@ -169,5 +169,5 @@ class BluetoothDevice:
             "connected": self.connected,
             "servicesResolved": self.services_resolved,
             "trusted": self.trusted,
-            "uuids": self.uuids,
+            "hid": is_hid_uuids(self.uuids),
         }

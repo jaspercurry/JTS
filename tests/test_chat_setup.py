@@ -288,6 +288,7 @@ def test_data_json_returns_recent_turns_with_limit_and_since(chat_server) -> Non
         "turn on the lights",
     ]
     assert payload["turns"][0]["assistant_text"] == "Turning on the lights."
+    assert payload["turns"][0]["provider_label"] == "Gemini Live"
 
 
 def test_data_json_invalid_limit_is_400(chat_server) -> None:

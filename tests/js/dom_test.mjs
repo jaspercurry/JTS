@@ -27,7 +27,7 @@ globalThis.document = {
   },
 };
 
-const { appendChildren, h } = await import(
+const { appendChildren, h, svg } = await import(
   "../../deploy/assets/shared/js/dom.js"
 );
 
@@ -66,5 +66,19 @@ const strong = Object.assign(new globalThis.Node(), { tag: "strong" });
 
 // h() itself still composes children through the same flattening path.
 assert.equal(typeof h, "function", "dom.js must export h");
+
+// An SVG element's own properties are read-only, so svg() sets attributes only.
+{
+  const heard = [];
+  document.createElementNS = (_ns, tag) => Object.freeze({
+    ...makeParent(), tag, attributes: {},
+    setAttribute(key, value) { this.attributes[key] = value; },
+    addEventListener(type) { heard.push(type); },
+  });
+  const el = svg("path.line", { d: "M0,0", width: 2, hidden: false, onclick() {} }, [strong]);
+  assert.deepEqual(el.attributes, { class: "line", d: "M0,0", width: 2 });
+  assert.deepEqual(el.kids, [strong]);
+  assert.deepEqual(heard, ["click"]);
+}
 
 console.log(JSON.stringify({ ok: true }));
