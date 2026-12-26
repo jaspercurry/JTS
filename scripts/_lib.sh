@@ -279,8 +279,7 @@ verify_or_record_peer_id() {
         return 0
     fi
     local recorded
-    recorded="$(grep -E '^PI_PEER_ID=' "$env_file" 2>/dev/null \
-        | tail -n1 | cut -d= -f2- | tr -d '[:space:]')"
+    recorded="$(build_manifest_value "$(cat "$env_file")" PI_PEER_ID)"
     if [[ -z "$recorded" ]]; then
         # A hand-edited file can lack the last newline; the append would then corrupt the last
         # line (`PI_USER=piPI_PEER_ID=…`). $() is empty when the last byte is a newline.
@@ -309,9 +308,9 @@ verify_or_record_peer_id() {
 }
 
 # build_manifest_value <text> <key>
-# The last KEY=value of a text read over ssh, or "": a build.txt, or a `systemctl show` reply,
-# whose properties come in D-Bus order, not in the order asked for. `ssh -tt` rewrites line
-# endings to CRLF. No match is not an error under pipefail.
+# The last KEY=value of a text, or "": .env.local, a build.txt, or a `systemctl show` reply, whose
+# properties come in D-Bus order, not in the order asked for. `ssh -tt` rewrites line endings to
+# CRLF. No match is not an error under pipefail.
 build_manifest_value() {
     local manifest="$1" key="$2"
     printf '%s\n' "$manifest" | tr -d '\r' \
