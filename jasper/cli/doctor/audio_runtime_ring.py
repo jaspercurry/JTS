@@ -53,9 +53,7 @@ REASON_RING_ASSET_MISSING = "ring_asset_missing"
 REASON_RING_OPEN_PROBE_SKIPPED = "ring_open_probe_skipped"
 REASON_RING_IOPLUG_UNOPENABLE = "ring_ioplug_unopenable"
 REASON_RING_IOPLUG_ABSENT = "ring_ioplug_absent"
-REASON_RING_IOPLUG_WIRE_UNSUPPORTED = "ring_ioplug_wire_unsupported"
 REASON_RING_IOPLUG_UNVOUCHED = "ring_ioplug_unvouched"
-REASON_RING_IOPLUG_UNREADABLE = "ring_ioplug_unreadable"
 REASON_RING_IOPLUG_STALE = "ring_ioplug_stale"
 
 REASON_RING_READER_STALLED = "ring_reader_stalled"
@@ -452,23 +450,12 @@ def check_ring_platform_assets() -> CheckResult:
     )
 
 
-def _resolved_ring_wire():
-    """The ring wire an arm would render, or None when evidence is unavailable."""
-    try:
-        from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
-
-        wire = resolve_ring_wire(evidence.saved_topology_for_wire())
-    except (ImportError, OSError):
-        return None
-    return wire
-
-
 @doctor_check()
 def check_ring_ioplug_provenance() -> CheckResult:
-    """The installed plugin supports the fixed program wire.
+    """The installed plugin is the one that the last good build installed.
 
-    A missing or stale record, or a missing format capability, refuses the arm. If
-    topology evidence cannot be read, the row reports the record alone.
+    An older plugin can refuse the ring definitions of this version. CamillaDSP then
+    cannot open its device, and the speaker is silent.
     """
     label = "ring ioplug provenance"
     so_path = ring_assets.ring_ioplug_so_path(plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR)
@@ -477,62 +464,30 @@ def check_ring_ioplug_provenance() -> CheckResult:
             label, "skipped", f"{so_path} absent (see 'ring platform')",
             reason=REASON_RING_IOPLUG_ABSENT,
         )
-    wire = _resolved_ring_wire()
-    if wire is not None:
-        support = ring_assets.ring_ioplug_wire_supported(
-            wire, plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR
-        )
-        if not support.ok:
-            return CheckResult(
-                label,
-                "fail",
-                "the ring arm will be REFUSED on this box: "
-                f"{support.detail}. Cost until then: a roleful box's content "
-                "lane parks (ADR-0178), catching what would otherwise be a "
-                "CamillaDSP crash-loop at open(). Command: bash "
-                "scripts/deploy-to-pi.sh",
-                reason=REASON_RING_IOPLUG_WIRE_UNSUPPORTED,
-            )
-    record = ring_assets.read_ring_ioplug_provenance()
-    if not record.recorded:
+    redeploy = (
+        "Look for a jts_ring ioplug WARN in the deploy transcript, then redeploy "
+        "(bash scripts/deploy-to-pi.sh) to build the plugin again."
+    )
+    recorded = ring_assets.recorded_ring_ioplug_sha256()
+    if recorded is None:
         return CheckResult(
             label,
-            "ok",
-            f"{so_path} is installed but UNVOUCHED: no usable record at "
-            f"{ring_assets.RING_IOPLUG_PROVENANCE}. Either this box has not been "
-            "redeployed since the installer began recording, or a deploy revoked "
-            "the record because its ioplug build failed — check the deploy "
-            "transcript for a jts_ring ioplug build WARN. Redeploy (bash "
-            "scripts/deploy-to-pi.sh) to rebuild and record.",
+            "fail",
+            f"no usable record at {ring_assets.RING_IOPLUG_PROVENANCE} for the installed "
+            f"{so_path}: its last build failed, so the plugin is an older one. {redeploy}",
             reason=REASON_RING_IOPLUG_UNVOUCHED,
         )
-    installed = ring_assets.ring_ioplug_so_sha256(
-        plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR
-    )
-    if installed is None:
-        return CheckResult(
-            label, "skipped",
-            f"{so_path} could not be read to compare against the record",
-            reason=REASON_RING_IOPLUG_UNREADABLE,
-        )
-    if installed != record.sha256:
+    installed = ring_assets.ring_ioplug_so_sha256(plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR)
+    if installed != recorded:
         return CheckResult(
             label,
-            "ok",
-            f"ioplug older than the installed plugin: {so_path} hashes "
-            f"{installed[:12]}… but the installer recorded {record.sha256[:12]}…, "
-            "so the plugin on disk is not the one "
-            "the last successful install produced. The ioplug build degrades to a "
-            "WARN and leaves the previous .so in place — redeploy and check the "
-            "transcript for a jts_ring ioplug build failure.",
+            "fail",
+            f"{so_path} hashes {(installed or 'unreadable')[:12]} but the installer recorded "
+            f"{recorded[:12]}, so the plugin is not the one of the last good build. {redeploy}",
             reason=REASON_RING_IOPLUG_STALE,
         )
-    caps = ", ".join(sorted(record.caps)) or "none"
     return CheckResult(
-        label,
-        "ok",
-        f"{so_path} matches the installer's record (sha {record.sha256[:12]}…); "
-        f"conf.d fields it can parse: [{caps}]",
+        label, "ok", f"{so_path} matches the installer's record (sha {recorded[:12]})"
     )
 
 

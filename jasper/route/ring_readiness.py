@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.graph import ring_wire
-from jasper.route import ring_assets
 from jasper.camilla.config_contract import (
     devices_playback_is_pipe,
     parse_camilla_devices_config,
@@ -163,20 +162,6 @@ def _wire_channels_for_ring(ring: str, wire: Any) -> int | None:
         return int(wire.ring_b_channels)
     active = wire.ring_active_channels
     return None if active is None else int(active)
-
-
-def ring_wire_caps_ready() -> tuple[bool, str]:
-    """Can the INSTALLED ioplug open this wire?
-
-    A failed ioplug build is only a warning in the installer, so an old ``.so`` can
-    stand beside new daemons. It answers ``-EINVAL`` to a conf.d key that it does not
-    know, and CamillaDSP then crash-loops.
-
-    Compares the installer's record, never a probe: a probe disturbs a live ring.
-    """
-    wire = ring_wire.resolve_ring_wire(load_topology_for_wire())
-    support = ring_assets.ring_ioplug_wire_supported(wire)
-    return support.ok, support.detail
 
 
 def graph_at_active_ring_endpoint(

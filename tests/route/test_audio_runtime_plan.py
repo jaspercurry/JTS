@@ -420,6 +420,12 @@ def test_coherence_names_the_one_end_that_disagrees(outputd_env, camilla, named)
     assert all(text in errors[0] for text in named)
 
 
+def test_topology_read_fails_soft_when_its_module_will_not_import(monkeypatch):
+    monkeypatch.setitem(sys.modules, "jasper.output.topology", None)
+
+    assert ring_readiness.load_topology_for_wire() is None
+
+
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
     """The pass-scoped saved-topology reader is an optimization, not a verdict."""
     armed = {"JASPER_OUTPUTD_ACTIVE_LANE": "1"}

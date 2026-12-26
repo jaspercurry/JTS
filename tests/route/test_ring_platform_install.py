@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from jasper.route import ring_assets
+
 ROOT = Path(__file__).resolve().parents[2]
 RING_PLATFORM_SH = ROOT / "deploy" / "lib" / "install" / "ring-platform.sh"
 BUILD_SANDBOX_SH = RING_PLATFORM_SH.with_name("build-sandbox.sh")
@@ -33,22 +35,6 @@ def _has_bash() -> bool:
     return shutil.which("bash") is not None
 
 
-# --- the provenance helpers, EXECUTED ---------------------------------------
-#
-# `_jts_ring_ioplug_caps` interrogates the built artifact for diagnostic string
-# literals the compiler embedded at each conf.d field's parse site, and
-# `record_ring_ioplug_provenance` / `revoke_ring_ioplug_provenance` write and
-# withdraw the installer's claim about it. Everything downstream — the doctor's
-# provenance verdict and the coupling reconciler's fail-closed capability gate —
-# reads what these three produce, so they are run rather than eyeballed.
-#
-# The markers are pinned against the C source in test_ring_ioplug_provenance.py;
-# what is proven HERE is that the shell actually finds them and emits the record
-# the Python reader parses.
-_CAP_FORMAT_MARKER = "format %s unsupported (S16_LE|S32_LE)"
-_CAP_CHANNELS_MARKER = "channels out of range 2..=8"
-
-
 def _run_sh(tmp_path: Path, body: str) -> subprocess.CompletedProcess:
     script = f"""
 set -euo pipefail
@@ -64,76 +50,29 @@ source "{RING_PLATFORM_SH}"
     )
 
 
-def _fake_so(tmp_path: Path, *, markers: tuple[str, ...]) -> Path:
-    so = tmp_path / "fake.so"
-    blob = b"\x7fELF\x02\x01\x01\x00\x00\xff\xfe"
-    for m in markers:
-        blob += b"\x00" + m.encode() + b"\x00\xfe"
-    so.write_bytes(blob + b"\x00\x01\x02")
-    return so
-
-
 @pytest.mark.skipif(not _has_bash(), reason="bash required")
-@pytest.mark.parametrize(
-    ("markers", "expected"),
-    [
-        ((), ""),
-        ((_CAP_FORMAT_MARKER,), "wire_format"),
-        ((_CAP_CHANNELS_MARKER,), "wire_channels"),
-        ((_CAP_FORMAT_MARKER, _CAP_CHANNELS_MARKER), "wire_format,wire_channels"),
-    ],
-)
-def test_caps_probe_reads_capabilities_off_the_artifact(tmp_path, markers, expected):
-    """One case per capability subset, INCLUDING the empty one."""
-    so = _fake_so(tmp_path, markers=markers)
-    proc = _run_sh(tmp_path, f'_jts_ring_ioplug_caps "{so}"')
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert proc.stdout == expected
-
-
-@pytest.mark.skipif(not _has_bash(), reason="bash required")
-def test_record_then_revoke_round_trips_through_the_python_reader(tmp_path):
+def test_record_then_revoke_round_trips_through_the_python_reader(tmp_path, monkeypatch):
     """The installer WRITES what jasper.route.ring_assets READS, and revoke undoes it."""
-    from jasper.route import ring_assets
-
-    so = _fake_so(tmp_path, markers=(_CAP_FORMAT_MARKER, _CAP_CHANNELS_MARKER))
     provenance = tmp_path / "ring-ioplug.provenance"
+    monkeypatch.setattr(ring_assets, "RING_IOPLUG_PROVENANCE", str(provenance))
 
-    proc = _run_sh(tmp_path, f'record_ring_ioplug_provenance "{so}" deadbeefcafe')
+    proc = _run_sh(tmp_path, "record_ring_ioplug_provenance deadbeefcafe")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "recorded ioplug provenance" in proc.stdout
-    assert "caps=[wire_format,wire_channels]" in proc.stdout
-
-    record = ring_assets.read_ring_ioplug_provenance(str(provenance))
-    assert record.recorded is True
-    assert record.sha256 == "deadbeefcafe"
-    assert record.caps == {
-        ring_assets.RING_CAP_WIRE_FORMAT,
-        ring_assets.RING_CAP_WIRE_CHANNELS,
-    }
+    assert ring_assets.recorded_ring_ioplug_sha256() == "deadbeefcafe"
 
     # Twice: a first build that fails has no record to withdraw.
     proc = _run_sh(tmp_path, "revoke_ring_ioplug_provenance; revoke_ring_ioplug_provenance")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert not provenance.exists()
-    assert ring_assets.read_ring_ioplug_provenance(str(provenance)).recorded is False
+    assert ring_assets.recorded_ring_ioplug_sha256() is None
 
 
 @pytest.mark.skipif(not _has_bash(), reason="bash required")
-def test_recording_an_uncapable_plugin_is_a_record_with_no_caps(tmp_path):
-    """VOUCHED and CAPABILITY-LESS are two different facts."""
-    from jasper.route import ring_assets
-
-    so = _fake_so(tmp_path, markers=())
-    proc = _run_sh(tmp_path, f'record_ring_ioplug_provenance "{so}" abc123')
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "caps=[none]" in proc.stdout, "the transcript must not print an empty []"
-
-    record = ring_assets.read_ring_ioplug_provenance(
-        str(tmp_path / "ring-ioplug.provenance")
-    )
-    assert record.recorded is True
-    assert record.caps == frozenset()
+def test_the_installer_writes_the_record_where_the_doctor_reads_it():
+    proc = subprocess.run(
+        ["bash", "-c", f'unset JTS_RING_IOPLUG_PROVENANCE; source "{RING_PLATFORM_SH}"; echo "$JTS_RING_IOPLUG_PROVENANCE"'],
+        capture_output=True, text=True, timeout=30)
+    assert proc.stdout.strip() == ring_assets.RING_IOPLUG_PROVENANCE
 
 
 @pytest.mark.skipif(not _has_bash(), reason="bash required")
@@ -189,7 +128,6 @@ def test_record_provenance_does_not_rechmod_an_existing_state_dir(tmp_path):
     state_dir.mkdir()
     state_dir.chmod(0o770)  # mkdir(mode=...) is masked by umask; chmod isn't
     provenance = state_dir / "ring-ioplug.provenance"
-    so = _fake_so(tmp_path, markers=())
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -213,7 +151,7 @@ JTS_RING_ALSA_PLUGIN_DIR="{tmp_path}/plugindir"
 JTS_RING_IOPLUG_PROVENANCE="{provenance}"
 export JTS_RING_IOPLUG_PROVENANCE
 source "{RING_PLATFORM_SH}"
-record_ring_ioplug_provenance "{so}" deadbeef
+record_ring_ioplug_provenance deadbeef
 """
     proc = subprocess.run(
         ["bash", "-c", script],

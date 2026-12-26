@@ -38,16 +38,12 @@ from tests.fanin.test_ring_header import _write_ring_header
 
 REPO = Path(__file__).resolve().parents[2]
 # The conf.d this repo actually installs: the honest "box on the shipped wire"
-# fixture for the gates that read both PCM blocks.
+# fixture for the checks that read both PCM blocks.
 SHIPPED_RING_CONF_D = REPO / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
 
 
 @pytest.fixture(autouse=True)
 def _isolate_base_jasper_env(tmp_path, monkeypatch):
-    isolate_base_jasper_env(tmp_path, monkeypatch)
-
-
-def isolate_base_jasper_env(tmp_path, monkeypatch):
     """Keep effective-env tests independent of the host's /etc, /var/lib and
     /run state, on a commissioned passive stereo speaker: an empty layout means
     "unconfigured and silent", so it is no neutral default here."""
@@ -311,6 +307,20 @@ def test_a_pass_bounces_the_daemons_only_for_a_stale_ring(
     assert (result.ok, result.changed, result.detail, seen) == (True, stale, detail, calls)
     assert (result.restarted_outputd, result.restarted_fanin, result.reconciled_camilla) == (stale, stale, True)
     assert (program.exists(), content.exists()) == (program_slots == 4, True)
+
+
+def test_a_ring_with_another_sample_format_is_stale(tmp_path, monkeypatch):
+    """Slots and period match the shipped conf.d; only the format differs."""
+    program, content = tmp_path / "program.ring", tmp_path / "content.ring"
+    _write_ring_header(program, n_slots=4, sample_format=ring_header.RING_SAMPLE_FORMAT_S16LE)
+    _write_ring_header(content, n_slots=2, sample_format=ring_header.RING_SAMPLE_FORMAT_S32LE)
+    monkeypatch.setattr(ring_assets, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
+    monkeypatch.setattr(ring_assets, "RING_A_PROGRAM_FILE", str(program))
+    monkeypatch.setattr(ring_assets, "RING_B_CONTENT_FILE", str(content))
+
+    coupling._delete_stale_ring_files("t")
+
+    assert (program.exists(), content.exists()) == (False, True)
 
 
 # --- daemon ops through the restart broker ----------------------------------

@@ -16,7 +16,7 @@ JTS_RING_IOPLUG_PROVENANCE="${JTS_RING_IOPLUG_PROVENANCE:-/var/lib/jasper/ring-i
 # A failed build warns and does not fail the install: it is often one short of
 # memory, and an aborted install cannot deliver its own fix. The old plugin
 # stays, because no plugin is no sound. The revoked record makes the failure
-# visible: the coupling pass refuses a wire that needs it and the doctor says so.
+# visible in the doctor.
 build_install_jts_ring_ioplug() {
     local cache_dir="${1:-/var/cache/jts-ring-ioplug-build}"
     local so_dest="${JTS_RING_ALSA_PLUGIN_DIR}/${JTS_RING_IOPLUG_SO}"
@@ -46,45 +46,23 @@ build_install_jts_ring_ioplug() {
     [[ -d "${JTS_RING_ALSA_PLUGIN_DIR}" ]] || install -d -m 0755 "${JTS_RING_ALSA_PLUGIN_DIR}"
     install_file_atomic -m 0644 -o root -g root "${built_so}" "${so_dest}"
     echo "  -> installed ${so_dest}"
-    record_ring_ioplug_provenance "${so_dest}" "$(sha256sum "${so_dest}" | awk '{print $1}')"
-}
-
-# The conf.d fields that a built plugin can parse. Each field's parse site has
-# one diagnostic literal, so its presence in the binary proves the field. The
-# test pins the literals to c/jts-ring-ioplug/pcm_jts_ring.c.
-_jts_ring_ioplug_caps() {
-    local so="$1"
-    local caps=()
-    if LC_ALL=C grep -aqF 'format %s unsupported (S16_LE|S32_LE)' "${so}"; then
-        caps+=("wire_format")
-    fi
-    if LC_ALL=C grep -aqF 'channels out of range 2..=8' "${so}"; then
-        caps+=("wire_channels")
-    fi
-    if LC_ALL=C grep -aqF 'pace_nominal must be 0 or 1' "${so}"; then
-        caps+=("pace_nominal")
-    fi
-    local IFS=,
-    # bash 3.2 with `set -u` calls an empty array unbound.
-    printf '%s' "${caps[*]-}"
+    record_ring_ioplug_provenance "$(sha256sum "${so_dest}" | awk '{print $1}')"
 }
 
 # A record and not a probe: on a playing box the plugin's single-reader guard
 # answers a probe with EBUSY. The sha ties the claim to one binary.
 record_ring_ioplug_provenance() {
-    local so_dest="$1" sha="$2" caps
-    caps="$(_jts_ring_ioplug_caps "${so_dest}")"
+    local sha="$1"
     # `install -d -m` changes the mode of an existing directory, here STATE_DIR.
     [[ -d "${JTS_RING_IOPLUG_PROVENANCE%/*}" ]] || install -d -m 0755 "${JTS_RING_IOPLUG_PROVENANCE%/*}"
     local tmp="${JTS_RING_IOPLUG_PROVENANCE}.tmp.$$"
     {
         echo "# Written by deploy/lib/install/ring-platform.sh. Do not edit: redeploy."
         echo "JTS_RING_IOPLUG_SHA256=${sha}"
-        echo "JTS_RING_IOPLUG_CAPS=${caps}"
     } >"${tmp}"
     chmod 0644 "${tmp}"
     mv -f "${tmp}" "${JTS_RING_IOPLUG_PROVENANCE}"
-    echo "  -> recorded ioplug provenance (caps=[${caps:-none}]) at ${JTS_RING_IOPLUG_PROVENANCE}"
+    echo "  -> recorded ioplug provenance at ${JTS_RING_IOPLUG_PROVENANCE}"
 }
 
 revoke_ring_ioplug_provenance() {
