@@ -10,8 +10,7 @@ import logging
 import math
 
 import numpy as np
-from scipy.fft import next_fast_len
-from scipy.signal import correlate, resample_poly
+import scipy
 
 from jasper.audio_measurement.program_analysis.model import (
     ANCHOR_DISCRIMINATION_RATIO, BURST_FAR_LAGS_S, LOCATOR_RATE_HZ, SEGMENT_SEARCH_S, SWEEP_LOCATE_CONFIDENCE_FLOOR,
@@ -78,8 +77,8 @@ def _earliest_strong_peak(
 def _normalized_correlation(capture: np.ndarray, stimulus: np.ndarray) -> np.ndarray:
     """``stimulus``'s cosine similarity with ``capture`` at each lag, over that lag's own
     window energy; ``capture`` must hold ``stimulus``."""
-    num = correlate(capture, stimulus, mode="valid", method="fft")
-    local_energy = correlate(capture * capture, np.ones(stimulus.size), mode="valid", method="fft")
+    num = scipy.signal.correlate(capture, stimulus, mode="valid", method="fft")
+    local_energy = scipy.signal.correlate(capture * capture, np.ones(stimulus.size), mode="valid", method="fft")
     local_norm = np.sqrt(np.maximum(local_energy, 0.0))
     # Keeps silent (near-zero-energy) windows from blowing the ratio up.
     floor = 1e-6 * float(local_norm.max()) + 1e-12
@@ -333,8 +332,8 @@ def locate_global_offset(
 
     down = max(1, int(round(sample_rate / LOCATOR_RATE_HZ)))
     if down > 1:
-        capture_lo = resample_poly(capture, 1, down)
-        stim_lo = resample_poly(np.asarray(stim, dtype=np.float64), 1, down)
+        capture_lo = scipy.signal.resample_poly(capture, 1, down)
+        stim_lo = scipy.signal.resample_poly(np.asarray(stim, dtype=np.float64), 1, down)
     else:
         capture_lo = capture
         stim_lo = np.asarray(stim, dtype=np.float64)
@@ -376,10 +375,11 @@ def _staircase_offset(
         stimulus = stimuli[burst.segment_id]
         template[burst.start_sample:burst.start_sample + stimulus.size] = stimulus / np.abs(stimulus).max()
     down = max(1, int(round(sample_rate / LOCATOR_RATE_HZ)))
-    template = resample_poly(template, 1, down)
-    capture_lo = resample_poly(capture, 1, down)
+    template = scipy.signal.resample_poly(template, 1, down)
+    capture_lo = scipy.signal.resample_poly(capture, 1, down)
     # Padded so a stopped probe still spans its program, to a length the band-limit FFT runs fast at.
-    capture_lo = np.pad(capture_lo, (0, next_fast_len(capture_lo.size + template.size, real=True) - capture_lo.size))
+    padded_n = scipy.fft.next_fast_len(capture_lo.size + template.size, real=True)
+    capture_lo = np.pad(capture_lo, (0, padded_n - capture_lo.size))
     offset = _earliest_strong_peak(capture_lo, template, frac=1.0, band_hz=(bursts[0].f1_hz, bursts[0].f2_hz),
                                    sample_rate=sample_rate // down) * down
     return offset, stimuli

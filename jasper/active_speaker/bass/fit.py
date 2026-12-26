@@ -9,7 +9,7 @@ from dataclasses import asdict, fields
 from typing import Any, NamedTuple
 
 import numpy as np
-from scipy.optimize import least_squares
+import scipy
 
 from jasper.active_speaker.bass.evidence import qualified_bins
 from jasper.active_speaker.bass.prescription import ADVISED_RANGES
@@ -64,9 +64,10 @@ def sealed_fit(freqs: np.ndarray, y_db: np.ndarray, lo: float, hi: float,
         s = 1j * freqs[sel] / p[1]
         return smooth(p[0] + 20 * np.log10(np.abs(s * s / (s * s + s / p[2] + 1))))
 
-    fit = least_squares(lambda p: model(p) - y_db[sel], x0=(np.median(y_db[sel]), 70.0, 0.7),
-                        bounds=((-300, ADVISED_RANGES["source_hz"][0], ADVISED_RANGES["source_q"][0]),
-                                (300, LINKWITZ_SOURCE_HZ_MAX, 3.0)))
+    fit = scipy.optimize.least_squares(
+        lambda p: model(p) - y_db[sel], x0=(np.median(y_db[sel]), 70.0, 0.7),
+        bounds=((-300, ADVISED_RANGES["source_hz"][0], ADVISED_RANGES["source_q"][0]),
+                (300, LINKWITZ_SOURCE_HZ_MAX, 3.0)))
     return SealedFit(float(fit.x[1]), float(fit.x[2]), float(np.sqrt(np.mean(fit.fun ** 2))), float(fit.x[0]),
                      y_db[sel] + fit.fun, fit.active_mask)
 
