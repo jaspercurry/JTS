@@ -8,11 +8,14 @@
 use alsa::pcm::{Access, Format, HwParams, State, IO, PCM};
 use alsa::Direction;
 use anyhow::{Context, Result};
+use jasper_daemon::ConfigClassError;
 use jasper_pcm::hw::{is_xrun_errno, prepare_hw_params, BufferSize, HwRequest};
 
-use crate::config::{Config, CONTENT_FORMAT};
+use crate::config::{
+    Config, CHIP_REF_BUFFER_FRAMES, CHIP_REF_PERIOD_FRAMES, CHIP_REF_SAMPLE_RATE, CONTENT_FORMAT,
+};
 use crate::types::{narrow_period, narrow_period_i24_le, SampleFormat};
-use jasper_pcm::{ProgramSample, CHANNELS};
+use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 
 const MAX_RECOVERIES_PER_PERIOD: u32 = 3;
 
@@ -65,10 +68,6 @@ pub struct NegotiatedPcm {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IoCounters {
-    pub content_frames_read: u64,
-    pub content_empty_period_count: u64,
-    pub content_partial_period_count: u64,
-    pub content_eagain_count: u64,
     pub dac_frames_written: u64,
     pub dac_xrun_count: u64,
 }
@@ -76,8 +75,6 @@ pub struct IoCounters {
 pub struct AlsaBackend {
     dac: PCM,
     pub dac_pcm: String,
-    /// Stand-in geometry for the content hop; see `synthetic_content_negotiated`.
-    pub content_negotiated: NegotiatedPcm,
     pub dac_negotiated: NegotiatedPcm,
     counters: IoCounters,
     /// JASPER_OUTPUTD_ACTIVE_CHANNELS sets the lane width; reference/chip-ref stays stereo.
@@ -91,39 +88,22 @@ pub struct AlsaBackend {
     dac_pack_buf: Vec<u8>,
 }
 
-/// Marker for a startup fault that a restart cannot repair (a final sink that will not
-/// open or negotiate, or a box that declared no ring); `main` downcasts it into the
-/// EX_CONFIG 78 park instead of restart-looping into `StartLimitAction=reboot`.
-#[derive(Debug)]
-pub struct FinalSinkStartupConfigError;
-
-impl std::fmt::Display for FinalSinkStartupConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "final sink startup configuration fault")
-    }
+fn alsa_errno(error: &anyhow::Error) -> Option<i32> {
+    error.downcast_ref::<alsa::Error>().map(alsa::Error::errno)
 }
 
-impl std::error::Error for FinalSinkStartupConfigError {}
-
+/// Marks a refusal: a readback mismatch, or ALSA's `EINVAL` (this device does not take
+/// what outputd asked for) or `ENOENT` (no such PCM). Every other errno is a driver fault,
+/// which a restart or a reboot can clear. See ADR-0487.
 fn final_sink_startup<T>(result: Result<T>) -> Result<T> {
-    result.context(FinalSinkStartupConfigError)
-}
-
-/// Keeps `/state`'s `content` shape although no content PCM is opened.
-/// `buffer_frames = period_frames` is a stand-in, **NOT** a jitter buffer: the ring's
-/// real capacity is `content.ring.capacity_frames`, which jasper-doctor validates.
-fn synthetic_content_negotiated(config: &Config) -> NegotiatedPcm {
-    NegotiatedPcm {
-        sample_rate: config.sample_rate,
-        channels: u32::from(config.content_channels),
-        period_frames: config.period_frames,
-        buffer_frames: config.period_frames,
-    }
+    result.map_err(|error| match alsa_errno(&error) {
+        None | Some(libc::EINVAL | libc::ENOENT) => error.context(ConfigClassError),
+        Some(_) => error,
+    })
 }
 
 impl AlsaBackend {
     pub fn new(config: &Config) -> Result<Self> {
-        let content_negotiated = synthetic_content_negotiated(config);
         let dac = final_sink_startup(
             PCM::new(&config.dac_pcm, Direction::Playback, false)
                 .with_context(|| format!("opening outputd DAC PCM {}", config.dac_pcm)),
@@ -133,7 +113,7 @@ impl AlsaBackend {
                 role: "dac",
                 pcm_name: &config.dac_pcm,
                 pcm: &dac,
-                sample_rate: config.sample_rate,
+                sample_rate: SAMPLE_RATE,
                 period_frames: config.period_frames,
                 channels: config.content_channels,
                 negotiate_channels: true,
@@ -147,14 +127,12 @@ impl AlsaBackend {
         // `format=` is the DAC edge, `content_format=` the ring's wire. Operators and
         // journal-grep recipes read these keys; keep them stable.
         log::info!(
-            "event=outputd.alsa.opened content_source=shm_ring content_format={} dac_pcm={} channels={} dac_channels={} sample_rate={} content_period_frames={} content_buffer_frames={} dac_period_frames={} dac_buffer_frames={} format={}",
+            "event=outputd.alsa.opened content_source=shm_ring content_format={} dac_pcm={} channels={} dac_channels={} sample_rate={} dac_period_frames={} dac_buffer_frames={} format={}",
             CONTENT_FORMAT.as_str(),
             config.dac_pcm,
             config.content_channels,
             dac_negotiated.channels,
             dac_negotiated.sample_rate,
-            content_negotiated.period_frames,
-            content_negotiated.buffer_frames,
             dac_negotiated.period_frames,
             dac_negotiated.buffer_frames,
             config.declared_dac_format.as_str()
@@ -163,7 +141,6 @@ impl AlsaBackend {
         Ok(Self {
             dac,
             dac_pcm: config.dac_pcm.clone(),
-            content_negotiated,
             dac_negotiated,
             counters: IoCounters::default(),
             content_channels: config.content_channels,
@@ -235,7 +212,7 @@ impl AlsaBackend {
             // The packed edge hands ALSA BYTES; `IO::writei` counts frames with
             // `snd_pcm_bytes_to_frames` on the byte length. `io_bytes()` does NOT
             // verify the installed format as `io_i16`/`io_i32` do, so this path relies
-            // on the open-time `verify_dac_format`. One element is a byte, so the
+            // on the open-time `verify_installed_format`. One element is a byte, so the
             // stride is `channels * 3`; `channels` would advance at a third of the rate
             // and re-send most of every period.
             SampleFormat::S24_3Le => {
@@ -341,6 +318,8 @@ struct PcmGeometry {
     buffer_frames: u32,
 }
 
+/// Tries the next width only after `EINVAL`, a refusal of the width. A driver fault would
+/// fail at each width, and the last refusal would hide its errno.
 fn first_accepted_dac_channels<T>(
     lane_channels: u32,
     max_channels: u32,
@@ -351,7 +330,7 @@ fn first_accepted_dac_channels<T>(
     let mut result = Err(anyhow::anyhow!("no DAC channel count attempted"));
     for width in lane_channels..=max_channels {
         result = accepts(width);
-        if result.is_ok() {
+        if !matches!(&result, Err(error) if alsa_errno(error) == Some(libc::EINVAL)) {
             return result;
         }
     }
@@ -418,7 +397,7 @@ fn configure_pcm(config: PcmConfig<'_>) -> Result<NegotiatedPcm> {
         let installed = current
             .get_format()
             .context("get installed outputd DAC format")?;
-        verify_dac_format(role, pcm_name, format, installed)?;
+        verify_installed_format(role, pcm_name, format, installed)?;
     }
     if role == "chip_ref" {
         let current = pcm
@@ -467,17 +446,8 @@ fn is_final_edge_role(role: &str) -> bool {
 
 /// Fail closed unless ALSA installed exactly the requested format on outputd's client
 /// edge. A mismatch parks the unit (`final_sink_startup`). Not redundant with
-/// `io_i16`/`io_i32`: those check per period and would give a restart loop.
-fn verify_dac_format(
-    role: &str,
-    pcm_name: &str,
-    requested: SampleFormat,
-    installed: Format,
-) -> Result<()> {
-    verify_installed_format(role, pcm_name, requested, installed)
-}
-
-/// Names BOTH formats: the operator has to know which end moved.
+/// `io_i16`/`io_i32`: those check per period and would give a restart loop. The error
+/// names BOTH formats: the operator has to know which end moved.
 fn verify_installed_format(
     role: &str,
     pcm_name: &str,
@@ -557,12 +527,12 @@ fn i24_packed_staging(format: SampleFormat, period_frames: u32, channels: u32) -
 
 fn validate_chip_ref_geometry(pcm_name: &str, actual: PcmGeometry) -> Result<()> {
     let required = PcmGeometry {
-        sample_rate: 16_000,
+        sample_rate: CHIP_REF_SAMPLE_RATE,
         channels: 2,
         format: Format::S16LE,
         access: Access::RWInterleaved,
-        period_frames: 128,
-        buffer_frames: 256,
+        period_frames: CHIP_REF_PERIOD_FRAMES,
+        buffer_frames: CHIP_REF_BUFFER_FRAMES,
     };
     if actual != required {
         anyhow::bail!(
@@ -688,10 +658,46 @@ mod tests {
             (8, 16, vec![16], None),
         ] {
             let result = first_accepted_dac_channels(lane, max, |width| {
-                anyhow::ensure!(accepted.contains(&width), "unsupported channel count");
-                Ok(width)
+                if accepted.contains(&width) {
+                    Ok(width)
+                } else {
+                    Err(alsa_error(libc::EINVAL))
+                }
             });
             assert_eq!(result.ok(), expected);
+        }
+    }
+
+    fn alsa_error(errno: i32) -> anyhow::Error {
+        anyhow::Error::new(alsa::Error::new("snd_pcm_hw_params", errno))
+    }
+
+    /// One pass over the widths, then the class of what it returns: a refusal parks the
+    /// unit, a driver fault at the right width reaches the restart ladder.
+    #[test]
+    fn only_a_refusal_tries_a_wider_dac_and_parks_the_unit() {
+        for (errno, widths_tried, parks) in [
+            (libc::EINVAL, 3, true),
+            (libc::ENOENT, 1, true),
+            (libc::EIO, 1, false),
+            (libc::ENODEV, 1, false),
+            (libc::EBUSY, 1, false),
+            (libc::ETIMEDOUT, 1, false),
+        ] {
+            let mut tried = 0;
+            let result = first_accepted_dac_channels(2, 4, |_| -> Result<()> {
+                tried += 1;
+                Err(alsa_error(if tried == 1 { errno } else { libc::EINVAL }))
+                    .context("installing HwParams")
+            });
+            let error = final_sink_startup(result).unwrap_err();
+            assert_eq!(tried, widths_tried, "errno={errno}");
+            assert_eq!(alsa_errno(&error), Some(errno));
+            assert_eq!(
+                error.downcast_ref::<ConfigClassError>().is_some(),
+                parks,
+                "errno={errno}"
+            );
         }
     }
 
@@ -723,9 +729,7 @@ mod tests {
         )))
         .unwrap_err();
 
-        assert!(error
-            .downcast_ref::<FinalSinkStartupConfigError>()
-            .is_some());
+        assert!(error.downcast_ref::<ConfigClassError>().is_some());
     }
 
     #[test]
@@ -857,15 +861,15 @@ mod tests {
 
     #[test]
     fn dac_format_readback_accepts_the_installed_format_it_requested() {
-        verify_dac_format("dac", "outputd_dac", SampleFormat::S16Le, Format::S16LE).unwrap();
-        verify_dac_format("dac", "outputd_dac", SampleFormat::S32Le, Format::S32LE).unwrap();
+        verify_installed_format("dac", "outputd_dac", SampleFormat::S16Le, Format::S16LE).unwrap();
+        verify_installed_format("dac", "outputd_dac", SampleFormat::S32Le, Format::S32LE).unwrap();
     }
 
     #[test]
     fn dac_format_readback_rejects_an_honestly_reported_mismatch() {
         // A device that installed something else and reported it honestly; a plug
         // cannot produce this (see `configure_pcm`).
-        let err = verify_dac_format("dac", "outputd_dac", SampleFormat::S32Le, Format::S16LE)
+        let err = verify_installed_format("dac", "outputd_dac", SampleFormat::S32Le, Format::S16LE)
             .unwrap_err();
         let text = err.to_string();
         assert!(text.contains("outputd_dac"), "{text}");
@@ -876,13 +880,15 @@ mod tests {
     #[test]
     fn dac_format_readback_rejects_an_edge_outside_the_vocabulary() {
         // `FloatLE` is outside the integer-only vocabulary.
-        let err = verify_dac_format("dac", "outputd_dac", SampleFormat::S16Le, Format::FloatLE)
-            .unwrap_err();
+        let err =
+            verify_installed_format("dac", "outputd_dac", SampleFormat::S16Le, Format::FloatLE)
+                .unwrap_err();
         assert!(err.to_string().contains("FloatLE"), "{err}");
 
         // One character from the accepted `S243LE`.
-        let err = verify_dac_format("dac", "outputd_dac", SampleFormat::S24_3Le, Format::S24LE)
-            .unwrap_err();
+        let err =
+            verify_installed_format("dac", "outputd_dac", SampleFormat::S24_3Le, Format::S24LE)
+                .unwrap_err();
         let text = err.to_string();
         assert!(text.contains("S24LE"), "{text}");
         assert!(text.contains("S24_3LE"), "{text}");
@@ -891,7 +897,7 @@ mod tests {
     #[test]
     fn dac_format_readback_accepts_a_packed_24_edge_that_installed_what_it_asked_for() {
         // The only format proof the packed write path has.
-        verify_dac_format(
+        verify_installed_format(
             "dac",
             "hw:CARD=A,DEV=0",
             SampleFormat::S24_3Le,
@@ -903,7 +909,7 @@ mod tests {
     #[test]
     fn dac_format_mismatch_parks_the_unit_instead_of_restart_looping() {
         // A restart cannot change what the device installs.
-        let error = final_sink_startup(verify_dac_format(
+        let error = final_sink_startup(verify_installed_format(
             "dac",
             "outputd_dac",
             SampleFormat::S32Le,
@@ -911,9 +917,7 @@ mod tests {
         ))
         .unwrap_err();
 
-        assert!(error
-            .downcast_ref::<FinalSinkStartupConfigError>()
-            .is_some());
+        assert!(error.downcast_ref::<ConfigClassError>().is_some());
     }
 
     #[test]

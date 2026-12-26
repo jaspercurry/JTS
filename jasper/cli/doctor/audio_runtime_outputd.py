@@ -37,7 +37,6 @@ REASON_OUTPUTD_STATUS_UNREACHABLE = "outputd_status_unreachable"
 REASON_OUTPUTD_STATUS_MALFORMED = "outputd_status_malformed"
 REASON_OUTPUTD_BACKEND_NOT_ALSA = "outputd_backend_not_alsa"
 REASON_OUTPUTD_PROGRESS_STALE = "outputd_progress_stale"
-REASON_OUTPUTD_TTS_OVER_BUDGET = "outputd_tts_over_budget"
 REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED = "outputd_tts_connections_rejected"
 REASON_OUTPUTD_TTS_FRAME_TIMEOUTS = "outputd_tts_frame_timeouts"
 REASON_OUTPUTD_XRUN_RATE_SUSTAINED = "outputd_xrun_rate_sustained"
@@ -162,19 +161,15 @@ def _outputd_buffer_health(
         ring_slot_frames = ring.get("slot_frames")
         ring_capacity = ring.get("capacity_frames")
         # An empty ring is normal (idle), so occupancy/attach never gate.
-        shm_ring_block = data.get("shm_ring")
-        ring_occupancy = (
-            shm_ring_block.get("occupancy")
-            if isinstance(shm_ring_block, dict) else None
-        )
-        ring_attached = (
-            bool(shm_ring_block.get("attached", False))
-            if isinstance(shm_ring_block, dict) else None
-        )
+        shm_ring_raw = data.get("shm_ring")
+        shm_ring = shm_ring_raw if isinstance(shm_ring_raw, dict) else {}
+        ring_attached = bool(shm_ring.get("attached", False))
+        observed_format = shm_ring.get("format")
+        observed_channels = shm_ring.get("channels")
         # outputd publishes the format/channels of the header it ATTACHED to, so a
         # disagreement with the resolver is a real shear. Before attach it reports its
         # own declaration, which proves nothing.
-        if ring_attached and isinstance(shm_ring_block, dict):
+        if ring_attached:
             from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 
             # The channel counts are PER-TOPOLOGY axes: resolving with ``None`` would
@@ -189,8 +184,6 @@ def _outputd_buffer_health(
                 wire.ring_active_channels if active_endpoint else wire.ring_b_channels
             )
             ring_label = "the active ring" if active_endpoint else "Ring B"
-            observed_format = shm_ring_block.get("format")
-            observed_channels = shm_ring_block.get("channels")
             if observed_format is not None and observed_format != wire.sample_format:
                 return CheckResult(
                     "jasper-outputd",
@@ -220,11 +213,10 @@ def _outputd_buffer_health(
         ring_detail = (
             f", shm_ring_slots={ring_slots}, shm_ring_slot_frames={ring_slot_frames}"
             f", shm_ring_capacity_frames={ring_capacity}"
-            f", shm_ring_occupancy={ring_occupancy}"
+            f", shm_ring_occupancy={shm_ring.get('occupancy')}"
+            f", shm_ring_empty_reads={shm_ring.get('empty_reads')}"
             f", shm_ring_attached={ring_attached}"
-            f", shm_ring_wire="
-            f"{shm_ring_block.get('format') if isinstance(shm_ring_block, dict) else None}"
-            f"/{shm_ring_block.get('channels') if isinstance(shm_ring_block, dict) else None}ch"
+            f", shm_ring_wire={observed_format}/{observed_channels}ch"
         )
     return ring_detail
 
@@ -340,20 +332,12 @@ def check_outputd_service() -> CheckResult:
     progress = work_loop_progress(data, "outputd")
     dac_xruns = int(dac.get("xrun_count", 0) or 0)
     xrun_warning = _outputd_xrun_rate_warning(dac)
-    content_empty = int(content.get("empty_periods", 0) or 0)
-    content_partial = int(content.get("partial_periods", 0) or 0)
-    content_eagain = int(content.get("eagain_count", 0) or 0)
     frames = int(dac.get("frames_written", 0) or 0)
     bridge_detail = _outputd_content_bridge_detail(data)
     tts_raw = data.get("tts")
     tts = tts_raw if isinstance(tts_raw, dict) else {}
     tts_pending = int(tts.get("pending_frames", 0) or 0)
-    tts_over_budget = bool(tts.get("over_budget", False))
-    tts_over_budget_ms = int(tts.get("over_budget_ms", 0) or 0)
-    tts_over_budget_streak_ms = int(
-        tts.get("over_budget_streak_ms", 0) or 0
-    )
-    tts_max_pending = int(tts.get("max_pending_frames", 0) or 0)
+    tts_budget = int(tts.get("budget_frames", 0) or 0)
     tts_dropped_commands = int(tts.get("dropped_commands", 0) or 0)
     tts_dropped_audio_frames = int(
         tts.get("dropped_audio_frames", 0) or 0
@@ -367,15 +351,6 @@ def check_outputd_service() -> CheckResult:
             f"active but last_progress_age_ms={progress.age_ms} "
             "(work loop may be wedged; watchdog should fire soon)",
             reason=REASON_OUTPUTD_PROGRESS_STALE,
-        )
-    if tts_over_budget or tts_pending > 48000 * 2:
-        return CheckResult(
-            "jasper-outputd",
-            "warn",
-            f"active but tts.pending_frames={tts_pending} (>2s). "
-            f"over_budget_streak_ms={tts_over_budget_streak_ms}. "
-            "TTS producer may be outrunning outputd playback.",
-            reason=REASON_OUTPUTD_TTS_OVER_BUDGET,
         )
     if xrun_warning is not None:
         return CheckResult(
@@ -400,16 +375,11 @@ def check_outputd_service() -> CheckResult:
         "jasper-outputd",
         "ok",
         f"active, backend=alsa, frames_written={frames}, "
-        f"content_buffer_frames={content.get('buffer_frames')}, "
         f"dac_buffer_frames={dac.get('buffer_frames')}, "
         f"xruns={dac_xruns}, "
-        f"content_empty_periods={content_empty}, "
-        f"content_partial_periods={content_partial}, "
-        f"content_eagain_count={content_eagain}, "
         f"content_source={content.get('source')}, "
         f"tts_pending_frames={tts_pending}, "
-        f"tts_max_pending_frames={tts_max_pending}, "
-        f"tts_over_budget_ms={tts_over_budget_ms}, "
+        f"tts_budget_frames={tts_budget}, "
         f"tts_dropped_commands={tts_dropped_commands}, "
         f"tts_dropped_audio_frames={tts_dropped_audio_frames}, "
         f"tts_connections_rejected={tts_connections_rejected}, "
