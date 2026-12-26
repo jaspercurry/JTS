@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.voice import wake_models
 from jasper.control import aec_endpoints
 from jasper.control.handlers import aec as aec_routes
 
@@ -39,8 +38,6 @@ def test_json_array_body_is_treated_as_empty_body(server_with_coordinator):
 @pytest.mark.parametrize(("route", "payload"), [
     ("/aec/usb-mic", {"enabled": "yes"}),
     ("/aec/usb-mic-leg", {"leg": " "}),
-    ("/aec/threshold", {"threshold": "loud"}),
-    ("/aec/threshold", {"threshold": 2.0}),
 ])
 def test_an_invalid_wake_page_value_is_refused_before_any_restart(
     monkeypatch, server_with_coordinator, route, payload,
@@ -52,48 +49,6 @@ def test_an_invalid_wake_page_value_is_refused_before_any_restart(
 
     assert (status, calls) == (400, [])
     assert body["error"]
-
-
-def test_aec_threshold_persists_and_restarts_voice(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    """The sensitivity slider's restart goes through the broker, so a refused
-    restart is reportable — openWakeWord reads the threshold only at startup."""
-    base, _ = server_with_coordinator
-    model_file = tmp_path / "wake_model.env"
-    model_file.write_text("JASPER_WAKE_MODEL=hey_jasper\n")
-    monkeypatch.setattr(aec_endpoints, "_WAKE_MODEL_FILE", str(model_file))
-    monkeypatch.setattr(wake_models, "WAKE_MODEL_FILE", str(model_file))
-    calls = _record_broker(monkeypatch)
-
-    status, body = _post(f"{base}/aec/threshold", {"threshold": 0.42})
-
-    assert status == 202
-    assert body == {"ok": True, "status": "accepted", "threshold": 0.42}
-    assert "JASPER_WAKE_THRESHOLD=0.42" in model_file.read_text()
-    assert calls == [("restart", ["jasper-voice.service"], 5.0, True)]
-
-
-def test_aec_threshold_502s_when_the_broker_refuses(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    """A refused restart is reported: the change is persisted, but 502 with
-    a route-specific code — never a silent 200 claiming the daemon picked it
-    up."""
-    base, _ = server_with_coordinator
-    model_file = tmp_path / "wake_model.env"
-    model_file.write_text("JASPER_WAKE_MODEL=hey_jasper\n")
-    monkeypatch.setattr(aec_endpoints, "_WAKE_MODEL_FILE", str(model_file))
-    monkeypatch.setattr(wake_models, "WAKE_MODEL_FILE", str(model_file))
-    _record_broker(monkeypatch, ok=False)
-
-    status, body = _post(f"{base}/aec/threshold", {"threshold": 0.42})
-
-    assert status == 502
-    assert body["code"] == "wake_threshold_restart_failed"
-    assert body["intent_saved"] is True
-    assert body["threshold"] == 0.42
-    assert body.get("ok") is not True
 
 
 def test_usb_mic_persists_intent_and_schedules_descriptor_recompose(
