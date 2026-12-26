@@ -861,7 +861,11 @@ mod tests {
                 r.reopen();
             }
             match loss {
-                "reset" => r.reset(), // Runtime loss and xrun use this boundary.
+                // Runtime loss and xrun use this boundary.
+                "reset" => {
+                    r.reset();
+                    assert_eq!(r.hold_fill_frames(), TARGET + CUSHION);
+                }
                 "output" => r.output_published(0),
                 "connection" => r.latency_context(2, false),
                 "timing" => r.latency_context(1, true),

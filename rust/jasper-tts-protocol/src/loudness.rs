@@ -184,7 +184,7 @@ impl AssistantLoudness {
             return;
         }
         // Content loudness on the achieved-at-the-speaker scale: outputd observes
-        // content that is ALREADY post-Camilla. The HeldContent branch of `decide_gain`
+        // content that is ALREADY post-Camilla. The HeldContent branch of `target`
         // must subtract the same effective downstream, so that a stale Camilla gain
         // cannot inflate the held-content target.
         self.held_content = Some(HeldLoudnessReference {
@@ -818,7 +818,7 @@ mod tests {
     fn the_quiet_room_target_compensates_downstream_at_the_speaker_boundary() {
         let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
         let context = volume_context(-36.4, -36.4, -46.7, 1);
-        prepare(&mut loudness, -46.7, Some(context));
+        prepare(&mut loudness, -41.0, Some(context));
         let decision = loudness.decide_gain(Some(&profile(-25.0, -30.0)));
 
         assert_eq!(decision.reference_kind, ReferenceKind::QuietRoom);
