@@ -130,14 +130,7 @@ class _Identity:
 
 
 def _unique_names(names: list[str]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for name in names:
-        if name in seen:
-            continue
-        seen.add(name)
-        out.append(name)
-    return out
+    return list(dict.fromkeys(names))
 
 
 def _file_over_exposed_to(

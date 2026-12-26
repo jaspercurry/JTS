@@ -383,6 +383,12 @@ class Evidence:
 
         return self.get("control_state", read)
 
+    def voice_state(self) -> dict[str, Any] | None:
+        """jasper-voice's block in jasper-control's /state."""
+        payload = self.control_state().payload
+        voice = payload.get("voice") if isinstance(payload, dict) else None
+        return voice if isinstance(voice, dict) else None
+
     def control_system_snapshot(self) -> StatusRead:
         """jasper-control's /system/snapshot, fetched once per run; the read
         carries its own fetch time for ``system_metrics_current``'s

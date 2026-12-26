@@ -18,7 +18,9 @@ from dbus_next.aio import MessageBus  # type: ignore
 from jasper.platform.log_event import log_event
 
 from .adapter import (
+    BUS_CONNECT_TIMEOUT_SEC,
     BluezSession,
+    connect_bounded,
     set_discoverable,
     state as adapter_state,
     untrust_unbonded,
@@ -154,7 +156,8 @@ async def _pairable_floor_watch(
 
 
 async def _run() -> None:
-    bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+    bus = MessageBus(bus_type=BusType.SYSTEM)
+    await connect_bounded(bus, BUS_CONNECT_TIMEOUT_SEC, site="no_code_agent")
     session = BluezSession(bus)
     close_window = functools.partial(set_discoverable, session=session)
     stop = asyncio.Event()

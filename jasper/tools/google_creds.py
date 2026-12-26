@@ -115,8 +115,8 @@ class GoogleRegistry(RecordRegistry[GoogleAccount]):
             account.token_path = account.token_path or default_token_path_for(account.name)
             self.accounts.append(account)
         else:
-            # The wizard re-links with a bare GoogleAccount; blanks must not
-            # wipe metadata an earlier OAuth fetched.
+            # The userinfo call can fail on a re-link; blanks must not wipe
+            # metadata an earlier sign-in fetched.
             if account.token_path:
                 existing.token_path = account.token_path
             if account.email:

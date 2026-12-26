@@ -11,17 +11,15 @@ stack, because the long-lived control daemon imports it.
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
+from jasper.platform.json_fields import utc_now_iso
 
 OUTCOME_PATH = Path("/var/lib/jasper/chip-aec-commission.json")
 SCHEMA_VERSION = 1
-
-_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def _text(value: Any) -> str:
@@ -44,7 +42,7 @@ class CommissionOutcome:
         return cls(
             state=state,
             detail=detail,
-            updated_at=time.strftime(_TIMESTAMP_FORMAT, time.gmtime()),
+            updated_at=utc_now_iso(),
         )
 
     def to_public(self, *, running: bool) -> dict[str, Any]:

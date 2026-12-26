@@ -6,6 +6,9 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
+
+from dbus_next import MessageType
 
 
 class HangingBus:
@@ -19,3 +22,8 @@ class HangingBus:
 
     def disconnect(self) -> None:
         self.journal.append("bus_disconnect")
+
+
+def managed_reply(managed: dict) -> SimpleNamespace:
+    """The bus's answer to a GetManagedObjects call."""
+    return SimpleNamespace(message_type=MessageType.METHOD_RETURN, body=[managed])

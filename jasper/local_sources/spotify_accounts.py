@@ -120,8 +120,7 @@ class Registry(RecordRegistry[Account]):
         else:
             if account.cache_path:
                 existing.cache_path = account.cache_path
-            # A re-OAuth hands us a fresh Account with an empty map; only real data
-            # replaces it.
+            # Only real data replaces the map: a sign-in passes an empty one.
             if account.playlists:
                 existing.playlists = account.playlists
         if make_default or not self.default_name:

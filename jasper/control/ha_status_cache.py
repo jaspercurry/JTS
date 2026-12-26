@@ -57,16 +57,8 @@ def failed_status(error: str = "probe failed") -> dict[str, Any]:
 
 def _checking_status(cached: dict[str, Any] | None = None) -> dict[str, Any]:
     if cached is None:
-        return {
-            "configured": False,
-            "connected": False,
-            "url": "",
-            "instance_name": None,
-            "version": None,
-            "error": None,
-            "checking": True,
-            "sampled_at": None,
-        }
+        blank = home_assistant.unconfigured_status("", "") or {}
+        return {**blank, "checking": True, "sampled_at": None}
     out = dict(cached)
     out["checking"] = True
     out["stale"] = True

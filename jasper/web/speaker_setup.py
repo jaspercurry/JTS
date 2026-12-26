@@ -304,8 +304,7 @@ def _apply_name(name: str) -> bool:
     )
     # A successful D-Bus alias update needs no bluetoothd restart. If it failed,
     # reload the persisted main.conf first and WAIT: a later source pass must be the
-    # final Bluetooth lifecycle mutation, so Requires= cannot strand the agent and
-    # dependents after they were restored.
+    # final Bluetooth lifecycle mutation.
     if not bluetooth_alias_applied:
         _restart_units(
             ["bluetooth.service"],
