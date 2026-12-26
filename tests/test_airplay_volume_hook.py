@@ -362,7 +362,7 @@ def test_a_reconnect_restores_the_remembered_level_before_the_animation(
     # Marked as the opening write, so a mute latched at the speaker is left alone
     # (ADR-0206).
     assert session[0][1].get("observation_initial") is True
-    # Inside the animation, not after the ~2 s settle. A fraction of the burst's own
+    # Inside the ~2 s animation, not after the 1 s settle. A fraction of the burst's own
     # wall time, because a slow runner stretches both.
     assert _Recorder.times[opened] - started < (finished - started) / 2
 

@@ -2538,8 +2538,8 @@ esac
 exit 0
 """
 
-# Forces the low-memory park on: it is gated on the build swap, which depends on host
-# MemTotal. `mark_trap` marks the start of the EXIT trap's calls.
+# Forces the low-memory park on: `low_memory_host` depends on the host's MemTotal.
+# `mark_trap` marks the start of the EXIT trap's calls.
 _PARK_DRIVER = """set -euo pipefail
 # systemd-units.sh interpolates SYSTEMD_DIR into a top-level array literal, so
 # it must be set before the source (install.sh sets it at its own top).
@@ -2964,8 +2964,9 @@ def test_exit_trap_still_unparks_when_swap_cleanup_fails(tmp_path):
 
 
 def test_exit_trap_finishes_the_unpark_when_its_own_logging_fails(tmp_path):
-    """`unpark_recorded_units || true` suspends `set -e` for the whole restore loop.
-    Without it the first failing `_build_sandbox_log` strands every unit after it.
+    """`_call_if_defined` runs the unpark under `|| true`, which suspends `set -e` for the
+    whole restore loop. Without it the first failing `_build_sandbox_log` strands every
+    unit after it.
 
     As shipped the log function cannot fail, so this stub is the only way to reach that
     path.

@@ -30,8 +30,7 @@ from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_t
 
 from tests._log_events import event_fields, parse_event
 
-# SO_PEERCRED is Linux-only: on macOS only the pure-helper and client-fallback tests
-# run.
+# SO_PEERCRED is Linux-only: on macOS the tests that start a real broker skip.
 requires_peercred = pytest.mark.skipif(
     not hasattr(socket, "SO_PEERCRED"),
     reason="SO_PEERCRED is Linux-only (the restart broker runs on the Pi)",

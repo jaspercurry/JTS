@@ -1509,7 +1509,7 @@ def test_a_first_spot_where_every_take_levels_itself_holds_the_probe_fader(state
 @pytest.mark.parametrize(("timing_gain", "fader", "pair"), [(0.0, -9.0, True), (6.0, -3.0, True), (6.0, -3.0, False)],
                          ids=["no scope gain", "a scope gain, a pair that probes its graphs", "a scope gain on one graph"])
 def test_the_run_holds_the_fader_its_timing_probe_solves(timing_gain, fader, pair):
-    """The probe lands 1 dB under 80 dB; no scope gain cuts the fader it solves (ADR-0408, ADR-0432)."""
+    """The take lands 1 dB under 80 dB; no scope gain cuts the fader its probe solves (ADR-0408, ADR-0432)."""
     request = ac.request_for_preset(run_preset("speaker", "speaker_mark"), candidates=("base", "trial") if pair else ())
 
     result, _, windows = asyncio.run(_run_found(

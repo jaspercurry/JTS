@@ -594,7 +594,7 @@ def test_a_branch_plays_alone_at_its_own_level_and_its_sum_at_the_takes(caps, re
     ("cardioid", True, {"woofer", "woofer:rear"}), ("cardioid", False, set()), ("active_2_way", True, {"woofer"})],
     ids=["both woofers of a cardioid", "no bass extension", "the woofer, never the tweeter"])
 def test_the_seam_reserves_the_bass_boost_on_each_bass_output_a_branch_plays(layout, bass, reserved):
-    """What admission charges on a bass output, the mains' lowest driver here (ADR-0359, ADR-0407)."""
+    """The reserve is what admission charges on a bass output, the mains' lowest driver here (ADR-0359, ADR-0407)."""
     topology = _rear_pair("mono")[1] if layout == "cardioid" else mono_output_topology(mode=layout)
     descriptor = _boost(19.6)
     targets = ("woofer", "woofer:rear") if layout == "cardioid" else ("woofer", "tweeter")

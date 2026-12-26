@@ -117,7 +117,7 @@ _N3_MEASURE_TAIL_IDS = [
 
 
 def test_measure_default_layout_is_unchanged_without_pilots():
-    """No pilot pair changes the pilots only, not the repeat count (#1668)."""
+    """Without a pilot pair only the pilots go: the repeat count stays (#1668)."""
     prog = _measure_program(with_pilots=False)
     ids = [seg.segment_id for seg in prog.segments]
     assert ids == ["guard", *_N3_MEASURE_TAIL_IDS]
