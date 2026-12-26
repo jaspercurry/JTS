@@ -1350,27 +1350,47 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_header_format_returns_invalid_data_without_panicking() {
+    fn every_header_field_that_disagrees_is_refused_as_invalid_data() {
         use std::io::{Seek, SeekFrom, Write};
 
-        let path = tmp_ring_path("unsupported-format");
+        for offset in [
+            layout::OFF_VERSION,
+            layout::OFF_RATE,
+            layout::OFF_CHANNELS,
+            layout::OFF_SAMPLE_FORMAT,
+            layout::OFF_PERIOD_FRAMES,
+            layout::OFF_N_SLOTS,
+        ] {
+            let path = tmp_ring_path("bad-header");
+            let g = proto_geometry();
+            drop(RingWriter::create_or_attach(&path, g).unwrap());
+            let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.seek(SeekFrom::Start(offset as u64)).unwrap();
+            file.write_all(&u32::MAX.to_le_bytes()).unwrap();
+            drop(file);
+
+            let error = match RingReader::create_or_attach(&path, g) {
+                Ok(_) => panic!("a wrong field at offset {offset} must be refused"),
+                Err(error) => error,
+            };
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData, "offset {offset}");
+            cleanup(&path);
+        }
+    }
+
+    #[test]
+    fn ring_file_shorter_than_its_header_declares_is_refused() {
+        let path = tmp_ring_path("short-file");
         let g = proto_geometry();
         drop(RingWriter::create_or_attach(&path, g).unwrap());
-        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-        file.seek(SeekFrom::Start(layout::OFF_SAMPLE_FORMAT as u64))
-            .unwrap();
-        file.write_all(&u32::MAX.to_le_bytes()).unwrap();
-        drop(file);
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len((g.file_size().unwrap() - 1) as u64).unwrap();
 
         let error = match RingReader::create_or_attach(&path, g) {
-            Ok(_) => panic!("unsupported header format should be rejected"),
+            Ok(_) => panic!("slots past the end of the file must never be mapped"),
             Err(error) => error,
         };
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert!(
-            error.to_string().contains("unsupported ring sample format"),
-            "{error}"
-        );
         cleanup(&path);
     }
 
