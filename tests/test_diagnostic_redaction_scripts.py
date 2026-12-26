@@ -8,11 +8,13 @@ import functools
 import os
 import re
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
 
 from jasper.cli.doctor.secret_compartments import COMPARTMENTS
+from tests.shell_runner import run_bash
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +40,35 @@ def test_pi_bundle_redacts_unit_files_before_packaging():
     text = (ROOT / "scripts" / "pi-bundle.sh").read_text()
     assert "redact_jasper_diagnostics < \"$src\" > \"$DIR/${unit}\"" in text
     assert 'cp /etc/systemd/system/jasper-voice.service "$DIR/"' not in text
+
+
+def test_pi_bundle_redacts_every_text_it_collects(tmp_path):
+    """Each tool and each config file prints a secret here."""
+    secret = "OPENAI_API_KEY=sk-live1234567890"
+    listing = '[[ "$1" != list-unit-files ]] || { echo "jasper-voice.service enabled enabled"; exit 0; }'
+    config = '[[ "${1-}" == /etc/* || "${1-}" == /var/* ]] || exec /bin/cat "$@"'
+    for tool, first in {"systemctl": listing, "cat": config, "date": f"echo {tmp_path.name}-{os.getpid()}; exit 0",
+                        **dict.fromkeys(("journalctl", "dmesg", "aplay", "arecord", "sqlite3", "uname"), "")}.items():
+        stub = tmp_path / tool
+        stub.write_text(f"#!/bin/bash\n{first}\necho ' {secret}'\n")
+        stub.chmod(0o755)
+    # COPYFILE_DISABLE: else the tar of a Mac adds a binary file for each text.
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "COPYFILE_DISABLE": "1"}
+
+    result = run_bash([str(ROOT / "scripts" / "pi-bundle.sh")], env=env, timeout=30)
+
+    assert result.returncode == 0, result.stderr
+    tarball = Path(result.stdout.splitlines()[-1])
+    with tarfile.open(tarball) as bundle:
+        texts = {Path(member.name).name: bundle.extractfile(member).read().decode()
+                 for member in bundle if member.isfile()}
+    tarball.unlink()
+    assert not [name for name, text in texts.items() if "sk-live" in text]
+    # A laptop has none of the secret files, so their dump is empty here.
+    assert {name for name, text in texts.items() if "OPENAI_API_KEY=<redacted>" in text} == {
+        "jasper-voice.log", "combined.log", "dmesg.log", "camilladsp.yml", "camilladsp-statefile.yml",
+        "asoundrc", "snd-aloop.conf", "alsa-devices.txt", "systemctl-status.txt", "recent-sessions.txt",
+        "versions.txt"}
 
 
 def test_fetch_logs_does_not_capture_all_sudo_commands():
