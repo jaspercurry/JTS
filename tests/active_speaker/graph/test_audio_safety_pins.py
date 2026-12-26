@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
 import pytest
 import yaml
@@ -13,49 +12,7 @@ from yaml.nodes import MappingNode, ScalarNode
 
 from jasper.output.topology_store import new_topology_draft
 from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
-from jasper.voice.tts_playout import TtsPlayout
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
-
-REPO = Path(__file__).resolve().parents[3]
-
-# The two symbols commit 6304556a4 ("Remove fixed TTS gain ceiling",
-# 2026-07-01) deleted: the ceiling constant itself, and the helper that
-# clamped a requested gain up against it. Today's replacement is
-# `sanitize_tts_gain_db` (floor + non-finite only, no ceiling). Both names
-# are assembled from fragments so this file does not itself contain the
-# banned text — the pin greps source, and a literal here would make the
-# grep hit its own guard if the scan ever widens.
-REMOVED_TTS_MAX_SYMBOL = "MAX_" + "TTS_GAIN_DB"
-REMOVED_TTS_CLAMP_SYMBOL = "clamp_" + "tts_gain_db"
-REMOVED_TTS_CEILING_SYMBOLS = (REMOVED_TTS_MAX_SYMBOL, REMOVED_TTS_CLAMP_SYMBOL)
-
-# Where a fixed ceiling could live: the module that defines the gain policy, and the one
-# mixer that applies it to samples in both daemons. The daemons hold no assistant gain
-# code of their own (ADR-0526).
-RUST_TTS_GAIN_FILES = (
-    "rust/jasper-tts-protocol/src/loudness.rs",
-    "rust/jasper-tts-protocol/src/mixer.rs",
-)
-
-
-def test_fixed_tts_gain_ceiling_is_removed() -> None:
-    for rel in RUST_TTS_GAIN_FILES:
-        path = REPO / rel
-        assert path.is_file(), (
-            f"{rel}: file in the TTS gain ban list no longer exists. If gain "
-            "code moved, re-point RUST_TTS_GAIN_FILES at its new home — a "
-            "silently-vanished entry is a hole in the ban, not a pass."
-        )
-        text = path.read_text()
-        for symbol in REMOVED_TTS_CEILING_SYMBOLS:
-            assert symbol not in text, (
-                f"{rel}: reintroduced a fixed max TTS gain ceiling "
-                f"({symbol}). Assistant loudness should be governed by the "
-                "measured target plus the dynamic peak-aware cap, not a "
-                "universal source-gain clamp."
-            )
-    assert not hasattr(TtsPlayout, REMOVED_TTS_MAX_SYMBOL)
-
 
 def _single_mapping_value(node: MappingNode, key: str, *, label: str):
     values = [

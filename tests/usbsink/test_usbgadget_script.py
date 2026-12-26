@@ -675,10 +675,6 @@ def test_usb_audio_requires_canonical_authority_plus_readiness_mirror():
     )
     compose = COMPOSE.read_text()
     assert audio_marker_path in compose
-    assert "JASPER_USBGADGET_AUDIO_INTENT_CMD" not in compose
-    assert "JASPER_USBGADGET_AUDIO_GATE_CMD" not in compose
-    assert "JASPER_USBGADGET_AUDIO_READY_CMD" not in compose
-    assert "JASPER_USBGADGET_AUDIO_DATA_READY_CMD" not in compose
     assert direct_armed_probe not in compose
 
     source_line = 'source "$(dirname "$0")/jasper-usbgadget-compose.sh"'

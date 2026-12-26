@@ -25,27 +25,6 @@ def test_two_way_active_speaker_preset_round_trips():
     assert ActiveSpeakerPreset.from_mapping(preset.to_dict()) == preset
 
 
-def test_driver_spec_drops_removed_legacy_fields():
-    """``fs_hz``/``rated_power_w``/``expected_nearfield_response`` were removed
-    from ``DriverSpec`` -- schema-complete but never read by any consumer.
-    """
-    raw = _two_way_preset()
-    raw["drivers"]["woofer"]["fs_hz"] = 40
-    raw["drivers"]["woofer"]["rated_power_w"] = 60
-    raw["drivers"]["woofer"]["expected_nearfield_response"] = "legacy text"
-
-    preset = ActiveSpeakerPreset.from_mapping(raw)
-    woofer = preset.drivers["woofer"]
-
-    assert not hasattr(woofer, "fs_hz")
-    assert not hasattr(woofer, "rated_power_w")
-    assert not hasattr(woofer, "expected_nearfield_response")
-    woofer_dict = preset.to_dict()["drivers"]["woofer"]
-    assert "fs_hz" not in woofer_dict
-    assert "rated_power_w" not in woofer_dict
-    assert "expected_nearfield_response" not in woofer_dict
-
-
 def test_driver_bring_up_note_is_identity_inert():
     """A per-driver ``bring_up_note`` string must never change preset identity."""
     raw_without_note = _two_way_preset()

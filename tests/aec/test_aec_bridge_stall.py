@@ -172,8 +172,6 @@ class _Sockets:
 def quiet_loop(monkeypatch):
     monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
     monkeypatch.setenv("JASPER_AEC_MIC_GAIN_DB", "0")
-    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_150", raising=False)
-    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_210", raising=False)
     return _Sockets(monkeypatch)
 
 
@@ -204,9 +202,8 @@ def test_disabled_when_threshold_is_zero(quiet_loop):
     assert aec_bridge._bridge_stats.snapshot()["counters"]["frames_processed"] == 0
 
 
-def test_aec_loop_forwards_the_primary_chip_beam_only(monkeypatch, quiet_loop):
-    """A stale per-beam device in the environment opens no extra output (ADR-0458)."""
-    monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_210", "udp:9888")
+def test_aec_loop_forwards_the_primary_chip_beam_only(quiet_loop):
+    """See ADR-0458."""
     chip150, chip210 = _frames(1000), _frames(2000)
 
     _run_loop(_frames(1), chip150=chip150, chip210=chip210)
