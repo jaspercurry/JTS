@@ -12,7 +12,7 @@ import json
 import logging
 from typing import Any, Callable
 
-from jasper.platform.http_json import JsonAnswer, Refused
+from jasper.platform.http_json import JsonAnswer, JsonBodyError, Refused
 from jasper.platform.log_event import log_event
 from ...grouping import config as grouping_config
 from ...grouping.effective_role import effective_follower_leader_addr
@@ -55,13 +55,14 @@ def pair_action(route: Callable[[Any], JsonAnswer]) -> Callable[[Any], JsonAnswe
 
 
 def _forward_to_leader(handler: Any, leader: str) -> JsonAnswer:
-    try:
-        length = int(handler.headers.get("Content-Length", "0"))
-    except ValueError:
-        length = 0
     body: bytes | None = None
     if handler.command == "POST":
-        body = handler.rfile.read(length) if length > 0 else b"{}"
+        length = int(handler.headers.get("Content-Length") or "0")
+        body = handler.rfile.read(length)
+        # The leader would take the part that arrived for the whole body.
+        if len(body) < length:
+            raise JsonBodyError("incomplete_body", "incomplete JSON body")
+        body = body or b"{}"
     # Loop breaker: two speakers misconfigured as each other's follower
     # would otherwise ping-pong until a timeout stack built up.
     if handler.headers.get(_PAIR_FORWARD_HEADER):

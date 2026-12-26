@@ -133,6 +133,14 @@ BODYLESS = {
     "/aec/firmware/update", "/system/restart/voice", "/system/restart/audio", "/system/reboot", "/system/poweroff"}
 
 
+def _post_part_of_a_body(base, route, sent, length):
+    with socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=5) as client:
+        client.sendall(f"POST {route} HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Length: {length}\r\n\r\n".encode() + sent)
+        client.shutdown(socket.SHUT_WR)
+        answer = client.makefile("rb").read()
+    return int(answer.split()[1]), json.loads(answer.split(b"\r\n\r\n", 1)[1])
+
+
 @pytest.mark.parametrize(("sent", "length", "code"), [
     (b'{"enabled": false}', 40, "incomplete_body"), (b'{"muted": tru', 13, "invalid_json"), (b"[]", 2, "non_object")])
 @pytest.mark.parametrize("route", sorted(set(_POST_ROUTES) - BODYLESS))
@@ -141,12 +149,8 @@ def test_a_broken_body_changes_nothing(server_with_coordinator, monkeypatch, tmp
     base, fake = server_with_coordinator
     env, kicks = _grouping_test_setup(monkeypatch, tmp_path)
     broker = _record_broker(monkeypatch)
-    with socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=5) as client:
-        client.sendall(f"POST {route} HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Length: {length}\r\n\r\n".encode() + sent)
-        client.shutdown(socket.SHUT_WR)
-        answer = client.makefile("rb").read()
-    assert answer.split()[1] == b"400"
-    assert json.loads(answer.split(b"\r\n\r\n", 1)[1])["code"] == code
+    status, body = _post_part_of_a_body(base, route, sent, length)
+    assert (status, body["code"]) == (400, code)
     assert (fake.calls, broker, env.exists(), kicks) == ([], [], False, [])
 
 
@@ -470,6 +474,12 @@ def test_a_forward_that_fails_names_the_leader(follower, answer, status, error):
         assert (got, body["pair_leader"], set(body)) == (status, LEADER, {"error", "pair_leader"})
         assert body["error"] if error is None else body["error"] == error
     assert follower.local.calls == []
+
+
+def test_a_follower_does_not_forward_a_body_that_is_cut_short(follower):
+    """The leader would read no body as a toggle of the mute."""
+    status, body = _post_part_of_a_body(follower.base, "/volume/mute", b"", 2)
+    assert (status, body["code"], follower.asked, follower.local.calls) == (400, "incomplete_body", [], [])
 
 
 @pytest.mark.parametrize("ask", [
