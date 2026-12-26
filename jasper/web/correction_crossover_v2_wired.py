@@ -22,6 +22,7 @@ from jasper.audio_measurement.mic.wired_capture import WiredMicDevice, require_w
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.run import runner
 from jasper.active_speaker.run.mover_screens import unfinished_fault
+from jasper.active_speaker.run.position_gate import PositionGate
 from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_COMPLETE_REQUESTED, REASON_REGISTRY, exception_detail,
     failure_message,
@@ -95,7 +96,7 @@ def _terminal_persist(terminal: BaseException, **fields: Any) -> Iterator[None]:
 def build_v2_wired_run_and_consume(
     conductor: Any, *, signals: runner.RunSignals, ceiling_s: float,
     door: runner.RunDoor, manifest: Any, request: Any, captures: Any, analyze: Any, assessor: Any,
-    position_gate: Any = None,
+    position_gate: PositionGate,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> Callable[[Any], Awaitable[Any]]:
     async def run(pi_session: Any) -> None:
@@ -121,10 +122,8 @@ def build_v2_wired_run_and_consume(
             if isinstance(exc, (asyncio.CancelledError, CaptureStopped)):
                 code = signals.stop_reason
             envelope = refusal_envelope(code=code)
-            if position_gate is not None:
-                position_gate.abandon_hold()
-                position_gate.publish({"status": "failed", "fault": code,
-                                       "next_action": envelope["next_action"]})
+            position_gate.abandon_hold()
+            position_gate.publish({"status": "failed", "fault": code, "next_action": envelope["next_action"]})
             return str(code)
 
         def record_restore() -> None:
@@ -160,8 +159,7 @@ def build_v2_wired_run_and_consume(
             raise
         else:
             try:
-                run_ended = position_gate.published().get("run") if position_gate is not None else None
-                fault = unfinished_fault(run_ended or {})
+                fault = unfinished_fault(position_gate.published().get("run") or {})
                 v2state.persist_conductor_state(
                     conductor, failure_code=fault or None,
                     failure_detail=result.detail if fault else "", failure_roles=result.failed_roles if fault else ())

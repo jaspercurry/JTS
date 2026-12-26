@@ -55,9 +55,9 @@ class V2PreparedSession:
     open: Callable[[], Any]
     run_and_consume: Callable[[Any], Any]
     request_stop: Callable[[str], None]
-    position_gate: PositionGate | None = None
-    request_complete: Callable[[], None] | None = None
-    request_retake: Callable[[], None] | None = None
+    position_gate: PositionGate
+    request_complete: Callable[[], None]
+    request_retake: Callable[[], None]
     entries: tuple[CapturePlanEntry, ...] = ()
     session_id: str = ""
     #: What a run's answer states of the run staged here: its subject, parameters and preflight (ADR-0389).
@@ -174,8 +174,7 @@ def prepare_v2_session(
     capture_session_id = "wired-" + secrets.token_hex(8)
     schedule = preview_schedule(request, captures, context)
     entries = build_inline_session_spec([(c.resolved(request).prompt, c.stop.candidate_id) for c in captures])
-    if position_gate:
-        position_gate.publish(schedule)
+    position_gate.publish(schedule)
 
     held: v2evidence._HeldSession | None = None
 
@@ -268,7 +267,7 @@ def prepare_v2_session(
                 closed = mark_state(Path(evidence_store.bundle_dir), "closed")
                 if closed is None and completed:
                     raise OSError("the measurement bundle could not be closed")
-                if closed is not None and position_gate:
+                if closed is not None:
                     await publish_round_packet(Path(evidence_store.bundle_dir), position_gate)
 
     subject, parameters = run_envelope(request)
@@ -281,8 +280,6 @@ def prepare_v2_session(
         request_stop=signals.request_stop,
         position_gate=position_gate,
         request_complete=signals.complete.set,
-        request_retake=(
-            signals.retake.set if position_gate is not None else None
-        ),
+        request_retake=signals.retake.set,
         staged={"subject": subject, "parameters": parameters, "schedule": report.to_dict()},
     )

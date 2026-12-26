@@ -36,8 +36,8 @@ from jasper.active_speaker.run.position_gate import POSITION_HOLD_POLL_S, Positi
 from jasper.active_speaker.run.retakes import LEVEL_RETAKES as _LEVEL_RETAKES, SlotAttempts
 from jasper.active_speaker.run.schedule import PlanCapture, run_probe_index
 from jasper.active_speaker.run.stops import (
-    WALK_COMMISSIONING_STOP_UNSET, WALK_LEVEL_POLICY_INVALID, WALK_SPL_CALIBRATION_REQUIRED, AngleCaptureRequest,
-    LateralWalkRefused, level_sets, resolve_request, take_level,
+    WALK_COMMISSIONING_STOP_UNSET, WALK_SPL_CALIBRATION_REQUIRED, AngleCaptureRequest, LateralWalkRefused, level_sets,
+    resolve_request, take_level,
 )
 from jasper.active_speaker.run.take_levels import TakeLevels, Work
 from jasper.active_speaker.run.take_verdict import assess, level_drift_verdict
@@ -97,10 +97,10 @@ class RunDoor:
     sensitivity: Any
     device: Any
     ceiling_db_spl: float | None
+    #: The session's driver caps: a run's fader is found under them (ADR-0403 §4).
+    caps_dbfs: Mapping[str, float]
     isolation: IsolationHold | None = None
     program_for_spec: Callable[..., ExcitationProgram] | None = None
-    #: The session's driver caps; a door that states them finds its run's fader (ADR-0403 §4).
-    caps_dbfs: Mapping[str, float] | None = None
 
 
 def _pose(stop: Any) -> dict[str, Any]:
@@ -193,14 +193,13 @@ async def publish_sweeps(progress: dict[str, Any], gate: PositionGate, before: i
 
 async def run_plan(
     request: AngleCaptureRequest, *, manifest: RunManifest, door: RunDoor,
-    analyze: Analyze, gate: PositionGate | None = None,
+    analyze: Analyze, gate: PositionGate,
     signals: RunSignals | None = None,
     clock: Callable[[], float] = time.monotonic,
     gain_ceiling_db: Mapping[str, float] | None = None,
     captures: Sequence[PlanCapture],
     admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
     assessor: Callable[..., TakeVerdict] | None = None,
-    measure: Callable[[TuningSession, MeasureSpec], Awaitable[Any]] | None = None,
 ) -> RunManifest:
     from jasper.active_speaker.tune.base import baseline_candidate_id  # lazy: baseline composition loads DSP analysis
 
@@ -223,10 +222,7 @@ async def run_plan(
                   if capture.spec.candidate_id == BASE_CANDIDATE else capture.spec for capture in captures)
     stops = [capture.resolved(request) for capture in captures]
     level_starts = level_sets([capture.stop for capture in captures], [spec.graph_scope for spec in specs])
-    level = request.level.level_db
-    if level is None and not door.caps_dbfs:
-        raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, "The plan needs a level or a probe to find one")
-    manifest.level = {"run": {"level_db": level, "level_source": request.level_source}}
+    manifest.level = {"run": {"level_db": request.level.level_db, "level_source": request.level_source}}
     manifest.planned = [{**_planned_row(index, capture.stop), "capture_index": index}
                         for index, capture in enumerate(captures, 1)]
     for row, stop in zip(manifest.planned, stops):
@@ -243,9 +239,10 @@ async def run_plan(
                                             **position_screen_keys(prompt), **screens.get(index + 1, {})})
             rule = take_level(captures[index].stop, scope=spec.graph_scope) if spec.level_probe else None
             work.append(Work(spec, manifest.planned[index], pose_index, config, len(rows), entry, rule, level_starts[index]))
-    return await _run(work, door=door, level=level, manifest=manifest, analyze=analyze, gate=gate,
-                      mover=request.mover, signals=signals or RunSignals(),
-                      clock=clock, gain_ceiling_db=gain_ceiling_db, admit=admit, assessor=assessor, measure=measure)
+    return await _run(work, door=door, level=request.level.level_db, manifest=manifest, analyze=analyze, gate=gate,
+                      mover=request.mover, signals=signals or RunSignals(), clock=clock, gain_ceiling_db=gain_ceiling_db,
+                      admit=admit or (lambda _index, _attempt, _entry, ledger: ledger.admit()),
+                      assessor=assessor or assess)
 
 
 class _Control(Exception):
@@ -257,18 +254,16 @@ def _is_replay(attempt: int, ledger: SlotAttempts, spent: int) -> bool:
     return attempt > 1 and ledger.by_household + ledger.by_speaker == spent
 
 
-async def _grant(gate: PositionGate | None, index: int, attempt: int, entry: Any, signals: RunSignals,
-                 admit: Callable[[], None] | None = None) -> None:
+async def _grant(gate: PositionGate, index: int, attempt: int, entry: Any, signals: RunSignals,
+                 admit: Callable[[], None]) -> None:
     while True:
         if signals.stop.is_set():
             raise CaptureStopped("capture stopped")
         if signals.complete.is_set() or signals.retake.is_set():
             raise _Control
         try:
-            if gate:
-                gate.gate(index, attempt, entry)
-            if admit:
-                admit()
+            gate.gate(index, attempt, entry)
+            admit()
             return
         except CaptureBeginDeferred:
             await asyncio.sleep(POSITION_HOLD_POLL_S)
@@ -375,18 +370,17 @@ def _take_progress(schedule: Mapping[str, Any], manifest: RunManifest, item: Wor
             "level_mismatches": driver_level_mismatches(manifest.joined())}
 
 
-async def _finish(manifest: RunManifest, gate: PositionGate | None, progress: Mapping[str, Any],
+async def _finish(manifest: RunManifest, gate: PositionGate, progress: Mapping[str, Any],
                   last: TakeVerdict | None) -> None:
     manifest.finalized = True
     document = manifest.to_dict()
     mismatches = driver_level_mismatches(manifest.joined())
-    if gate:
-        gate.abandon_hold()
-        gate.publish({**progress, "status": manifest.status, "manifest": manifest.path,
-                      "level": manifest.level, **take_counts(document), "not_measured": manifest.takes_skipped,
-                      "level_mismatches": mismatches,
-                      "fault": manifest.reason or (last.fault if last else None),
-                      "next_action": "accept" if manifest.status == "complete" else "stop"})
+    gate.abandon_hold()
+    gate.publish({**progress, "status": manifest.status, "manifest": manifest.path,
+                  "level": manifest.level, **take_counts(document), "not_measured": manifest.takes_skipped,
+                  "level_mismatches": mismatches,
+                  "fault": manifest.reason or (last.fault if last else None),
+                  "next_action": "accept" if manifest.status == "complete" else "stop"})
     for finding in mismatches:
         log_event(logger, "active_speaker.driver_level_mismatch", level=logging.WARNING, fields={
             "role": finding["role"], **finding["pose"], "spread_db": finding["spread_db"],
@@ -399,17 +393,14 @@ async def _finish(manifest: RunManifest, gate: PositionGate | None, progress: Ma
 async def _run(
     work: Sequence[Work], *, manifest: RunManifest, analyze: Analyze,
     door: RunDoor, level: float | None, mover: str,
-    gate: PositionGate | None, signals: RunSignals,
+    gate: PositionGate, signals: RunSignals,
     clock: Callable[[], float], gain_ceiling_db: Mapping[str, float] | None,
-    admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
-    assessor: Callable[..., TakeVerdict] | None = None,
-    measure: Callable[[TuningSession, MeasureSpec], Awaitable[Any]] | None = None,
+    admit: Callable[[int, int, Any, SlotAttempts], None], assessor: Callable[..., TakeVerdict],
 ) -> RunManifest:
     def attempt_record() -> tuple[Mapping[str, Any], str]:
         return manifest.pending or ({"take_id": manifest.allocate_take_id()}, "")
 
-    judge = _TakeJudge(manifest, analyze, assessor or assess, gain_ceiling_db)
-    admit = admit or (lambda _index, _attempt, _entry, ledger: ledger.admit())
+    judge = _TakeJudge(manifest, analyze, assessor, gain_ceiling_db)
     ledgers = {item.pose_index: SlotAttempts() for item in work}
     attempts = [0] * len(work)
     offset, grant_epoch = 0, 0
@@ -446,8 +437,7 @@ async def _run(
                     # Before any take played, a redo only asks for the placement again.
                     retry = None
                     grant_epoch += 1
-                    if gate:
-                        gate.abandon_hold()
+                    gate.abandon_hold()
                 elif work[offset].pose_level is not None:
                     # A pose that levels itself starts over with its retries, so its redo is free (ADR-0361).
                     ledgers[pose] = SlotAttempts()
@@ -476,8 +466,7 @@ async def _run(
                         await window.aclose()
                         session = None
                     grant_epoch += 1
-                    if gate:
-                        gate.abandon_hold()
+                    gate.abandon_hold()
                     levels.new_placement(item.pose_index)
                 if retry.next in _LEVEL_RETAKES:
                     if retry.next_gain_db is None:
@@ -503,15 +492,13 @@ async def _run(
                     raise CaptureStopped("capture stopped")
                 # A take spends a retry only when it retries a pose that already admitted one (#5722).
                 ledger.charge = retry.charge if retry is not None and ledger.admitted else "replay"
-                if gate:
-                    gate.publish(progress)
+                gate.publish(progress)
                 await _grant(gate, placed + 1, placed + 1 + grant_epoch, entry, signals,
                              lambda: admit(placed + 1, attempt, entry, ledger))
-                if gate and item.pose_index not in moved:
+                if item.pose_index not in moved:
                     manifest.mic_moves += 1
                     moved.add(item.pose_index)
                 if session is None:
-                    assert levels.fader is not None
                     monitor, manifest.spl_monitor = spl_watch(
                         ceiling_db_spl=door.ceiling_db_spl, sensitivity=door.sensitivity, device=door.device)
                     opened = await window.enter_async_context(level_window(levels.fader, hold=hold, spl_monitor=monitor))
@@ -521,9 +508,9 @@ async def _run(
                 manifest.begin(item.stop, attempt=attempt, pose_index=item.pose_index,
                                replay=_is_replay(attempt, ledger, spent))
                 manifest.judge = partial(judge, item, spec)
-                token = playback_observer.set(partial(publish_sweeps, progress, gate, before) if gate else None)
+                token = playback_observer.set(partial(publish_sweeps, progress, gate, before))
                 try:
-                    outcome = await measure(session, spec) if measure else await session.measure(spec)
+                    outcome = await session.measure(spec)
                 finally:
                     playback_observer.reset(token)
                     manifest.judge = None
@@ -534,8 +521,7 @@ async def _run(
                 await manifest.append(record, record_id, verdict, complete=outcome.complete,
                                       level_observation=drift.evidence)
                 ledger.note(verdict)
-                if gate:
-                    gate.publish({**progress, "fault": verdict.fault, "next_action": verdict.next})
+                gate.publish({**progress, "fault": verdict.fault, "next_action": verdict.next})
                 if verdict.next == "stop":
                     manifest.reason = verdict.fault or "take_stopped"
                     manifest.failed_roles = channel_map_failed_roles(verdict.evidence)

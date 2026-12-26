@@ -36,7 +36,7 @@ from jasper.web.correction_run_host import bind_plan_analysis
 from tests.crossover_v2_fixtures import (
     FakeSeams, _check_analysis, _conductor, _measure_analysis, _verify_analysis, smooth_pose_curve,
 )
-from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, twin_door
+from tests.engine_twin import AnsweredGate, FakePlay, FakeSeams as TwinSeams, twin_door
 from jasper.audio_measurement.stimulus.program import ExcitationProgram, build_verify_program, render_program_pcm
 from jasper.audio_measurement.mic.wired_capture import encode_wav_s32
 from jasper.active_speaker.takes.bundle import open_bundle
@@ -676,6 +676,9 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
         seams = TwinSeams(play=FakePlay(wav_path=answer.wav_path))
 
         def assessor(*_args, **_kwargs):
+            played = seams.play.calls[-1]["spec"]
+            if played.level_probe and played.graph_scope == "timing":  # The run's probe (ADR-0403 §4).
+                return TakeVerdict(False, next="retake_quieter", charge="replay", next_gain_db=-40.0)
             return TakeVerdict(True)
 
         def bound(run):
@@ -689,7 +692,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
                 await run_plan(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
                                door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
                                manifest=manifest, analyze=analyze,
-                               captures=(PlanCapture(stop, spec),), assessor=assessor)
+                               captures=(PlanCapture(stop, spec),), assessor=assessor, gate=AnsweredGate())
             assert manifest.status == ("partial" if analysis_error is not None else "complete")
             _, record_id = manifest.pending
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())

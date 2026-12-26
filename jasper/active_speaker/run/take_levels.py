@@ -73,10 +73,9 @@ class TakeLevels:
     manifest's own level row: this class writes in it the fader held and where that came from.
     """
 
-    def __init__(self, work: Sequence[Work], *, caps_dbfs: Mapping[str, float] | None, level_db: float | None,
+    def __init__(self, work: Sequence[Work], *, caps_dbfs: Mapping[str, float], level_db: float | None,
                  run: dict[str, Any]) -> None:
         self._work, self._caps, self._asked, self._run = work, caps_dbfs, level_db, run
-        self.fader = level_db
         self.playing = [_first_play(item.spec) for item in work]
         #: Takes of a set that found no level: they play at none, never at the run's fader (ADR-0361 §3).
         self.unlevelled: set[int] = set()
@@ -87,9 +86,7 @@ class TakeLevels:
         self._branches: dict[int, list[float]] = {}
         self._set_probes: dict[int | None, tuple[float, ...]] = {}
         self._relevelled: dict[int, MeasureSpec] = {}
-        if not caps_dbfs:
-            return
-        self._hold(probe_fader_db(caps_dbfs), "probe_fader")
+        self.fader = self._held(probe_fader_db(caps_dbfs), "probe_fader")
         run["probe_fader_db"] = self.fader
         self.probe_at = run_probe_index([(item.spec.graph_scope, item.level_set is not None) for item in work])
         if self.probe_at is not None:
@@ -98,9 +95,10 @@ class TakeLevels:
             self.playing[self.probe_at] = replace(work[self.probe_at].spec, level_probe=True)
             run["level_db"] = None
 
-    def _hold(self, found_db: float, source: str) -> None:
-        self.fader = found_db if self._asked is None else min(found_db, self._asked)
-        self._run.update(level_db=self.fader, source=source if self.fader == found_db else self._run["level_source"])
+    def _held(self, found_db: float, source: str) -> float:
+        held = found_db if self._asked is None else min(found_db, self._asked)
+        self._run.update(level_db=held, source=source if held == found_db else self._run["level_source"])
+        return held
 
     def _rest_of_set(self, offset: int) -> Iterable[int]:
         return (index for index in range(offset + 1, len(self._work))
@@ -133,9 +131,9 @@ class TakeLevels:
 
     def found_fader(self, probe: ExcitationProgram, peak_db: float) -> int:
         """Hold the fader the probe found; the take the run plays from is the first of its placement (ADR-0403 §4)."""
-        assert self._caps is not None and self.probe_at is not None and self._probe_start is not None
+        assert self.probe_at is not None and self._probe_start is not None
         solved = run_fader_db(probe, peak_db, self._caps)
-        self._hold(solved, "probe")
+        self.fader = self._held(solved, "probe")
         self._run["probe_level_db"] = solved
         self.playing[self.probe_at], self.probe_at = self._work[self.probe_at].spec, None
         return self._probe_start

@@ -71,7 +71,7 @@ from tests.crossover_v2_fixtures import (
     FakeSeams as FlowSeams, _conductor, _loc, _measure_analysis, _phase_program, _verify_analysis, _roles,
 )
 from tests.crossover_v2_banked_round import bank_seat_round
-from tests.engine_twin import FakeGraph, FakeSeams, FakePlay, FakeVolume, SeamFailure, twin_door
+from tests.engine_twin import AnsweredGate, FakeGraph, FakeSeams, FakePlay, FakeVolume, SeamFailure, twin_door
 from tests._log_events import event_fields
 from tests.test_active_speaker_program_admission import _profile_and_targets
 from tests.test_preflight import (
@@ -107,29 +107,6 @@ class _StoppingGraph(FakeGraph):
         return await super().install(*args, **kwargs)
 
 
-class AnsweredGate(PositionGate):
-    def __init__(self):
-        super().__init__()
-        self.grants = []
-        self.pending = []
-        self.progress = []
-
-    def publish(self, progress):
-        super().publish(progress)
-        self.progress.append(self.published()["run"])
-
-    def gate(self, index, attempt, entry):
-        try:
-            super().gate(index, attempt, entry)
-        except CaptureBeginDeferred:
-            pending = self.published()["pending"]
-            self.pending.append(pending)
-            held = (pending["index"], pending["attempt"])
-            self.grants.append(held)
-            self.release(*held)
-            super().gate(index, attempt, entry)
-
-
 class _Store:
     def __init__(self, records):
         self.records, self.snapshots = records, []
@@ -156,7 +133,7 @@ async def _run_gated(request, *, seams=None, gate=None, analyze=_analysis, signa
         await runner.run_plan(
             request if request.level.level_db is not None else replace(request, level=ac.LevelPolicy(level_db=-20)),
             door=twin_door(replace(fakes, records=manifest), program_for_spec=program_for_spec), manifest=manifest,
-            analyze=analyze, gate=gate, signals=signals, **kwargs,
+            analyze=analyze, gate=gate or AnsweredGate(), signals=signals, **kwargs,
             captures=_summed_captures(request) if captures is None else captures)
     return manifest, fakes
 
@@ -211,11 +188,6 @@ def test_each_reader_of_a_banked_pose_tells_the_azimuth_the_executor_wrote(read)
     banked = {degrees: runner._pose(SimpleNamespace(pose=Pose(degrees, 0))) for degrees in (0, 20)}
     assert banked[20]["azimuth_deg"] == 20
     assert read(banked[0]) != read(banked[20])
-
-
-def test_ungated_run_needs_no_placement():
-    result, _ = asyncio.run(_run_gated(_walk([0], ("fp-a", "fp-b"))))
-    assert (result.status, result.mic_moves, result.takes_measured) == ("complete", 0, 2)
 
 
 def test_expired_placement_banks_registry_refusal(monkeypatch):
@@ -341,7 +313,7 @@ def test_unresolved_stop_skips_only_capture_quality_refusals(monkeypatch, qualit
         seams = FakeSeams(play=FakePlay(script=[(True, ""), (False, reason)]))
 
     result, fakes = asyncio.run(_run_gated(
-        _walk([0, 20, 40]), seams=seams, gate=AnsweredGate() if quality_refusal else None,
+        _walk([0, 20, 40]), seams=seams,
     ))
 
     assert result.status == "partial"
@@ -520,10 +492,12 @@ def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
     store = BankedRecordStore(CommissioningEvidenceStore.open(
         info["bundle_dir"], expected_session_id=info["session_id"]), "run")
     manifest = RunManifest("run", store)
+    door = twin_door(replace(FakeSeams(), records=manifest))
+    build = door.build_session
+    door.build_session = lambda *opened: SimpleNamespace(measure=lambda spec: build(*opened).measure(spec))
     result = asyncio.run(runner.run_plan(
-        replace(_walk([0, 20]), level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(FakeSeams(), records=manifest)),
-        manifest=manifest, analyze=_analysis, gate=AnsweredGate(),
-        measure=lambda session, spec: replace(session).measure(spec), captures=_summed_captures(_walk([0, 20]))))
+        replace(_walk([0, 20]), level=ac.LevelPolicy(level_db=-20)), door=door, manifest=manifest,
+        analyze=_analysis, gate=AnsweredGate(), captures=_summed_captures(_walk([0, 20]))))
     root = Path(info["bundle_dir"]) / "evidence/v1/artifacts"
     document = json.loads((root / result.path).read_text())
     records = [json.loads((root / take["record_id"]).read_text()) for take in _takes(document)]
@@ -684,18 +658,21 @@ def test_run_resolves_one_baseline_before_any_take(monkeypatch, available, prepa
     monkeypatch.setattr("jasper.active_speaker.tune.base.baseline_candidate_id", baselines)
     monkeypatch.setattr(runner, "assess", lambda *args, **kwargs: TakeVerdict(True, next="accept"))
     request = _walk([0, 20, -20], ("base",), repeats=2)
-    captures = prepare_plan_captures(request) if prepared else None
-    assert calls == []
-    result, fakes = asyncio.run(_run_gated(request, captures=captures))
+    if prepared:
+        result, plays, _ = asyncio.run(_run_found(request, caps={"woofer": 0.0, "tweeter": -6.0},
+                                                  chain_db={"bearing": 100.0}))
+    else:
+        result, fakes = asyncio.run(_run_gated(request))
+        plays = fakes.play.calls
     assert len(calls) == 1
     if available:
         assert result.status == "complete"
-        assert [call["spec"].candidate_id for call in fakes.play.calls] == ["banked-base"] * (6 + prepared)
-        assert fakes.graph.scopes == [("timing", "banked-base")] * prepared + [("candidate", "banked-base")] * 6
+        assert {(call["spec"].graph_scope, call["spec"].candidate_id) for call in plays} == {
+            (scope, "banked-base") for scope in ("candidate", *(["timing"] if prepared else []))}
     else:
         assert result.reason == "measurement_baseline_unavailable"
         assert result.finalized and not result.attempts
-        assert not fakes.banked
+        assert not plays
 
 
 @pytest.mark.parametrize("candidate,base", [("base", True), ("fp-a", False)])
@@ -722,10 +699,10 @@ async def test_run_door_requires_a_resolved_ceiling_and_watch(tmp_path, box, cei
         isolation_hold(graph=graph, camilla_factory=lambda: box, action="test",
                        volume_state_path=tmp_path / "volume.json"), build,
         MicSensitivity(-12, 18, "1234") if sensitivity else None,
-        SimpleNamespace(model_key="minidsp_umik2"), ceiling,
+        SimpleNamespace(model_key="minidsp_umik2"), ceiling, {"woofer": 0.0},
     )
     result = await runner.run_plan(replace(_walk([0]), level=ac.LevelPolicy(level_db=-14)),
-                                      door=door, manifest=manifest, analyze=_analysis,
+                                      door=door, manifest=manifest, analyze=_analysis, gate=AnsweredGate(),
                                       captures=_summed_captures(_walk([0])))
     assert (result.status, result.reason, result.takes_measured) == ("partial", reason, 0)
     build.assert_not_called()
@@ -1673,9 +1650,10 @@ def test_a_take_at_its_runs_fader_is_retaken_for_drift_within_its_placements_cap
     request = ac.AngleCaptureRequest((ac.AngleStop(Pose(0, 0), ac.REGIME_PER_DRIVER, purpose="speaker"),) * 3,
                                      program="speaker/mark")
 
-    result, fakes, selected, _ = _run_levelled(request, readings, redo_at=redo_at)
+    # The run's probe plays first (ADR-0403 §4).
+    result, fakes, (_, *selected), _ = _run_levelled(request, (66.0, *readings), redo_at=[take + 1 for take in redo_at])
 
-    rows, records = sorted(result.takes, key=lambda row: row["take_id"]), {r["take_id"]: r for r in fakes.banked}
+    (_, *rows), records = sorted(result.takes, key=lambda row: row["take_id"]), {r["take_id"]: r for r in fakes.banked}
     assert [row["reason"] for row in result.not_measured] == unmeasured
     assert selected == [take in kept for take in range(len(rows))]
     assert [row.get("fault") for row in rows] == [REASON_LEVEL_DRIFT_AT_SESSION_GAIN if take in drifted else None
@@ -1713,11 +1691,10 @@ async def test_a_run_banks_its_preset_and_its_layout():
 ])
 async def test_a_take_banks_the_purposes_its_stop_names(name, layout, banked):
     """See ADR-0336, ADR-0383."""
-    request = ac.request_for_preset(run_preset(name, layout))
-    result, fakes = await _run_gated(request, captures=prepare_plan_captures(request),
-                                     assessor=lambda *_args, **_kwargs: TakeVerdict(True, next="accept"))
+    result, _, _ = await _run_found(ac.request_for_preset(run_preset(name, layout)),
+                                    caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0, "seat": 100.0})
     assert result.status == "complete"
-    assert {(take["measurement_purpose"], tuple(take["purposes"])) for take in fakes.banked} == banked
+    assert {(take["measurement_purpose"], tuple(take["purposes"])) for take in _takes(result.joined())} == banked
 
 
 @pytest.mark.parametrize("purpose,purposes", [("room", ("rear", "room")), ("rear", ("rear", "rear"))])
@@ -1743,47 +1720,6 @@ async def test_room_uses_its_first_seat_take_as_the_level_reference():
         assert (verdict.ok, verdict.next, verdict.evidence.get("level_delta_db")) == (accepted, action, delta)
         await manifest.append(record, str(index), verdict, complete=True, level_observation=verdict.evidence)
     assert [take["selected"] for take in _takes(manifest.to_dict())] == [True, False]
-
-
-@pytest.mark.parametrize(("requested", "level", "source"), [(-25, -25, "operator"), (0, 0, "operator")])
-async def test_check_plays_at_the_session_level(tmp_path, box, requested, level, source):
-    from tests.test_correction_crossover_v2_wired import _run_door
-
-    fakes = FakeSeams()
-    manifest = RunManifest("run", _Store(fakes.records))
-    request = ac.AngleCaptureRequest(
-        stops=(ac.AngleStop(Pose(0, 0), ac.REGIME_PER_DRIVER, purpose="speaker"),),
-        level=ac.LevelPolicy(level_db=requested), level_source=source, program="speaker/mark",
-    )
-    door = _run_door(tmp_path, box, fakes, manifest)
-    door.build_session = Mock(wraps=door.build_session)
-
-    async def measure(session, spec):
-        assert box.volume_db == level
-        return await session.measure(spec)
-
-    result = await runner.run_plan(
-        request, door=door, manifest=manifest, analyze=_analysis,
-        measure=measure,
-        captures=prepare_plan_captures(request),
-        assessor=lambda *_args, **_kwargs: TakeVerdict(True),
-    )
-    door.build_session.assert_called_once()
-    assert result.status == "complete"
-    assert manifest.to_dict()["level"] == {"run": {"level_db": level, "level_source": source}}
-    assert {row["capture_basis"]["level_db"] for row in manifest.to_dict()["sets"]} == {level}
-    assert [(call["spec"].program_phase, call["level_db"]) for call in fakes.play.calls] == [
-        (phase, level) for phase in ("check", "timing", "measure")]
-
-
-async def test_a_run_with_no_level_and_no_way_to_find_one_is_refused():
-    """A door that states no driver caps cannot find its run's fader (ADR-0403 §4)."""
-    fakes = FakeSeams()
-    with pytest.raises(ac.LateralWalkRefused) as refused:
-        await runner.run_plan(_walk([0]), door=twin_door(fakes), manifest=RunManifest("run", _Store(fakes.records)),
-                                analyze=_analysis, captures=_summed_captures(_walk([0])))
-    assert refused.value.reason == ac.WALK_LEVEL_POLICY_INVALID
-    assert fakes.volume.acquired == []
 
 
 @pytest.mark.parametrize("purpose", ["room", "speaker"])
@@ -1835,17 +1771,20 @@ async def test_run_door_preemption_defers_volume_restore_and_restores_graph(tmp_
     request = replace(_walk([0, 20, 40]), level=ac.LevelPolicy(level_db=-20))
     owner, preemptor = volume_owner(), None
 
-    async def measure(session, spec):
+    play = fakes.play.run
+
+    async def preempted(**kwargs):
         nonlocal preemptor
-        outcome = await session.measure(spec)
+        outcome = await play(**kwargs)
         if preemptor is None:
             preemptor = await owner.acquire_level(ClaimKind.COMMISSIONING, -30)
         return outcome
 
+    fakes.play.run = preempted
     try:
         result = await runner.run_plan(
-            request, door=door, manifest=manifest, analyze=_analysis,
-            measure=measure, captures=_summed_captures(request),
+            request, door=door, manifest=manifest, analyze=_analysis, gate=AnsweredGate(),
+            captures=_summed_captures(request),
         )
         assert (result.reason, result.status, result.takes_measured) == ("internal_error", "partial", 1)
         assert fakes.play.bearings == [0, 20]
