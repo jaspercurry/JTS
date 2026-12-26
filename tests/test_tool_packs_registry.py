@@ -7,6 +7,7 @@ declared order, with gating, user choices and one bad pack kept apart."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import types
 
 import pytest
@@ -140,26 +141,30 @@ def test_the_shipped_packs_register_every_tool_in_order():
         "spotify", "audio", "calendar", "gmail"]
 
 
-def test_real_build_registry_wrapper_produces_full_set():
+def test_real_build_registry_wrapper_produces_full_set(monkeypatch):
     """Pin the PRODUCTION entry point, not just the pack walk."""
     from jasper.voice.daemon_main import _build_registry  # lazy: import cost
 
-    cfg = types.SimpleNamespace(
-        spotify_device_name="JTS", spotify_setup_url="", google_setup_url="http://sentinel.invalid/google")
+    monkeypatch.setenv("JASPER_HOSTNAME", "jts3.local")
     reg = _build_registry(
-        cfg,
+        types.SimpleNamespace(spotify_device_name="JTS"),
         None,                     # renderer
         None,                     # weather
         transit_tool_stubs(),     # transit_tools
         None,                     # volume_coordinator
         spotify_router=object(),
         timer_scheduler=object(),
-        google_clients=types.SimpleNamespace(list_account_names=lambda: ["jasper"]),
+        # An account whose stored access no longer works: the session has no client.
+        google_clients=types.SimpleNamespace(
+            list_account_names=lambda: ["jasper"], resolve_account=lambda _name: "jasper",
+            session=lambda _name: contextlib.nullcontext()),
         google_routes=object(),
         ha=object(),
         wake_event_store=object(),
     )
     assert list(reg.tools) == EXPECTED_TOOL_NAMES
+    answer = asyncio.run(dispatch_tool(reg, "calendar_today_summary", {}))
+    assert answer["setup_url"] == "http://jts3.local/assistant/google/"
 
 
 def test_unsatisfied_gates_drop_their_tools():
