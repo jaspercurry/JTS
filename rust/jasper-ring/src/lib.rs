@@ -91,10 +91,12 @@
 //! not appear within 100 ms as crashed mid-init and unlink it. Otherwise a stale
 //! reclaimer could delete a replacement another opener already initialized.
 
+use std::fs::{File, Metadata, OpenOptions, Permissions};
 use std::io;
-use std::os::fd::RawFd;
-use std::os::unix::fs::MetadataExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 pub mod layout;
 pub mod writer;
@@ -113,8 +115,7 @@ pub use layout::{
     SAMPLE_FORMAT_S32LE, VERSION,
 };
 pub use writer::{
-    PublishOutcome, ReaderLiveness, RingWriter, WriterMetrics, MAX_FULL_WAIT_TICKS,
-    STUCK_READER_GRACE_NS,
+    PublishOutcome, RingWriter, WriterMetrics, MAX_FULL_WAIT_TICKS, STUCK_READER_GRACE_NS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +148,17 @@ pub struct RingMetrics {
     pub writer_alive: bool,
     pub n_slots: u32,
     pub slot_frames: u32,
+}
+
+/// Identity and liveness of the process that holds one half of the ring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerLiveness {
+    /// 0 = detached.
+    pub pid: u64,
+    /// `u64::MAX` = never stamped.
+    pub heartbeat_age_ms: u64,
+    /// The pid is stamped and the heartbeat is inside [`WRITER_LIVENESS_TIMEOUT_NS`].
+    pub live: bool,
 }
 
 /// Liveness window: past this heartbeat age a peer is treated as dead (the reader
@@ -200,159 +212,76 @@ fn ring_event(role: RingRole, suffix: &str) -> String {
     format!("jts_ring.{}.{suffix}", role.as_str())
 }
 
-/// Advisory lock for one complete open transaction. A separate, persistent inode,
-/// because the ring path itself is replaceable. See the module doc.
-struct OpenTransactionLock {
-    fd: RawFd,
+/// Open an existing ring or lock file. Never creates one.
+fn open_existing(path: &str) -> io::Result<File> {
+    OpenOptions::new().read(true).write(true).open(path)
 }
 
-impl OpenTransactionLock {
-    fn try_acquire_existing(path: &str) -> io::Result<Self> {
-        let lock_path = format!("{path}{OPEN_LOCK_SUFFIX}");
-        let c_lock_path = std::ffi::CString::new(lock_path).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidInput, "ring lock path contains NUL")
-        })?;
-        let fd = unsafe { libc::open(c_lock_path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Self { fd });
-        }
-        let error = io::Error::last_os_error();
-        unsafe { libc::close(fd) };
-        if matches!(
-            error.raw_os_error(),
-            Some(code)
-                if code == libc::EWOULDBLOCK || code == libc::EAGAIN || code == libc::EINTR
-        ) {
-            return Err(io::Error::from(io::ErrorKind::WouldBlock));
-        }
-        Err(error)
+/// One try for the exclusive lock. `false` = another opener holds it, or a signal
+/// interrupted the call.
+fn try_flock(file: &File) -> io::Result<bool> {
+    // SAFETY: flock takes no pointer, and `file` keeps the fd open across the call.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(true);
     }
+    let error = io::Error::last_os_error();
+    match error.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Ok(false),
+        _ => Err(error),
+    }
+}
 
-    fn acquire_with_wait_hook<F>(path: &str, role: RingRole, mut on_wait: F) -> io::Result<Self>
-    where
-        F: FnMut(),
-    {
-        let lock_path = format!("{path}{OPEN_LOCK_SUFFIX}");
-        let c_lock_path = std::ffi::CString::new(lock_path).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidInput, "ring lock path contains NUL")
-        })?;
-        let fd = unsafe {
-            libc::open(
-                c_lock_path.as_ptr(),
-                libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC,
-                OPEN_LOCK_MODE as libc::c_uint,
-            )
-        };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
+/// Take the lock for one complete open transaction. It is held until the returned file
+/// closes. The lock is a separate, persistent inode, because the ring path itself is
+/// replaceable. See the module doc.
+fn acquire_open_lock(path: &str, role: RingRole, mut on_wait: impl FnMut()) -> io::Result<File> {
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(OPEN_LOCK_MODE)
+        .open(format!("{path}{OPEN_LOCK_SUFFIX}"))?;
+    // Heal a creator's restrictive umask. A non-owner gets EPERM on a mode that is
+    // already correct, and can still lock the file.
+    if let Err(error) = lock.set_permissions(Permissions::from_mode(OPEN_LOCK_MODE)) {
+        if error.raw_os_error() != Some(libc::EPERM) {
+            return Err(error);
         }
-        if unsafe { libc::fchmod(fd, OPEN_LOCK_MODE as libc::mode_t) } < 0 {
-            let e = io::Error::last_os_error();
-            if e.raw_os_error() != Some(libc::EPERM) {
-                unsafe { libc::close(fd) };
-                return Err(e);
-            }
+    }
+    let deadline_ns = monotonic_ns() + OPEN_LOCK_WAIT_TIMEOUT_MS * 1_000_000;
+    let mut wait_reported = false;
+    while !try_flock(&lock)? {
+        if !wait_reported {
+            on_wait();
+            wait_reported = true;
         }
-        let deadline_ns = monotonic_ns() + OPEN_LOCK_WAIT_TIMEOUT_MS * 1_000_000;
-        let mut wait_reported = false;
-        loop {
-            if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-                return Ok(Self { fd });
-            }
-            let e = io::Error::last_os_error();
-            let retryable = matches!(
-                e.raw_os_error(),
-                Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN || code == libc::EINTR
+        if monotonic_ns() >= deadline_ns {
+            log::warn!(
+                "event={} path={path}",
+                ring_event(role, "open_lock_exhausted")
             );
-            if !retryable {
-                unsafe { libc::close(fd) };
-                return Err(e);
-            }
-            if !wait_reported {
-                on_wait();
-                wait_reported = true;
-            }
-            if monotonic_ns() >= deadline_ns {
-                log::warn!(
-                    "event={} path={path}",
-                    ring_event(role, "open_lock_exhausted")
-                );
-                unsafe { libc::close(fd) };
-                return Err(io::Error::from_raw_os_error(libc::EAGAIN));
-            }
-            open_lock_sleep();
+            return Err(io::Error::from_raw_os_error(libc::EAGAIN));
         }
+        std::thread::sleep(Duration::from_micros(OPEN_LOCK_WAIT_STEP_US));
     }
+    Ok(lock)
 }
 
-impl Drop for OpenTransactionLock {
-    fn drop(&mut self) {
-        unsafe {
-            libc::flock(self.fd, libc::LOCK_UN);
-            libc::close(self.fd);
-        }
-    }
+/// `(st_dev, st_ino)`: which inode a file or a path names.
+fn inode_id(metadata: &Metadata) -> (u64, u64) {
+    (metadata.dev(), metadata.ino())
 }
 
-#[derive(Clone, Copy)]
-struct FileIdentity {
-    dev: u64,
-    ino: u64,
+fn owns_linked_path(path: &str, file: &File) -> io::Result<bool> {
+    Ok(inode_id(&file.metadata()?) == inode_id(&std::fs::metadata(path)?))
 }
 
-fn stat_value_as_u64<T>(value: T, field: &'static str) -> io::Result<u64>
-where
-    T: TryInto<u64>,
-    T::Error: std::fmt::Display,
-{
-    value.try_into().map_err(|e| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("fstat {field} cannot be represented as u64: {e}"),
-        )
-    })
-}
-
-fn fd_identity(fd: RawFd) -> io::Result<FileIdentity> {
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstat(fd, &mut st) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(FileIdentity {
-        dev: stat_value_as_u64(st.st_dev, "st_dev")?,
-        ino: stat_value_as_u64(st.st_ino, "st_ino")?,
-    })
-}
-
-fn identity_matches_linked_path(path: &str, identity: FileIdentity) -> io::Result<bool> {
-    let metadata = std::fs::metadata(path)?;
-    Ok(metadata.dev() == identity.dev && metadata.ino() == identity.ino)
-}
-
-fn fd_matches_linked_path(path: &str, fd: RawFd) -> io::Result<bool> {
-    identity_matches_linked_path(path, fd_identity(fd)?)
-}
-
-fn mapping_owns_linked_path(path: &str, map: &RingMapping) -> io::Result<bool> {
-    fd_matches_linked_path(path, map.fd)
-}
-
-fn open_lock_sleep() {
-    let ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: (OPEN_LOCK_WAIT_STEP_US * 1000) as _,
-    };
-    unsafe { libc::nanosleep(&ts, std::ptr::null_mut()) };
-}
-
-/// A mmap'd view of the shared header + slots. Owns the mapping and the fd.
+/// A mmap'd view of the shared header + slots. Owns the mapping and the file.
 struct RingMapping {
     base: *mut u8,
     len: usize,
-    fd: RawFd,
+    file: File,
     geometry: Geometry,
 }
 
@@ -423,6 +352,51 @@ impl RingMapping {
         write_seq
     }
 
+    /// Clear one half's pid field, but only while it still holds OUR pid: a newer peer
+    /// may have stamped its own.
+    fn release_pid(&self, offset: usize) {
+        let ours = std::process::id() as u64;
+        let _ = self.header_atomic(offset).compare_exchange(
+            ours,
+            0,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
+
+    fn peer_liveness(
+        &self,
+        pid_offset: usize,
+        heartbeat_offset: usize,
+        now_ns: u64,
+    ) -> PeerLiveness {
+        let pid = self.header_atomic(pid_offset).load(Ordering::Relaxed);
+        let heartbeat_ns = self.header_atomic(heartbeat_offset).load(Ordering::Relaxed);
+        if heartbeat_ns == 0 {
+            return PeerLiveness {
+                pid,
+                heartbeat_age_ms: u64::MAX,
+                live: false,
+            };
+        }
+        // Saturating: the peer stamps concurrently, so a heartbeat taken AFTER the
+        // caller sampled now_ns is age 0. An underflow would read as dead.
+        let age_ns = now_ns.saturating_sub(heartbeat_ns);
+        PeerLiveness {
+            pid,
+            heartbeat_age_ms: age_ns / 1_000_000,
+            live: pid != 0 && age_ns < WRITER_LIVENESS_TIMEOUT_NS,
+        }
+    }
+
+    fn reader_liveness(&self, now_ns: u64) -> PeerLiveness {
+        self.peer_liveness(
+            layout::OFF_READER_PID,
+            layout::OFF_READER_HEARTBEAT_NS,
+            now_ns,
+        )
+    }
+
     /// Copy one complete slot payload at `write_seq`. The ring core never interprets
     /// samples: it memcpys, and the format only decides how many bytes a slot holds.
     /// The caller does the Release-store of `OFF_WRITE_SEQ`.
@@ -465,11 +439,9 @@ fn i16_samples_as_bytes_mut(samples: &mut [i16]) -> &mut [u8] {
 
 impl Drop for RingMapping {
     fn drop(&mut self) {
-        // SAFETY: base/len came from a successful mmap; fd from open.
-        unsafe {
-            libc::munmap(self.base as *mut libc::c_void, self.len);
-            libc::close(self.fd);
-        }
+        // SAFETY: base/len came from a successful mmap, and no borrow of the mapping
+        // outlives self.
+        unsafe { libc::munmap(self.base as *mut libc::c_void, self.len) };
     }
 }
 
@@ -484,30 +456,20 @@ pub struct RingReader {
     metrics: RingMetrics,
 }
 
-// Fail here, at the field, if a refactor adds a non-`Send` one. NOT a `Sync` claim: the
-// mapping is single-consumer, so a reader may move between threads but never be shared.
+// Fail here, at the field, if a refactor adds a non-`Send` one. NOT a `Sync` claim: each
+// half has one owner, which may move between threads but never be shared.
 const _: fn() = || {
     fn assert_send<T: Send>() {}
     assert_send::<RingReader>();
+    assert_send::<RingWriter>();
 };
 
 /// The incumbent `reader_pid` iff a LIVE FOREIGN reader already owns this ring. A zero
 /// pid, a never-stamped or stale heartbeat, or our own pid (re-attach) reads as free.
 /// Best-effort: see `foreign_reader_is_live` in `c/jts-ring-ioplug/jts_ring_shm.c`.
 fn foreign_reader_is_live(map: &RingMapping, now_ns: u64) -> Option<u64> {
-    let pid = map
-        .header_atomic(layout::OFF_READER_PID)
-        .load(Ordering::Relaxed);
-    if pid == 0 || pid == std::process::id() as u64 {
-        return None;
-    }
-    let heartbeat_ns = map
-        .header_atomic(layout::OFF_READER_HEARTBEAT_NS)
-        .load(Ordering::Relaxed);
-    if heartbeat_ns == 0 {
-        return None;
-    }
-    (now_ns.saturating_sub(heartbeat_ns) < WRITER_LIVENESS_TIMEOUT_NS).then_some(pid)
+    let reader = map.reader_liveness(now_ns);
+    (reader.live && reader.pid != std::process::id() as u64).then_some(reader.pid)
 }
 
 impl RingReader {
@@ -590,7 +552,7 @@ impl RingReader {
     /// `Err` when the path cannot be stat'd (the file is gone); treat it as a mismatch.
     /// Costs an `fstat` + a `stat`, so sample it on a slow cadence, not per period.
     pub fn owns_linked_path(&self) -> io::Result<bool> {
-        mapping_owns_linked_path(&self.path, &self.map)
+        owns_linked_path(&self.path, &self.map.file)
     }
 
     pub fn metrics(&self) -> RingMetrics {
@@ -699,34 +661,21 @@ impl RingReader {
     }
 
     fn refresh_writer_liveness(&mut self, now_ns: u64) {
-        let pid = self
-            .map
-            .header_atomic(layout::OFF_WRITER_PID)
-            .load(Ordering::Relaxed);
-        let hb = self
-            .map
-            .header_atomic(layout::OFF_WRITER_HEARTBEAT_NS)
-            .load(Ordering::Relaxed);
-        self.metrics.writer_pid = pid;
-        if hb == 0 {
-            self.metrics.writer_heartbeat_age_ms = u64::MAX;
-            self.metrics.writer_alive = false;
-        } else {
-            let age_ns = now_ns.saturating_sub(hb);
-            self.metrics.writer_heartbeat_age_ms = age_ns / 1_000_000;
-            self.metrics.writer_alive = pid != 0 && age_ns < WRITER_LIVENESS_TIMEOUT_NS;
-        }
+        let writer = self.map.peer_liveness(
+            layout::OFF_WRITER_PID,
+            layout::OFF_WRITER_HEARTBEAT_NS,
+            now_ns,
+        );
+        self.metrics.writer_pid = writer.pid;
+        self.metrics.writer_heartbeat_age_ms = writer.heartbeat_age_ms;
+        self.metrics.writer_alive = writer.live;
     }
 }
 
 impl Drop for RingReader {
     fn drop(&mut self) {
-        // Clear reader presence so the writer free-runs instead of blocking on a dead
-        // reader, but only if reader_pid is still OURS: a newer reader may have stamped
-        // its own.
-        let slot = self.map.header_atomic(layout::OFF_READER_PID);
-        let mine = std::process::id() as u64;
-        let _ = slot.compare_exchange(mine, 0, Ordering::Relaxed, Ordering::Relaxed);
+        // With no reader pid the writer free-runs instead of blocking on a dead reader.
+        self.map.release_pid(layout::OFF_READER_PID);
     }
 }
 
@@ -743,219 +692,159 @@ fn attach_or_create(path: &str, expected: Geometry, role: RingRole) -> io::Resul
     attach_or_create_with_hooks(path, expected, role, || {}, |_| {}, || {})
 }
 
-fn attach_or_create_with_hooks<F, G, H>(
+fn attach_or_create_with_hooks(
     path: &str,
     expected: Geometry,
     role: RingRole,
-    on_lock_wait: F,
-    mut on_created: G,
-    mut on_before_reclaim: H,
-) -> io::Result<RingMapping>
-where
-    F: FnMut(),
-    G: FnMut(&RingMapping),
-    H: FnMut(),
-{
+    on_lock_wait: impl FnMut(),
+    mut on_created: impl FnMut(&RingMapping),
+    mut on_before_reclaim: impl FnMut(),
+) -> io::Result<RingMapping> {
     ensure_parent_dir(path)?;
-    let c_path = std::ffi::CString::new(path)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "ring path contains NUL"))?;
-    let _open_lock = OpenTransactionLock::acquire_with_wait_hook(path, role, on_lock_wait)?;
+    let _open_lock = acquire_open_lock(path, role, on_lock_wait)?;
 
     for _attempt in 0..OPEN_MAX_ATTEMPTS {
         #[cfg(test)]
         if TEST_FORCE_OPEN_RETRY.with(|slot| slot.get()) {
             continue;
         }
-        let create_fd = unsafe {
-            libc::open(
-                c_path.as_ptr(),
-                libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC,
-                0o660,
-            )
-        };
-        if create_fd >= 0 {
-            match init_created(create_fd, expected) {
-                Ok(map) => {
-                    on_created(&map);
-                    match mapping_owns_linked_path(path, &map) {
-                        Ok(true) => return Ok(map),
-                        Ok(false) => {
-                            log::warn!(
-                                "event={} path={path}",
-                                ring_event(role, "creator_path_lost")
-                            );
-                            drop(map);
-                            continue;
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                            drop(map);
-                            continue;
-                        }
-                        Err(e) => return Err(e),
-                    }
-                }
-                Err(e) => {
-                    // Do not leave a magic-less carcass for the next opener, and do not
-                    // unlink a pathname that no longer names our fd.
-                    let still_linked = fd_matches_linked_path(path, create_fd);
-                    unsafe { libc::close(create_fd) };
-                    if matches!(still_linked, Ok(true)) {
-                        let _ = std::fs::remove_file(path);
-                    }
-                    return Err(e);
-                }
-            }
-        }
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() != Some(libc::EEXIST) {
-            return Err(err);
-        }
-
-        let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
-        if fd < 0 {
-            let err = io::Error::last_os_error();
-            // The file was unlinked between EEXIST and open; retry the create.
-            if err.raw_os_error() == Some(libc::ENOENT) {
-                continue;
-            }
-            return Err(err);
-        }
-        let opened_identity = match fd_identity(fd) {
-            Ok(identity) => identity,
-            Err(e) => {
-                unsafe { libc::close(fd) };
-                return Err(e);
-            }
-        };
-        match attach_existing(fd, expected) {
-            Ok(map) => match mapping_owns_linked_path(path, &map) {
-                Ok(true) => return Ok(map),
-                Ok(false) => {
-                    drop(map);
-                    continue;
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    drop(map);
-                    continue;
-                }
-                Err(e) => return Err(e),
-            },
-            Err(AttachError::Fatal(e)) => {
-                return Err(e);
-            }
-            Err(AttachError::MagicInvalid) => {
-                // A creator crashed mid-init. Reclaim only under the owned path.
-                if !is_owned_ring_path(path) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("ring {path:?} has no valid magic and is not reclaimable"),
-                    ));
-                }
-                match identity_matches_linked_path(path, opened_identity) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+        let created = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o660)
+            .open(path);
+        match created {
+            Ok(file) => {
+                let map = init_created(path, file, expected)?;
+                on_created(&map);
+                match owns_linked_path(path, &map.file) {
+                    Ok(true) => return Ok(map),
+                    Ok(false) => log::warn!(
+                        "event={} path={path}",
+                        ring_event(role, "creator_path_lost")
+                    ),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                     Err(e) => return Err(e),
                 }
-                on_before_reclaim();
-                if let Err(e) = remove_owned_ring(path) {
-                    if e.kind() == io::ErrorKind::NotFound {
-                        continue; // another reclaimer won; retry create
-                    }
-                    log::warn!(
-                        "event={} errno={} path={path}",
-                        ring_event(role, "reclaim_failed"),
-                        e.raw_os_error().unwrap_or(-1)
-                    );
-                    return Err(e);
-                }
-                log::warn!(
-                    "event={} path={path}",
-                    ring_event(role, "reclaimed_magic_invalid")
-                );
+                continue;
             }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
         }
+
+        let file = match open_existing(path) {
+            Ok(file) => file,
+            // The file was unlinked between EEXIST and open; retry the create.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let opened = inode_id(&file.metadata()?);
+        let deadline_ns = monotonic_ns() + MAGIC_WAIT_TIMEOUT_MS * 1_000_000;
+        match attach_existing(file, expected, deadline_ns, |_| {}) {
+            Ok(map) => match owns_linked_path(path, &map.file) {
+                Ok(true) => return Ok(map),
+                Ok(false) => continue,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            },
+            Err(AttachError::Fatal(e)) => return Err(e),
+            Err(AttachError::MagicInvalid) => {}
+        }
+
+        // A creator crashed mid-init. Reclaim only under the owned path.
+        if !is_owned_ring_path(path) {
+            return Err(invalid_data(format!(
+                "ring {path:?} has no valid magic and is not reclaimable"
+            )));
+        }
+        match std::fs::metadata(path) {
+            Ok(linked) if inode_id(&linked) == opened => {}
+            Ok(_) => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
+        on_before_reclaim();
+        if let Err(e) = remove_owned_ring(path) {
+            if e.kind() == io::ErrorKind::NotFound {
+                continue; // another reclaimer won; retry create
+            }
+            log::warn!(
+                "event={} errno={} path={path}",
+                ring_event(role, "reclaim_failed"),
+                e.raw_os_error().unwrap_or(-1)
+            );
+            return Err(e);
+        }
+        log::warn!(
+            "event={} path={path}",
+            ring_event(role, "reclaimed_magic_invalid")
+        );
     }
     log::warn!("event={} path={path}", ring_event(role, "attach_exhausted"));
     Err(io::Error::from_raw_os_error(libc::EAGAIN))
 }
 
 fn try_attach_existing_mapping(path: &str, expected: Geometry) -> io::Result<RingMapping> {
-    let _open_lock = OpenTransactionLock::try_acquire_existing(path)?;
-    let c_path = std::ffi::CString::new(path)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "ring path contains NUL"))?;
-    let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
+    // Held until this function returns.
+    let open_lock = open_existing(&format!("{path}{OPEN_LOCK_SUFFIX}"))?;
+    if !try_flock(&open_lock)? {
+        return Err(io::ErrorKind::WouldBlock.into());
     }
-
-    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstat(fd, &mut stat) } < 0 {
-        let error = io::Error::last_os_error();
-        unsafe { libc::close(fd) };
-        return Err(error);
-    }
-    let actual_size = match stat_value_as_u64(stat.st_size, "st_size") {
-        Ok(size) => size,
-        Err(error) => {
-            unsafe { libc::close(fd) };
-            return Err(error);
-        }
-    };
-    if actual_size < HEADER_BYTES as u64 {
-        unsafe { libc::close(fd) };
-        return Err(io::Error::from(io::ErrorKind::WouldBlock));
-    }
-    let actual_size = usize::try_from(actual_size).map_err(|error| {
-        unsafe { libc::close(fd) };
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("ring st_size cannot be represented as usize: {error}"),
-        )
-    })?;
-    let map = match mmap_fd(fd, actual_size, expected) {
+    let file = open_existing(path)?;
+    // A deadline in the past: each check looks once and never sleeps.
+    let map = match attach_existing(file, expected, 0, |_| {}) {
         Ok(map) => map,
-        Err(error) => {
-            unsafe { libc::close(fd) };
-            return Err(error);
-        }
+        Err(AttachError::Fatal(e)) => return Err(e),
+        Err(AttachError::MagicInvalid) => return Err(io::ErrorKind::WouldBlock.into()),
     };
-    let magic = map
-        .header_atomic(layout::OFF_MAGIC_QWORD)
-        .load(Ordering::Acquire) as u32;
-    if magic != MAGIC {
-        return Err(io::Error::from(io::ErrorKind::WouldBlock));
-    }
-    let map = match validate_attached_map(map, actual_size, expected) {
-        Ok(map) => map,
-        Err(AttachError::Fatal(error)) => return Err(error),
-        Err(AttachError::MagicInvalid) => {
-            return Err(io::Error::from(io::ErrorKind::WouldBlock));
-        }
-    };
-    match mapping_owns_linked_path(path, &map) {
+    match owns_linked_path(path, &map.file) {
         Ok(true) => Ok(map),
-        Ok(false) => Err(io::Error::from(io::ErrorKind::WouldBlock)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Err(io::Error::from(io::ErrorKind::WouldBlock))
-        }
-        Err(error) => Err(error),
+        Ok(false) => Err(io::ErrorKind::WouldBlock.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(io::ErrorKind::WouldBlock.into()),
+        Err(e) => Err(e),
     }
 }
 
 enum AttachError {
     Fatal(io::Error),
-    /// The creator did not complete ftruncate + magic publication within the bounded
-    /// wait.
+    /// The creator did not complete ftruncate + magic publication before the deadline.
     MagicInvalid,
 }
 
-fn init_created(fd: RawFd, g: Geometry) -> io::Result<RingMapping> {
-    let file_size = g.file_size()?;
-    if unsafe { libc::ftruncate(fd, file_size as libc::off_t) } < 0 {
-        return Err(io::Error::last_os_error());
+impl From<io::Error> for AttachError {
+    fn from(error: io::Error) -> Self {
+        Self::Fatal(error)
     }
-    let map = mmap_fd(fd, file_size, g)?;
+}
+
+fn invalid_data(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+/// Size, map and initialize the file that this opener created at `path`.
+fn init_created(path: &str, file: File, g: Geometry) -> io::Result<RingMapping> {
+    let mapped = g.file_size().and_then(|len| {
+        file.set_len(len as u64)?;
+        Ok((map_shared(&file, len)?, len))
+    });
+    let (base, len) = match mapped {
+        Ok(mapped) => mapped,
+        Err(e) => {
+            // Do not leave a magic-less carcass for the next opener, and do not unlink
+            // a pathname that no longer names our file.
+            if matches!(owns_linked_path(path, &file), Ok(true)) {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(e);
+        }
+    };
+    let map = RingMapping {
+        base,
+        len,
+        file,
+        geometry: g,
+    };
 
     write_u32(&map, layout::OFF_VERSION, VERSION);
     write_u32(&map, layout::OFF_RATE, g.rate);
@@ -971,170 +860,105 @@ fn init_created(fd: RawFd, g: Geometry) -> io::Result<RingMapping> {
     Ok(map)
 }
 
-/// Consume `fd` and attach it to a validated mapping. On every error this function
-/// closes the fd itself.
-fn attach_existing(fd: RawFd, expected: Geometry) -> Result<RingMapping, AttachError> {
-    attach_existing_with_size_wait_hook(fd, expected, |_, _| {})
-}
-
-fn attach_existing_with_size_wait_hook<F>(
-    fd: RawFd,
+/// Map a file that another opener created, and validate its header.
+///
+/// One deadline covers both the creator's ftruncate and its magic publish: a zero/small
+/// file is not torn, an O_EXCL winner may be between open and ftruncate.
+fn attach_existing(
+    file: File,
     expected: Geometry,
-    mut on_size_wait: F,
-) -> Result<RingMapping, AttachError>
-where
-    F: FnMut(RawFd, &libc::stat),
-{
-    // One bounded budget covers both the creator's ftruncate and its magic publish: a
-    // zero/small file is not torn, an O_EXCL winner may be between open and ftruncate.
-    let deadline_ns = monotonic_ns() + MAGIC_WAIT_TIMEOUT_MS * 1_000_000;
-    let actual_size = match wait_for_mappable_size(fd, deadline_ns, &mut on_size_wait) {
-        Ok(size) => size,
-        Err(e) => {
-            unsafe { libc::close(fd) };
-            return Err(e);
-        }
-    };
-
+    deadline_ns: u64,
+    on_size_wait: impl FnMut(&Metadata),
+) -> Result<RingMapping, AttachError> {
     // Map the ACTUAL bytes; the header's own declared geometry is validated below
     // before any slot is indexed.
-    let map = match mmap_fd(fd, actual_size, expected) {
-        Ok(m) => m,
-        Err(e) => {
-            unsafe { libc::close(fd) };
-            return Err(AttachError::Fatal(e));
-        }
+    let len = wait_for_mappable_size(&file, deadline_ns, on_size_wait)?;
+    let map = RingMapping {
+        base: map_shared(&file, len)?,
+        len,
+        file,
+        geometry: expected,
     };
-
     if !wait_for_magic(&map, deadline_ns) {
         return Err(AttachError::MagicInvalid);
     }
-
-    validate_attached_map(map, actual_size, expected)
+    validate_header(&map)?;
+    Ok(map)
 }
 
-fn validate_attached_map(
-    map: RingMapping,
-    actual_size: usize,
-    expected: Geometry,
-) -> Result<RingMapping, AttachError> {
-    // The magic is present, so the header is fully written: a file size that disagrees
-    // with it is fatal, not reclaimable as mid-init.
-    let header_geometry = Geometry {
+/// Compare the header with the file size and with the geometry the caller expects. The
+/// magic is present, so the header is fully written: a disagreement is never a reclaim
+/// and never a silent reinterpretation of the bytes.
+fn validate_header(map: &RingMapping) -> io::Result<()> {
+    let header = Geometry {
         rate: map.header_u32(layout::OFF_RATE),
         channels: map.header_u32(layout::OFF_CHANNELS),
         sample_format: map.header_u32(layout::OFF_SAMPLE_FORMAT),
         period_frames: map.header_u32(layout::OFF_PERIOD_FRAMES),
         n_slots: map.header_u32(layout::OFF_N_SLOTS),
     };
-    let declared_size = header_geometry.file_size().map_err(|error| {
-        AttachError::Fatal(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid ring header geometry: {error}"),
-        ))
-    })?;
-    if declared_size != actual_size {
-        return Err(AttachError::Fatal(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "ring file size {} is inconsistent with its own header geometry \
-                 (declares {} bytes: rate={} ch={} fmt={} period={} slots={})",
-                actual_size,
-                declared_size,
-                header_geometry.rate,
-                header_geometry.channels,
-                header_geometry.sample_format,
-                header_geometry.period_frames,
-                header_geometry.n_slots,
-            ),
+    let declared_size = header
+        .file_size()
+        .map_err(|error| invalid_data(format!("invalid ring header geometry: {error}")))?;
+    if declared_size != map.len {
+        return Err(invalid_data(format!(
+            "ring file size {} is inconsistent with its own header geometry \
+             (declares {} bytes: rate={} ch={} fmt={} period={} slots={})",
+            map.len,
+            declared_size,
+            header.rate,
+            header.channels,
+            header.sample_format,
+            header.period_frames,
+            header.n_slots,
         )));
     }
 
-    // Any mismatch is `AttachError::Fatal`, never a reclaim and never a silent
-    // reinterpretation of the bytes.
-    let version = map.header_u32(layout::OFF_VERSION);
-    if version != VERSION {
-        return Err(AttachError::Fatal(mismatch("version", version, VERSION)));
-    }
-    let rate = map.header_u32(layout::OFF_RATE);
-    if rate != expected.rate {
-        return Err(AttachError::Fatal(mismatch("rate", rate, expected.rate)));
-    }
-    let channels = map.header_u32(layout::OFF_CHANNELS);
-    if channels != expected.channels {
-        return Err(AttachError::Fatal(mismatch(
-            "channels",
-            channels,
-            expected.channels,
-        )));
-    }
-    let fmt = map.header_u32(layout::OFF_SAMPLE_FORMAT);
-    if fmt != expected.sample_format {
-        return Err(AttachError::Fatal(mismatch(
+    let expected = map.geometry;
+    for (field, got, want) in [
+        ("version", map.header_u32(layout::OFF_VERSION), VERSION),
+        ("rate", header.rate, expected.rate),
+        ("channels", header.channels, expected.channels),
+        (
             "sample_format",
-            fmt,
+            header.sample_format,
             expected.sample_format,
-        )));
-    }
-    let period = map.header_u32(layout::OFF_PERIOD_FRAMES);
-    if period != expected.period_frames {
-        return Err(AttachError::Fatal(mismatch(
+        ),
+        (
             "period_frames",
-            period,
+            header.period_frames,
             expected.period_frames,
-        )));
+        ),
+        ("n_slots", header.n_slots, expected.n_slots),
+    ] {
+        if got != want {
+            return Err(invalid_data(format!(
+                "ring header {field} mismatch: file has {got}, expected {want}"
+            )));
+        }
     }
-    let n_slots = map.header_u32(layout::OFF_N_SLOTS);
-    if n_slots != expected.n_slots {
-        return Err(AttachError::Fatal(mismatch(
-            "n_slots",
-            n_slots,
-            expected.n_slots,
-        )));
-    }
-    Ok(map)
+    Ok(())
 }
 
-fn mismatch(field: &str, got: u32, want: u32) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("ring header {field} mismatch: file has {got}, expected {want}"),
-    )
-}
-
-fn magic_wait_sleep() {
-    let ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: (MAGIC_WAIT_STEP_US * 1000) as _,
-    };
-    unsafe { libc::nanosleep(&ts, std::ptr::null_mut()) };
-}
-
-fn wait_for_mappable_size<F>(
-    fd: RawFd,
+fn wait_for_mappable_size(
+    file: &File,
     deadline_ns: u64,
-    on_size_wait: &mut F,
-) -> Result<usize, AttachError>
-where
-    F: FnMut(RawFd, &libc::stat),
-{
+    mut on_size_wait: impl FnMut(&Metadata),
+) -> Result<usize, AttachError> {
     let mut size_wait_reported = false;
     loop {
-        let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        if unsafe { libc::fstat(fd, &mut st) } < 0 {
-            return Err(AttachError::Fatal(io::Error::last_os_error()));
-        }
-        if st.st_size as u64 >= HEADER_BYTES as u64 {
-            return Ok(st.st_size as usize);
+        let metadata = file.metadata()?;
+        if metadata.len() >= HEADER_BYTES as u64 {
+            return Ok(metadata.len() as usize);
         }
         if !size_wait_reported {
-            on_size_wait(fd, &st);
+            on_size_wait(&metadata);
             size_wait_reported = true;
         }
         if monotonic_ns() >= deadline_ns {
             return Err(AttachError::MagicInvalid);
         }
-        magic_wait_sleep();
+        std::thread::sleep(Duration::from_micros(MAGIC_WAIT_STEP_US));
     }
 }
 
@@ -1149,30 +973,27 @@ fn wait_for_magic(map: &RingMapping, deadline_ns: u64) -> bool {
         if monotonic_ns() >= deadline_ns {
             return false;
         }
-        magic_wait_sleep();
+        std::thread::sleep(Duration::from_micros(MAGIC_WAIT_STEP_US));
     }
 }
 
-fn mmap_fd(fd: RawFd, len: usize, geometry: Geometry) -> io::Result<RingMapping> {
+fn map_shared(file: &File, len: usize) -> io::Result<*mut u8> {
+    // SAFETY: a new mapping at an address the kernel picks, so it replaces no memory
+    // that is in use, and `file` keeps the fd open across the call.
     let base = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
             len,
             libc::PROT_READ | libc::PROT_WRITE,
             libc::MAP_SHARED,
-            fd,
+            file.as_raw_fd(),
             0,
         )
     };
     if base == libc::MAP_FAILED {
         return Err(io::Error::last_os_error());
     }
-    Ok(RingMapping {
-        base: base as *mut u8,
-        len,
-        fd,
-        geometry,
-    })
+    Ok(base as *mut u8)
 }
 
 fn write_u32(map: &RingMapping, offset: usize, value: u32) {
@@ -1302,18 +1123,13 @@ impl TestRingWriter {
 
 impl Drop for TestRingWriter {
     fn drop(&mut self) {
-        // A newer writer may have attached and taken ownership.
-        let slot = self.map.header_atomic(layout::OFF_WRITER_PID);
-        let mine = std::process::id() as u64;
-        let _ = slot.compare_exchange(mine, 0, Ordering::Relaxed, Ordering::Relaxed);
+        self.map.release_pid(layout::OFF_WRITER_PID);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::fd::IntoRawFd;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::sync::mpsc;
 
     fn tmp_ring_path(tag: &str) -> String {
@@ -1363,16 +1179,6 @@ mod tests {
     #[test]
     fn writer_open_failure_and_exhaustion_events_are_role_qualified() {
         assert_open_event_vocabulary(RingRole::Writer, "writer");
-    }
-
-    #[test]
-    fn stat_identity_values_convert_without_platform_specific_same_type_casts() {
-        assert_eq!(stat_value_as_u64(42_u64, "st_ino").unwrap(), 42);
-        assert_eq!(stat_value_as_u64(42_i32, "st_dev").unwrap(), 42);
-        assert_eq!(
-            stat_value_as_u64(-1_i32, "st_dev").unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
     }
 
     fn cleanup(path: &str) {
@@ -1760,12 +1566,9 @@ mod tests {
         let map_a = a.join().unwrap().unwrap();
         let map_b = b.join().unwrap().unwrap();
         let map_c = c.join().unwrap().unwrap();
-        let identity = fd_identity(map_a.fd).unwrap();
-        assert!(identity_matches_linked_path(&path, identity).unwrap());
-        assert_eq!(fd_identity(map_b.fd).unwrap().dev, identity.dev);
-        assert_eq!(fd_identity(map_b.fd).unwrap().ino, identity.ino);
-        assert_eq!(fd_identity(map_c.fd).unwrap().dev, identity.dev);
-        assert_eq!(fd_identity(map_c.fd).unwrap().ino, identity.ino);
+        for map in [&map_a, &map_b, &map_c] {
+            assert!(owns_linked_path(&path, &map.file).unwrap());
+        }
         drop((map_a, map_b, map_c));
 
         let lock_metadata = std::fs::metadata(format!("{path}{OPEN_LOCK_SUFFIX}")).unwrap();
@@ -1840,15 +1643,9 @@ mod tests {
         let map_a = a.join().unwrap().unwrap();
         let map_b = b.join().unwrap().unwrap();
         let map_c = c.join().unwrap().unwrap();
-        let replacement = fd_identity(map_a.fd).unwrap();
-        assert_ne!((replacement.dev, replacement.ino), (torn.dev(), torn.ino()));
-        assert!(identity_matches_linked_path(&path, replacement).unwrap());
-        for map in [&map_b, &map_c] {
-            let identity = fd_identity(map.fd).unwrap();
-            assert_eq!(
-                (identity.dev, identity.ino),
-                (replacement.dev, replacement.ino)
-            );
+        assert_ne!(inode_id(&map_a.file.metadata().unwrap()), inode_id(&torn));
+        for map in [&map_a, &map_b, &map_c] {
+            assert!(owns_linked_path(&path, &map.file).unwrap());
         }
         drop((map_a, map_b, map_c));
         cleanup(&path);
@@ -1883,6 +1680,20 @@ mod tests {
     }
 
     #[test]
+    fn failed_create_leaves_no_file_for_the_next_opener() {
+        let path = tmp_ring_path("failed-create");
+        // Its size overflows, so the create fails after the file exists.
+        let unmappable = Geometry {
+            channels: u32::MAX,
+            period_frames: u32::MAX,
+            ..proto_geometry()
+        };
+        assert!(attach_or_create(&path, unmappable, RingRole::Reader).is_err());
+        assert!(!std::path::Path::new(&path).exists());
+        cleanup(&path);
+    }
+
+    #[test]
     fn retry_exhaustion_is_bounded_and_releases_lock() {
         let path = tmp_ring_path("retry-exhaustion");
         let g = proto_geometry();
@@ -1905,8 +1716,7 @@ mod tests {
     fn lock_timeout_touches_no_ring_and_recovers_after_release() {
         let path = tmp_ring_path("lock-timeout");
         let g = proto_geometry();
-        let held =
-            OpenTransactionLock::acquire_with_wait_hook(&path, RingRole::Reader, || {}).unwrap();
+        let held = acquire_open_lock(&path, RingRole::Reader, || {}).unwrap();
         let path_for_waiter = path.clone();
         let waiter =
             std::thread::spawn(move || attach_or_create(&path_for_waiter, g, RingRole::Reader));
@@ -1950,6 +1760,36 @@ mod tests {
         cleanup(&path);
     }
 
+    /// The real-time caller must not pay the startup wait for a file that is not ready:
+    /// one too short for a header, and one whose magic is not published.
+    #[test]
+    fn immediate_attach_refuses_an_unready_ring_without_waiting() {
+        let path = tmp_ring_path("immediate-unready");
+        let g = proto_geometry();
+        // Leaves the lock file that an immediate attach needs.
+        drop(RingReader::create_or_attach(&path, g).unwrap());
+        for unready_len in [0, g.file_size().unwrap() as u64] {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&path)
+                .unwrap();
+            file.set_len(unready_len).unwrap();
+
+            let started = std::time::Instant::now();
+            let error = match RingReader::try_attach_existing(&path, g) {
+                Ok(_) => panic!("a {unready_len}-byte ring without magic must not attach"),
+                Err(error) => error,
+            };
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{unready_len}");
+            assert!(
+                started.elapsed() < std::time::Duration::from_millis(MAGIC_WAIT_TIMEOUT_MS),
+                "{unready_len}"
+            );
+        }
+        cleanup(&path);
+    }
+
     #[test]
     fn attacher_waits_for_live_creator_before_ftruncate() {
         // Hold a real O_EXCL-created inode at size zero. The hook inside the production
@@ -1966,37 +1806,28 @@ mod tests {
             .unwrap();
         let creator_metadata = creator_file.metadata().unwrap();
         assert_eq!(creator_metadata.len(), 0);
-        let creator_fd = creator_file.into_raw_fd();
-        let attach_fd = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .into_raw_fd();
+        let attach_file = open_existing(&path).unwrap();
 
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let attacher = std::thread::spawn(move || {
-            attach_existing_with_size_wait_hook(attach_fd, g, move |_, st| {
-                #[cfg(target_os = "macos")]
-                let device = st.st_dev as u64;
-                #[cfg(not(target_os = "macos"))]
-                let device = st.st_dev;
-                entered_tx.send((device, st.st_ino, st.st_size)).unwrap();
+            attach_existing(attach_file, g, u64::MAX, move |metadata| {
+                entered_tx
+                    .send((inode_id(metadata), metadata.len()))
+                    .unwrap();
                 release_rx.recv().unwrap();
             })
         });
-        let (attach_dev, attach_ino, attach_size) = entered_rx
+        let (attach_inode, attach_size) = entered_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .expect("competitor must report entry into the production size-wait loop");
         assert_eq!(
             attach_size, 0,
             "competitor must observe the pre-ftruncate inode"
         );
-        assert_eq!(attach_dev, creator_metadata.dev());
-        assert_eq!(attach_ino, creator_metadata.ino());
+        assert_eq!(attach_inode, inode_id(&creator_metadata));
 
-        let creator_map = init_created(creator_fd, g).unwrap();
+        let creator_map = init_created(&path, creator_file, g).unwrap();
         release_tx
             .send(())
             .expect("release competitor after creator publishes magic");
@@ -2005,9 +1836,10 @@ mod tests {
             Err(_) => panic!("attacher must wait for the live creator"),
         };
 
-        let final_metadata = std::fs::metadata(&path).unwrap();
-        assert_eq!(final_metadata.dev(), creator_metadata.dev());
-        assert_eq!(final_metadata.ino(), creator_metadata.ino());
+        assert_eq!(
+            inode_id(&std::fs::metadata(&path).unwrap()),
+            inode_id(&creator_metadata)
+        );
 
         // A shared atomic round-trip proves both mappings still name the O_EXCL
         // winner's inode.
@@ -2036,10 +1868,9 @@ mod tests {
 
         let reader = RingReader::create_or_attach(&path, g)
             .expect("concurrent-reclaimer ENOENT must retry create/attach");
-        let replacement_metadata = std::fs::metadata(&path).unwrap();
         assert_ne!(
-            (replacement_metadata.dev(), replacement_metadata.ino()),
-            (torn_metadata.dev(), torn_metadata.ino()),
+            inode_id(&std::fs::metadata(&path).unwrap()),
+            inode_id(&torn_metadata),
             "retry must map a replacement for the concurrently removed torn inode"
         );
         assert_eq!(
@@ -2065,9 +1896,10 @@ mod tests {
             Err(err) => err,
         };
         assert_eq!(err.raw_os_error(), Some(libc::EACCES));
-        let preserved_metadata = std::fs::metadata(&path).unwrap();
-        assert_eq!(preserved_metadata.dev(), torn_metadata.dev());
-        assert_eq!(preserved_metadata.ino(), torn_metadata.ino());
+        assert_eq!(
+            inode_id(&std::fs::metadata(&path).unwrap()),
+            inode_id(&torn_metadata)
+        );
         cleanup(&path);
     }
 

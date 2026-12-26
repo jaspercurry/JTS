@@ -9,7 +9,7 @@
 //!
 //! Per [`RingWriter::publish_bytes`] on a full ring:
 //!
-//! - **Live reader:** back-pressure. Clamped nanosleep (`min(period/4, 2 ms)`),
+//! - **Live reader:** back-pressure. Clamped sleep (`min(period/4, 2 ms)`),
 //!   re-checked up to [`MAX_FULL_WAIT_TICKS`] times, then
 //!   [`PublishOutcome::DroppedStuck`].
 //! - **Dead reader:** free-run, dropping the OLDEST slot
@@ -28,9 +28,10 @@
 
 use std::io;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use crate::layout::{self, Geometry};
-use crate::{monotonic_ns, RingMapping, RingRole, WRITER_LIVENESS_TIMEOUT_NS};
+use crate::{monotonic_ns, PeerLiveness, RingMapping, RingRole};
 
 /// Full-ring wait ticks before a live-reader publish gives up and drops: ~21 ms with a
 /// 128-frame slot at 48 kHz (~0.667 ms tick), ~64 ms at the 2 ms tick clamp. The C
@@ -77,16 +78,6 @@ pub struct WriterMetrics {
     pub slot_frames: u32,
 }
 
-/// Reader liveness + identity for the labels of fan-in's stall event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReaderLiveness {
-    /// 0 = detached.
-    pub pid: u64,
-    /// `u64::MAX` = never stamped.
-    pub heartbeat_age_ms: u64,
-    pub live: bool,
-}
-
 pub struct RingWriter {
     map: RingMapping,
     write_seq: u64,
@@ -99,10 +90,6 @@ pub struct RingWriter {
     last_read_seq_advance_ns: u64,
     metrics: WriterMetrics,
 }
-
-// SAFETY: the SPSC discipline makes this the sole producer and the atomics carry the
-// cross-process synchronization. A single owner may move it between threads.
-unsafe impl Send for RingWriter {}
 
 impl RingWriter {
     /// Attach to (or create) the ring as the WRITER and continue from the stored
@@ -180,7 +167,7 @@ impl RingWriter {
             }
 
             // See the crate module doc's "Writer free-run".
-            if !self.reader_is_live(now_check) {
+            if !self.map.reader_liveness(now_check).live {
                 self.free_run_drop_oldest(r);
                 dropped_oldest = true;
                 break;
@@ -205,7 +192,7 @@ impl RingWriter {
                 self.metrics.occupancy = w.wrapping_sub(r);
                 return PublishOutcome::DroppedStuck;
             }
-            clamped_nanosleep(g.period_frames);
+            clamped_sleep(g.period_frames);
             self.map
                 .header_atomic(layout::OFF_WRITER_HEARTBEAT_NS)
                 .store(monotonic_ns(), Ordering::Relaxed);
@@ -270,26 +257,8 @@ impl RingWriter {
         monotonic_ns().saturating_sub(self.last_read_seq_advance_ns)
     }
 
-    pub fn reader_liveness(&self) -> ReaderLiveness {
-        let now = monotonic_ns();
-        let pid = self
-            .map
-            .header_atomic(layout::OFF_READER_PID)
-            .load(Ordering::Relaxed);
-        let hb = self
-            .map
-            .header_atomic(layout::OFF_READER_HEARTBEAT_NS)
-            .load(Ordering::Relaxed);
-        let heartbeat_age_ms = if hb == 0 {
-            u64::MAX
-        } else {
-            now.saturating_sub(hb) / 1_000_000
-        };
-        ReaderLiveness {
-            pid,
-            heartbeat_age_ms,
-            live: self.reader_is_live(now),
-        }
+    pub fn reader_liveness(&self) -> PeerLiveness {
+        self.map.reader_liveness(monotonic_ns())
     }
 
     /// Test-only seam: pretend the reader's last `read_seq` advance happened
@@ -299,56 +268,17 @@ impl RingWriter {
     pub fn set_read_seq_advance_age_for_test(&mut self, elapsed_ns: u64) {
         self.last_read_seq_advance_ns = monotonic_ns().saturating_sub(elapsed_ns);
     }
-
-    fn reader_is_live(&self, now_ns: u64) -> bool {
-        let pid = self
-            .map
-            .header_atomic(layout::OFF_READER_PID)
-            .load(Ordering::Relaxed);
-        if pid == 0 {
-            return false;
-        }
-        let hb = self
-            .map
-            .header_atomic(layout::OFF_READER_HEARTBEAT_NS)
-            .load(Ordering::Relaxed);
-        if hb == 0 {
-            return false;
-        }
-        // Saturating: the reader stamps its heartbeat concurrently, so one taken AFTER
-        // we sampled now_ns would underflow and read as dead.
-        let age = now_ns.saturating_sub(hb);
-        age < WRITER_LIVENESS_TIMEOUT_NS
-    }
 }
 
 impl Drop for RingWriter {
     fn drop(&mut self) {
-        // Clear writer_pid only if it is ours: a re-attached writer owns it now.
-        let slot = self.map.header_atomic(layout::OFF_WRITER_PID);
-        let mine = std::process::id() as u64;
-        let _ = slot.compare_exchange(mine, 0, Ordering::Relaxed, Ordering::Relaxed);
+        self.map.release_pid(layout::OFF_WRITER_PID);
     }
 }
 
-fn clamped_nanosleep(period_frames: u32) {
+fn clamped_sleep(period_frames: u32) {
     let period_ns = (period_frames as u64) * 1_000_000_000 / u64::from(jasper_pcm::SAMPLE_RATE);
-    let mut nap_ns = period_ns / 4;
-    if nap_ns > MAX_TICK_NS {
-        nap_ns = MAX_TICK_NS;
-    }
-    if nap_ns == 0 {
-        nap_ns = 1_000; // never spin hot
-    }
-    let ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: nap_ns as _,
-    };
-    // SAFETY: a valid timespec pointer; a NULL remainder is fine, because the caller
-    // re-loops and re-checks.
-    unsafe {
-        libc::nanosleep(&ts, std::ptr::null_mut());
-    }
+    std::thread::sleep(Duration::from_nanos((period_ns / 4).min(MAX_TICK_NS)));
 }
 
 #[cfg(test)]
