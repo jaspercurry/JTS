@@ -883,22 +883,14 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         )
         base = "http://127.0.0.1"
         for label, overrides, expect_rc, probed in (
-            ("full", {}, 0, 1),
+            ("full", {}, 0, 6),
             ("streambox", {"FAKE_INSTALL_PROFILE": "streambox"}, 0, 6),
-            ("dead page", {"FAKE_DEAD_URL": f"{base}/system/data.json"}, 1, 5),
+            ("dead page", {"FAKE_DEAD_URL": f"{base}/spotify/"}, 1, 30),
             ("no profile", {"FAKE_INSTALL_PROFILE": "other"}, 1, 0),
-            ("old stylesheet", {"FAKE_ASSET_RC": "1"}, 1, 1),
-            ("old manifest", {"FAKE_INSTALLED_SHA": "0" * 40}, 1, 1),
-            (
-                "dead control",
-                {
-                    "FAKE_INSTALL_PROFILE": "streambox",
-                    "FAKE_DEAD_URL": f"{base}:8780/healthz",
-                },
-                1,
-                30,
-            ),
-            ("killed daemon", {"FAKE_JOURNAL": killed}, 1, 1),
+            ("old stylesheet", {"FAKE_ASSET_RC": "1"}, 1, 6),
+            ("old manifest", {"FAKE_INSTALLED_SHA": "0" * 40}, 1, 6),
+            ("dead control", {"FAKE_DEAD_URL": f"{base}:8780/healthz"}, 1, 30),
+            ("killed daemon", {"FAKE_JOURNAL": killed}, 1, 6),
         ):
             with self.subTest(label):
                 fake = FakeRemote(self)

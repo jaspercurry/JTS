@@ -774,11 +774,7 @@ case "$REMOTE_INSTALL_PROFILE" in
 esac
 echo "==> Installed profile: ${REMOTE_INSTALL_PROFILE}"
 
-if [[ "$REMOTE_INSTALL_PROFILE" == "streambox" ]]; then
-    verify_surface :8780/healthz / /system/data.json /sources/state /sound/speaker/ /spotify/
-else
-    verify_surface /system/data.json
-fi
+verify_surface :8780/healthz / /system/data.json /sources/state /sound/speaker/ /spotify/
 
 # The HTML page carries the stylesheet's cache key, which /system/data.json does not: it must be that
 # of this build. The retries cover a cold start of the wizard.
