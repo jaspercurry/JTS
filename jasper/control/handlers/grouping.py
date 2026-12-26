@@ -269,11 +269,7 @@ class GroupingRoutes(ControlHandlerMixin):
             if err:
                 self._send_json({"error": err}, status=400)
                 return
-            blocked = (
-                _active_speaker_grouping_block()
-                if body.get("enabled")
-                else None
-            )
+            blocked = _active_speaker_grouping_block()
             if blocked is not None:
                 self._send_json(
                     {

@@ -484,14 +484,7 @@ class SystemRoutes(ControlHandlerMixin):
         return
 
     def _post_system_usb_latency(self) -> None:
-        body = self._read_json()
-        if not isinstance(body, dict):
-            self._send_json(
-                {"error": "invalid request body: expected JSON object"},
-                status=400,
-            )
-            return
-        raw_mode = body.get("mode")
+        raw_mode = self._read_json().get("mode")
         if not isinstance(raw_mode, str) or not raw_mode.strip():
             self._send_json({"error": "mode is required"}, status=400)
             return
