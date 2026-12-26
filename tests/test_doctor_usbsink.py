@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor usbsink domain."""
+"""The jasper-doctor usbsink domain."""
 from __future__ import annotations
 
 import asyncio
@@ -28,10 +28,6 @@ from .fanin_env_fixtures import declare_fanin_env
 def _unit_state_fake(unit: str, state: str):
     return _make_unit_states_fake({unit: {"active_state": state}}, default_active_state="inactive")
 
-# ----------------------------------------------------------------------
-# shared USB data role
-# ----------------------------------------------------------------------
-
 
 def _role(**overrides) -> UsbPortRoleState:
     values = dict(
@@ -51,7 +47,7 @@ def _role(**overrides) -> UsbPortRoleState:
 
 
 def _zero_host_role() -> UsbPortRoleState:
-    """A Zero 2 W: one shared OTG port, spent on the output DAC."""
+    """One shared OTG port, spent on the output DAC."""
     return _role(
         board_model="Raspberry Pi Zero 2 W Rev 1.0",
         board_topology="shared_otg_port",
@@ -104,11 +100,6 @@ def test_check_usb_data_role_verdicts(monkeypatch, role, status, reason):
     assert r.reason == reason
 
 
-# ----------------------------------------------------------------------
-# check_usbsink_state
-# ----------------------------------------------------------------------
-
-
 def _state_env(monkeypatch, tmp_path, *, composed=True, card=True):
     gadget = tmp_path / "jts-usb-audio"
     if composed:
@@ -153,8 +144,8 @@ def test_check_usbsink_state_verdicts(
     ids=["amixer-absent", "read-hung"],
 )
 def test_the_host_stream_read_never_crashes_the_doctor(monkeypatch, tmp_path, raised):
-    """alsa-utils is not in install.sh's apt lists, and a wedged card can hang
-    the read — the exact state the #3194 disclosure exists to name."""
+    """alsa-utils is not in install.sh's apt lists, and a wedged card can hang the
+    read (#3194)."""
     _state_env(monkeypatch, tmp_path)
 
     def raise_it(*args, **kwargs):
@@ -206,11 +197,6 @@ def test_uac2_capture_rate_resolves_the_pcm_control_by_name(
     monkeypatch.setattr(usbsink, "run", fake_run)
 
     assert usbsink._uac2_capture_rate() == expected
-
-
-# ----------------------------------------------------------------------
-# check_usbsink_low_latency_contract
-# ----------------------------------------------------------------------
 
 
 def _low_latency_plan():
@@ -362,10 +348,6 @@ def test_low_latency_contract_fails_on_a_mismatched_exposed_attr(
     assert r.reason == usbsink.REASON_LOW_LATENCY_ATTR_MISMATCH
 
 
-# ----------------------------------------------------------------------
-# check_usbsink_name — host-visible device name patch state
-# ----------------------------------------------------------------------
-
 _KVER = "6.12.0-test"
 _MARKER = f"3\t{_KVER}\tKitchen\tKitchen Mic\tdeadbeef"
 _PATCHED = b"\x7fELF Kitchen\x00 patched body, no stock token"
@@ -395,7 +377,6 @@ def _write_override(root: Path, body: bytes, marker: str | None) -> None:
             True, "Kitchen", None, None, "warn",
             usbsink.REASON_NAME_OVERRIDE_MISSING,
         ),
-        # Override present but never actually patched.
         (
             True,
             "Kitchen",
@@ -413,7 +394,6 @@ def _write_override(root: Path, body: bytes, marker: str | None) -> None:
             usbsink.REASON_NAME_STOCK_STRING,
         ),
         (True, "Kitchen", _PATCHED, _MARKER, "ok", usbsink.REASON_NAME_PATCHED),
-        # Patched for an older name; the speaker has since been renamed.
         (
             True, "Living Room", _PATCHED, _MARKER, "warn",
             usbsink.REASON_NAME_STALE,
@@ -449,11 +429,7 @@ def test_check_usbsink_name_verdicts(
     assert r.reason == reason
 
 
-# ----------------------------------------------------------------------
-# check_usbgadget_composition — composed gadget functions vs composed
-# *intent* (network kill switch x audio enablement x follower-park gate).
 # The table walks every cell of the truth table in jasper-usbgadget-up.
-# ----------------------------------------------------------------------
 
 
 def _patch_composition_env(
@@ -480,9 +456,7 @@ def _patch_composition_env(
     else:
         monkeypatch.setenv("JASPER_USB_NETWORK", network_env)
 
-    # With neither function requested this path does not exist on disk (the
-    # "no gadget directory at all" cell); the present-but-empty cell creates
-    # it explicitly afterwards.
+    # With neither function wanted, this path does not exist on disk.
     gadget = tmp_path / "jts-usb-audio"
     for want, name in ((ncm, "ncm.usb0"), (uac2, "uac2.usb0")):
         if want:
@@ -516,8 +490,7 @@ def _patch_composition_env(
 @pytest.mark.parametrize(
     "env, status, reason",
     [
-        # Fresh install pre-reboot: the unit skips via jasper-usbgadget-wanted
-        # and check_usb_data_role owns the reboot prompt.
+        # A fresh install before its reboot: check_usb_data_role owns the prompt.
         (
             {"udc_present": False, "network_env": "enabled", "usbsink_enabled": True},
             "skipped",
@@ -544,8 +517,7 @@ def _patch_composition_env(
             "ok",
             "",
         ),
-        # ADR-0191: an unarmed DIRECT lane never suppresses UAC2. The endpoint
-        # stays advertised and the consumer state is disclosed instead.
+        # ADR-0191: an unarmed DIRECT lane never suppresses UAC2.
         (
             {
                 "udc_present": True,
@@ -569,7 +541,6 @@ def _patch_composition_env(
             "ok",
             "",
         ),
-        # Legacy shape: network off, audio on.
         (
             {
                 "udc_present": True,
@@ -589,7 +560,6 @@ def _patch_composition_env(
             "ok",
             usbsink.REASON_COMPOSITION_ZERO_RAM,
         ),
-        # Mismatch cells: composed functions disagree with intent.
         (
             {
                 "udc_present": True,
@@ -621,7 +591,6 @@ def _patch_composition_env(
             "fail",
             usbsink.REASON_COMPOSITION_MISMATCH,
         ),
-        # The parked-follower shape at the composition level.
         (
             {
                 "udc_present": True,
@@ -634,8 +603,7 @@ def _patch_composition_env(
             "fail",
             usbsink.REASON_COMPOSITION_MISMATCH,
         ),
-        # The readiness marker disagrees with what is composed: computers see
-        # JTS while /sources/ reads off, or the reverse.
+        # Computers see JTS while /sources/ reads off, or the reverse.
         (
             {
                 "udc_present": True,
@@ -704,9 +672,7 @@ def test_check_usbgadget_composition_verdicts(
     [
         ("DISABLED", False, usbsink.REASON_COMPOSITION_ZERO_RAM),
         ("off", True, ""),
-        # A whitespace-decorated ' disabled ' stays WANTED, matching
-        # jasper-usbgadget-up's raw (untrimmed) comparison. The bash side is
-        # pinned by test_usbgadget_script.py's literal matrix.
+        # jasper-usbgadget-up compares the raw, untrimmed value.
         (" disabled ", True, ""),
     ],
     ids=["uppercase", "other-word", "whitespace"],
@@ -732,8 +698,7 @@ def test_composition_kill_switch_matches_only_the_exact_literal(
 def test_composition_gadget_dir_with_no_functions_is_still_drift(
     monkeypatch, tmp_path
 ):
-    """Nothing should be composed at all in this cell — even an empty
-    ConfigFS gadget directory is leftover state."""
+    """An empty ConfigFS gadget directory is leftover state."""
     gadget = _patch_composition_env(
         monkeypatch,
         tmp_path,
@@ -829,11 +794,6 @@ def test_composition_retains_ncm_during_a_pending_host_reboot(
     assert result.reason == usbsink.REASON_COMPOSITION_RETAINED_PENDING_REBOOT
 
 
-# ----------------------------------------------------------------------
-# check_usb_mic_export
-# ----------------------------------------------------------------------
-
-
 def _usb_mic_gadget(tmp_path: Path, *, p_chmask: str, bcd_device: str) -> Path:
     gadget = tmp_path / "gadget"
     function = gadget / "functions" / "uac2.usb0"
@@ -865,7 +825,6 @@ def test_usb_mic_export_accepts_a_clean_off_descriptor(monkeypatch, tmp_path):
 
 
 def test_usb_mic_export_skips_intent_when_the_gadget_is_unavailable(monkeypatch):
-    """Unavailable hardware must gate the durable intent read entirely."""
     monkeypatch.setattr(usbsink, "current_usb_data_role", _zero_host_role)
     monkeypatch.setattr(
         usbsink,
@@ -882,8 +841,7 @@ def test_usb_mic_export_skips_intent_when_the_gadget_is_unavailable(monkeypatch)
 def test_usb_mic_export_defaults_to_disabled_when_the_intent_was_never_set(
     monkeypatch, tmp_path,
 ):
-    """A never-written intent file is the factory default (disabled), not a
-    fault — only a present-but-corrupt file should fail."""
+    """A never-written intent file is the factory default, not a fault."""
     gadget = _usb_mic_gadget(tmp_path, p_chmask="0", bcd_device="0x0200")
     monkeypatch.setattr(usbsink, "USBSINK_GADGET_PATH", gadget)
     _mic_intent(
@@ -1009,11 +967,6 @@ def test_usb_mic_export_checks_latency_only_during_active_capture(
     assert result.reason == reason
 
 
-# ----------------------------------------------------------------------
-# check_usb_combo_consistency
-# ----------------------------------------------------------------------
-
-
 def _setup_combo(
     monkeypatch,
     tmp_path,
@@ -1033,9 +986,7 @@ def _setup_combo(
         tmp_path,
         f"{_ca.USB_DIRECT_ENV_VAR}={_ca.USB_COMBO_ENABLED_VALUE}\n" if armed else "",
     )
-    # The check's own read is the evidence-memoized `fanin_env()`, sourced
-    # from `env_load.FANIN_ENV_PATH` (`declare_fanin_env` only patches
-    # `ring_readiness`'s copy, for its other non-doctor callers).
+    # `declare_fanin_env` patches only `ring_readiness`'s copy; the check reads this one.
     monkeypatch.setattr("jasper.platform.env_load.FANIN_ENV_PATH", str(fanin_env_path))
 
 
@@ -1067,8 +1018,7 @@ def test_check_usb_combo_consistency_verdicts(
 
 
 def test_one_bad_gadget_fact_is_one_red_row(monkeypatch, tmp_path):
-    """Every other USB row waits for the composition row, so a saved choice that
-    cannot be read is reported once."""
+    """Every other USB row waits for the composition row."""
     _patch_composition_env(
         monkeypatch, tmp_path, udc_present=True, network_env="enabled",
         usbsink_enabled=True, ncm=True, uac2=True,

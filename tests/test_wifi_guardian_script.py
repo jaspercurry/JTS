@@ -18,12 +18,7 @@ SCRIPT = ROOT / "deploy" / "bin" / "jasper-wifi-guardian"
 
 
 def _fake_nmcli(tmp_path: Path) -> tuple[Path, Path]:
-    """Create a fake nmcli at tmp_path/nmcli that:
-      - logs its full argv to tmp_path/nmcli.log
-      - under `--ask`, logs its stdin to tmp_path/nmcli.log.stdin
-      - reads canned responses from env vars
-      - returns the canned exit code
-    """
+    """Logs its argv, and its stdin under `--ask`; env vars hold its answers."""
     log = tmp_path / "nmcli.log"
     fake = tmp_path / "nmcli"
     fake.write_text(r"""#!/usr/bin/env bash
@@ -164,21 +159,15 @@ def _nmcli_stdin(p: Path) -> str:
     return stdin.read_text() if stdin.exists() else ""
 
 
-# ----- Case 0: no stash -----
-
-
 def test_guardian_no_stash_is_noop(tmp_path):
-    """Without a stash file at all the guardian emits `absent` and
-    returns 0. The systemd unit's ConditionPathExists= already skips
-    in this case; this test covers the manual-invocation path."""
+    """The unit's ConditionPathExists= skips this case; a manual run does not."""
     proc, _ = _run_guardian(tmp_path, stash_contents=None)
     assert proc.returncode == 0, proc.stderr
     assert "event=wifi_guardian.absent" in proc.stderr
 
 
 def test_guardian_empty_stash_is_noop(tmp_path):
-    """Stash file exists but JASPER_WIFI_SSID is empty (operator
-    cleared it by hand)."""
+    """An operator can clear the SSID by hand."""
     proc, _ = _run_guardian(tmp_path, stash_contents="JASPER_WIFI_SSID=\n")
     assert proc.returncode == 0, proc.stderr
     assert "event=wifi_guardian.absent" in proc.stderr
@@ -186,9 +175,8 @@ def test_guardian_empty_stash_is_noop(tmp_path):
 
 
 def test_guardian_fails_loudly_when_env_file_lib_is_unusable(tmp_path):
-    """A lib file that is readable but defines nothing — the same
-    zero-length ext4 journal-recovery loss this guardian exists to repair —
-    must not degrade into the operator-cleared-the-stash no-op."""
+    """ext4 journal recovery can leave a zero-length lib file. That loss must not read as
+    a stash that the operator cleared."""
     empty_lib = tmp_path / "jasper-env-file.sh"
     empty_lib.write_text("")
     proc, log = _run_guardian(
@@ -198,18 +186,13 @@ def test_guardian_fails_loudly_when_env_file_lib_is_unusable(tmp_path):
     )
     assert proc.returncode == 66
     assert "event=wifi_guardian.lib_missing" in proc.stderr
-    # Structured field, not prose: distinguishes this present-but-unusable
-    # case from the lib-file-absent case, which shares the same event name.
+    # The lib-file-absent case has the same event name.
     assert "reason=unusable" in proc.stderr
     assert "event=wifi_guardian.absent" not in proc.stderr
     assert _nmcli_log(log) == ""
 
 
-# ----- Case 1: steady state -----
-
-
 def test_guardian_steady_state(tmp_path):
-    """Active SSID matches the stash → no-op, log steady_state."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="Home"),
@@ -222,49 +205,37 @@ def test_guardian_steady_state(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert "event=wifi_guardian.steady_state" in proc.stderr
-    # No connect or activate attempts.
     nm = _nmcli_log(log)
     assert "device wifi connect" not in nm
     assert "connection up Home" not in nm
 
 
-# ----- Case 2: stash stale (MOST IMPORTANT defensive test) -----
-
-
 def test_guardian_stash_stale_does_not_stomp(tmp_path):
-    """User is currently on `Cafe` (manually connected via SSH) but
-    stash points at `Home`. Guardian MUST NOT disconnect Cafe to
-    chase Home — log stash_stale and exit clean."""
+    """The user can be on `Cafe` by hand, over SSH: the guardian must not cut that link."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="Home"),
         nmcli_env={
             "JASPER_NMCLI_ACTIVE": "802-11-wireless:Cafe\n",
             "JASPER_NMCLI_PROFILE_DETAILS": "802-11-wireless.ssid:Cafe\n",
-            "JASPER_NMCLI_ALL_PROFILES": "Cafe\n",  # Home isn't in the list either
+            "JASPER_NMCLI_ALL_PROFILES": "Cafe\n",
         },
     )
     assert proc.returncode == 0, proc.stderr
     assert "event=wifi_guardian.stash_stale" in proc.stderr
     assert "active=Cafe" in proc.stderr
     assert "stash=Home" in proc.stderr
-    # Critically: NO connect attempt to Home and NO disconnect of Cafe.
     nm = _nmcli_log(log)
     assert "device wifi connect Home" not in nm
     assert "connection down" not in nm
 
 
-# ----- Case 3: profile exists, just bring it up -----
-
-
 def test_guardian_activates_present_profile(tmp_path):
-    """No active WiFi, but `Home` is in the saved-profiles list →
-    `nmcli connection up Home` to activate it."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="Home"),
         nmcli_env={
-            "JASPER_NMCLI_ACTIVE": "",  # no active wifi
+            "JASPER_NMCLI_ACTIVE": "",
             "JASPER_NMCLI_ALL_PROFILES": "Home\nGuest\n",
         },
     )
@@ -273,20 +244,15 @@ def test_guardian_activates_present_profile(tmp_path):
     assert "event=wifi_guardian.activate_ok" in proc.stderr
     nm = _nmcli_log(log)
     assert "connection up Home" in nm
-    # Critically: no `device wifi connect` (that would create a NEW
-    # profile and potentially clobber the existing PSK).
+    # `device wifi connect` would create a NEW profile and could clobber the saved PSK.
     assert "device wifi connect" not in nm
-    # A recovered profile is hardened so the next flap doesn't exhaust NM's
-    # default retry budget (the whole point of the recovery layer).
+    # Hardened, so the next flap does not use up NetworkManager's default retries.
     assert "connection modify Home" in nm
     assert "connection.autoconnect-retries 0" in nm
 
 
 def test_guardian_matches_profile_with_colon_in_ssid(tmp_path):
-    """An SSID/profile name with a colon ("Cafe:Work") must be matched and
-    activated, not truncated by naive `:`-splitting (which would fall
-    through to recreate and create a duplicate). nmcli -t escapes the colon
-    as `\\:`; the guardian un-escapes before comparing."""
+    """A name cut at its colon would fall through to recreate and make a duplicate."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="Cafe:Work"),
@@ -305,9 +271,7 @@ def test_guardian_matches_profile_with_colon_in_ssid(tmp_path):
 
 
 def test_guardian_matches_netplan_profile_by_ssid(tmp_path):
-    """Pi Imager/netplan profiles are not named after the SSID. The guardian
-    must activate the profile whose 802-11-wireless.ssid matches the stash,
-    not recreate a duplicate profile named like the SSID."""
+    """Pi Imager and netplan do not name a profile after its SSID."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="Home"),
@@ -326,9 +290,7 @@ def test_guardian_matches_netplan_profile_by_ssid(tmp_path):
 
 
 def test_guardian_activate_failure_exits_nonzero(tmp_path):
-    """Profile exists but `connection up` fails (PSK changed, AP gone).
-    The guardian does NOT fall through to recreate — that would stomp
-    the existing profile with the stashed PSK, possibly wrong now."""
+    """The stashed PSK may be wrong now, so a recreate could stomp the good profile."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="Home"),
@@ -340,25 +302,19 @@ def test_guardian_activate_failure_exits_nonzero(tmp_path):
     )
     assert proc.returncode == 1
     assert "event=wifi_guardian.activate_fail" in proc.stderr
-    # Did NOT fall through to recreate.
     nm = _nmcli_log(log)
     assert "device wifi connect" not in nm
 
 
-# ----- Case 4: THE INCIDENT — recreate missing profile -----
-
-
 def test_guardian_recreates_missing_profile(tmp_path):
-    """Stash present, no active wifi, no profile in the saved list →
-    recreate with the wizard's form, `nmcli --wait 30 --ask device wifi
-    connect SSID`."""
+    """The wizard uses the same nmcli form."""
     psk = "synthetic-guardian-psk"
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="Home", psk=psk, key_mgmt="wpa-psk"),
         nmcli_env={
             "JASPER_NMCLI_ACTIVE": "",
-            "JASPER_NMCLI_ALL_PROFILES": "",  # nothing saved
+            "JASPER_NMCLI_ALL_PROFILES": "",
             "JASPER_NMCLI_PSK": psk,
         },
     )
@@ -370,8 +326,7 @@ def test_guardian_recreates_missing_profile(tmp_path):
     assert _nmcli_stdin(log) == f"{psk}\n"
     # The fake echoes the PSK on its stdout, as a non-tty prompt might.
     assert psk not in nm + proc.stdout + proc.stderr
-    # The freshly-recreated profile is hardened too (retry-forever), so the
-    # incident-recovery path produces a profile as resilient as a wizard one.
+    # As resilient as a profile that the wizard makes.
     assert "connection modify Home" in nm
     assert "connection.autoconnect-retries 0" in nm
 
@@ -380,9 +335,8 @@ def test_guardian_recreates_missing_profile(tmp_path):
     "psk",
     [
         "pass word",
-        # `<TMP>` is substituted below: the redirect must be ABSOLUTE, or a
-        # regression would drop its canary in the guardian's cwd (ROOT) and
-        # this test would look for it in the wrong place.
+        # `<TMP>` makes the redirect ABSOLUTE: a relative canary would land in the
+        # guardian's cwd (ROOT), where this test does not look.
         "$(id > <TMP>/pwned.txt)",
         "back`tick`",
         "semi;colon",
@@ -394,8 +348,7 @@ def test_guardian_recreates_missing_profile(tmp_path):
     ],
 )
 def test_guardian_hands_nmcli_the_written_psk_verbatim(tmp_path, psk):
-    """Cross-language round trip: a WPA PSK is 8-63 printable ASCII, so
-    spaces and shell metacharacters are legal in one."""
+    """A WPA PSK is 8-63 printable ASCII, so spaces and shell metacharacters are legal."""
     psk = psk.replace("<TMP>", str(tmp_path))
     written = tmp_path / "written.env"
     write_stash(written, "Home", psk, "wpa-psk")
@@ -417,8 +370,7 @@ def test_guardian_hands_nmcli_the_written_psk_verbatim(tmp_path, psk):
 
 
 def test_guardian_recreates_open_network(tmp_path):
-    """Open networks (key_mgmt=none, empty PSK) connect without `--ask`,
-    as the wizard does: there is no PSK to feed nmcli."""
+    """There is no PSK to feed nmcli, and the wizard does the same."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="GuestWifi", psk="", key_mgmt="none"),
@@ -435,10 +387,8 @@ def test_guardian_recreates_open_network(tmp_path):
 
 
 def test_guardian_wrong_psk_fails_and_cleans_up_broken_profile(tmp_path):
-    """A wrong PSK on stdin fails the way the wizard's does: nmcli's exit
-    code, and the broken profile `connect` created BEFORE activating is
-    deleted (mirrors `wifi.connect_new`), so boot retries don't
-    accumulate garbage."""
+    """`connect` creates the profile BEFORE it activates it, so each failed boot would
+    leave one more."""
     psk = "wrong-synthetic-psk"
     proc, log = _run_guardian(
         tmp_path,
@@ -456,13 +406,8 @@ def test_guardian_wrong_psk_fails_and_cleans_up_broken_profile(tmp_path):
     assert psk not in nm + proc.stdout + proc.stderr
 
 
-# ----- WPA-Enterprise skip -----
-
-
 def test_guardian_skips_enterprise(tmp_path):
-    """Stash with key_mgmt=wpa-eap (hand-edited; wizard rejects at
-    write-time too) → skip with `event=wifi_guardian.skip`. Do not
-    invoke nmcli connect — we don't have the certificate identity."""
+    """The stash does not hold the certificate identity."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="EnterpriseNet", psk="ignored", key_mgmt="wpa-eap"),
@@ -478,15 +423,11 @@ def test_guardian_skips_enterprise(tmp_path):
     assert "device wifi connect" not in nm
 
 
-# ----- PSK redaction -----
-
-
 @pytest.mark.parametrize(
     "secret_psk",
     [
         "highly-confidential-psk-do-not-leak",
-        # A PSK is 8-63 printable ASCII: it can carry regex metacharacters
-        # and whatever separator a sed splice would pick.
+        # Regex metacharacters, and the separators that a sed splice could pick.
         r"pass\word",
         "my:pass word",
         "a.c d",
@@ -496,8 +437,7 @@ def test_guardian_skips_enterprise(tmp_path):
     ],
 )
 def test_guardian_logs_redact_psk(tmp_path, secret_psk):
-    """The PSK must never appear in the structured log output —
-    operators tail journals, screenshot pages, paste into bug reports."""
+    """The PSK must never reach the log: operators paste journals into bug reports."""
     proc, _ = _run_guardian(
         tmp_path,
         _stash(ssid="Home", psk=secret_psk, key_mgmt="wpa-psk"),
@@ -511,31 +451,19 @@ def test_guardian_logs_redact_psk(tmp_path, secret_psk):
             ),
         },
     )
-    # The guardian's own stderr (what lands in journalctl) has no PSK,
-    # even though we re-emit the nmcli stderr on recreate_fail.
+    # recreate_fail re-emits nmcli's own stderr.
     assert secret_psk not in proc.stderr
-    # The scrubbed `password ***` should show up in the err= field on
-    # recreate_fail.
     assert "password ***" in proc.stderr
 
 
 def test_guardian_log_emits_to_stderr_not_stdout(tmp_path):
-    """structured `event=` lines need to land on stderr so
-    journalctl captures them but `bash -x` style stdout consumers
-    don't trip on them. Mirror jasper-aec-reconcile."""
     proc, _ = _run_guardian(tmp_path, stash_contents=None)
     assert "event=wifi_guardian.absent" in proc.stderr
     assert "event=wifi_guardian.absent" not in proc.stdout
 
 
-# ----- --reason passes through -----
-
-
 def test_guardian_accepts_reason_argument(tmp_path):
-    """systemd unit + udev rule pass --reason; ensure the script
-    accepts it and includes it in the log() prefix (mirrors
-    aec-reconcile, where the prefix is only on the human-readable
-    `log()` lines, not on the structured `event=` lines)."""
+    """The prefix is only on the `log()` lines, not on the `event=` lines."""
     proc, _ = _run_guardian(
         tmp_path,
         _stash(ssid="Home"),
@@ -550,9 +478,6 @@ def test_guardian_accepts_reason_argument(tmp_path):
     assert "jasper-wifi-guardian[systemd]:" in proc.stderr
 
 
-# ----- DA-0006: recreate-path stderr temp file is private -----
-
-
 def test_guardian_recreate_stderr_uses_private_mktemp():
     """The recreate path captures nmcli stderr (which can echo the PSK)."""
     text = SCRIPT.read_text(encoding="utf-8")
@@ -563,8 +488,8 @@ def test_guardian_recreate_stderr_uses_private_mktemp():
 
 
 def test_guardian_unit_sets_private_tmp():
-    """PrivateTmp=true isolates the recreate-path stderr temp file from
-    the process-wide /tmp any local user shares."""
+    """The recreate path's stderr temp file must not sit in the /tmp that every local
+    user shares."""
     unit = (ROOT / "deploy/systemd/jasper-wifi-guardian.service").read_text(
         encoding="utf-8"
     )
