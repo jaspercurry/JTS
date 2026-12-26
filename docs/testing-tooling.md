@@ -221,14 +221,14 @@ time". Output lands at `logs/wake-test-track/<slug>/<slug>.wav`. Helper:
 ## USB microphone export latency
 
 `jasper-usbmic` measures its own `bridge_emit_to_alsa_write` age continuously and
-publishes p50/p95/p99 in `/run/jasper-usbmic/status.json`. `jasper-doctor`'s
+publishes its p95 in `/run/jasper-usbmic/status.json`. `jasper-doctor`'s
 "USB microphone export" check reads that live number while a computer is
 actively recording from `JTS Mic` and warns above 120 ms; it deliberately does
 not judge a frozen idle ring. Nothing is certified
 ([ADR-0185](adr/0185-latency-is-monitored-and-adapted-never-certified.md)).
 
 ```sh
-ssh pi@jts.local 'jq "{host_streaming, source_age_ms_p50, source_age_ms_p95, source_age_ms_p99}" /run/jasper-usbmic/status.json'
+ssh pi@jts.local 'jq "{host_streaming, source_age_ms_p95}" /run/jasper-usbmic/status.json'
 ```
 
 The scope is `bridge_emit_to_alsa_write` — **not** physical mic→host end-to-end

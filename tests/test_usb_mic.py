@@ -24,17 +24,13 @@ from jasper.usbsink.mic_relay import (
     PERIOD_BYTES,
     QUEUE_PERIODS,
     AlsaGadgetSink,
-    DropRegimeCounters,
     HostPcmSnapshot,
     HostProgressTracker,
     QueuedFrame,
-    SequenceTracker,
-    SourceAgeSnapshot,
-    WriterSnapshot,
     _audio_health_snapshot,
     _decode_audio_packet,
+    _packets_lost,
     _read_host_pcm_status,
-    _source_age_percentiles,
     _split_writer_periods,
 )
 from jasper.usbsink.usb_mic import (
@@ -167,34 +163,9 @@ def test_each_cause_of_a_stall_has_words_of_its_own() -> None:
 
 
 def test_status_surfaces_relay_latency_and_loss_telemetry(tmp_path: Path) -> None:
-    telemetry = {
-        "source_age_basis": "bridge_emit_monotonic_v2",
-        "source_age_scope": "bridge_emit_to_relay_dequeue",
-        "source_age_sample_count": 100,
-        "source_age_samples_appended": 1234,
-        "source_age_window_generation": 4,
-        "source_age_window_started_epoch_sec": 95.0,
-        "source_age_ms_p50": 31.2,
-        "source_age_ms_p95": 47.8,
-        "source_age_ms_p99": 52.1,
-        "packets_lost": 2,
-        "sequence_resets": 1,
-        "sequence_reorders": 2,
-        "sequence_discontinuities": 3,
-        "periods_dropped_streaming": 3,
-        "periods_dropped_idle": 40,
-        "drop_regime_basis": "status_interval_host_hw_ptr_advance",
-        "writer_fill_ms": 15.75,
-        "writer_target_ms": 20.0,
-        "writer_pcm_rate_hz": 16_000,
-        "writer_pcm_period_frames": 160,
-        "writer_pcm_buffer_frames": 640,
-        "writer_splices": 2,
-        "writer_xruns": 0,
-        "writer_resets": 1,
-    }
-    status = _status(tmp_path, {"schema_version": 3, **telemetry})
-    assert status.items() >= {"relay_schema_version": 3, **telemetry}.items()
+    telemetry = {"source_age_ms_p95": 47.8, "drop_rate_periods_per_sec": 1.5, "packets_lost": 2,
+                 "periods_dropped": 43, "writer_splices": 2, "writer_xruns": 1}
+    assert _status(tmp_path, telemetry).items() >= telemetry.items()
 
 
 # --- the ALSA writer --------------------------------------------------------------
@@ -335,7 +306,6 @@ def test_writer_resume_reset_primes_silence_then_only_freshest_audio(make_sink) 
     sink._writer_step(now_monotonic=1.25)
 
     assert resumed.writes == [SILENCE] * 2 + _halves(fresh)
-    assert sink.writer_snapshot().resets == 1
 
 
 def test_writer_measures_the_age_of_each_frame_it_writes(monkeypatch, make_sink) -> None:
@@ -351,9 +321,10 @@ def test_writer_measures_the_age_of_each_frame_it_writes(monkeypatch, make_sink)
     sink._writer_step(now_monotonic=2.0)
 
     assert pcm.writes == _halves(audio)
-    assert (sink.source_age_snapshot().samples_ms, sink.source_age_snapshot().samples_appended) == ((50.0,), 1)
-    assert _source_age_percentiles(sink.source_age_snapshot().samples_ms) == {
-        "source_age_ms_p50": 50.0, "source_age_ms_p95": 50.0, "source_age_ms_p99": 50.0}
+    assert sink.source_age_ms_p95() == 50.0
+    # The next recording starts without this session's ages.
+    sink.reset_source_age_window()
+    assert sink.source_age_ms_p95() is None
 
 
 # Fill = (appl - hw) / 48 ms: 40 ms, 5 ms and 35 ms.
@@ -379,9 +350,7 @@ def test_writer_keeps_the_ring_between_its_watermarks(
 
     assert pcm.writes == written
     assert [period.pcm for period in sink._pending] == (_halves(_audio(pending)) if pending else [])
-    assert sink.writer_snapshot().splices == splices
-    if not splices:
-        assert sink.writer_snapshot().fill_ms == 35.0
+    assert sink.splices == splices
 
 
 @pytest.mark.parametrize(("result", "pending", "splices", "xruns"), [
@@ -395,8 +364,7 @@ def test_writer_survives_a_write_that_does_not_take_a_whole_period(
 
     sink._writer_step(now_monotonic=2.0)
 
-    snapshot = sink.writer_snapshot()
-    assert (len(sink._pending), snapshot.splices, snapshot.xruns, broken.closed) == (
+    assert (len(sink._pending), sink.splices, sink.xruns, broken.closed) == (
         pending, splices, xruns, bool(xruns))
     assert recovered.writes == [SILENCE] * 4 * xruns
 
@@ -432,7 +400,7 @@ def test_writer_sustains_clocked_ring_and_has_catch_up_authority(make_sink) -> N
         fill_ms = (ring.appl_ptr - ring.hw_ptr) / 48.0
         assert 20.0 <= fill_ms <= 40.0
 
-    assert sink.writer_snapshot() == WriterSnapshot(fill_ms, 0, 0, 0)
+    assert (sink.splices, sink.xruns) == (0, 0)
 
 
 def test_writer_writes_two_periods_to_recover_from_missed_deadline(make_sink) -> None:
@@ -446,18 +414,6 @@ def test_writer_writes_two_periods_to_recover_from_missed_deadline(make_sink) ->
     sink._writer_step(now_monotonic=2.02)
 
     assert pcm.writes == _halves(audio)
-    assert sink.writer_snapshot().fill_ms == 20.0
-
-
-def test_source_age_window_reset_clears_prior_session(monkeypatch, make_sink) -> None:
-    sink, _alsa = make_sink(_FakePcm())
-    sink._source_ages_ms = deque((10.0, 20.0), maxlen=512)
-    sink._source_age_generation = 3
-    sink._source_age_started_epoch_sec = 100.0
-    monkeypatch.setattr(mic_relay.time, "time", lambda: 200.0)
-    sink.reset_source_age_window()
-    assert sink.source_age_snapshot() == SourceAgeSnapshot((), 4, 200.0)
-    assert set(_source_age_percentiles(sink.source_age_snapshot().samples_ms).values()) == {None}
 
 
 # --- the relay --------------------------------------------------------------------
@@ -502,6 +458,8 @@ class _FakeSocket:
 class _FakeSink:
     """Takes the relay's frames; it is also its own queue."""
 
+    splices, xruns = 2, 1
+
     def __init__(self, *, drops_each: int = 0) -> None:
         self.queue = self
         self.frames: list[QueuedFrame] = []
@@ -521,11 +479,8 @@ class _FakeSink:
     def progress_monotonic(self) -> float:
         return 1.4
 
-    def source_age_snapshot(self) -> SourceAgeSnapshot:
-        return SourceAgeSnapshot((10.0, 20.0, 30.0), self.age_window_resets, 900.0)
-
-    def writer_snapshot(self) -> WriterSnapshot:
-        return WriterSnapshot(20.0, 2, 0, 1)
+    def source_age_ms_p95(self) -> float:
+        return 30.0
 
     def reset_source_age_window(self) -> None:
         self.age_window_resets += 1
@@ -549,7 +504,7 @@ def test_relay_forwards_nonzero_pcm_unchanged(monkeypatch) -> None:
     assert [frame.pcm for frame in sink.frames] == [_audio(b"\x01\x02")]
 
 
-def test_relay_reports_v2_loss_percentiles_and_drop_regimes(monkeypatch) -> None:
+def test_relay_reports_loss_latency_and_drops(monkeypatch) -> None:
     statuses: list[dict] = []
 
     def capture_status(_path: str, payload: dict) -> None:
@@ -568,62 +523,37 @@ def test_relay_reports_v2_loss_percentiles_and_drop_regimes(monkeypatch) -> None
     # A stopped relay publishes the same counters.
     *_, status, stopped = statuses
     assert (status["state"], stopped["state"]) == ("running", "stopped")
-    assert stopped["packets_lost"] == 1
     assert sink.age_window_resets == 2
-    assert status.items() >= {
-        "packets_lost": 1,
-        "sequence_resets": 0,
-        "sequence_reorders": 0,
-        "sequence_discontinuities": 0,
-        "source_age_scope": "bridge_emit_to_alsa_write",
-        "source_age_window_generation": 2,
-        "source_age_window_started_epoch_sec": 900.0,
-        "source_age_samples_appended": 0,
-        "source_age_ms_p50": 20.0,
-        "source_age_ms_p95": 30.0,
-        "source_age_ms_p99": 30.0,
-        "periods_dropped_idle": 2,
-        "periods_dropped_streaming": 1,
-        "periods_dropped": 3,
-        "drop_regime_basis": "status_interval_host_hw_ptr_advance",
-        "writer_fill_ms": 20.0,
-        "writer_pcm_rate_hz": 16_000,
-        "writer_pcm_period_frames": 160,
-        "writer_pcm_buffer_frames": 640,
-        "writer_splices": 2,
-        "writer_xruns": 0,
-        "writer_resets": 1,
-    }.items()
+    counters = {"packets_lost": 1, "periods_dropped": 3, "source_age_ms_p95": 30.0,
+                "writer_splices": 2, "writer_xruns": 1}
+    assert status.items() >= {**counters, "drop_rate_periods_per_sec": 1.7}.items()
+    assert stopped.items() >= counters.items()
 
 
-def test_status_writer_owns_schema_and_timestamp(monkeypatch, tmp_path: Path) -> None:
+def test_status_writer_stamps_the_time(monkeypatch, tmp_path: Path) -> None:
     path = tmp_path / "status.json"
     monkeypatch.setattr(mic_relay.time, "time", lambda: 123.5)
-    mic_relay._write_status(str(path), {"schema_version": 2, "updated_epoch_sec": 1.0, "state": "running"})
-    assert json.loads(path.read_text()) == {"schema_version": 4, "updated_epoch_sec": 123.5, "state": "running"}
+    mic_relay._write_status(str(path), {"state": "running"})
+    assert json.loads(path.read_text()) == {"updated_epoch_sec": 123.5, "state": "running"}
 
 
-# --- loss, drops and the host clock ------------------------------------------------
+# --- loss and the host clock --------------------------------------------------------
 
 
-@pytest.mark.parametrize(("last", "seen", "lost", "counted"), [
-    (None, (0, 1, 3), [0, 0, 1], (0, 0, 0)),
-    (0xFFFFFFFF, (0,), [0], (0, 0, 0)),
-    (0x80000001, (0, 1), [0, 0], (1, 0, 0)),
-    (100, (99, 101), [0, 0], (0, 1, 0)),
-    (0, (4098,), [0], (0, 0, 1)),
-], ids=["loss", "wrap", "reset", "reorder", "discontinuity"])
-def test_sequence_tracker_counts_only_plausible_forward_loss(last, seen, lost, counted) -> None:
-    tracker = SequenceTracker(last_seq=last)
-    assert [tracker.observe(seq) for seq in seen] == lost
-    assert (tracker.resets, tracker.reorders, tracker.discontinuities) == counted
-
-
-def test_relay_splits_drops_by_regime() -> None:
-    counters = DropRegimeCounters()
-    for dropped, advancing in ((3, False), (2, True), (0, True)):
-        counters.record(dropped, host_clock_advancing=advancing)
-    assert (counters.idle, counters.streaming) == (3, 2)
+@pytest.mark.parametrize(("last", "seen", "lost"), [
+    (None, (0, 1, 3, 3), [0, 0, 1, 0]),
+    (0xFFFFFFFE, (0xFFFFFFFF, 0, 2), [0, 0, 1]),
+    (0x80000001, (0, 1), [0, 0]),
+    # The late packet does not move the baseline.
+    (100, (99, 101, 103), [0, 0, 1]),
+    (0, (4097, 8195, 8196), [4096, 0, 0]),
+], ids=["loss-and-repeat", "wrap", "reset", "reorder", "discontinuity"])
+def test_only_a_plausible_forward_gap_counts_as_loss(last, seen, lost) -> None:
+    counted = []
+    for seq in seen:
+        gap, last = _packets_lost(last, seq)
+        counted.append(gap)
+    assert counted == lost
 
 
 @pytest.mark.parametrize(("pointers", "advanced"), [
