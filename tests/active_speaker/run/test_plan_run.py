@@ -120,8 +120,7 @@ class _Store:
 
 def _summed_captures(request):
     """A plan's summed takes, with no preparation phase and no probe."""
-    specs = ac.stop_specs(request, prompts=tuple(stop.prompt for stop in ac.resolve_request(request)),
-                          baseline_id=ac.BASE_CANDIDATE)
+    specs = ac.stop_specs(request, baseline_id=ac.BASE_CANDIDATE)
     return tuple(runner.PlanCapture(stop, spec) for stop, spec in zip(request.stops, specs) if spec is not None)
 
 

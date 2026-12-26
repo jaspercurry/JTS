@@ -13,14 +13,12 @@ from copy import deepcopy
 from typing import Any, Callable
 
 from jasper.active_speaker.plan.movers import MOVER_HUMAN
+from jasper.active_speaker.plan.programs import POSE_KIND_BEARING
 from jasper.active_speaker.refusals import (
-    REASON_POSITION_HOLD_EXPIRED, REASON_POSITION_TARGET_MISSING, REASON_SESSION_CEILING_EXPIRED, CrossoverV2Refused,
+    REASON_POSITION_HOLD_EXPIRED, REASON_SESSION_CEILING_EXPIRED, CrossoverV2Refused,
 )
 from jasper.active_speaker.run.capture_source import CaptureBeginDeferred, CaptureBeginRefused
-from jasper.active_speaker.run.walk import (
-    POSITION_BATCH_CONFIG_KEY, POSITION_BATCH_SIZE_KEY, POSITION_BATCH_START_KEY, POSITION_DEG_KEY, POSITION_KIND_KEY,
-    POSITION_ROLE_KEY, POSITION_VERTICAL_DEG_KEY, elevation_clause,
-)
+from jasper.active_speaker.run.walk import Placement, elevation_clause
 from jasper.active_speaker.run.words import pose_name
 from jasper.platform.log_event import log_event
 
@@ -33,26 +31,18 @@ REMOTE_POSITION_HOLD_BUDGET_S = 600.0
 POSITION_HOLD_POLL_S = 1.5
 POSITION_HOLD_CODE = "awaiting_position"
 POSITION_HOLD_EXPIRED_CODE = REASON_POSITION_HOLD_EXPIRED
-POSITION_TARGET_MISSING_CODE = REASON_POSITION_TARGET_MISSING
 SESSION_CEILING_EXPIRED_CODE = REASON_SESSION_CEILING_EXPIRED
 POSITION_READY_ENDPOINT = "/sound/speaker/crossover/v2/position-ready"
 RETAKE_ENDPOINT = "/sound/speaker/crossover/v2/retake"
 COMPLETE_ENDPOINT = "/sound/speaker/crossover/v2/complete"
 
 
-def _prompt_of(screen: dict[str, Any]) -> dict[str, str]:
-    return {name: str(screen.get(name) or "") for name in ("progress", "title", "body")}
-
-
-def _granted(
-    index: int, attempt: int, screen: dict[str, Any], batch: tuple[int, int, int],
-) -> dict[str, Any]:
+def _granted(index: int, attempt: int, entry: Placement) -> dict[str, Any]:
     """The entry a grant is about to record: the only fact that moves while a pose
     batch's configs 2..N play under the first config's release."""
-    batch_start, batch_size, config = batch
     return {
-        "index": index, "attempt": attempt, "prompt": _prompt_of(screen),
-        "batch": {"start": batch_start, "size": batch_size, "ordinal": config},
+        "index": index, "attempt": attempt, "prompt": entry.prompt,
+        "batch": {"start": entry.batch_start, "size": entry.batch_size, "ordinal": entry.ordinal},
     }
 
 
@@ -85,31 +75,16 @@ class PositionGate:
         self._session_ceiling_expired = False
         self._last: tuple[int, int, tuple[int, int, int, int]] | None = None
 
-    def gate(self, index: int, attempt: int, entry: Any) -> None:
-        screen = getattr(entry, "screen", None) or {}
-        raw_degrees = screen.get(POSITION_DEG_KEY)
-        if raw_degrees is None:
-            self.abandon_hold()
-            raise CaptureBeginRefused(
-                POSITION_TARGET_MISSING_CODE,
-                "This measurement did not say where the microphone should be.",
-            )
-        target = int(raw_degrees)
-        vertical = int(screen.get(POSITION_VERTICAL_DEG_KEY) or 0)
+    def gate(self, index: int, attempt: int, entry: Placement) -> None:
+        target, vertical = entry.pose.azimuth_deg, entry.pose.elevation_deg
         rise = f", {elevation_clause(vertical)}" if vertical else ""
-        role = str(screen.get(POSITION_ROLE_KEY) or "")
-        key = (int(index), int(attempt))
-        batch_start = int(screen.get(POSITION_BATCH_START_KEY) or index)
-        batch_size = int(screen.get(POSITION_BATCH_SIZE_KEY) or 1)
-        config = int(screen.get(POSITION_BATCH_CONFIG_KEY) or 1)
-        if not 1 <= config <= batch_size or batch_start + config - 1 != index:
-            raise CaptureBeginRefused(POSITION_TARGET_MISSING_CODE, "Invalid pose batch identity.")
-        batch = (batch_start, batch_size, target, vertical)
+        key = (index, attempt)
+        batch = (entry.batch_start, entry.batch_size, target, vertical)
         now = self._clock()
         with self._lock:
             if key in self._released:
                 if self._pending is None:
-                    self._current = _granted(index, attempt, screen, (batch_start, batch_size, config))
+                    self._current = _granted(index, attempt, entry)
                 return
             opened = self._opened_at
             waited = 0.0 if opened is None else now - opened
@@ -135,32 +110,31 @@ class PositionGate:
             if self._last == (index - 1, attempt - 1, batch) and self._pending is None:
                 self._released.add(key)
                 self._last = (index, attempt, batch)
-                self._current = _granted(index, attempt, screen, (batch_start, batch_size, config))
+                self._current = _granted(index, attempt, entry)
                 return
             if self._pending is None:
                 self._opened_at = now
                 self._current = None
-                self._pending = self._payload(index, attempt, screen)
+                self._pending = self._payload(index, attempt, entry)
                 self._last = (index, attempt, batch)
                 log_event(
                     logger, "correction.crossover_v2_position_pending",
-                    index=index, grant=attempt, degrees=target, vertical_deg=vertical, role=role,
+                    index=index, grant=attempt, degrees=target, vertical_deg=vertical, role=entry.role,
                 )
         raise CaptureBeginDeferred(
             POSITION_HOLD_CODE, f"Waiting for the microphone to reach {target:+d}°{rise}.",
         )
 
-    def _payload(self, index: int, attempt: int, screen: dict[str, Any]) -> dict[str, Any]:
-        target = int(screen.get(POSITION_DEG_KEY, 0))
-        vertical = int(screen.get(POSITION_VERTICAL_DEG_KEY, 0))
+    def _payload(self, index: int, attempt: int, entry: Placement) -> dict[str, Any]:
+        target, vertical = entry.pose.azimuth_deg, entry.pose.elevation_deg
         rise = f", {elevation_clause(vertical)}" if vertical else ""
         return {
             "index": index, "attempt": attempt, "degrees": target, "vertical_deg": vertical,
-            "role": str(screen.get(POSITION_ROLE_KEY) or ""), "prompt": _prompt_of(screen),
+            "role": entry.role, "prompt": entry.prompt,
             "mover": self._mover,
             "actions": [
                 {"id": "position_ready",
-                 "label": (f"Microphone is {pose_name({'kind': screen[POSITION_KIND_KEY]})}" if screen.get(POSITION_KIND_KEY)
+                 "label": (f"Microphone is {pose_name({'kind': entry.pose.kind})}" if entry.pose.kind != POSE_KIND_BEARING
                            else ("Microphone is on the design axis (0°)" if target == 0
                                  else f"Microphone is at {target:+d}°")) + rise,
                  "endpoint": POSITION_READY_ENDPOINT,
@@ -171,12 +145,12 @@ class PositionGate:
             ] if self._mover == MOVER_HUMAN else [],
         }
 
-    def invitation(self, entry: Any) -> dict[str, Any]:
-        pending = self._payload(1, 1, entry.screen)
+    def invitation(self, entry: Placement) -> dict[str, Any]:
+        pending = self._payload(1, 1, entry)
         pending["actions"] = pending["actions"][:1]
         return pending
 
-    def join(self, entry: Any) -> dict[str, Any]:
+    def join(self, entry: Placement) -> dict[str, Any]:
         """The first placement starts the hold clock (ADR-0305)."""
         with self._lock:
             joined = (1, 1) in self._released

@@ -13,12 +13,11 @@ from jasper.active_speaker.crossover.alignment_prescription import alignment_del
 from jasper.active_speaker.crossover.summed_alignment import _unreadable
 from jasper.active_speaker.declaration.crossover_section import CrossoverSection
 from jasper.active_speaker.plan import stimuli as _programs
-from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_MEASURE
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.refusals import TakeVerdict
 from jasper.active_speaker.run import analysis_record as _planning, take_verdict as _dispatch
-from jasper.active_speaker.run.walk import CloudPositionPrompt, position_angle_deg, position_elevation_deg
 from jasper.active_speaker.tune import applied as tune_applied
 from jasper.audio_measurement.geometry.design_axis import on_design_axis
 from jasper.audio_measurement.program_analysis.model import (
@@ -68,7 +67,6 @@ class CrossoverV2Session:
         timing_prior: str | None = None,
         read_reference: Callable[[str, Any], Any] | None = None,
         measurement_protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]],
-        lateral_prompts: Sequence[CloudPositionPrompt] = (),
         measure_specs_by_index: Mapping[int, MeasureSpec] | None = None,
     ) -> None:
         roles = tuple(roles_bands)
@@ -107,14 +105,10 @@ class CrossoverV2Session:
             mic_distance_m=MEASUREMENT_DISTANCE_M,
         )
         self._index_phase_map = dict(index_phase_map)
-        self._lateral_indexes = tuple(sorted(
-            index for index, phase in self._index_phase_map.items() if phase == PHASE_LATERAL
-        ))
         self._gain_plan_db: dict[str, float] | None = None
         self._measure_gain_ceiling_db: dict[str, float] = {}
         # CHECK's measured room floor, for the MEASURE and lateral priors.
         self._check_ambient_report: dict[str, Any] | None = None
-        self._lateral_prompts = tuple(lateral_prompts)
         self._measure_specs_by_index = (
             measure_specs_by_index if measure_specs_by_index is not None else {}
         )
@@ -223,35 +217,21 @@ class CrossoverV2Session:
     def raise_rides_next(self, index: int) -> bool:
         """A later MEASURE take of the plan plays at this take's pose, so a raise this take asks
         rides it (ADR-0433)."""
-        pose = self.capture_geometry(PHASE_MEASURE, index)
-        return any(later > index and phase == PHASE_MEASURE and self.capture_geometry(phase, later) == pose
+        pose = self.capture_geometry(index)
+        return any(later > index and phase == PHASE_MEASURE and self.capture_geometry(later) == pose
                    for later, phase in self._index_phase_map.items())
 
     def reads_timing(self, index: int) -> bool:
         """A decision reads this MEASURE take's timing: it plays at the mark (ADR-0345, ADR-0433)."""
-        pose = self.capture_geometry(PHASE_MEASURE, index)
+        pose = self.capture_geometry(index)
         return on_design_axis(pose.position_deg, pose.vertical_deg)
 
-    def capture_geometry(self, phase: str, index: int) -> MeasurementGeometry:
+    def capture_geometry(self, index: int) -> MeasurementGeometry:
         """The session's geometry at this capture's angles; the host adds the
         window its pose picks (ADR-0400)."""
         spec = self._measure_specs_by_index.get(index)
-        position, vertical = (
-            (spec.position_deg or 0) if spec else 0,
-            spec.vertical_deg if spec else 0,
-        )
-        if phase == PHASE_LATERAL:
-            # The plan's own prompt for this pose: one per lateral index, in order.
-            prompt = self._lateral_prompts[self._lateral_indexes.index(index)]
-            position, vertical = (
-                position_angle_deg(prompt),
-                position_elevation_deg(prompt),
-            )
-        return replace(
-            self._geometry,
-            position_deg=position,
-            vertical_deg=vertical,
-        )
+        return replace(self._geometry, position_deg=spec.position_deg if spec else 0,
+                       vertical_deg=spec.vertical_deg if spec else 0)
 
     def check_verdict(self, analysis: ProgramAnalysis) -> TakeVerdict:
         gain_plan = analysis.gain_plan

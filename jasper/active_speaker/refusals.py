@@ -140,12 +140,10 @@ REASON_NOT_REACHED = "not_reached"
 # The position gate's refusals. A person or the arm may be the mover, so the copy
 # names neither.
 #   position_hold_expired   — no ready report within REMOTE_POSITION_HOLD_BUDGET_S.
-#   position_target_missing — a plan entry carried no target angle.
 #   session_ceiling_expired — the WHOLE walk outlived the session's wall-clock
 #                             ceiling while a hold was pending: a slow driver,
 #                             where the per-hold budget catches a stopped one.
 REASON_POSITION_HOLD_EXPIRED = "position_hold_expired"
-REASON_POSITION_TARGET_MISSING = "position_target_missing"
 REASON_SESSION_CEILING_EXPIRED = "session_ceiling_expired"
 
 
@@ -1022,11 +1020,6 @@ _REASONS: tuple[ReasonSpec, ...] = (
         "Nothing reported the microphone reaching its next position, so the "
         "measurement stopped waiting. Start over from this page when every "
         "position can be confirmed as the microphone arrives.",
-    ),
-    ReasonSpec(REASON_POSITION_TARGET_MISSING, TEMPLATE_SESSION_RESTART,
-        "This measurement did not say where the microphone should be, so it "
-        "stopped rather than record an unknown position. Start over from this "
-        "page.",
     ),
     ReasonSpec(REASON_SESSION_CEILING_EXPIRED, TEMPLATE_SESSION_RESTART,
         "The whole measurement ran out of time while it was still waiting for "

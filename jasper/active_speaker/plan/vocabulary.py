@@ -192,14 +192,7 @@ DRIVER_ROLE_WOOFER = "woofer"
 DRIVER_ROLE_TWEETER = "tweeter"
 DRIVER_ROLES = (DRIVER_ROLE_WOOFER, DRIVER_ROLE_TWEETER)
 
-#: A pose whose STATED displacement from the mark lies in the HORIZONTAL plane.
-#: A compound move records its extra rise in
-#: `plan.spec.PositionGeometry.vertical_deg`, never in `axis`.
+#: The axis of a pose's bearing, as every take record states it.
 POSITION_AXIS_HORIZONTAL = "horizontal"
-
-#: A pose stated as a move ABOVE or BELOW mark height. Nothing rotates in
-#: elevation, so such a pose commands no horizontal bearing: its
-#: `plan.spec.PositionGeometry.degrees` is `None`, a different fact from "0 deg".
+#: The axis of a pose's elevation.
 POSITION_AXIS_VERTICAL = "vertical"
-
-POSITION_AXES = (POSITION_AXIS_HORIZONTAL, POSITION_AXIS_VERTICAL)

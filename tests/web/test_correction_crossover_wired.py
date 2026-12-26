@@ -10,7 +10,6 @@ from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
 from jasper.active_speaker.run import take_verdict
 from jasper.active_speaker import refusals
 from jasper.active_speaker.run.words import coverage_lines
-from jasper.active_speaker.run.walk import CloudPositionPrompt
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
 from jasper.active_speaker.run.analysis_record import analysis_json
@@ -1257,8 +1256,7 @@ def test_each_take_is_read_through_the_window_its_pose_picks_in_every_phase(monk
     """ADR-0400: a seat reads the room, and a pose at one driver within 100 mm reads
     the room about 40 dB down, so neither take is gated."""
     fakes = FlowSeams()
-    conductor = _conductor(fakes, index_phase_map={1: phase}, gain_plan_db={"woofer": -20.0, "tweeter": -26.0},
-                           lateral_prompts=(CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0)),))
+    conductor = _conductor(fakes, index_phase_map={1: phase}, gain_plan_db={"woofer": -20.0, "tweeter": -26.0})
     records = SimpleNamespace(enrich=None, after_bank=None)
     monkeypatch.setattr(correction_run_host, "load_declared_geometry", lambda: None)
     correction_run_host.bind_plan_analysis(conductor, records, evidence={},

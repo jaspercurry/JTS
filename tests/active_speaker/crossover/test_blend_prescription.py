@@ -29,9 +29,7 @@ from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.rounds.evidence.readers import PACKET_SCHEMA_VERSION
 from jasper.active_speaker.takes.round_inputs import CrossoverEvidencePacketError
 from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
-from jasper.active_speaker.plan.programs import MARK_DISTANCE_M
-from jasper.active_speaker.plan.vocabulary import POSITION_AXIS_HORIZONTAL
-from jasper.active_speaker.plan.spec import PositionGeometry
+from jasper.active_speaker.plan.programs import Pose
 from tests.banked_round import (
     LateralPose,
     lateral_pose_record,
@@ -168,7 +166,7 @@ def _bank_lateral_walk(session: Path, degrees: list[int]) -> list[dict[str, Any]
         )
         record = lateral_pose_record(
             pose,
-            geometry=PositionGeometry(POSITION_AXIS_HORIZONTAL, angle, MARK_DISTANCE_M),
+            at=Pose(angle, 0),
             lateral_consumer="forward_model",
             run_id="capture-1", graph_fingerprint="fp-applied",
             captured_at="2026-08-26T00:00:00Z",

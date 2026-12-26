@@ -141,7 +141,7 @@ def _handle_crossover_v2_capture(
         request_complete=prepared.request_complete,
         request_retake=prepared.request_retake,
         session_id=prepared.session_id,
-        join_entry=prepared.entries[0] if prepared.entries else None,
+        join_entry=prepared.join_entry,
     )
     return {"capture": correction_capture._stage_capture(kind, idle_hold=idle_hold), "staged": prepared.staged}
 

@@ -19,6 +19,7 @@ from jasper.active_speaker.capture.playback_transaction import PlaybackInterrupt
 from jasper.active_speaker.capture.program_transaction import StimulusCaptureStopped
 from jasper.active_speaker.capture.seams import EngineSeams
 from jasper.active_speaker.plan.spec import MeasureSpec, branch_channels_for
+from jasper.active_speaker.plan.vocabulary import POSITION_AXIS_HORIZONTAL
 from jasper.active_speaker.tune.apply.restore_wait import resilient_restore
 from jasper.platform.log_event import log_event
 
@@ -126,7 +127,7 @@ class TuningSession:
             **({"phase": spec.program_phase} if spec.program_phase else {}),
             "baseline_record_id": "",
             "position_deg": spec.position_deg,
-            "position_axis": spec.position_axis,
+            "position_axis": POSITION_AXIS_HORIZONTAL,
             "vertical_deg": spec.vertical_deg,
             "prompt": spec.prompt,
             "candidate_id": spec.candidate_id,

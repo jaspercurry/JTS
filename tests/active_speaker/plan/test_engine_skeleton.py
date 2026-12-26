@@ -18,8 +18,6 @@ from typing import Any, Mapping
 import pytest
 
 from jasper.active_speaker.capture import program_transaction as transaction
-from jasper.active_speaker.plan import spec as plan_spec
-from jasper.active_speaker.plan import programs
 from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
 from jasper.active_speaker.plan.vocabulary import (
     DRIVER_ROLE_TWEETER,
@@ -30,7 +28,6 @@ from jasper.active_speaker.plan.vocabulary import (
     MEASURE_KIND_VERIFY,
     MEASURE_KINDS,
     POSITION_AXIS_HORIZONTAL,
-    POSITION_AXIS_VERTICAL,
 )
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.capture.playback_transaction import PlaybackInterrupted, PlaybackOutcome
@@ -42,7 +39,6 @@ from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
 from jasper.audio_measurement.stimulus.playback import PlaybackObservation
 from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB
 from tests._log_events import event_field_maps
-from tests.banked_round import _DESIGN_AXIS_GEOMETRY
 
 
 # --------------------------------------------------------------------------- #
@@ -118,16 +114,8 @@ def _session(**overrides: Any) -> tuple[TuningSession, dict[str, Any]]:
         {"kind": MEASURE_KIND_BASELINE, "graph_scope": "household"},
         {"kind": MEASURE_KIND_BASELINE, "graph_scope": "candidate"},
         {"kind": MEASURE_KIND_BASELINE, "program_phase": "done"},
-        {"kind": MEASURE_KIND_BASELINE, "position_axis": "diagonal"},
         {"kind": MEASURE_KIND_BASELINE, "vertical_deg": 7.5},
         {"kind": MEASURE_KIND_BASELINE, "vertical_deg": True},
-        # A vertical walk commands no horizontal bearing, so it states none —
-        # the invariant every pooled bearing set downstream relies on.
-        {
-            "kind": MEASURE_KIND_BASELINE,
-            "position_axis": POSITION_AXIS_VERTICAL,
-            "position_deg": 15,
-        },
         {"kind": MEASURE_KIND_BASELINE, "position_deg": None},
         {"kind": MEASURE_KIND_BASELINE, "position_deg": 22.5},
         {"kind": MEASURE_KIND_BASELINE, "position_deg": True},
@@ -150,29 +138,12 @@ def test_a_spec_outside_the_vocabulary_is_refused_at_construction(kwargs: dict):
         MeasureSpec(**kwargs)
 
 
-@pytest.mark.parametrize("elevation", [0, 7, -22])
-def test_a_manually_raised_pose_is_accepted_and_carries_its_elevation(elevation):
-    """The rig cannot swing in elevation; a person can, and the frame records it."""
-    geometry = plan_spec.PositionGeometry(
-        axis=POSITION_AXIS_VERTICAL, degrees=None,
-        mark_distance_m=programs.MARK_DISTANCE_M, vertical_deg=elevation,
-    )
-
-    assert geometry.vertical_deg == elevation
-    assert geometry.degrees is None
-    assert plan_spec.PositionGeometry(
-        axis=POSITION_AXIS_HORIZONTAL, degrees=22,
-        mark_distance_m=programs.MARK_DISTANCE_M,
-    ).vertical_deg == 0
-
-
 def test_the_words_and_numbers_that_other_modules_own():
     """The cheap copies here do not drift from their owners."""
     assert MEASURE_KINDS == (MEASURE_KIND_BASELINE, MEASURE_KIND_CANDIDATE, MEASURE_KIND_VERIFY)
     assert (DRIVER_ROLE_WOOFER, DRIVER_ROLE_TWEETER) == DRIVER_ROLES == DRIVER_ROLES_BY_WAY[2]
     # A spec that names no position measures the design axis.
-    assert MeasureSpec(kind=MEASURE_KIND_BASELINE).position_deg == DESIGN_AXIS_DEG == _DESIGN_AXIS_GEOMETRY.degrees
-    assert _DESIGN_AXIS_GEOMETRY.axis == POSITION_AXIS_HORIZONTAL
+    assert MeasureSpec(kind=MEASURE_KIND_BASELINE).position_deg == DESIGN_AXIS_DEG == 0
     # ``VolumeClaim.prove`` is specified against the tolerance of ``fader_matches``.
     assert READBACK_TOLERANCE_DB == 0.05
 
@@ -201,8 +172,7 @@ _RECORD = {
     ({"kind": MEASURE_KIND_CANDIDATE, "candidate_id": "cand-7", "position_deg": -22, "prompt": "step 22 degrees left"}, {},
      {"kind": MEASURE_KIND_CANDIDATE, "candidate_id": "cand-7", "position_deg": -22, "prompt": "step 22 degrees left"}),
     # A pose that a person raised by hand.
-    ({"position_axis": POSITION_AXIS_VERTICAL, "position_deg": None, "vertical_deg": 22}, {},
-     {"position_axis": POSITION_AXIS_VERTICAL, "position_deg": None, "vertical_deg": 22}),
+    ({"vertical_deg": 22}, {}, {"vertical_deg": 22}),
     # With the layers that its graph played cleared (ADR-0370).
     ({"graph_scope": "candidate", "candidate_id": "fp", "program_phase": "timing",
       "cleared_layers": ("room_correction", "bass_extension")}, {},

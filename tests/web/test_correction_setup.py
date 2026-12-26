@@ -287,7 +287,7 @@ def test_the_v2_dispatch_threads_the_idle_hold_into_the_capture_runner(
             request_stop=lambda reason: None,
             position_gate=None,
             request_complete=None,
-            request_retake=None, entries=(), session_id="test", staged={},
+            request_retake=None, join_entry=None, session_id="test", staged={},
         )
 
     def _fake_run_capture(kind, *, idle_hold):
@@ -340,7 +340,7 @@ def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
             request_stop=lambda reason: None,
             position_gate=None,
             request_complete=None,
-            request_retake=None, entries=(), session_id="test", staged={},
+            request_retake=None, join_entry=None, session_id="test", staged={},
         )
 
     def _fake_run_capture(kind, *, idle_hold):
@@ -391,7 +391,7 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
             request_complete=None,
             request_retake=None,
             session_id="test",
-            entries=(),
+            join_entry=None,
             staged={},
         )
 

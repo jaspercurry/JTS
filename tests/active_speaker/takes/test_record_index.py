@@ -31,11 +31,10 @@ from jasper.active_speaker.takes.index import bundle_measurements, measurement_d
 from jasper.active_speaker.takes.store import BankedRecordStore
 from jasper.active_speaker.takes.manifest import RUN_MANIFEST_KIND
 from jasper.active_speaker.takes.round_inputs import round_inputs
-from jasper.active_speaker.plan.programs import PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
+from jasper.active_speaker.plan.programs import PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, Pose
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.stimulus.program import RoleBand, build_measure_program
 from tests.banked_round import (
-    _DESIGN_AXIS_GEOMETRY,
     LateralPose,
     TakeClaim,
     bank_executor_take,
@@ -85,7 +84,7 @@ async def test_a_banked_walk_pose_carries_the_candidate_it_measured(store):
             curves=(),
         )
         return lateral_pose_record(
-            pose, geometry=_DESIGN_AXIS_GEOMETRY, lateral_consumer="forward_model",
+            pose, at=Pose(0, 0), lateral_consumer="forward_model",
             run_id="sess-1", graph_fingerprint="fp-applied",
             captured_at="2026-08-28T11:22:33Z", wav_sha256=f"sha-{index}",
             claim=TakeClaim(candidate_id=candidate_id),

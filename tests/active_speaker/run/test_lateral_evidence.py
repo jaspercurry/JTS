@@ -8,28 +8,21 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from jasper.active_speaker.run import stops as ac
-from jasper.active_speaker.plan.programs import Pose
-from jasper.active_speaker.run import walk as run_walk
 from jasper.active_speaker.takes import pose_curve
 from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_MEASURE
 from jasper.audio_measurement.response import evidence_grid
 from jasper.audio_measurement.response.evidence_grid import lateral_evidence_grid_hz
-from jasper.active_speaker.run.schedule import prepare_plan_captures
+from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 from tests.measurement_session_fixtures import (
     FakeSeams,
     _conductor,
     _measure_analysis,
-    _roles,
     _run_phase,
 )
 
-LATERAL_PROMPTS = tuple(
-    run_walk.CloudPositionPrompt("pose", pose=Pose(azimuth, 0)) for azimuth in (0, -7, 7, -22, 22, 0)
-)
-LATERAL_COUNT = len(LATERAL_PROMPTS)
+LATERAL_COUNT = 6
 FIRST_LATERAL_INDEX = 3
 LAST_LATERAL_INDEX = FIRST_LATERAL_INDEX + LATERAL_COUNT - 1
 
@@ -41,7 +34,7 @@ def _lateral_map(poses: int) -> dict[int, str]:
 
 def _lateral_conductor(fakes: FakeSeams, **kwargs):
     """A conductor whose stage 1 is CHECK + MEASURE + the lateral walk."""
-    return _conductor(fakes, index_phase_map=_lateral_map(LATERAL_COUNT), lateral_prompts=LATERAL_PROMPTS, **kwargs)
+    return _conductor(fakes, index_phase_map=_lateral_map(LATERAL_COUNT), **kwargs)
 
 
 def _walk(conductor, *, through: int = LAST_LATERAL_INDEX) -> list[dict]:
@@ -52,15 +45,11 @@ def _walk(conductor, *, through: int = LAST_LATERAL_INDEX) -> list[dict]:
     return out
 
 
-def test_an_inline_summed_lateral_entry_states_its_bearing():
-    request = ac.AngleCaptureRequest((
-        ac.AngleStop(Pose(22, 0), ac.REGIME_SUMMED, candidate_id="trial", purpose="speaker"),
-    ), candidates=("trial",))
-    captures = prepare_plan_captures(request, roles_bands=_roles())
-    (entry,) = run_walk.build_inline_session_spec(
-        [(c.resolved(request).prompt, c.stop.candidate_id) for c in captures],
-    )
-    assert entry.screen[run_walk.POSITION_DEG_KEY] == "22"
+def test_a_lateral_take_is_read_at_the_angles_its_plan_states():
+    spec = MeasureSpec(kind="candidate", position_deg=-22, vertical_deg=10, program_phase=PHASE_LATERAL)
+    c = _lateral_conductor(FakeSeams(), measure_specs_by_index={FIRST_LATERAL_INDEX: spec})
+    geometry = c.capture_geometry(FIRST_LATERAL_INDEX)
+    assert (geometry.position_deg, geometry.vertical_deg) == (-22, 10)
 
 
 def test_a_pose_is_analyzed_neutrally_while_the_anchor_is_composed():
