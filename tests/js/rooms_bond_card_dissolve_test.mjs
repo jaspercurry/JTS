@@ -7,20 +7,19 @@ import { pathToFileURL } from "node:url";
 import { element } from "./_dom.mjs";
 import { loadEsm, repoPath } from "./_loader.mjs";
 
-class Style {
-  setProperty(name, value) { this[name] = value; }
-}
 class El {
   constructor(tag) {
-    const { addEventListener, click, classList } = element(tag);
-    Object.assign(this, { addEventListener, click, classList });
-    this.tagName = tag;
-    this.children = [];
-    this.attributes = {};
-    this.style = new Style();
-    this.dataset = {};
-    this.className = "";
+    Object.assign(this, {
+      tagName: tag, children: [], attributes: {}, listeners: {}, className: "",
+      style: { setProperty() {} }, hidden: false, disabled: false, checked: false, text: "",
+    });
   }
+  get textContent() {
+    return this.children.length ? this.children.map((c) => c.textContent).join("") : this.text;
+  }
+  set textContent(value) { this.text = String(value); this.children = []; }
+  addEventListener(event, fn) { this.listeners[event] = fn; }
+  fire(event) { return this.listeners[event](); }
   appendChild(child) { this.children.push(child); return child; }
   setAttribute(key, value) { this.attributes[key] = String(value); }
   getAttribute(key) {
@@ -50,7 +49,8 @@ globalThis.__getJSON = (url) => {
   return new Promise((resolve) => pending.push(resolve));
 };
 const posts = [];
-globalThis.__postJSON = async (...args) => { posts.push(args); return { ok: true }; };
+let answer = { ok: true };
+globalThis.__postJSON = async (...args) => { posts.push(args); return answer; };
 const appRoot = new El("div");
 globalThis.Node = El;
 globalThis.location = { hostname: "test-speaker.local" };
@@ -64,6 +64,9 @@ globalThis.document = {
 
 const httpUrl = pathToFileURL(repoPath("deploy/assets/shared/js/http.js")).href;
 const domUrl = pathToFileURL(repoPath("deploy/assets/shared/js/dom.js")).href;
+globalThis.__ui = await loadEsm(repoPath("deploy/assets/shared/js/ui.js"), {
+  rewrite: [[/"\/assets\/shared\/js\/dom\.js"/, `"${domUrl}"`]],
+});
 const pbcUrl = pathToFileURL(repoPath("deploy/assets/rooms/js/pair-balance-controller.js")).href;
 const groupingUrl = pathToFileURL(repoPath("deploy/assets/rooms/js/grouping-view.js")).href;
 
@@ -73,6 +76,8 @@ const { refs } = await loadEsm(repoPath("deploy/assets/rooms/js/main.js"), {
     [/^import \{ jtsConfirm \} from "\/assets\/shared\/js\/dialog\.js";\n/m, ""],
     [/^import \{ localWebHost \} from "\/assets\/shared\/js\/local-web-host\.js";\n/m, ""],
     [/"\/assets\/shared\/js\/dom\.js"/, `"${domUrl}"`],
+    [/^import \{ badge, titledCard \} from "\/assets\/shared\/js\/ui\.js";\n/m,
+      "const { badge, titledCard } = globalThis.__ui;\n"],
     [/"\.\/pair-balance-controller\.js"/, `"${pbcUrl}"`],
     [/"\.\/grouping-view\.js"/, `"${groupingUrl}"`],
   ],
@@ -84,14 +89,15 @@ const { refs } = await loadEsm(repoPath("deploy/assets/rooms/js/main.js"), {
   exportNames: ["refs"],
 });
 
-function buttons(node) {
-  return [node, ...node.children.flatMap(buttons)].filter((el) => el.tagName === "button");
+function find(node, match) {
+  return [node, ...node.children.flatMap((child) => find(child, match))].filter(match);
 }
-const dissolve = buttons(refs.bondCard.el).find((el) =>
-  el.children.some((child) => child.textContent === "Dissolve group"));
-assert.ok(dissolve);
-await dissolve.click();
-await dissolve.click();
+const button = (label) =>
+  find(appRoot, (el) => el.tagName === "button" && el.textContent === label)[0];
+const byClass = (name) => find(appRoot, (el) => el.className.split(" ").includes(name))[0];
+const dissolve = button("Dissolve group");
+await dissolve.fire("click");
+await dissolve.fire("click");
 assert.deepEqual(posts, [["unbond", {}], ["unbond", {}]]);
 assert.equal([...timers.values()].filter((t) => t.ms === 1200).length, 2);
 const actions = fire(1200);
@@ -102,11 +108,68 @@ await actions;
 await Promise.resolve();
 assert.deepEqual([...timers.values()].map((t) => t.ms), [7000]);
 const tick = fire(7000);
-await dissolve.click();
+await dissolve.fire("click");
 const action = fire(1200);
 assert.equal(gets, 2);
 assert.equal(pending.length, 1);
 pending.shift()({});
 await Promise.all([tick, action]);
 assert.deepEqual([...timers.values()].map((t) => t.ms), [7000]);
+
+async function poll(snap) {
+  const tick = fire(7000);
+  pending.shift()(snap);
+  await tick;
+}
+const DEN = { address: "192.168.1.9", name: "Den" };
+const solo = (...peers) => ({
+  self: { address: "192.168.1.5", peering: { enabled: true } }, peers,
+});
+const paired = {
+  self: {
+    address: "192.168.1.5",
+    grouping: {
+      enabled: true, bond_id: "bond-1", role: "leader", channel: "left",
+      balance: { applicable: true, ok: true, balance_db: 3, left_trim_db: -3, right_trim_db: 0 },
+    },
+  },
+  peers: [DEN],
+};
+
+// A poll with the same speakers leaves the picker alone: a rebuild closes it on a phone.
+const picker = byClass("bond-select");
+await poll(solo(DEN));
+const [option] = picker.children;
+picker.value = DEN.address;
+await poll(solo(DEN));
+assert.equal(picker.children[0], option);
+await poll(solo({ address: "192.168.1.20", name: "Attic" }, DEN));
+assert.deepEqual(picker.children.map((el) => el.value ?? el.attributes.value),
+  ["192.168.1.20", DEN.address]);
+assert.equal(picker.value, DEN.address);
+
+// The result of an action stays on the page when the poll shows the new pair state.
+const result = byClass("bond-status");
+await button("Create stereo pair").fire("click");
+assert.deepEqual(posts.pop(), ["bond", { peer_addr: DEN.address }]);
+const created = result.textContent;
+await poll(paired);
+assert.equal(byClass("bond-current").textContent.includes("left"), true);
+assert.equal(result.textContent, created);
+assert.notEqual(created, "");
+
+// The page names a speaker that did not confirm the dissolve.
+answer = { ok: true, unconfirmed: "Den" };
+await dissolve.fire("click");
+assert.ok(result.textContent.includes("Den"));
+
+// "Restarting" goes away when the restart is over.
+answer = { ok: true, peering: { enabled: false } };
+const [wakeToggle] = byClass("toggle").children;
+wakeToggle.checked = false;
+await wakeToggle.fire("change");
+assert.notEqual(byClass("wake-status").textContent, "");
+await fire(5000);
+assert.equal(byClass("wake-status").textContent, "");
+
 console.log(JSON.stringify({ ok: true }));

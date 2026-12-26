@@ -5,14 +5,9 @@
 // Pair-balance save state for /sound/pair/: drag changes are saved live, overlapping drags
 // queue one latest save, and a final failed save restores the last backend-confirmed value.
 
-import {
-  balanceTrimRequest,
-  clampBalanceDb,
-} from "./grouping-view.js";
+import { balanceTrimRequest, clampBalanceDb } from "./grouping-view.js";
 
-function defaultDescribeFailure(error) {
-  return error && error.message ? error.message : String(error || "unknown error");
-}
+const COMMIT_DELAY_MS = 150;
 
 function rejectedResponseError(data) {
   const err = new Error((data && data.error) || "server rejected balance");
@@ -20,67 +15,19 @@ function rejectedResponseError(data) {
   return err;
 }
 
-export function createPairBalanceController(options) {
-  const opts = options || {};
-  const readValue = opts.readValue;
-  const reflectBalance = opts.reflectBalance;
-  const postTrim = opts.postTrim;
-  const setStatus = opts.setStatus || (() => {});
-  const applyMessage = opts.applyMessage || (() => "Applied.");
-  const describeFailure = opts.describeFailure || defaultDescribeFailure;
-  const logError = opts.logError || (() => {});
-  const timers = opts.timers || globalThis;
-  const commitDelayMs = Number.isFinite(opts.commitDelayMs)
-    ? Number(opts.commitDelayMs)
-    : 150;
-
-  if (typeof readValue !== "function") {
-    throw new TypeError("readValue callback is required");
-  }
-  if (typeof reflectBalance !== "function") {
-    throw new TypeError("reflectBalance callback is required");
-  }
-  if (typeof postTrim !== "function") {
-    throw new TypeError("postTrim callback is required");
-  }
-  if (
-    typeof timers.setTimeout !== "function" ||
-    typeof timers.clearTimeout !== "function"
-  ) {
-    throw new TypeError("timers must provide setTimeout and clearTimeout");
-  }
-
+export function createPairBalanceController({
+  readValue, reflectBalance, postTrim, setStatus, applyMessage, describeFailure, logError,
+  timers = globalThis,
+}) {
   let saving = false;
   let dirty = false;
   let queued = false;
   let timer = null;
-  let confirmedDb = clampBalanceDb(opts.initialDb || 0);
+  let confirmedDb = 0;
 
   function clearTimer() {
-    if (timer !== null) {
-      timers.clearTimeout(timer);
-      timer = null;
-    }
-  }
-
-  function markConfirmed(value) {
-    confirmedDb = clampBalanceDb(value);
-    return confirmedDb;
-  }
-
-  function reflectConfirmed() {
-    reflectBalance(confirmedDb);
-  }
-
-  function scheduleCommit(delayMs = commitDelayMs) {
-    dirty = true;
-    queued = true;
-    if (saving) return;
-    clearTimer();
-    timer = timers.setTimeout(() => {
-      timer = null;
-      void commit();
-    }, delayMs);
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = null;
   }
 
   async function commit() {
@@ -89,7 +36,6 @@ export function createPairBalanceController(options) {
     if (saving) return;
 
     const request = balanceTrimRequest(readValue());
-    const requestedDb = request.balance_db;
     queued = false;
     dirty = true;
     saving = true;
@@ -99,20 +45,19 @@ export function createPairBalanceController(options) {
       if (!data || data.ok === false) {
         throw rejectedResponseError(data);
       }
-      const balance = data && data.balance;
-      const appliedDb = balance && typeof balance.balance_db === "number"
+      const { balance } = data;
+      confirmedDb = clampBalanceDb(balance && typeof balance.balance_db === "number"
         ? balance.balance_db
-        : requestedDb;
-      markConfirmed(appliedDb);
+        : request.balance_db);
       if (!queued) {
-        reflectConfirmed();
+        reflectBalance(confirmedDb);
         dirty = false;
         setStatus(applyMessage(data, balance));
       }
     } catch (error) {
       logError(error);
       if (!queued) {
-        reflectConfirmed();
+        reflectBalance(confirmedDb);
         dirty = false;
         setStatus(
           "Couldn't apply balance; restored saved value - "
@@ -130,11 +75,14 @@ export function createPairBalanceController(options) {
   function input(value) {
     reflectBalance(value);
     setStatus("");
-    scheduleCommit();
-  }
-
-  function change() {
-    return commit();
+    dirty = true;
+    queued = true;
+    if (saving) return;
+    clearTimer();
+    timer = timers.setTimeout(() => {
+      timer = null;
+      void commit();
+    }, COMMIT_DELAY_MS);
   }
 
   function reset() {
@@ -143,33 +91,12 @@ export function createPairBalanceController(options) {
   }
 
   function syncConfirmed(value) {
-    if (typeof value !== "number") return false;
-    markConfirmed(value);
+    confirmedDb = clampBalanceDb(value);
     if (!saving && !dirty) {
-      reflectConfirmed();
+      reflectBalance(confirmedDb);
       setStatus("");
-      return true;
     }
-    return false;
   }
 
-  function snapshot() {
-    return {
-      confirmedDb,
-      dirty,
-      queued,
-      saving,
-      timerActive: timer !== null,
-    };
-  }
-
-  return {
-    change,
-    commit,
-    input,
-    reset,
-    scheduleCommit,
-    snapshot,
-    syncConfirmed,
-  };
+  return { change: commit, input, reset, syncConfirmed };
 }
