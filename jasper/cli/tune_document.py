@@ -132,7 +132,7 @@ def _cmd_schema(args: argparse.Namespace) -> int:
         return failed(EXIT_REFUSED, "prescription_section_unavailable", f"this speaker offers no {section} section",
                       evidence={"sections": offered}, next_call=((TUNE, "schema", *on), "the sections offered here"))
     try:
-        base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+        base = _args_base(args)
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc)
     except CandidateBankRefusal as exc:
@@ -202,6 +202,11 @@ def _document_base(document: Mapping[str, Any], root: Path | None) -> tuple[Bank
     if "base" not in document:
         return unnamed_base()
     return named_base(document["base"], root=root), None
+
+
+def _args_base(args: argparse.Namespace) -> BankedCandidate:
+    """The base ``--base`` names in ``--root``'s bank, else the unnamed one."""
+    return _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)[0]
 
 
 def _preview_document(
@@ -417,9 +422,10 @@ def _cmd_document(args: argparse.Namespace) -> int:
                 fields["out"] = publish_authored_candidate(candidate, root=root).path
             except (OSError, BundleError) as exc:
                 raise PrescriptionDocumentRefused(REASON_UNWRITABLE, None, str(exc)) from exc
-            fields["next"] = [_spelled(((TUNE, "measure", "--tune", candidate.fingerprint), "trials it beside base in a round")),
-                              {**_spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial")),
-                               "person": "hears the speaker change: tell them what will change and get a yes first"}]
+            fields["next"] = [{**_spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial")),
+                               "person": "hears the speaker change: tell them what will change and get a yes first"},
+                              _spelled(((TUNE, "measure", "--tune", candidate.fingerprint),
+                                        "only when it can change your choice: trials it beside base in a round"))]
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc, base_id=document.get("base"))
     except RoundSetRefused as exc:

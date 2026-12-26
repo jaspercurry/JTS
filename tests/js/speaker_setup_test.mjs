@@ -278,14 +278,14 @@ for (const [kind, tuned, cards, applies, links] of [
     applied: {layers: {}, has_previous: tuned}, programs: [{id: 'room', title: '', description: '', applied: tuned}]});
   const asked = [];
   const ui = setup(initial, async () => ({result: {status: 'applied'}, setup: initial}), undefined,
-    async (_body, words) => { asked.push(words.confirmLabel); return true; });
+    async (_message, options) => { asked.push(options.confirmLabel); return true; });
   await flush();
   const drawn = nodes(ui.root).filter(n => n.tag === 'details' && n.className === 'disclosure');
   assert.equal(drawn.length, cards);
   assert.equal(nodes(ui.root).some(n => n.id === 'driver-safety-issues'), kind === 'active');
   for (const control of nodes(ui.root).filter(n => n.tag === 'button')) await control.click();
   assert.equal(ui.requests.filter(request => request.path === './setup/apply').length, applies);
-  assert.equal(asked.includes('Remove tuning'), kind === 'normal' && tuned);
+  assert.deepEqual(asked, [...Array(applies).fill(kind === 'normal' ? 'Remove tuning' : 'Save to speaker'), 'Reset setup']);
   assert.deepEqual(navigations.splice(0), Array(links).fill('crossover/'));
 });
 

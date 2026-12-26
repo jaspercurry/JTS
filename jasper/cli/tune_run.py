@@ -17,15 +17,17 @@ from typing import Any, Callable, Mapping
 
 from jasper.active_speaker.run import arm_walk
 from jasper.active_speaker.rounds import (
-    setup_steps, bank as rounds_bank, packet as rounds_packet,
+    setup_steps, bank as rounds_bank, packet as rounds_packet, status as rounds_status,
 )
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.state_paths import sessions_dir
 from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
 from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
-from jasper.active_speaker.refusals import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
-from jasper.active_speaker.takes.round_inputs import round_artifact_dir
+from jasper.active_speaker.refusals import (
+    NEXT_CALLS, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused,
+)
+from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME, round_artifact_dir
 from jasper.active_speaker.plan.programs import (
     PURPOSE_REAR, RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError,
     PosesNameALayoutError, UnknownPresetError, available_presets, first_plan, near_field_drivers,
@@ -33,18 +35,19 @@ from jasper.active_speaker.plan.programs import (
 )
 from jasper.active_speaker.plan.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
 from jasper.active_speaker.run.preflight import PreflightReport, preflight
-from jasper.active_speaker.run.preflight_facts import read_preflight_facts
+from jasper.active_speaker.run.preflight_facts import context_refusal_evidence, read_preflight_facts
 from jasper.active_speaker.run.preset_catalog import preset_catalog
 from jasper.active_speaker.run.words import packet_lines, status_lines
 from jasper.active_speaker.run.request import REQUEST_KEYS, RunRequest, resolve_plan, run_envelope, run_mover
 from jasper.active_speaker.tune.apply.status import conductor_status
 from jasper.active_speaker.tuning_calls import FIT_REAR, TUNE, program_call, tune_call
 from jasper.active_speaker.run.wizard_client import (
-    CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args,
+    CSRF_PAGE_PATH, REASON_ANSWER_LOST, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args,
     error_of, wait_for_round,
 )
 from jasper.output.topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url
+from jasper.platform.atomic_io import read_json_mapping
 from jasper.platform.logging_setup import configure_logging
 
 from ._refusal import (
@@ -64,6 +67,8 @@ _BEARINGS = re.compile(r"^-\d+(\.\d+)?(,[+-]?\d+(\.\d+)?)*$")
 _RUN_FLAGS = ("program", "tune", "request", *REQUEST_KEYS[1:])
 _PLAN: NextCall = ((TUNE, "plan"), "lists the runs this speaker can measure now")
 _WAIT_NOW: NextCall = ((TUNE, "wait", "--timeout", "0"), "reads where the run stands")
+#: The call after a retry when no answer came back.
+_NO_SERVICE: NextCall = ((TUNE, "status"), "the measurement service does not answer; run jasper-doctor --probe if it stays so")
 _NO_RUN = ("No run is live on this speaker. A run ends when it finishes or stops, and when the speaker's "
            "measurement service restarts.")
 
@@ -166,11 +171,12 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         context = resolve_conductor_context(conductor_status())
     except CrossoverV2Refused as exc:
         code = exc.code or "measure_box_not_ready"
-        return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=exc.evidence or None)
+        return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=context_refusal_evidence(exc) or None)
     presets = preset_catalog(context)
-    rows = presets if args.detail else [_catalog_row(row) for row in presets]
+    short = [_catalog_row(row) for row in presets]
+    rows = presets if args.detail else [row for row in short if row.get("reason") != REASON_MEASUREMENT_PROGRAM_NOT_OFFERED]
     action = setup_steps.load_commissioning_view(review=False).get("next_action") or {}
-    ready = next((row["preset"] for row in map(_catalog_row, presets) if row["ready"]), None)
+    ready = next((row["preset"] for row in short if row["ready"]), None)
     words: tuple[str, ...]
     if action.get("id") == "run_program":
         words, why = FIT_REAR if action["program"] == PURPOSE_REAR else (
@@ -211,12 +217,15 @@ def _cmd_plan(args: argparse.Namespace) -> int:
 
 
 def _refused(http: int, reason: str, payload: Any, next_call: NextCall, retry: tuple[str, ...] = ()) -> int:
-    """The speaker's refusal of a call (``http`` 0: no answer came back); a run that is gone names the plan next."""
+    """The speaker's refusal of a call; a run that is gone names the plan next. With ``http`` 0 no answer came back,
+    so nothing was refused."""
+    if http == 0:
+        return failed(EXIT_UNREADABLE, REASON_ANSWER_LOST, {}, next_call=[next_call, _NO_SERVICE],
+                      evidence={"http": http, **({"error": payload} if isinstance(payload, str) else {})})
     error = error_of(payload)
     if isinstance(error, dict) and error.get("code") == REASON_RUN_NOT_LIVE:
         return failed(EXIT_REFUSED, REASON_RUN_NOT_LIVE, _NO_RUN, code=REASON_RUN_NOT_LIVE, next_call=_PLAN)
-    return speaker_refused(EXIT_UNREADABLE if http == 0 else EXIT_REFUSED, reason, payload, retry=retry,
-                           next_call=next_call, evidence={"http": http})
+    return speaker_refused(EXIT_REFUSED, reason, payload, retry=retry, next_call=next_call, evidence={"http": http})
 
 
 def _person_next(mover: str | None, spot: int) -> list[dict[str, str]]:
@@ -248,8 +257,7 @@ def _cmd_measure(client: WizardClient, args: argparse.Namespace) -> int:
         return _shape_refused(args, exc)
     http, payload = client.open_session(asked, attest_rig_clear=args.attest_rig_clear)
     if http != 200:
-        return _refused(http, "run_refused", payload, _WAIT_NOW if http == 0 else plan_call,
-                        () if http == 0 else (TUNE, "measure", *words))
+        return _refused(http, "run_refused", payload, _WAIT_NOW if http == 0 else plan_call, (TUNE, "measure", *words))
     capture = payload.get("capture", payload) if isinstance(payload, dict) else None
     run_id = capture.get("session_id") if isinstance(capture, dict) else None
     if not isinstance(capture, dict) or not isinstance(run_id, str) or not run_id:
@@ -344,7 +352,8 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
         if cut is None:
             return failed(EXIT_UNREADABLE if result["status"] == "lost" else EXIT_REFUSED, code,
                           _NO_RUN if code == REASON_RUN_NOT_LIVE else {}, code=code,
-                          next_call=_PLAN if code == REASON_RUN_NOT_LIVE else _WAIT_NOW)
+                          next_call=_PLAN if code == REASON_RUN_NOT_LIVE else
+                          [_WAIT_NOW, _NO_SERVICE] if code == REASON_ANSWER_LOST else _WAIT_NOW)
         session_dir, result = str(cut), {}
     elif result["status"] != "terminal":
         if arm:
@@ -367,11 +376,10 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
     round_id = banked.path.name
     found = rounds_packet.wait_answer(banked, result, verbose=getattr(args, "detail", False))
     done = found.get("result") == "complete"
-    view = _call("view", "--round", round_id,
-                 why="lists the views that read this round" if done else "lists the views that read what it measured")
+    first = rounds_status.first_calls(read_json_mapping(banked.path / PACKET_FILENAME) or {}, round_id)
     again = [] if done or not found.get("preset") else [_call("plan", "--program", found["preset"], why="plans this run again")]
     return answered(envelope(args.verb, schema=ANSWER_SCHEMAS["wait"], subject={"round_id": round_id}, parameters={},
-                             state="done" if done else _end(found.get("reason")), **found, **arm, next=[view, *again]),
+                             state="done" if done else _end(found.get("reason")), **found, **arm, next=[*first, *again]),
                     "\n".join([f"Run banked at {banked.path}", *([] if coverage == previous_lines else coverage)]),
                     sort_keys=False)
 

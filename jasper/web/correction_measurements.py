@@ -55,7 +55,7 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
 
   <section class="info-card measurement-run-pickers" aria-label="Measurements">
     <label>Measurement A<select id="measurement-run-a"></select></label>
-    <label><span>Measurement B<span id="measurement-run-b-source" hidden> · comparand (P6 rule)</span></span><select id="measurement-run-b"><option value="">None</option></select></label>
+    <label><span>Measurement B<span id="measurement-run-b-source" hidden> · the earlier round to compare with</span></span><select id="measurement-run-b"><option value="">None</option></select></label>
   </section>
 
   <section class="info-card">

@@ -22,6 +22,7 @@ from jasper.active_speaker.bass.fit import BASS_BRIEF
 from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.tune.bank import find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.tune.base import program_charge_db
+from jasper.active_speaker.refusals import CABINET_SET
 from jasper.active_speaker.room.analysis import room_analysis_bounds
 from jasper.active_speaker.takes.index import measurement_documents
 from jasper.active_speaker.drivers.brief import HELP_VOCABULARY, brief_defaults, driver_brief
@@ -149,6 +150,7 @@ def test_the_default_fit_writes_a_document_check_accepts_with_no_advisory(capsys
     assert (answer["predicted"]["summary"], answer["predicted"].get("extremes")) == (preview["summary"], preview.get("extremes"))
     # The preview's largest residual is the level-normalised curve's own, with no second level offset.
     _, detail = _fit(capsys, room_round, "--detail")
+    assert [shlex.split(one["call"])[2] for one in detail["next"]] == ["fit"]  # no document is written yet
     curves, (low, high) = detail["curves"], preview["summary"]["band_hz"]
     inside = [value for hz, value in zip(curves["freqs_hz"], curves["sides"]["mono"]["after_db"]) if low <= hz <= high]
     assert preview["extremes"]["mono"]["largest_residual"]["db"] == round(max(inside, key=abs), 2)
@@ -485,3 +487,4 @@ def test_fit_rear_refuses_by_code(capsys, tmp_path, monkeypatch, geometry, topol
     if expected[1] == REAR_RECIPE_GEOMETRY_UNDECLARED:
         # set keeps every stored field, so the call asks for the missing one alone.
         assert shlex.split(refused["next"][0]["call"])[-3:] == ["set", "--cabinet-width-mm", "<mm>"]
+        assert refused["next"][0]["person"] == CABINET_SET.person

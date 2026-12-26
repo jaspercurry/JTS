@@ -318,9 +318,9 @@ def _room(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str])
             **_room_median(median),
             "room_median_sha256": entry.get("room_median_sha256"),
         })
-    first = _short((packet.get("room") or [{}])[0].get("set_id"))
-    return {"rooms": rooms}, None, [], _call("view", "room", "--round", round_id, "--set", str(first),
-                                             why="writes the median, spread and each seat at every bin to the file it names")
+    view = _call("view", "room", "--round", round_id, "--set", str(_short(packet["room"][0].get("set_id"))),
+                 why="writes the median, spread and each seat at every bin to the file it names") if rooms else None
+    return {"rooms": rooms}, None, [], view
 
 
 def _worst_harmonic(order: Mapping[str, Any] | None) -> dict[str, Any] | None:

@@ -301,11 +301,12 @@ def test_the_cli_reads_the_box_from_the_rounds_banked_declaration(in_room, capsy
     assert json.loads(capsys.readouterr().out)["facts"]["alignment"]["enclosure_kind"] == {"woofer": "vented"}
 
 
-def test_a_rear_round_with_no_comparison_calls_no_view(rear):
-    packet = {**_stored(rear), "rear": []}
-    answer = round_facts(packet, banked_at=None, stage="rear")
+@pytest.mark.parametrize("stage,missing", [("rear", ["plan"]), ("room", [])])
+def test_a_round_that_banked_nothing_for_its_stage_calls_no_view(request, stage, missing):
+    packet = {**_stored(request.getfixturevalue(_ROUND_OF[stage])), stage: []}
+    answer = round_facts(packet, banked_at=None, stage=stage)
     assert [entry["call"].split()[2] for entry in answer["next"]] == ["schema"]
-    assert [entry["call"].split()[2] for entry in answer["missing"]] == ["plan"]
+    assert [entry["call"].split()[2] for entry in answer["missing"]] == missing
 
 
 def test_a_packet_that_does_not_parse_is_unreadable(speaker, capsys):

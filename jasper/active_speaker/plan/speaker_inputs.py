@@ -25,6 +25,7 @@ from jasper.active_speaker.refusals import (
     CrossoverV2Refused, driver_sensitivity_undeclared_message,
 )
 from jasper.audio_measurement.stimulus.program import RoleBand
+from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.output.topology import topology_is_subless_passive_mains
 from jasper.platform.log_event import log_event
@@ -93,7 +94,7 @@ def ensure_crossover_preview_ready(design_draft: Mapping[str, Any] | None = None
         ]
         raise CrossoverV2Refused(
             "the crossover preview is not ready for measurement; finish "
-            "speaker setup at /sound/ first"
+            f"speaker setup at {SPEAKER_SETUP_PAGE_PATH} first"
             + (": " + "; ".join(messages[:2]) if messages else ""),
             code=_BOX_NOT_READY,
         )
