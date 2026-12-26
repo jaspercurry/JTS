@@ -4,7 +4,7 @@
 
 """``jasper-settings`` -- read or change a speaker setting from a shell.
 
-One verb per ``/assistant/`` wizard page, each calling the owner function that
+Each verb but ``show`` is one ``/assistant/`` page and calls the owner function that
 page calls, so a change from an agent is validated and applied the way a change
 from the page is (ADR-0350). Its ``event=`` line prints on the caller's stderr;
 the journal records sudo's command line. ``--help`` is the contract (ADR-0204);
