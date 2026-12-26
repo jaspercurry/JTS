@@ -3,64 +3,40 @@ Description=Spotify Connect renderer (librespot, log volume curve)
 Documentation=https://github.com/librespot-org/librespot
 After=network-online.target sound.target jasper-fanin.service jasper-camilla.service
 Wants=network-online.target jasper-fanin.service
-# While Spotify is household-On and role-authorized, keep its endpoint
-# advertised across crashes and clean exits. The marker gate below is the
-# final start boundary, so Restart=always cannot resurrect household-Off or a
-# follower-parked renderer.
+# Restart=always also covers clean exits. The marker gate below still honours household
+# Off and follower parking.
 StartLimitIntervalSec=600
 StartLimitBurst=20
 ConditionPathExists=/run/jasper-source-intent/allowed/spotify
 
 [Service]
-# Stage 2 audio-protection: pages never swap to zram.
 Slice=jts-audio.slice
 Type=simple
-# Type=simple completes start after exec; keep the coordinator-facing job
-# contract finite and shorter than its client wait.
+# Type=simple is started at exec. Finite, and shorter than the coordinator's wait.
 TimeoutStartSec=2s
 TimeoutStopSec=5s
 User=librespot
 Group=audio
-# Spotify Connect display name. Sourced from /etc/jasper/jasper.env if
-# JASPER_SPEAKER_NAME is the one user-facing display name shown by
-# Spotify Connect, AirPlay, Bluetooth, and USB Audio. The /speaker/
-# wizard writes /var/lib/jasper/speaker_name.env; the Environment=
-# default covers very early bringup before that file exists.
+# The display name that Spotify Connect, AirPlay, Bluetooth and USB Audio share. The
+# /speaker/ page writes speaker_name.env; the default covers a start before that file.
 Environment="JASPER_SPEAKER_NAME=JTS"
-# The ALSA PCM this renderer writes: its private snd-aloop fan-in lane.
 Environment="JASPER_LIBRESPOT_DEVICE=librespot_substream"
 EnvironmentFile=-/etc/jasper/jasper.env
 EnvironmentFile=-/var/lib/jasper/speaker_name.env
-# RuntimeDirectory creates /run/librespot/ at start with mode 0755.
-# Other components (jasper-mux and its volume observer, the
-# jasper-control coordinator) read /run/librespot/state.env — the
-# file is written atomically at 0644 by the --onevent hook on every
-# player event (volume_set, playing, paused, stopped, etc), so
-# non-root mux/control readers in other service groups can detect
-# Spotify activity.
+# The --onevent hook writes /run/librespot/state.env here at each player event, 0644:
+# jasper-mux and jasper-control read it from other groups.
 RuntimeDirectory=librespot
 RuntimeDirectoryMode=0755
-# CacheDirectory creates /var/cache/librespot/ owned by librespot:audio
-# (systemd re-owns an existing tree to User=/Group= at start).
-# Used by --system-cache below for credential persistence — without
-# this, librespot runs in pure zeroconf mode and is invisible to the
-# Spotify Web API's `devices()` list until a phone manually claims it
-# via Spotify Connect, breaking voice-driven `spotify_play` cold-starts
-# any time librespot has restarted since the last claim.
+# For --system-cache: without saved credentials librespot stays invisible to the Web
+# API's `devices()` after a restart, until a phone claims it, and a voice
+# `spotify_play` then has no device to start on.
 CacheDirectory=librespot
 CacheDirectoryMode=0700
-# Volume curve: --volume-ctrl log is linear in dB, and --volume-range 50 is the
-# household curve's default floor of -50 dB (jasper/volume/volume_curve.py), so
-# one percent is about one gain for Spotify, AirPlay and USB.
+# --volume-ctrl log is linear in dB, and --volume-range 50 is the household curve's
+# default floor of -50 dB (jasper/volume/volume_curve.py), so one percent is about one
+# gain for Spotify, AirPlay and USB.
 #
-# Format: S24_3 + tpdf dither = 24-bit packed output with triangular-
-# distribution dither, ~141 dB SNR, well below any DAC noise floor.
-#
-# Audio device: ${JASPER_LIBRESPOT_DEVICE}, whose default is
-# librespot_substream — Spotify's private snd-aloop lane. jasper-fanin
-# reads the capture side and publishes the summed music stream to
-# CamillaDSP. The private lane keeps renderer opens independent;
-# latest-source-wins remains jasper-mux policy.
+# S24_3 with tpdf dither: ~141 dB SNR, well below any DAC noise floor.
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES
 ExecStart=/usr/bin/librespot \
     --name=${JASPER_SPEAKER_NAME} \
@@ -80,9 +56,8 @@ ExecStart=/usr/bin/librespot \
     --onevent /usr/local/bin/jasper-librespot-event
 Restart=always
 RestartSec=5
-# A refused start (Spotify's login5 answering 503, librespot-org/librespot#1771)
-# backs off from 5 s to 1 min instead of parking at the start limit, so the
-# endpoint returns by itself once Spotify answers. Needs systemd >= 254.
+# A refused start (Spotify's login5 answers 503, librespot-org/librespot#1771) backs off
+# from 5 s to 1 min and does not park at the start limit. Needs systemd >= 254.
 RestartSteps=5
 RestartMaxDelaySec=60
 MemoryHigh=150M

@@ -2,10 +2,9 @@
 Description=Run the Jasper accessory reconciler when a refresh is requested
 
 [Path]
-# Any writer in group `jasper` touches this file to request a pass; the
-# reconciler CLAIMS it (atomic rename) at the start of its run, so a request
-# written mid-pass survives and re-triggers one more. PathExists is
-# level-triggered and re-checks when the oneshot deactivates.
+# A writer in group `jasper` touches this file to ask for a pass. The reconciler CLAIMS
+# it by an atomic rename when it starts, so a request that comes in the middle of a pass
+# survives. PathExists= is level-triggered: it looks again when the oneshot ends.
 PathExists=/var/lib/jasper/accessory-reconcile.request
 Unit=jasper-accessory-reconcile.service
 

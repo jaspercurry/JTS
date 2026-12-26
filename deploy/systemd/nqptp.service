@@ -1,25 +1,17 @@
-# Vendored from mikebrady/nqptp's `make install` output. Identical to
-# what nqptp's autotools build installs at
-# /usr/local/lib/systemd/system/nqptp.service — captured here so
-# install.sh can deploy it without depending on whether the source
-# build's install-systemd target succeeded (it sometimes fails on
-# Trixie due to an `install` flag mismatch — the binary still installs
-# fine to /usr/local/bin/nqptp but the unit step errors out).
+# From mikebrady/nqptp's own unit, because `make install` of the source build can fail
+# at the unit step on Trixie (an `install` flag mismatch) after it installed the binary.
 
 [Unit]
 Description=NQPTP -- Not Quite PTP
 After=network.target
-# nqptp is a hard Requires= of shairport-sync (AirPlay 2 timing). While AirPlay
-# is household-On and role-authorized, keep the timing companion running across
-# crashes and clean exits. Its matching marker gate prevents Restart=always
-# from overriding household Off or follower parking.
+# shairport-sync Requires= this for AirPlay 2 timing. Restart=always also covers clean
+# exits; the marker gate honours household Off and follower parking.
 StartLimitIntervalSec=600
 StartLimitBurst=20
 ConditionPathExists=/run/jasper-source-intent/allowed/airplay
 
 [Service]
-# Type=simple has no readiness wait; finite ceilings keep coordinator jobs
-# bounded and are paired with slightly longer client waits.
+# Type=simple is started at exec. Finite, and shorter than the coordinator's wait.
 TimeoutStartSec=2s
 TimeoutStopSec=5s
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES

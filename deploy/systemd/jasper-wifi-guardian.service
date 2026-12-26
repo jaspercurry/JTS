@@ -1,14 +1,10 @@
 [Unit]
 Description=Recreate lost Wi-Fi profile from /var/lib/jasper-secrets/wifi_guardian.env
-# Run after NetworkManager finishes its own connect attempt. If NM
-# successfully restored the profile from /etc/NetworkManager/system-
-# connections/ on its own, the guardian no-ops (Case 1: steady_state).
-# We only act when NM failed to bring up WiFi after wait-online's grace.
+# After NetworkManager's own attempt: act only when that did not bring Wi-Fi up.
 After=NetworkManager.service NetworkManager-wait-online.service
 Wants=NetworkManager.service
-# Silently skip on fresh installs where the wizard hasn't saved yet —
-# no stash to recover from. The wizard creates the file on its first
-# successful connect; from then on the guardian arms itself.
+# The Wi-Fi page writes this file at its first successful connect. Without it there is
+# nothing to recover from.
 ConditionPathExists=/var/lib/jasper-secrets/wifi_guardian.env
 
 [Service]
@@ -16,8 +12,8 @@ Type=oneshot
 ExecStart=/usr/local/sbin/jasper-wifi-guardian --reason systemd
 StandardOutput=journal
 StandardError=journal
-# Private /tmp: the recovery path captures nmcli stderr (which can echo
-# the household PSK) to a temp file.
+# The recovery path writes nmcli's stderr, which can hold the household PSK, to a
+# temporary file.
 PrivateTmp=true
 
 [Install]

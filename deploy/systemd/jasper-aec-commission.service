@@ -5,16 +5,14 @@ Description=Re-measure XVF3800 chip-AEC alignment (audible sweeps)
 Type=oneshot
 EnvironmentFile=/etc/jasper/jasper.env
 ExecStart=/opt/jasper/.venv/bin/jasper-aec-commission
-# The CLI's own step ceilings (reconciler-idle/service-stop/XVF-reset
-# waits at 40s or less each, the capture/adaptation sweep bounded by
-# CHIRP_BUDGET_SECONDS) sum to about 4.5 minutes worst case; 15 is
-# headroom, not a tight fit.
+# The CLI's own ceilings (idle, stop and XVF-reset waits of 40 s or less each, and
+# CHIRP_BUDGET_SECONDS for the sweeps) sum to about 4.5 minutes.
 TimeoutStartSec=15min
 
-# Root: it stops/starts the audio services, resets the XVF over USB, and
-# writes the alignment artifact. Started ONLY by explicit user action
-# (jasper-control POST /aec/commission) — the sweeps are audible, so there is
-# no Install section and no Restart=: a failed run must never replay itself.
+# Root: stops and starts the audio services, resets the XVF over USB, writes the
+# alignment artifact. The sweeps are audible, so only a user action starts this
+# (POST /aec/commission): no [Install], and no Restart=, because a failed run must
+# never replay itself.
 User=root
 Group=root
 UMask=0022
@@ -23,7 +21,7 @@ NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=true
 PrivateTmp=true
-# Arm reconcile writes the leg env here; ProtectSystem=full leaves /etc read-only without it.
+# The arm reconcile writes the leg env here.
 ReadWritePaths=/etc/jasper
 RestrictNamespaces=true
 LockPersonality=true

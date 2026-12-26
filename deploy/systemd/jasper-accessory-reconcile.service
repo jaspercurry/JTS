@@ -1,17 +1,14 @@
 [Unit]
 Description=Jasper accessory profile reconciler
-# This oneshot has no automatic Restart= loop. jasper-accessory-reconcile.path
-# starts it once per request file, and a rapid toggle (pair then forget) is a
-# healthy burst of those, so the manager's default start-rate limit would reject
-# exactly the passes that must run.
+# jasper-accessory-reconcile.path starts this once per request file. A quick pair and
+# forget is a healthy burst that the default start limit would reject.
 StartLimitIntervalSec=0
-# Source intent owns whether BlueZ may run. Ordering is passive: neither this
-# oneshot nor an optional adapter may pull bluetooth.service up through Wants=.
+# Order only: source intent decides whether BlueZ may run, so nothing here may pull
+# bluetooth.service up.
 After=bluetooth.service
-# This pass reads the coordinator's Bluetooth marker to decide whether an
-# accessory mic may be published at all, so a boot pass racing ahead of the
-# coordinator would decide on stale intent. Ordering only: the coordinator
-# never starts this unit (it publishes a request file), so no deadlock.
+# This pass reads the coordinator's Bluetooth marker, so that a boot pass does not
+# decide on stale intent. No deadlock: the coordinator never starts this unit, it
+# writes a request file.
 After=jasper-source-intent-reconcile.service
 Before=jasper-voice.service
 
@@ -21,11 +18,7 @@ TimeoutStartSec=60
 ExecStart=/opt/jasper/.venv/bin/jasper-accessory-reconcile --reason boot
 Group=jasper
 
-# Root-owned reconciler: reads BlueZ state, writes accessory-adapters.env and
-# accessory-mics.env in /var/lib/jasper, and refreshes the adapter hosts +
-# jasper-voice. Keep it as a short oneshot
-# rather than granting jasper-web or jasper-input new systemctl privilege. It
-# runs no `systemctl enable/disable`, so it needs no write on /etc/systemd/system.
+# Root, so that neither jasper-web nor jasper-input needs a new systemctl privilege.
 ProtectSystem=strict
 ReadWritePaths=/var/lib/jasper
 CapabilityBoundingSet=

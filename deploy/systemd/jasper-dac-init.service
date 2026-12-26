@@ -1,15 +1,14 @@
 [Unit]
 Description=Pin the classified output DAC's declared mixer controls
-# JTS owns gain in CamillaDSP (main_volume), so every hardware stage in front
-# of the speaker holds what the DacProfile registry declares. The HiFiBerry
-# Studio driver writes no defaults at all: an unpinned board boots at whatever
-# its MCU holds, up to +24 dB on its master control.
+# JTS owns gain in CamillaDSP (main_volume), so each hardware stage before the speaker
+# holds what the DacProfile registry declares. The HiFiBerry Studio driver writes no
+# defaults: an unpinned board boots at what its MCU holds, up to +24 dB on its master
+# control.
 #
-# Ordered after alsa-restore so a restored snapshot cannot outrun the pin, and
-# before the renderers so the path is at declared gain when anything opens it.
-# jasper-audio-hardware-reconcile restarts this unit whenever it writes a
-# record naming a different DAC or card, which covers a boot where this ran
-# before any record existed, and every later hotplug.
+# After alsa-restore, so that a restored snapshot cannot undo the pin; before the
+# renderers, so that the path has its declared gain when they open it.
+# jasper-audio-hardware-reconcile restarts this when it records another DAC or card,
+# which covers a boot without a record and each hot-plug.
 After=sound.target alsa-restore.service
 Before=jasper-camilla.service shairport-sync.service librespot.service
 Requires=sound.target
@@ -18,10 +17,9 @@ Requires=sound.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/bin/jasper-dac-init
-# Amixer access works through the `audio`
-# supplementary group on Apple USB-C DAC hardware, so the boot pin does not
-# need uid 0. The udev hotplug fast path remains a root-owned exception in
-# deploy/udev/99-jasper-apple-dongle.rules to preserve immediate replug repair.
+# amixer needs only the `audio` group, so the boot pin does not run as root. The udev
+# fast path in deploy/udev/99-jasper-apple-dongle.rules stays root, for an immediate
+# repair after a replug.
 User=jasper-recon
 Group=jasper
 SupplementaryGroups=audio

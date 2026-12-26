@@ -1,10 +1,9 @@
 [Unit]
 Description=Silently restore commissioned XVF3800 chip-AEC alignment
-# The reconciler first starts outputd's exact native reference writer. This
-# oneshot samples that live queue, resolves K-minus-median SYS_DELAY, and
-# applies the fixed volatile profile before the bridge/voice path can start.
-# It never plays a tone, resets the chip, or writes XVF flash.
-# A late-enumerating chip restarts this unit via 99-jasper-aec-reconcile.rules.
+# Samples the live queue of outputd's native reference writer, computes
+# K-minus-median SYS_DELAY, and applies the fixed volatile profile before the
+# bridge can start. It never plays a tone, resets the chip or writes XVF flash.
+# A late chip starts this again through 99-jasper-aec-reconcile.rules.
 After=sound.target jasper-outputd.service
 Before=jasper-aec-bridge.service jasper-camilla.service
 Requires=sound.target

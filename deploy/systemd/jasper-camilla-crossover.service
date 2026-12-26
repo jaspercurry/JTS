@@ -2,63 +2,39 @@
 Description=CamillaDSP #2 (endpoint-crossover instance; active-leader reconciler-gated)
 After=sound.target network.target jasper-fanin.service
 Wants=sound.target jasper-fanin.service
-# camilla#2 is the per-driver crossover instance on an ACTIVE LEADER.
-# It coexists with the always-on camilla#1
-# (jasper-camilla.service, :1234). Install does not enable it globally;
-# grouping reconcile enables/starts it only while the box is a bonded
-# active leader and disables it again on unbond.
+# The per-driver crossover of an ACTIVE LEADER, beside the always-on camilla#1
+# (jasper-camilla.service, port 1234).
 #
 # camilla#1's start limit, not the default class's: on the music path a short
-# burst parks a broken config fast for jasper-recover. No StartLimitAction:
-# a crash fails closed to silence, never reboots. See ADR-0487, ADR-0492.
+# burst parks a broken config fast for jasper-recover. No StartLimitAction=: a
+# crash goes to silence, never to a reboot. See ADR-0487, ADR-0492.
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-# Same audio-protection slice as camilla#1: MemorySwapMax=0 keeps
-# CamillaDSP's biquad/limiter DSP state off zram so it cannot suffer
-# zstd-decompression jitter under memory pressure.
 Slice=jts-audio.slice
 Type=simple
-# --statefile and no positional config: CamillaDSP overwrites the statefile
-# with a positional config's path on every start. The grouping reconciler seeds
-# this one with the proved driver-domain graph just before it arms the unit.
+# No positional config: CamillaDSP would write it into the statefile on every
+# start. The grouping reconciler seeds the statefile with the proved
+# driver-domain graph just before it arms this unit.
 ExecStart=/opt/camilladsp/camilladsp \
     -p 1235 -a 127.0.0.1 \
     --statefile /var/lib/camilladsp/crossover-statefile.yml
-# on-failure (not always): a clean exit is an intentional reconciler stop,
-# which must not be fought with a restart.
+# on-failure, not always: a clean exit is the reconciler's own stop.
 Restart=on-failure
 # 2 s, not the class 5 s: each second of a restart is silence. See ADR-0492.
 RestartSec=2
-# Audio-quality knobs consistent with camilla#1 (jasper-camilla.service):
-# negative Nice + realtime I/O so the DSP loop is not starved, and the
-# RT-priority / mlock ceilings CamillaDSP needs for a glitch-free path.
 Nice=-10
 IOSchedulingClass=realtime
 IOSchedulingPriority=4
 LimitRTPRIO=99
 LimitMEMLOCK=infinity
 
-# OOM posture — INTENTIONALLY LIGHTER than camilla#1's -900. camilla#1
-# is the always-on music bottleneck (silencing it = worst UX), so it
-# sits at -900, just above sshd/journald's reserved -1000. camilla#2 is
-# a secondary crossover instance: under RAM pressure on the 1 GB Pi we
-# WANT the kernel to reclaim it BEFORE camilla#1, and -500 places it
-# strictly between camilla#1 (-900) and an ordinary unbiased process
-# (0) so the OOM killer prefers it over the always-on instance but not
-# over unrelated user work. This is the fail-closed-to-silence posture:
-# a reclaimed camilla#2 means "no audio through the crossover" (which
-# the later reconciler re-arms), never a reboot.
+# Lighter than camilla#1 (-900) on purpose: under memory pressure on a 1 GB Pi
+# the kernel should take this one first. Its loss is silence, not a reboot.
 OOMScoreAdjust=-500
 
-# [Install] present but the unit is not globally enabled by install. This
-# mirrors the established reconciler/wizard-gated pattern in this repo:
-# jasper-aec-bridge.service (enabled by jasper-aec-reconcile, not
-# install.sh) and jasper-usbsink.service (derived by the source coordinator
-# from the /sources/ choice) both keep WantedBy=multi-user.target yet ship disabled. A
-# grouping reconciler uses `systemctl enable --now` only while the box is a
-# bonded active leader and disables the unit on unbond. WantedBy here arms it
-# only after that explicit reconcile decision.
+# Install does not enable this unit. The grouping reconciler enables it only while
+# the box is a bonded active leader, and disables it on unbond.
 [Install]
 WantedBy=multi-user.target

@@ -1,27 +1,18 @@
 [Unit]
 Description=Jasper composite USB gadget (management network + optional audio)
-# The single owner of the ConfigFS composite gadget. It composes up to two
-# functions onto the one dwc2 UDC:
-#   - ncm.usb0  — default-on USB management network where the resolved
-#     hardware transport is available (a laptop plugged into the USB-C port
-#     reaches http://<hostname>/ even with Wi-Fi off);
-#   - uac2.usb0 — the wizard-toggled USB audio input (jasper-usbsink source),
-#     optionally refined with the /wake-controlled mono host-microphone return.
+# The only owner of the ConfigFS composite gadget on the dwc2 UDC. Up to two
+# functions:
+#   ncm.usb0  — the USB management network, on by default where the hardware has
+#               the transport: a laptop on the USB-C port reaches
+#               http://<hostname>/ with Wi-Fi off.
+#   uac2.usb0 — the USB audio input that /sources/ turns on, with an optional mono
+#               microphone return.
 #
-# This is the FIRST gadget unit install.sh enables (systemctl enable --now),
-# deliberately — it carries the management network. jasper-usbsink.service is a
-# process-free readiness marker that orders After= this unit and does not own the
-# gadget.
+# NO marker gate from /run/jasper-source-intent/allowed: the network function must
+# survive a parked multiroom follower. jasper-usbgadget-up gates the audio function.
 #
-# There is intentionally NO /run/jasper-source-intent/allowed marker gate on
-# this unit: the network function must survive multiroom follower parking. The
-# AUDIO-function gate lives inside jasper-usbgadget-up: it reads canonical USB
-# source intent plus role permission directly and composes uac2 only when both
-# allow it. jasper-usbsink enablement remains a derived lifecycle mirror, and
-# the service keeps the same source-aware marker gate at its start boundary.
-#
-# NAMING DEBT: the ConfigFS gadget dir name stays `jts-usb-audio` (the doctor's
-# low-latency contract reads that exact path). Accepted debt.
+# The ConfigFS directory name stays `jts-usb-audio`: jasper.output.usbgadget reads
+# that path.
 Requires=jasper-usb-network-plan.service
 After=systemd-modules-load.service sys-kernel-config.mount jasper-usb-network-plan.service jasper-audio-hardware-reconcile.service jasper-fanin.service
 Wants=jasper-audio-hardware-reconcile.service jasper-fanin.service
@@ -31,51 +22,35 @@ ConditionPathExists=/sys/kernel/config
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# ConfigFS composition is synchronous and normally sub-second. Bound both
-# halves so a coordinator `restart` has a 10 s service contract; its client
-# waits one second longer for PID 1's terminal result.
+# Composition normally takes less than a second. The bounds give a coordinator
+# `restart` a 10 s contract; its client waits one second longer.
 TimeoutStartSec=5s
 TimeoutStopSec=5s
 EnvironmentFile=-/etc/jasper/jasper.env
-# The management-writable speaker-name and USB-microphone files are parsed as
-# inert values by gadget-up; never inject them into this root process.
-# Test-only path/command seams are also stripped from the production unit
-# environment.
+# gadget-up parses the management-writable speaker-name and USB-microphone files as
+# data; they never enter this root process as environment. The test-only seams are
+# stripped too.
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES PYTHONPATH PYTHONHOME JASPER_CONFIGFS_ROOT JASPER_PI_MODEL_FILE JTS_BOOT_CONFIG_FILE JASPER_UDC_CLASS_DIR JASPER_CPUINFO_FILE JASPER_MODULES_ROOT JASPER_USBGADGET_ENV_FILE JASPER_SPEAKER_NAME_FILE JASPER_USB_MIC_INTENT_FILE JASPER_USBGADGET_AUDIO_ALLOWED_CMD JASPER_USBGADGET_HARDWARE_ALLOWED_CMD JASPER_USBGADGET_MANAGEMENT_TRANSPORT_MARKER JASPER_USBGADGET_SNAPSHOT_CONFIGFS_ROOT JASPER_USBGADGET_SNAPSHOT_UDC_CLASS_DIR JASPER_USBGADGET_SNAPSHOT_DEBUG_ROOT JASPER_USBGADGET_SNAPSHOT_PROC_INTERRUPTS JASPER_USBGADGET_SNAPSHOT_USB_MIC_STATUS JASPER_USBGADGET_SNAPSHOT_DIR
-# Skip (NOT fail) when hardware transport is unavailable, there is no UDC yet,
-# or no function is wanted (network kill-switched AND audio off/parked). The
-# zero-function case restores the historic zero-RAM contract: libcomposite
-# never loads. Exit 1 from an ExecCondition is systemd's "condition not met".
+# Skip, not fail, when the hardware transport is unavailable, there is no UDC yet,
+# or no function is wanted. libcomposite then never loads and costs no RAM.
 ExecCondition=/usr/local/sbin/jasper-usbgadget-wanted
-# modprobe libcomposite drags in the gadget framework + u_ether/u_audio deps.
-# A failure means the kernel lacks CONFIG_USB_GADGET / CONFIG_USB_CONFIGFS —
-# surface that as a unit failure rather than a mysterious later error.
+# A failure means a kernel without CONFIG_USB_GADGET / CONFIG_USB_CONFIGFS: make it
+# a unit failure, not a later error that hides the cause.
 ExecStartPre=/sbin/modprobe libcomposite
-# Make output track Speaker Name and input track "<Speaker Name> Mic" by
-# patching the kernel's hardcoded UAC2 AudioStreaming strings. Best-effort
-# (leading `-`): a failure only means the host shows default labels — it must
-# never block the gadget. This is the PUBLISH half only: it writes the patched
-# override before gadget-up, so on a box whose updates/ dir is already in the
-# module index (the rename case) the patched module autoloads on this very
-# bring-up. The 10.3 s depmod that first puts updates/ INTO that index does
-# not fit in TimeoutStartSec above, so it is handed to
-# jasper-usbsink-name-index.service; until it lands, gadget-up autoloads the
-# stock module and jasper-doctor reports `usbsink name` as a warn rather than
-# claiming a label the host is not showing. See #2176.
+# The host labels come from the Speaker Name, through a patch of the kernel's fixed
+# UAC2 strings. `-`: a failure only leaves default labels. This is the publish half;
+# depmod, 10.3 s on a Pi Zero 2 W, does not fit in the TimeoutStartSec above and
+# runs in jasper-usbsink-name-index.service (#2176).
 ExecStartPre=-/usr/local/sbin/jasper-usbsink-name-patch
 ExecStart=/usr/local/sbin/jasper-usbgadget-up
-# Preserve the healthy post-bind signature and, most importantly, the wedged
-# pre-unbind DWC2 registers/endpoints that a restart would otherwise erase.
-# Each capture is hard-bounded so observability can never block recovery.
+# The pre-unbind snapshot keeps the DWC2 registers and endpoints of a wedged gadget,
+# which a restart erases. Hard bounds, so that a capture never blocks recovery.
 ExecStartPost=-/usr/bin/timeout 2s /usr/local/sbin/jasper-usbgadget-snapshot post_start
 ExecStop=-/usr/bin/timeout 2s /usr/local/sbin/jasper-usbgadget-snapshot pre_reset
 ExecStop=/usr/local/sbin/jasper-usbgadget-down
-# Best-effort rmmod in dependency order: the network function modules
-# (usb_f_ncm, u_ether) and the audio function modules (usb_f_uac2, u_audio)
-# ahead of libcomposite. Leading `-` ignores non-zero exit — if a module is
-# still in use (stale descriptor, stuck capture) the rmmod fails harmlessly.
-# Either way the gadget descriptor is gone, so the host stops seeing JTS.
+# In dependency order. `-`: rmmod of a module that is still in use fails without
+# harm, and the descriptor is gone anyway.
 ExecStopPost=-/sbin/rmmod usb_f_ncm
 ExecStopPost=-/sbin/rmmod usb_f_uac2
 ExecStopPost=-/sbin/rmmod u_ether
