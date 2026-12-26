@@ -586,7 +586,7 @@ def test_an_unreadable_fader_nulls_the_field_and_the_capture_still_lands(
 def test_the_shared_engine_observes_and_holds_each_graph_scope(monkeypatch, tmp_path, scope, bass, cleared):
     """The admission's graph evidence is the graph the take plays, its cleared
     layers emptied (ADR-0370)."""
-    from tests.active_speaker.tune.test_crossover_v2_tuning_scope import BASS_EXTENSION
+    from tests.active_speaker.tune.test_tuning_scope import BASS_EXTENSION
     phase = PHASE_CHECK if scope == "drivers" else PHASE_LATERAL
     cam, plan = _FakeCam(volume_db=-20.0), _FakePlan()
     carried = _drive_one_capture(

@@ -54,15 +54,15 @@ from jasper.audio_measurement.response.seat_figures import (
     BAND_SOURCE_DECLARED_GEOMETRY, BAND_SOURCE_MEASURED_DIP, band_level_changes,
 )
 from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
-from tests.crossover_v2_fixtures import kept_impulses, smooth_pose_curve
-from tests.crossover_v2_banked_round import (
+from tests.measurement_session_fixtures import kept_impulses, smooth_pose_curve
+from tests.banked_round import (
     SEAT_BAND_HZ, SEAT_GRID_HZ, _reopen, bank_round_beside, bank_seat_round,
 )
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
-from tests.active_speaker.rear.test_active_speaker_audition import _applied_profile
+from tests.active_speaker.rear.test_audition import _applied_profile
 from tests.active_speaker_fixtures import _active_topology, rear_recipe_document
-from tests.active_speaker.rounds.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
+from tests.active_speaker.rounds.test_round_frequency_view import summed_capture_bundle as summed_capture_bundle
 
 #: The wall bounce nulls at ``c / 4d`` (ADR-0317).
 _CABINET = {"cabinet_back_wall_m": 0.2032, "cabinet_depth_m": 0.3, "cabinet_width_m": 0.2, "cabinet_height_m": 0.35,

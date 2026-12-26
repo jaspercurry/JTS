@@ -57,7 +57,7 @@ from jasper.active_speaker.plan.programs import programs_for_topology
 from jasper.active_speaker.tune.rear_recipe import rear_recipe
 from jasper.active_speaker.rounds.packet import banked_evidence
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
-from tests.crossover_v2_banked_round import store_banked_evidence
+from tests.banked_round import store_banked_evidence
 from jasper.active_speaker.room import limits
 from jasper.bass_extension import dynamic
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
@@ -66,10 +66,10 @@ from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 
 from tests.bass_extension.test_bass_extension_dynamic import _descriptor
-from tests.active_speaker.crossover.test_crossover_v2_blend_prescription import _bundle
-from tests.active_speaker.drivers.test_crossover_v2_driver_prescription import _draft, applied_profile
-from tests.active_speaker.room.test_crossover_v2_room_prescription import _room_median
-from tests.active_speaker.diagnosis.test_crossover_v2_harmonic_evidence import _artifact, _bundle as harmonic_bundle
+from tests.active_speaker.crossover.test_blend_prescription import _bundle
+from tests.active_speaker.drivers.test_driver_prescription import _draft, applied_profile
+from tests.active_speaker.room.test_room_prescription import _room_median
+from tests.active_speaker.diagnosis.test_harmonic_evidence import _artifact, _bundle as harmonic_bundle
 from tests.run_manifest_fixture import write_manifest
 from tests.active_speaker_fixtures import (
     base_is, bind_role_rows, _candidate, mono_output_topology, _rear_document, _rear_pair,
@@ -83,7 +83,7 @@ from jasper.active_speaker.crossover.corner_admissibility import recornered_pres
 from jasper.active_speaker.tune.bank import BankedCandidate, publish_authored_candidate
 from tests.active_speaker.graph.test_rear_calibration import ACCEPTED, REFUSED
 from tests.active_speaker.rear.test_round_views_rear import packet_of, pair_round
-from tests.crossover_v2_fixtures import _one_way_preset
+from tests.measurement_session_fixtures import _one_way_preset
 from tests.active_speaker_fixtures import _active_topology
 
 PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())

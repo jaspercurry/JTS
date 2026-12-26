@@ -36,7 +36,7 @@ from jasper.cli import tune
 from jasper.cli.tune_fit import round_preset
 from jasper.cli.tune_document import _document_base
 from tests.active_speaker_fixtures import mono_output_topology
-from tests.crossover_v2_fixtures import _preset, smooth_pose_curve
+from tests.measurement_session_fixtures import _preset, smooth_pose_curve
 from tests.active_speaker.drivers.test_speaker_fit import composed_curves
 from tests.cli.test_tune_walk import _first_speaker_round, _speaker
 

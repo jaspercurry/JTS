@@ -26,7 +26,7 @@ from dataclasses import fields as dataclass_fields, replace
 from pathlib import Path
 from unittest.mock import Mock, call
 from tests.active_speaker.rear.test_rear_preview import compare_evidence as compare_evidence
-from tests.active_speaker.capture.test_active_speaker_program_admission import _profile_and_targets
+from tests.active_speaker.capture.test_program_admission import _profile_and_targets
 from tests.volume.test_volume_floor_tone import FakePlayer
 
 import numpy as np
@@ -137,7 +137,7 @@ from tests.volume_coordinator_fixtures import (
     _MinimalCamillaClient,
     _real_controller,
 )
-from tests.active_speaker.graph.test_active_speaker_runtime_contract import _active_baseline_yaml, _program_bake_yaml
+from tests.active_speaker.graph.test_runtime_contract import _active_baseline_yaml, _program_bake_yaml
 from tests.output_topology_fixtures import (
     saved_group,
     saved_hardware,
@@ -1383,7 +1383,7 @@ def _declared_candidate_box(
     slope_db_per_octave: int | None = 24,
     operator_inputs: dict | None = None,
 ) -> list[int]:
-    from tests.active_speaker.declaration.test_active_speaker_driver_safety import _manual_settings
+    from tests.active_speaker.declaration.test_driver_safety import _manual_settings
 
     topology = mono_output_topology(card_id=None)
     _set_active_speaker_state_paths(monkeypatch, tmp_path)
@@ -1722,7 +1722,7 @@ async def test_active_speaker_baseline_apply_converges_route_before_source_auto(
 async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch, tmp_path):
     from jasper.active_speaker.tune.base import candidate_from_design_draft
     from jasper.web import correction_crossover_v2_apply as apply_host
-    from tests.web.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
+    from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     monkeypatch.setattr("jasper.sound.settings.saved_sound_layers", lambda: ([], 0.0))
@@ -3703,7 +3703,7 @@ def test_setup_research_import_uses_one_draft_writer_and_preserves_edits(tmp_pat
     from jasper.active_speaker.declaration.draft_inputs import resolved_draft_inputs
     from jasper.active_speaker.declaration.draft import save_design_draft
     from jasper.active_speaker.declaration.driver_safety import build_driver_research_context
-    from tests.active_speaker.declaration.test_active_speaker_driver_safety import _operator_inputs, _research_result
+    from tests.active_speaker.declaration.test_driver_safety import _operator_inputs, _research_result
 
     topology = mono_output_topology()
     path = tmp_path / 'draft.json'
@@ -3746,7 +3746,7 @@ def _stored_setup(tmp_path, monkeypatch, *, stereo):
     from jasper.web import sound_speaker_setup as setup
     from jasper.active_speaker.declaration.draft import save_design_draft
     from jasper.active_speaker.declaration.driver_safety import build_driver_research_context
-    from tests.active_speaker.declaration.test_active_speaker_driver_safety import (
+    from tests.active_speaker.declaration.test_driver_safety import (
         _operator_inputs, _research_result, _stereo_operator_inputs, _stereo_topology,
     )
 
@@ -3869,7 +3869,7 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
 ], ids=['nothing_typed', 'equal', 'left_only', 'right_only'])
 def test_a_pair_shares_a_card_while_its_typed_values_are_equal(tmp_path, monkeypatch, rows, own_cards):
     from tests.active_speaker_fixtures import standard_design_draft
-    from tests.web.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
+    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=3, cardioid=True))
@@ -3920,7 +3920,7 @@ def test_setup_saves_details_on_a_layout_with_a_subwoofer(tmp_path, monkeypatch)
 @pytest.mark.parametrize('style', ['', 'compression_driver'])
 def test_setup_partial_details_return_research_action_without_measurement_errors(tmp_path, monkeypatch, style):
     from jasper.web import sound_speaker_setup as setup
-    from tests.active_speaker.declaration.test_active_speaker_driver_safety import _operator_inputs
+    from tests.active_speaker.declaration.test_driver_safety import _operator_inputs
 
     topology = mono_output_topology()
     target = topology.speaker_groups[0].channels[1].target_id(topology.speaker_groups[0].id)
@@ -3986,7 +3986,7 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
 ])
 def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, tweeters, crossover_codes):
     from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
-    from tests.web.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
+    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
@@ -4007,7 +4007,7 @@ def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_pa
 
 def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monkeypatch):
     from jasper.web import sound_speaker_setup as setup
-    from tests.web.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
+    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     seen = []
@@ -4094,7 +4094,7 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
     """Save is never refused for the cabinet, and the page says what plays (ADR-0509)."""
     from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
     from tests.active_speaker_fixtures import standard_design_draft
-    from tests.web.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
+    from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     topology = _cardioid_layout()

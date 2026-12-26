@@ -88,8 +88,8 @@ from tests.active_speaker_fixtures import (
     valid_camilla_config,
 )
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
-from tests.active_speaker.rear.test_active_speaker_audition import _applied_profile
-from tests.web.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
+from tests.active_speaker.rear.test_audition import _applied_profile
+from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
 from tests.transport_camilla_fixtures import (
     RETIRED_ALOOP_CAPTURE_DEVICE,

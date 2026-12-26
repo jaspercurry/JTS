@@ -26,7 +26,7 @@ from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 from jasper.sound.profile import SoundProfile, save_profile
 from jasper.active_speaker.tune.apply.preference_eq import reconcile_current_dsp
-from tests.active_speaker.tune.test_active_speaker_baseline_profile import (
+from tests.active_speaker.tune.test_baseline_profile import (
     _draft,
     _dac8x_topology,
 )

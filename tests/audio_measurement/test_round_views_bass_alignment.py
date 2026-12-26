@@ -21,7 +21,7 @@ from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 from jasper.cli._refusal import EXIT_OK
 from jasper.cli import tune
 from tests.run_manifest_fixture import write_manifest
-from tests.active_speaker.drivers.test_crossover_v2_nearfield_view import FREQS, _graph, _take
+from tests.active_speaker.drivers.test_nearfield_view import FREQS, _graph, _take
 
 #: A gated take at the mark with no room declared: its floor sits above the fit's band.
 _GATE_FLOOR = TrustedBand(low_hz=357.0, low_source="gate_floor", undeclared=("room_undeclared",))

@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Conductor W5a: measurement-honesty gates, alignment/phase wiring, and measured completion."""
+
+from __future__ import annotations
+
+import types
+from dataclasses import replace
+from jasper.active_speaker.tune.candidate import alignment_to_candidate_fields
+from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
+from jasper.audio_measurement.program_analysis.model import (
+    ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW,
+    SegmentLocation,
+)
+from jasper.active_speaker.refusals import REASON_REGISTRY
+from tests.measurement_session_fixtures import (
+    FakeSeams,
+    _check_analysis,
+    _conductor,
+    _run_phase,
+)
+
+
+def test_stimulus_locate_floor_is_per_role_not_per_capture():
+    """D8 (#1838): one clearly-located driver must not clear the gate for a
+    driver nobody heard.
+    """
+    from jasper.active_speaker.run.take_verdict import (  # lazy: avoid measurement-stack import cost on unused paths
+        _stimulus_locate_ok,
+    )
+
+    def _analysis(locations):
+        return types.SimpleNamespace(locations=locations)
+
+    def _role_loc(segment_id, role, confidence, kind="sweep"):
+        return SegmentLocation(
+            segment_id=segment_id, kind=kind, role=role,
+            scheduled_start=0, located_start=0, residual_samples=0.0,
+            confidence=confidence, peak_dbfs=-12.0, clipped=False,
+        )
+
+    # The hole this closes: woofer loud and clear, tweeter inaudible.
+    assert not _stimulus_locate_ok(_analysis((
+        _role_loc("sweep_w", "woofer", 0.9),
+        _role_loc("sweep_t", "tweeter", 0.02),
+    )))
+    # Both heard: passes.
+    assert _stimulus_locate_ok(_analysis((
+        _role_loc("sweep_w", "woofer", 0.9),
+        _role_loc("sweep_t", "tweeter", 0.4),
+    )))
+    # A role's weak quiet pilot does NOT sink a role that also has a
+    # confidently-located segment.
+    assert _stimulus_locate_ok(_analysis((
+        _role_loc("pilot_woofer_lo", "woofer", 0.05, kind="pilot"),
+        _role_loc("sweep_w", "woofer", 0.9),
+        _role_loc("sweep_t", "tweeter", 0.4),
+    )))
+    # Nothing located at all is still a failure.
+    assert not _stimulus_locate_ok(_analysis(()))
+
+
+def test_check_agc_and_snr_and_channel_map_verdicts():
+    # linearity=False with ambient looking clean (snr_floor_ok defaults True)
+    # ⇒ the phone's own AGC is the honest cause.
+    fakes = FakeSeams()
+    fakes.check = lambda program: _check_analysis(program, linearity=False)
+    c = _conductor(fakes)
+    assert _run_phase(c, 1, 1).fault == "agc_behavioral_fail"
+
+    fakes = FakeSeams()
+    fakes.check = lambda program: _check_analysis(program, snr_floor_ok=False, pilot_snr_ok=True)
+    c = _conductor(fakes)
+    assert _run_phase(c, 1, 1).fault == "snr_floor"
+
+    fakes = FakeSeams()
+    fakes.check = lambda program: _check_analysis(program, channel_map=False)
+    c = _conductor(fakes)
+    verdict = _run_phase(c, 1, 1)
+    assert verdict.fault == "channel_map_mismatch"
+    assert REASON_REGISTRY[verdict.fault].template == "hard_stop"
+
+
+def test_check_low_pilot_snr_routes_to_snr_floor_not_agc():
+    """A pilot step that fails under the pilot SNR floor routes, before the
+    linearity branch, to the honest room/positioning reason, never blaming the
+    phone's AGC."""
+    fakes = FakeSeams()
+    fakes.check = lambda program: _check_analysis(program, pilot_snr_ok=False, linearity=False)
+    c = _conductor(fakes)
+    verdict = _run_phase(c, 1, 1)
+    assert verdict.fault == "snr_floor"
+    assert REASON_REGISTRY[verdict.fault].template == "fix_and_retry"
+
+
+def test_check_without_ambient_still_requires_a_level_solution():
+    fakes = FakeSeams()
+    fakes.check = lambda program: replace(
+        _check_analysis(program, linearity=None, channel_map=None, snr_floor_ok=False),
+        ambient_report={"bands": []},
+    )
+    verdict = _run_phase(_conductor(fakes), 1, 1)
+    assert verdict.ok is False
+    assert verdict.fault == "snr_floor"
+    assert verdict.evidence["pilot_ambient"] == "unavailable"
+
+
+def test_check_linearity_fail_blames_the_room_when_ambient_is_elevated():
+    """W6.12: agc_behavioral_fail's copy blames the phone's mic, but hardware
+    round 4 proved a distinct honest cause with the identical symptom (the
+    captured pilot-pair delta drifting from the programmed delta) — a loud
+    ambient burst during the pilot pair, with the phone's AGC verifiably off."""
+    fakes = FakeSeams()
+    fakes.check = lambda program: _check_analysis(
+        program, linearity=False, snr_floor_ok=False,
+    )
+    c = _conductor(fakes)
+    verdict = _run_phase(c, 1, 1)
+    assert verdict.fault == "noisy_room_linearity"
+    assert REASON_REGISTRY[verdict.fault].template == "fix_and_retry"
+
+
+def test_alignment_to_candidate_fields_sign_contract():
+    def analysis_with(delay_us, status=ALIGNMENT_OK, polarity="normal"):
+        return {"alignment_status": status, "delay_us": delay_us, "polarity": polarity}
+
+    # positive ⇒ tweeter earlier ⇒ tweeter delayed.
+    delay, role, polarity = alignment_to_candidate_fields(
+        analysis_with(150.0), roles=("woofer", "tweeter"),
+    )
+    assert (delay, role, polarity) == (150.0, "tweeter", "keep")
+    # negative ⇒ woofer delayed, magnitude non-negative.
+    delay, role, polarity = alignment_to_candidate_fields(
+        analysis_with(-90.0), roles=("woofer", "tweeter"),
+    )
+    assert (delay, role, polarity) == (90.0, "woofer", "keep")
+    # inverted polarity maps to the W4 "invert" vocabulary.
+    delay, role, polarity = alignment_to_candidate_fields(
+        analysis_with(150.0, polarity="inverted"),
+        roles=("woofer", "tweeter"),
+    )
+    assert polarity == "invert"
+    # An edge-clamped estimate is not applied: trims-only candidate.
+    delay, role, polarity = alignment_to_candidate_fields(
+        analysis_with(150.0, status=ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW),
+        roles=("woofer", "tweeter"),
+    )
+    assert (delay, role, polarity) == (None, None, None)

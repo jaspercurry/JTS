@@ -45,7 +45,7 @@ from jasper.active_speaker.takes.round_inputs import (
 )
 from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
-from tests.active_speaker.rounds.test_crossover_v2_round_frequency_view import summed_capture_bundle  # noqa: F401
+from tests.active_speaker.rounds.test_round_frequency_view import summed_capture_bundle  # noqa: F401
 from jasper.active_speaker.run import stops
 from jasper.active_speaker.plan import programs
 from jasper.active_speaker.diagnosis import view_catalog
@@ -61,8 +61,8 @@ from jasper.active_speaker.tune.applied_record import recomposition_snapshot_for
 from jasper.active_speaker.declaration.crossover_section import sections_by_role
 from jasper.active_speaker.tune.compile import MeasurementGraphProfile
 from tests.active_speaker_fixtures import base_is, _candidate, mono_output_topology, _room_correction
-from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside, bank_seat_round, located_calls
-from tests.active_speaker.drivers.test_crossover_v2_driver_prescription import _draft
+from tests.banked_round import bank_measure_round, bank_round_beside, bank_seat_round, located_calls
+from tests.active_speaker.drivers.test_driver_prescription import _draft
 
 
 def _live_session(tmp_path: Path, *, state: str = "applied") -> Path:
@@ -414,7 +414,7 @@ def test_the_in_room_round_files_the_room_and_the_bass_view_from_one_seat_set(tm
 def test_every_bookkeeping_view_writes_from_one_run(
     tmp_path, monkeypatch, request, real_savefig, purpose, view
 ):
-    from tests.cli.test_active_speaker_crossover_v2_round_views import _make_round_dir
+    from tests.cli.test_round_views import _make_round_dir
 
     monkeypatch.chdir(tmp_path)
     if purpose == "bass":

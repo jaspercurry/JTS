@@ -31,7 +31,7 @@ from jasper.output.topology import (
     OutputTopology, OutputTopologyError,
     topology_config_fingerprint,
 )
-from tests.active_speaker.graph.test_active_speaker_runtime_contract import (
+from tests.active_speaker.graph.test_runtime_contract import (
     _dynamic_bass_descriptor, classify_camilla_graph,
 )
 from tests.active_speaker_fixtures import (
@@ -39,7 +39,7 @@ from tests.active_speaker_fixtures import (
     _two_way_preset,
 )
 from tests.output_topology_fixtures import saved_group
-from tests.active_speaker.declaration.test_active_speaker_preset_binding import _crossover_preview
+from tests.active_speaker.declaration.test_preset_binding import _crossover_preview
 
 
 _PROGRAM_KWARGS = {

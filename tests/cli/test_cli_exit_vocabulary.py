@@ -40,7 +40,7 @@ from jasper.cli import (
 )
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from tests.active_speaker_fixtures import base_is, deny_reading
-from tests.crossover_v2_banked_round import (
+from tests.banked_round import (
     bank_executor_take,
     bank_measure_round,
     bank_seat_round,
@@ -50,15 +50,15 @@ from tests.crossover_v2_banked_round import (
 from jasper.active_speaker.tuning_calls import TUNE, program_call
 from jasper.platform import id_prefix
 from jasper.platform.json_fields import sha256_file
-from tests.crossover_v2_fixtures import bank_capture_round
+from tests.measurement_session_fixtures import bank_capture_round
 from tests.active_speaker.takes.test_take_impulses import bank_kept_impulse_take
 from tests.room_median_fixture import write_room_median
 from tests.run_manifest_fixture import manifest_set, write_manifest
-from tests.active_speaker.diagnosis.test_crossover_v2_feature_classifier import _bundle as feature_bundle, _flat_ir as flat_ir, _resonant_ir as resonant_ir
-from tests.active_speaker.rounds.test_crossover_v2_round_frequency_view import summed_capture_bundle  # noqa: F401
-from tests.active_speaker.diagnosis.test_crossover_v2_harmonic_evidence import bank_driver_take
-from tests.active_speaker.drivers.test_crossover_v2_nearfield_view import _take as nearfield_take
-from tests.active_speaker.room.test_crossover_v2_room_prescription import _document as room_document
+from tests.active_speaker.diagnosis.test_feature_classifier import _bundle as feature_bundle, _flat_ir as flat_ir, _resonant_ir as resonant_ir
+from tests.active_speaker.rounds.test_round_frequency_view import summed_capture_bundle  # noqa: F401
+from tests.active_speaker.diagnosis.test_harmonic_evidence import bank_driver_take
+from tests.active_speaker.drivers.test_nearfield_view import _take as nearfield_take
+from tests.active_speaker.room.test_room_prescription import _document as room_document
 from tests.active_speaker.rounds.test_prescription_document import bank, base, bass_packet, document as prescription, evidence  # noqa: F401
 from tests.active_speaker.run.test_preflight import ready_facts
 from tests.audio_measurement.test_round_views_bass_alignment import nearfield_round, unplayed_woofer_round
@@ -360,7 +360,7 @@ _ENVELOPE = {"view", "schema", "subject", "parameters", "out", "bytes"}
 
 
 class _FixtureRound(NamedTuple):
-    """The two rounds that ``tests/crossover_v2_banked_round`` banks, and the bundle
+    """The two rounds that ``tests/banked_round.py`` banks, and the bundle
     inside the first."""
 
     measured: Path

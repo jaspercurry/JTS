@@ -41,7 +41,7 @@ from jasper.audio_measurement.stimulus.program import RoleBand
 from jasper.active_speaker.takes.round_inputs import take_artifact_path
 from jasper.active_speaker.takes.index import bundle_measurements
 from jasper.active_speaker.takes.captures import doc_pose_key
-from tests.crossover_v2_banked_round import (
+from tests.banked_round import (
     bank_seat_round,
     cloud_position_record,
     pose_kind_fields,

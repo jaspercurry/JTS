@@ -45,11 +45,11 @@ from jasper.active_speaker.room.prescription import read_room_median, read_room_
 from jasper.active_speaker.room.grade import grade_room_median
 from jasper.active_speaker.room import limits as room_limits
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry, boundary_prior
-from tests.active_speaker.rear.test_active_speaker_audition import _applied_profile
+from tests.active_speaker.rear.test_audition import _applied_profile
 from tests.active_speaker_fixtures import _active_topology, _candidate, mono_output_topology
-from tests.active_speaker.tune.test_active_speaker_baseline_profile import _ROOM_CORRECTION
-from tests.active_speaker.room.test_crossover_v2_room_prescription import _document
-from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_measure_round, bank_seat_round, located_calls
+from tests.active_speaker.tune.test_baseline_profile import _ROOM_CORRECTION
+from tests.active_speaker.room.test_room_prescription import _document
+from tests.banked_round import SEAT_GRID_HZ, bank_measure_round, bank_seat_round, located_calls
 from jasper.active_speaker.diagnosis.view_catalog import PROG
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 

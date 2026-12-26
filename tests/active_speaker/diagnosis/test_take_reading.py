@@ -33,7 +33,7 @@ from jasper.active_speaker.diagnosis.take_reading import (
 from jasper.cli import tune
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.audio_measurement.stimulus.program import ExcitationProgram
-from tests.crossover_v2_fixtures import CAPTURE_RECORDS, _roles, bank_capture_round, capture_record
+from tests.measurement_session_fixtures import CAPTURE_RECORDS, _roles, bank_capture_round, capture_record
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.audio_measurement.test_audio_measurement_decay import _decay
 from tests.active_speaker.takes.test_take_impulses import _response

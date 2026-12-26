@@ -29,8 +29,8 @@ from jasper.audio_measurement.program_analysis.dispatch import analyze_program_c
 from jasper.audio_measurement.stimulus.excitation import DECONV_PRE_GUARD_S
 from jasper.audio_measurement.response.recorded_impulse import RecordedImpulse
 from jasper.audio_measurement.program_analysis.response import recorded_impulse
-from tests.crossover_v2_banked_round import bank_executor_take
-from tests.crossover_v2_fixtures import _verify_analysis, bank_capture_round, capture_record
+from tests.banked_round import bank_executor_take
+from tests.measurement_session_fixtures import _verify_analysis, bank_capture_round, capture_record
 from tests.audio_measurement.test_audio_measurement_program_analysis import (
     FC_HZ, SR, _band_impulse, _roles, _synthesize,
 )

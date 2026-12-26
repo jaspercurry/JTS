@@ -539,7 +539,7 @@ def test_the_impossible_delta_alone_turns_that_verdict_into_a_retake(monkeypatch
                              anchor=replace(analysis.anchor, ambiguous=False)), phase="check").fault
     assert analysis.pilot_snr_ok is False, (
         "premise: this is the pilot_snr_ok=False shape -- test_integrity_verdict "
-        "(tests/active_speaker/run/test_crossover_v2_capture_dispatch.py) pins the pilot_snr_ok=True "
+        "(tests/active_speaker/run/test_capture_dispatch.py) pins the pilot_snr_ok=True "
         "shape, which resolves to pilot_step_implausible"
     )
     assert kind == "snr_floor"

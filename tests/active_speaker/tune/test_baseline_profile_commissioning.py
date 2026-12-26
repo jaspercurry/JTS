@@ -21,7 +21,7 @@ from jasper.active_speaker.tune.bank import bank_candidate
 @pytest.fixture
 def commissioning_box(tmp_path, monkeypatch):
     from jasper.active_speaker.declaration.draft import load_design_draft
-    from tests.web.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment, _FakeApplyCam
+    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment, _FakeApplyCam
 
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     draft = load_design_draft()

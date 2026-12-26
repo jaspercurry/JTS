@@ -43,8 +43,8 @@ from tests.active_speaker_fixtures import (
     standard_design_draft,
 )
 from tests._log_events import event_field_maps
-from tests.active_speaker.capture.test_active_speaker_program_admission import _profile_and_targets
-from tests.active_speaker.tune.test_crossover_v2_tuning_scope import (
+from tests.active_speaker.capture.test_program_admission import _profile_and_targets
+from tests.active_speaker.tune.test_tuning_scope import (
     BASS_EXTENSION, _room_candidate, _trial_candidate, tuning_profile as tuning_profile,
 )
 

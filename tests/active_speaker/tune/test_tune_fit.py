@@ -58,11 +58,11 @@ from tests.active_speaker_fixtures import (
     _full_range_stereo, _one_sided_stereo_cardioid, _rear_pair, research_design_draft,
     standard_design_draft,
 )
-from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_round_beside, bank_seat_round
+from tests.banked_round import SEAT_GRID_HZ, bank_round_beside, bank_seat_round
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
-from tests.active_speaker.room.test_crossover_v2_room_prescription import _room_median
-from tests.active_speaker.tune.test_crossover_v2_tuning_scope import BASS_EXTENSION
+from tests.active_speaker.room.test_room_prescription import _room_median
+from tests.active_speaker.tune.test_tuning_scope import BASS_EXTENSION
 from tests.active_speaker.rear import test_round_views_rear
 
 SEATS = 5

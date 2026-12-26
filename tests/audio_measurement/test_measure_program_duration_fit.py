@@ -34,7 +34,7 @@ from jasper.audio_measurement.stimulus.sweep import (
 )
 from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import mono_output_topology
-from tests.crossover_v2_fixtures import SESSION_VOLUME_DB
+from tests.measurement_session_fixtures import SESSION_VOLUME_DB
 
 #: A 4 s request over the woofer's band realizes above 4 s.
 WOOFER_BAND_HZ = (150.0, 4000.0)

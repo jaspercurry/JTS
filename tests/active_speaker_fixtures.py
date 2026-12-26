@@ -198,7 +198,7 @@ def standard_driver_research(*, tweeter_gain_db: float = -18.5) -> dict:
             # (graph.emit.gates._assert_tweeter_crossover_honours_declared_floor)
             # will refuse it. That is not a bug in the gate; it is this fixture
             # declaring a floor it does not itself leave room under. The twin of
-            # this block in tests/active_speaker/tune/test_active_speaker_baseline_profile.py::_research
+            # this block in tests/active_speaker/tune/test_baseline_profile.py::_research
             # hit exactly that and now declares 2000; do the same here rather
             # than re-deriving the diagnosis, if you need downward room.
             # Left at 2500 because nothing currently CONSUMES this floor —

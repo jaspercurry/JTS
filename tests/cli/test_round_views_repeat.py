@@ -19,11 +19,11 @@ from jasper.active_speaker.run.analysis_record import analysis_json
 from jasper.active_speaker.refusals import TakeVerdict
 from jasper.audio_measurement.stimulus.program import build_measure_program, RoleBand
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
-from tests.crossover_v2_fixtures import _measure_analysis
+from tests.measurement_session_fixtures import _measure_analysis
 from tests.engine_twin import FakeSeams, FakeRecords
 from tests.engine_twin import AnsweredGate
 from tests.active_speaker.run.test_plan_run import _run_gated, _walk
-from tests.crossover_v2_banked_round import bank_measure_round
+from tests.banked_round import bank_measure_round
 from tests.run_manifest_fixture import write_manifest
 
 MARK = {"kind": "bearing", "azimuth_deg": 0, "elevation_deg": 0, "distance_m": 1.0}

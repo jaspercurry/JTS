@@ -22,7 +22,7 @@ from jasper.active_speaker.tune.section_rules import (
     SECTION_PRESCRIPTION_MAX_BYTES, BlendPrescriptionRefused, check_section_size,
 )
 from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, SHELF_Q
-from tests.active_speaker.room.test_crossover_v2_room_prescription import MEDIAN_SHA256, _room_median
+from tests.active_speaker.room.test_room_prescription import MEDIAN_SHA256, _room_median
 
 _PEAK = {"biquad_type": "Peaking", "freq": 2000.0, "q": 2.0, "gain": -1.5}
 _SHELF = {"role": "woofer", "biquad_type": "Lowshelf", "freq": 100.0, "q": "ignored", "gain": -2.0}

@@ -43,7 +43,7 @@ from jasper.sound.profile import (
 )
 from jasper.active_speaker.tune.apply.preference_eq import materialise_saved_dsp_on_carrier
 from jasper.sound.settings import SoundSettings, save_sound_settings
-from tests.active_speaker.graph.test_active_speaker_runtime_contract import _active_baseline_yaml, _flat_yaml
+from tests.active_speaker.graph.test_runtime_contract import _active_baseline_yaml, _flat_yaml
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo
 from jasper.output.topology_store import save_output_topology
 from jasper.output.topology_store import new_topology_draft
@@ -61,7 +61,7 @@ def _saved_passive_layout(tmp_path, monkeypatch):
 
 
 def _real_active_applied_baseline(tmp_path):
-    from tests.active_speaker.tune.test_active_speaker_baseline_profile import (
+    from tests.active_speaker.tune.test_baseline_profile import (
         _draft,
         _dac8x_topology,
     )
@@ -169,7 +169,7 @@ def test_parked_graph_is_never_reemitted_as_a_stereo_sound_config(tmp_path):
 
 def test_non_baseline_active_graph_is_content_fenced(tmp_path):
     # Any split graph is roleful: its content fences it, not its file name.
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _unproved_split_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _unproved_split_yaml
 
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
@@ -349,7 +349,7 @@ def test_stereo_host_reemit_folds_mono_program_onto_the_declared_output(
     """Saving preference EQ must not un-fold a mono box's graph."""
     from jasper.active_speaker.graph.names import output_commission_mute_name
     from jasper.camilla.emit import MONO_SUM_GAIN_DB
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _full_range_mono_on
+    from tests.active_speaker.graph.test_runtime_contract import _full_range_mono_on
 
     _persist_topology(_full_range_mono_on(assigned), tmp_path, monkeypatch)
     config_dir = tmp_path / "configs"
@@ -968,7 +968,7 @@ def test_below_floor_in_service_box_refuses_eq_save_by_type_not_by_500(tmp_path,
 async def active_sound_box(tmp_path, monkeypatch):
     import asyncio
     from jasper.web import correction_crossover_v2_state as v2state
-    from tests.web.test_correction_crossover_v2_endpoints import (
+    from tests.web.test_correction_crossover_endpoints import (
         _seed_baseline_apply_environment, _run6_measured_candidate, _FakeApplyCam, _apply, _bg_run_async,
     )
     from tests.sound_camilla_fixtures import FakeCamilla

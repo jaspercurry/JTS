@@ -37,7 +37,7 @@ from jasper.multiroom import role_stash
 from jasper.grouping.config import GroupingConfig
 
 # The same evidence that the solo apply uses.
-from tests.active_speaker.tune.test_active_speaker_baseline_profile import _draft, _dac8x_topology
+from tests.active_speaker.tune.test_baseline_profile import _draft, _dac8x_topology
 from jasper.active_speaker.tune.base import candidate_from_design_draft
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.layout import build_speaker_layout

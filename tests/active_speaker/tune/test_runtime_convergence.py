@@ -39,7 +39,7 @@ from jasper.output.topology_store import (
     load_output_topology,
     save_output_topology,
 )
-from tests.active_speaker.graph.test_active_speaker_runtime_contract import (
+from tests.active_speaker.graph.test_runtime_contract import (
     _flat_yaml, _under_charged_boosted_baseline, _unproved_split_yaml,
 )
 from tests.active_speaker_fixtures import _topology

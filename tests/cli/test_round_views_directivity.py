@@ -9,7 +9,7 @@ import pytest
 from jasper.audio_measurement.evidence_reasons import REASON_NO_REFERENCE_TAKE, REASON_TOO_FEW_POSITIONS
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED
 from jasper.cli import tune
-from tests.crossover_v2_banked_round import bank_measure_round
+from tests.banked_round import bank_measure_round
 from tests.run_manifest_fixture import write_manifest
 
 GRID_HZ = np.geomspace(100.0, 20000.0, 200)

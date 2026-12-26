@@ -45,8 +45,8 @@ from tests.active_speaker_fixtures import (
     _room_correction,
 )
 from tests.cli.test_tune_run import _lost, _opener
-from tests.web.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
-from tests.active_speaker.tune.test_crossover_v2_tuning_scope import BASS_EXTENSION
+from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
+from tests.active_speaker.tune.test_tuning_scope import BASS_EXTENSION
 from tests.active_speaker.rounds.test_prescription_document import bank as bank, base as base  # noqa: F401
 from tests.active_speaker.rounds.test_prescription_document import document, timing_evidence
 

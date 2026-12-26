@@ -32,10 +32,10 @@ from jasper.cli.round_views import main as round_views
 from jasper.cli.round_views._common import expand_ids
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
-from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside
+from tests.banked_round import bank_measure_round, bank_round_beside
 from tests.run_manifest_fixture import manifest_set, write_manifest
-from tests.active_speaker.tune.test_crossover_v2_candidate_republish import _publish, _two_sharing_a_start
-from tests.active_speaker.rounds.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
+from tests.active_speaker.tune.test_candidate_republish import _publish, _two_sharing_a_start
+from tests.active_speaker.rounds.test_round_frequency_view import summed_capture_bundle as summed_capture_bundle
 from tests.audio_measurement.test_round_views_bass_alignment import _bass_take as _bass_record, _box_db
 from tests.active_speaker.rear.test_round_views_rear import banked_candidates as banked_candidates, packet_of, rear_round
 from tests.active_speaker.drivers.test_speaker_fit import speaker_round as speaker_round

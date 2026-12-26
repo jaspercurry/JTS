@@ -61,7 +61,7 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune
 from jasper.cli._refusal import EXIT_OK
 from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
-from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round, bank_round_beside
+from tests.banked_round import bank_executor_take, bank_measure_round, bank_round_beside
 from tests.engine_twin import FakeRecords
 from jasper.active_speaker.rounds.evidence.document import EVIDENCE_KEY
 from jasper.active_speaker.rounds.packet import _fits, write_round_packet
@@ -80,7 +80,7 @@ from tests.active_speaker_fixtures import (
     _two_way_preset,
 )
 from tests.run_manifest_fixture import manifest_set, own_record, write_manifest
-from tests.crossover_v2_fixtures import _fixture_applied_profile, _one_way_preset
+from tests.measurement_session_fixtures import _fixture_applied_profile, _one_way_preset
 
 
 def _bank_candidate(directory: Path, analysis: dict, preset: ActiveSpeakerPreset | None = None, *,

@@ -99,7 +99,7 @@ def test_runtime_safe_graph_cli_composes_flat_before_writing_statefile(
     capsys,
     monkeypatch,
 ):
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _flat_yaml
     from tests.active_speaker_fixtures import _full_range_stereo
 
     topology = _full_range_stereo()
@@ -144,7 +144,7 @@ def test_runtime_safe_graph_cli_prefers_applied_baseline_state(
     tmp_path: Path,
     capsys,
 ):
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import (
+    from tests.active_speaker.graph.test_runtime_contract import (
         _active_baseline_yaml, _flat_yaml,
     )
     from tests.active_speaker_fixtures import _active_topology
@@ -201,7 +201,7 @@ def test_runtime_safe_graph_cli_parks_and_exits_success(
     # exit. A parked box must exit 0 so the deploy completes and the manifest
     # advances, and the transcript must print the two exits, not a blocker wall.
     from jasper.active_speaker.tune.apply.select import PARKED_MUTED_EXITS
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _flat_yaml
     from tests.active_speaker_fixtures import _active_topology
 
     topology = _active_topology("mono", "active_2_way")
@@ -247,7 +247,7 @@ def test_runtime_safe_graph_cli_parks_a_blocker_bearing_draft_and_prints_it(
     from dataclasses import replace
 
     from jasper.active_speaker.tune.apply.select import PARKED_MUTED_EXITS
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _flat_yaml
     from tests.active_speaker_fixtures import _active_topology
 
     topology = _active_topology("mono", "active_2_way")
@@ -305,7 +305,7 @@ def test_runtime_safe_graph_cli_names_capability_aware_exits(
     """The CLI must resolve the parked exits through the OWNED helper."""
     from jasper.active_speaker.tune.apply.select import PARKED_MUTED_EXITS, parked_muted_exits
     from tests.active_speaker_fixtures import register_passive_only_dac
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _flat_yaml
 
     profile = register_passive_only_dac(monkeypatch)
     topology = saved_topology(
@@ -344,7 +344,7 @@ def test_runtime_safe_graph_cli_still_fails_on_an_unproven_baseline(
 ):
     # The other half of the matrix: a commissioned graph that stops proving its
     # headroom keeps exiting nonzero with its blockers instead of going silent.
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml, _under_charged_boosted_baseline
+    from tests.active_speaker.graph.test_runtime_contract import _flat_yaml, _under_charged_boosted_baseline
     from tests.active_speaker_fixtures import _active_topology
 
     topology = _active_topology("mono", "active_2_way")
@@ -381,7 +381,7 @@ def test_runtime_safe_graph_cli_rejects_corrupt_topology_without_repair(
     tmp_path: Path,
     capsys,
 ):
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _flat_yaml
 
     topology_path = tmp_path / "output_topology.json"
     topology_path.write_text("{not json", encoding="utf-8")

@@ -28,7 +28,7 @@ from jasper.active_speaker.tune.apply.preference_eq import (
     _config_without_id_header,
     reconcile_current_dsp,
 )
-from tests.active_speaker.tune.test_active_speaker_baseline_profile import (
+from tests.active_speaker.tune.test_baseline_profile import (
     _draft,
     _dac8x_topology,
 )

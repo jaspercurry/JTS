@@ -518,7 +518,7 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
         protected_neutral_program_origin,
     )
     from jasper.camilla import apply as dsp_apply
-    from tests.active_speaker.graph.test_active_speaker_program_config import (
+    from tests.active_speaker.graph.test_program_config import (
         ACTIVE_PCM, ROLE_CHANNELS, _confirmed_protection, _preset,
     )
 
@@ -898,7 +898,7 @@ def test_apply_bank_refusal_returns_a_refusal_envelope(monkeypatch, tmp_path):
     import asyncio
     from jasper.web import correction_crossover_v2_apply as apply_host
     from jasper.active_speaker.tune.bank import CandidateBankRefusal
-    from tests.web.test_correction_crossover_v2_endpoints import _bank_for_apply, _seed_alternative_apply
+    from tests.web.test_correction_crossover_endpoints import _bank_for_apply, _seed_alternative_apply
 
     monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
     candidate = _seed_alternative_apply(monkeypatch, tmp_path)

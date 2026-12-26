@@ -22,9 +22,9 @@ from jasper.audio_measurement.response.snr_policy import band_snr_verdicts, fram
 from jasper.cli import tune
 from tests.active_speaker_fixtures import rear_recipe_document
 from tests.room_median_fixture import room_median_document
-from tests.cli.test_active_speaker_crossover_v2_round_views import gate_sweep_round as gate_sweep_round
-from tests.active_speaker.rounds.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
-from tests.active_speaker.diagnosis.test_crossover_v2_gate_sweep import direct_only_report as direct_only_report
+from tests.cli.test_round_views import gate_sweep_round as gate_sweep_round
+from tests.active_speaker.rounds.test_round_frequency_view import summed_capture_bundle as summed_capture_bundle
+from tests.active_speaker.diagnosis.test_gate_sweep import direct_only_report as direct_only_report
 from tests.active_speaker.drivers.test_flat_spec_views import _position
 from tests.active_speaker.rear.test_round_views_rear import _pair_curves, pair_solos, pair_take_blocks
 

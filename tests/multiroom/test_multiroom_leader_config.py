@@ -123,7 +123,7 @@ async def test_apply_bonded_leader_refuses_active_config(tmp_path, monkeypatch):
     from jasper.multiroom import leader_config
     from jasper.grouping.config import GroupingConfig
     from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _active_baseline_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _active_baseline_yaml
 
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     # The shared apply engine makes the candidate's parent directory before prepare runs.
@@ -275,7 +275,7 @@ async def test_un_bonding_a_mono_box_emits_the_folded_muted_graph(
     tmp_path, monkeypatch
 ):
     from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _full_range_mono_on
+    from tests.active_speaker.graph.test_runtime_contract import _full_range_mono_on
 
     topology = _full_range_mono_on(0)
     _save_topology(tmp_path, monkeypatch, topology)
@@ -328,7 +328,7 @@ async def test_un_bonding_never_refuses_on_a_valid_topology_with_a_bad_field(
     import json as _json
 
     from jasper.multiroom import leader_config
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _full_range_mono_on
+    from tests.active_speaker.graph.test_runtime_contract import _full_range_mono_on
 
     payload = _full_range_mono_on(0).to_dict()
     payload["hardware"]["device_id"] = 5
@@ -366,7 +366,7 @@ async def test_un_bonding_never_refuses_when_the_emit_rejects_the_plan(
     """The plan is derived, but the emitter refuses it at its own API boundary."""
     from jasper.multiroom import leader_config
     from jasper.active_speaker.graph.emit.flat import FlatChannelPlan
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _full_range_mono_on
+    from tests.active_speaker.graph.test_runtime_contract import _full_range_mono_on
 
     _save_topology(tmp_path, monkeypatch, _full_range_mono_on(0))
     # A fold whose complement is not muted would put raw program on an output that

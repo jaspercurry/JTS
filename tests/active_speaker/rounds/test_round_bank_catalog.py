@@ -21,8 +21,8 @@ from jasper.active_speaker.rounds.bank import (
 from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from jasper.platform.json_fields import parse_utc_iso
-from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside, bank_seat_round, bank_verify_round
-from tests.active_speaker.rounds.test_active_speaker_commissioning_coordinator import _applied_anchor
+from tests.banked_round import bank_measure_round, bank_round_beside, bank_seat_round, bank_verify_round
+from tests.active_speaker.rounds.test_commissioning_coordinator import _applied_anchor
 from jasper.active_speaker import state_paths
 
 #: Banked out of id order, so newest-first cannot pass by sorting ids.

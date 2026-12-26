@@ -58,16 +58,16 @@ from tests.active_speaker_fixtures import (
     _rear_document, _rear_pair,
 )
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES, mono_output_topology, standard_design_draft
-from tests.crossover_v2_banked_round import bank_measure_round
-from tests.crossover_v2_fixtures import _RecordingCheckStore, with_rear_target
+from tests.banked_round import bank_measure_round
+from tests.measurement_session_fixtures import _RecordingCheckStore, with_rear_target
 from tests.active_speaker.run.test_arm_walk import (
     FakeMover, FakeSession, FakeWalkClock, LiveThen, _COMPLETE, _STOPPED, _IN_FLIGHT_QUIET, _RecordingTrail, _own_signals,
 )
-from tests.web.test_correction_crossover_v2_endpoints import _inline_context
-from tests.web.test_correction_crossover_v2_conductor_context import stereo_declaration
+from tests.web.test_correction_crossover_endpoints import _inline_context
+from tests.web.test_correction_crossover_conductor_context import stereo_declaration
 from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.output import topology_store as output_topology_store
-from tests.active_speaker.tune.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
+from tests.active_speaker.tune.test_tuning_scope import tuning_profile as tuning_profile, _room_candidate
 from jasper.active_speaker.run.preflight import PreflightIssue
 from tests.active_speaker.run.test_preflight import ready_facts
 

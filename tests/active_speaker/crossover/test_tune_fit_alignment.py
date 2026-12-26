@@ -32,7 +32,7 @@ from jasper.audio_measurement.program_analysis.model import (
 from jasper.audio_measurement.program_analysis.timing_verification import timing_next_action
 from jasper.cli import tune
 
-from tests.crossover_v2_banked_round import bank_round_beside
+from tests.banked_round import bank_round_beside
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.active_speaker_fixtures import _candidate
 from tests.active_speaker.drivers.test_speaker_fit import speaker_round as speaker_round

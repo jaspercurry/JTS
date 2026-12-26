@@ -21,18 +21,18 @@ import pytest
 from tests.active_speaker.rounds.test_prescription_contract import round_bank as round_bank
 from tests.active_speaker.rounds.test_prescription_contract import bass_packet as bass_packet
 from tests.active_speaker.rounds.test_prescription_contract import measure_take
-from tests.crossover_v2_fixtures import _one_way_preset
-from tests.active_speaker.rear.test_active_speaker_audition import _applied_profile
+from tests.measurement_session_fixtures import _one_way_preset
+from tests.active_speaker.rear.test_audition import _applied_profile
 from jasper.active_speaker.tune.compile import MeasurementGraphProfile, compile_tuning_graph
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, SIDES_BY_LAYOUT
 from jasper.active_speaker.declaration.preset_binding import build_passive_mains_preset
 from jasper.bass_extension.dynamic_graph import validated_base_graph
-from tests.active_speaker.tune.test_crossover_v2_tuning_scope import BASS_EXTENSION
+from tests.active_speaker.tune.test_tuning_scope import BASS_EXTENSION
 from tests.bass_extension.test_bass_extension_dynamic import _descriptor as _bass_descriptor
-from tests.active_speaker.crossover.test_crossover_v2_blend_prescription import _document as blend_document
+from tests.active_speaker.crossover.test_blend_prescription import _document as blend_document
 from jasper.active_speaker.crossover.topology_prescription import candidate_topology
 from jasper.active_speaker.tune.candidate import compile_candidate_config, prove_candidate_config
-from tests.crossover_v2_banked_round import store_banked_evidence
+from tests.banked_round import store_banked_evidence
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.geometry.piston import beaming_onset_hz
 from jasper.audio_measurement.stimulus.program import RoleBand, build_measure_program
@@ -78,12 +78,12 @@ from tests.active_speaker_fixtures import (
     bank_applied_fixture, _candidate, empty_protection, mono_output_topology, _rear_document,
     _rear_pair, _room_basis, _room_correction,
 )
-from tests.active_speaker.declaration.test_active_speaker_local_subwoofer import _stereo_topology
-from tests.active_speaker.tune.test_crossover_v2_candidate_republish import _publish
-from tests.active_speaker.drivers.test_crossover_v2_driver_prescription import (
+from tests.active_speaker.declaration.test_local_subwoofer import _stereo_topology
+from tests.active_speaker.tune.test_candidate_republish import _publish
+from tests.active_speaker.drivers.test_driver_prescription import (
     _draft, _document as driver_document,
 )
-from tests.active_speaker.room.test_crossover_v2_room_prescription import (
+from tests.active_speaker.room.test_room_prescription import (
     ACCEPTED_FILTERS, DIP_HZ, MEDIAN_SHA256, NULL_HZ, _document as room_document, _room_median,
 )
 

@@ -67,18 +67,18 @@ from jasper.camilla.volume_owner import ClaimKind, volume_owner
 from jasper.platform.json_fields import CodedFieldError
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
-from tests.crossover_v2_fixtures import (
+from tests.measurement_session_fixtures import (
     FakeSeams as FlowSeams, _conductor, _loc, _measure_analysis, _phase_program, _verify_analysis, _roles,
 )
-from tests.crossover_v2_banked_round import bank_seat_round
+from tests.banked_round import bank_seat_round
 from tests.engine_twin import AnsweredGate, FakeGraph, FakeSeams, FakePlay, FakeVolume, SeamFailure, twin_door
 from tests._log_events import event_fields
-from tests.active_speaker.capture.test_active_speaker_program_admission import _profile_and_targets
+from tests.active_speaker.capture.test_program_admission import _profile_and_targets
 from tests.active_speaker.run.test_preflight import (
     _REAR_SUM_DB, _cardioid_trial, ready_facts,
 )
-from tests.active_speaker.capture.test_active_speaker_measurement_door import box as box  # noqa: F401
-from tests.active_speaker.tune.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile
+from tests.active_speaker.capture.test_measurement_door import box as box  # noqa: F401
+from tests.active_speaker.tune.test_tuning_scope import tuning_profile as tuning_profile
 
 
 def _walk(angles, candidates=("fp-a",), repeats=1):
@@ -1763,7 +1763,7 @@ async def test_pilot_floor_keeps_take_and_packet_evidence(tmp_path, purpose):
 
 
 async def test_run_door_preemption_defers_volume_restore_and_restores_graph(tmp_path, box):
-    from tests.web.test_correction_crossover_v2_wired import _run_door  # lazy: fixture module imports this module
+    from tests.web.test_correction_crossover_wired import _run_door  # lazy: fixture module imports this module
 
     fakes = FakeSeams()
     manifest = RunManifest("run", _Store(fakes.records))
@@ -1975,8 +1975,8 @@ def test_a_take_plays_previews_and_prices_the_sweeps_its_preset_or_pose_states(s
 @pytest.mark.parametrize("site", ["transaction", "executor"])
 async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, tmp_path, box, site, muted):
     """An excited output found in its terminal mute has its own code (#6113)."""
-    from tests.web.test_correction_crossover_v2_wired import _run_door  # lazy: fixture module imports this module
-    from tests.active_speaker.capture.test_crossover_v2_program_transaction import _Capture
+    from tests.web.test_correction_crossover_wired import _run_door  # lazy: fixture module imports this module
+    from tests.active_speaker.capture.test_program_transaction import _Capture
 
     admission = ProgramAdmission("verify", "verify", -23, (), (), (ProgramAdmissionRefusal.GRAPH_NOT_PROVEN,),
                                  {"target_id": "woofer:rear", "output_index": 2}) if muted else ProgramAdmission(

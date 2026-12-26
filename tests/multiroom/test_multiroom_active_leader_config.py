@@ -41,7 +41,7 @@ from jasper.sound.profile import SoundProfile
 from tests.bass_extension.test_bass_extension_dynamic import _descriptor
 
 # The same evidence shape that the solo apply and the follower use.
-from tests.active_speaker.tune.test_active_speaker_baseline_profile import _draft, _dac8x_topology
+from tests.active_speaker.tune.test_baseline_profile import _draft, _dac8x_topology
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.output.topology import OutputTopologyError
 

@@ -20,7 +20,7 @@ from jasper.active_speaker.diagnosis.view_catalog import CATALOG, PROG, READS, R
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.cli import tune
 from jasper.cli._refusal import EXIT_OK
-from tests.crossover_v2_banked_round import bank_seat_round, located_calls
+from tests.banked_round import bank_seat_round, located_calls
 from tests.run_manifest_fixture import write_manifest
 from tests.active_speaker.rear.test_round_views_rear import packet_of
 

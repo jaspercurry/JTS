@@ -14,9 +14,9 @@ from jasper.active_speaker.rounds.setup_steps import next_program_action
 from jasper.active_speaker.rounds.prescription.judge import PrescriptionEvidence, preview_prescription_document
 from jasper.platform.atomic_io import atomic_write_json
 from jasper.platform.json_fields import parse_utc_iso
-from tests.active_speaker.rounds.test_active_speaker_commissioning_coordinator import _applied_anchor
+from tests.active_speaker.rounds.test_commissioning_coordinator import _applied_anchor
 from tests.active_speaker_fixtures import _candidate
-from tests.active_speaker.room.test_crossover_v2_room_prescription import MEDIAN_SHA256, _document as room_document, _room_median
+from tests.active_speaker.room.test_room_prescription import MEDIAN_SHA256, _document as room_document, _room_median
 from jasper.active_speaker.takes import round_inputs
 from jasper.active_speaker.takes.round_inputs import latest_banked_rounds, packet_purposes, take_artifact_name
 from jasper.active_speaker.plan.programs import REGIME_SUMMED, RUNNABLE_PROGRAMS, cleared_layers, run_purpose

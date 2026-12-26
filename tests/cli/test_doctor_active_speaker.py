@@ -143,7 +143,7 @@ def _stage_complete_passive_still_parked(monkeypatch, tmp_path):
 
 
 def _stage_flat_graph_without_a_layout(monkeypatch, tmp_path):
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _flat_yaml
     from tests.active_speaker_fixtures import _topology
 
     _point_at_topology_and_config(
@@ -152,7 +152,7 @@ def _stage_flat_graph_without_a_layout(monkeypatch, tmp_path):
 
 
 def _stage_flat_graph_on_a_tweeter_layout(monkeypatch, tmp_path):
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _flat_yaml
     from tests.active_speaker_fixtures import _active_topology
 
     _point_at_topology_and_config(
@@ -165,7 +165,7 @@ def _stage_flat_graph_on_a_tweeter_layout(monkeypatch, tmp_path):
 
 
 def _stage_unproved_split_graph_loaded(monkeypatch, tmp_path):
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _unproved_split_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _unproved_split_yaml
     from tests.active_speaker_fixtures import _active_topology
 
     _point_at_topology_and_config(
@@ -370,7 +370,7 @@ def test_check_sound_profile_accepts_every_jts_generated_active_name(
     (False, "warn", active_speaker.REASON_SOUND_PROFILE_NOT_ACTIVE),
 ])
 def test_check_sound_profile_follows_the_active_graph_carrier(monkeypatch, tmp_path, baseline, status, reason):
-    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _active_baseline_yaml, _unproved_split_yaml
+    from tests.active_speaker.graph.test_runtime_contract import _active_baseline_yaml, _unproved_split_yaml
 
     profile = tmp_path / "sound_profile.json"
     profile.write_text(json.dumps(_SAVED_SOUND_PROFILE))
