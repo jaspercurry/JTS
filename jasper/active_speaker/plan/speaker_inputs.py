@@ -10,6 +10,7 @@ import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any, Mapping
 
+from jasper.active_speaker.declaration import commission_preset, draft as declaration_draft, excitation_limits
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.draft import declared_driver_spacing_m
 from jasper.active_speaker.declaration.draft_inputs import declared_by_target
@@ -26,6 +27,7 @@ from jasper.active_speaker.refusals import (
 )
 from jasper.audio_measurement.stimulus.program import RoleBand
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
+from jasper.output import topology_store
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.output.topology import topology_is_subless_passive_mains
 from jasper.platform.log_event import log_event
@@ -81,11 +83,7 @@ def measurement_role_channels(preset: Any) -> dict[str, int]:
 
 def ensure_crossover_preview_ready(design_draft: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Refuse incomplete declarations before capture preset resolution."""
-    from jasper.active_speaker.declaration.draft import (  # lazy: reader boundary is patched by conductor tests
-        load_design_draft,
-    )
-
-    preview = build_crossover_preview(load_design_draft() if design_draft is None else design_draft)
+    preview = build_crossover_preview(declaration_draft.load_design_draft() if design_draft is None else design_draft)
     if preview.get("status") != "ready":
         messages = [
             str(issue.get("message") or issue.get("code"))
@@ -150,16 +148,13 @@ def _require_one_set_of_numbers(
     safety_profile: Mapping[str, Any], target_id: str, outputs: Mapping[str, str],
 ) -> None:
     """Refuse a role whose outputs would give the session different protection numbers (ADR-0477)."""
-    from jasper.active_speaker.declaration.excitation_limits import (  # lazy: test_correction_crossover_v2_conductor_context patches declaration.excitation_limits
-        effective_sweep_duration_limit_s, resolve_driver_excitation_ceilings,
-    )
     from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections  # lazy: import cost (NumPy)
 
     read: dict[str, dict[str, Any]] = {}
     for output, fingerprint in outputs.items():
         try:
-            band, cap = resolve_driver_excitation_ceilings(safety_profile, fingerprint)
-            sweep_s = effective_sweep_duration_limit_s(safety_profile, fingerprint)
+            band, cap = excitation_limits.resolve_driver_excitation_ceilings(safety_profile, fingerprint)
+            sweep_s = excitation_limits.effective_sweep_duration_limit_s(safety_profile, fingerprint)
         except (ExcitationSafetyPlanError, ValueError) as exc:
             raise _cap_refused(target_id, exc) from exc
         try:
@@ -177,20 +172,7 @@ def _require_one_set_of_numbers(
 
 def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None) -> V2ConductorContext:
     """Resolve confirmed limits before capture starts, not at play time."""
-    from jasper.active_speaker.declaration.commission_preset import (  # lazy: test_correction_crossover_v2_conductor_context patches declaration.commission_preset
-        resolve_commission_preset,
-    )
-    from jasper.active_speaker.declaration.draft import (  # lazy: reader boundary is patched by conductor tests
-        load_design_draft,
-    )
-    from jasper.active_speaker.declaration.excitation_limits import (  # lazy: test_correction_crossover_v2_conductor_context patches declaration.excitation_limits
-        effective_sweep_duration_limit_s, resolve_driver_excitation_ceilings, resolve_driver_measurement_band_hz,
-    )
-    from jasper.output.topology_store import (  # lazy: test_correction_crossover_v2_conductor_context pins the store lookup
-        load_output_topology,
-    )
-
-    topology = topology if topology is not None else load_output_topology()
+    topology = topology if topology is not None else topology_store.load_output_topology()
     # A subless passive main has no active crossover, so the gates below — all
     # asking whether an ACTIVE one is commissioned — are not questions about it.
     passive_mains = topology_is_subless_passive_mains(topology)
@@ -213,9 +195,9 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
                 level=logging.WARNING,
                 code=BASELINE_TOPOLOGY_CHANGED,
             )
-        draft = load_design_draft(topology=topology)
+        draft = declaration_draft.load_design_draft(topology=topology)
         preview = ensure_crossover_preview_ready(draft)
-    preset = resolve_commission_preset(topology, preview)
+    preset = commission_preset.resolve_commission_preset(topology, preview)
     if preset.way_count not in (1, 2):
         # Remove once the measurement programs support three driver roles (#5396).
         code = (REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS
@@ -223,7 +205,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         raise CrossoverV2Refused(REASON_REGISTRY[code].message, code=code)
     roles = required_driver_roles(preset.way_count)
     if draft is None:
-        draft = load_design_draft(topology=topology)
+        draft = declaration_draft.load_design_draft(topology=topology)
     safety_profile = draft.get("driver_safety_profile")
     try:
         require_driver_measurement_inputs(safety_profile or {})
@@ -282,10 +264,10 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
     sweep_duration_limits_s: dict[str, float] = {}
     for target_id, fingerprint in role_targets.items():
         try:
-            bands[target_id], caps[target_id] = resolve_driver_excitation_ceilings(
+            bands[target_id], caps[target_id] = excitation_limits.resolve_driver_excitation_ceilings(
                 safety_profile, fingerprint,
             )
-            sweep_duration_limits_s[target_id] = effective_sweep_duration_limit_s(
+            sweep_duration_limits_s[target_id] = excitation_limits.effective_sweep_duration_limit_s(
                 safety_profile, fingerprint,
             )
         except (ExcitationSafetyPlanError, ValueError) as exc:
@@ -295,7 +277,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         # A declared-metadata gap on this optional surface must never refuse a
         # session.
         try:
-            measurement_bands[role] = resolve_driver_measurement_band_hz(
+            measurement_bands[role] = excitation_limits.resolve_driver_measurement_band_hz(
                 safety_profile, role_targets[role],
             )
         except (ExcitationSafetyPlanError, ValueError):

@@ -15,7 +15,9 @@ from jasper.active_speaker.declaration.crossover import preset_crossover_geometr
 from jasper.active_speaker.declaration.draft import ActiveSpeakerDesignDraftError, load_design_draft
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
-from jasper.active_speaker.graph.output_contract import CONTRACT_UNCONFIGURED, classify_output_contract, topology_rear_cabinets
+from jasper.active_speaker.graph.output_contract import (
+    CONTRACT_UNCONFIGURED, classify_output_contract, topology_rear_cabinets,
+)
 from jasper.active_speaker.plan.programs import (
     IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, first_plan, programs_for_topology,
 )
@@ -25,6 +27,9 @@ from jasper.active_speaker.refusals import (
     SETUP_CALLS, SetupCall,
 )
 from jasper.active_speaker.rounds.bank import RoundBankError, list_rounds, resolve_round
+from jasper.active_speaker.rounds.evidence.readers import (
+    DERIVED_VIEWS, packet_driver_passbands_hz, packet_feature_classifications,
+)
 from jasper.active_speaker.rounds.setup_steps import next_program_action
 from jasper.active_speaker.state_paths import sessions_dir
 from jasper.active_speaker.takes.bundle import list_bundles, started_at_s
@@ -206,10 +211,6 @@ def _incumbent_record(value: Any, packet_gap: dict[str, Any] | None) -> dict[str
 
 def round_sections(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
     """A round's packet as the three sections a prescription author reads: declared, banked and applied."""
-    from jasper.active_speaker.rounds.evidence.readers import (  # lazy: import cost
-        DERIVED_VIEWS, packet_driver_passbands_hz, packet_feature_classifications,
-    )
-
     incumbent = _block(packet, "incumbent").get("from_applied_profile")
     return {"declared": _declared_section(packet_driver_passbands_hz(packet), packet, packet_gap),
             "banked": _banked_section(packet_feature_classifications(packet), _block(packet, DERIVED_VIEWS), packet,

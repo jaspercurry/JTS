@@ -20,6 +20,7 @@ from jasper.active_speaker.declaration.driver_targets import active_driver_targe
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.active_speaker.plan.movers import MOVER_ARM
 from jasper.audio_measurement.geometry.piston import NEAR_FIELD_MAX_DISTANCE_M, at_driver_near_field
+from jasper.audio_measurement.response.gating import NEAR_FIELD_EXEMPT
 from jasper.audio_measurement.stimulus.excitation import DECONV_PRE_GUARD_S, NEAR_FIELD_SILENCE_S, SWEEPS_PER_TAKE
 from jasper.output.speaker_layout import measurement_target_id, measurement_target_parts
 from jasper.output.topology import OutputTopology, topology_is_subless_passive_mains
@@ -318,10 +319,6 @@ def gate_exemption(kind: str | None, *, driver: str = "", distance_m: float | No
     """Why a take at this pose is read ungated: a seat pose is the room's own measurement; within the near-field
     distance of one driver the room reads about 40 dB down. A take's purpose never exempts it (ADR-0400).
     """
-    from jasper.audio_measurement.response.gating import (  # lazy: keeps jasper.web numpy-free (tests/test_correction_substream_ssot.py)
-        NEAR_FIELD_EXEMPT,
-    )
-
     if kind == POSE_KIND_SEAT:
         return POSE_KIND_SEAT
     return NEAR_FIELD_EXEMPT if at_driver_near_field(driver, distance_m) else None

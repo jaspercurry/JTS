@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.graph.output_contract import active_topology_requires_roleful_graph
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.output.dac import by_id as _dac_by_id
 from jasper.output.topology import OutputTopology, SpeakerGroup, crossover_speaker_groups, subwoofer_speaker_groups
@@ -100,8 +101,6 @@ def active_lane_capability_gap(
     declares no active outputd lane: the speaker then emits digital silence with every daemon healthy, and only a
     different layout or hardware fixes it. An unrecognized ``device_id`` is neither a gap nor ``None``.
     """
-
-    from jasper.active_speaker.graph.output_contract import active_topology_requires_roleful_graph  # lazy: import cost
 
     if not active_topology_requires_roleful_graph(topology):
         return None

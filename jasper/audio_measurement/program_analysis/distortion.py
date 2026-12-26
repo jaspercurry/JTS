@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from jasper.audio_measurement.mic.calibration import apply_calibration_curve
+from jasper.audio_measurement.program_analysis.response import deconvolve_window
 from jasper.audio_measurement.response import deconv
 from jasper.audio_measurement.response.magnitude import smooth_fractional_octave, thd_curve
 from jasper.audio_measurement.stimulus.harmonic_windows import (
@@ -438,8 +439,6 @@ def read_segment_distortion(
     measured clock drift, divided out of the reference before inversion so a
     drifted capture does not smear the images.
     """
-    from jasper.audio_measurement.program_analysis.response import deconvolve_window
-
     segment = program.segment(segment_id)
     sample_rate = int(program.sample_rate_hz)
     meta = segment_sweep_meta(segment)

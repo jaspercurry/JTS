@@ -18,6 +18,7 @@ from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
+from jasper.active_speaker.capture import admission as capture_admission, playback as capture_playback
 from jasper.active_speaker.capture.playback import ProgramPlaybackError
 from jasper.active_speaker.capture.playback_transaction import PlaybackTransaction
 from jasper.active_speaker.capture.program_transaction import (
@@ -28,10 +29,13 @@ from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefu
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.active_speaker.graph.output_contract import bass_extension_output_indexes, classify_output_contract
 from jasper.active_speaker.graph.running_graph import ActiveCommissioningAdmissionError, running_graph_fingerprint
+from jasper.active_speaker.graph.transfer import GraphTransferError
 from jasper.active_speaker.plan.phases import PHASE_CHECK
 from jasper.active_speaker.plan.spec import GRAPH_SCOPE_DRIVERS
 from jasper.active_speaker.takes.manifest import RecordStore
+from jasper.audio_measurement.stimulus import program as stimulus_program
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
+from jasper.camilla import apply as dsp_apply
 from jasper.camilla.client import CamillaConfigRejected
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.platform.log_event import log_event
@@ -128,16 +132,6 @@ def bind_program_playback_seams(
     bytes rather than the composed program; ``play_wav`` plays only bytes an allowed
     admission read.
     """
-    from jasper.active_speaker.capture.admission import (  # lazy: test_crossover_v2_program_transaction patches capture.admission
-        readmit_program_from_wav, readmit_summed_program_from_wav,
-    )
-    from jasper.active_speaker.capture.playback import (  # lazy: test_crossover_v2_program_transaction patches capture.playback
-        verified_program_aplay,
-    )
-    from jasper.camilla.apply import (  # lazy: test_crossover_v2_program_transaction patches camilla.apply.dsp_writer_lock
-        dsp_writer_lock,
-    )
-
     if not graph_yaml:
         raise ValueError("playback requires its installed measurement graph")
 
@@ -150,7 +144,7 @@ def bind_program_playback_seams(
         await confirm_graph_is_live(cam, graph_yaml)
         if before_play is not None:
             await before_play(program, artifact, phase or program.phase)
-        play = partial(verified_program_aplay, wav, wav_path, timeout_s=timeout_s)
+        play = partial(capture_playback.verified_program_aplay, wav, wav_path, timeout_s=timeout_s)
         observer = playback_observer.get()
         return await observer(program, play) if observer else await play()
 
@@ -173,8 +167,10 @@ def bind_program_playback_seams(
             side=side,
         )
         if not summed:
-            return wav, readmit_program_from_wav(program, io.BytesIO(wav), graph_yaml=graph_yaml, **arguments)
-        return wav, readmit_summed_program_from_wav(
+            return wav, capture_admission.readmit_program_from_wav(
+                program, io.BytesIO(wav), graph_yaml=graph_yaml, **arguments,
+            )
+        return wav, capture_admission.readmit_summed_program_from_wav(
             program, io.BytesIO(wav),
             graph_yaml=graph_yaml, graph_evidence=graph_evidence, **arguments,
         )
@@ -189,7 +185,7 @@ def bind_program_playback_seams(
     return {
         "play_wav": _play_wav,
         "readmit": _readmit,
-        "writer_lock": lambda: dsp_writer_lock(source="crossover_v2_program"),
+        "writer_lock": lambda: dsp_apply.dsp_writer_lock(source="crossover_v2_program"),
     }
 
 
@@ -211,10 +207,6 @@ def bind_program_composer(
     """Render each take once and bind admission, locked graph proof and playback.
     ``graph_yaml`` supplies the installed graph; ``before_play`` runs after its live
     proof, inside the same writer lock."""
-    from jasper.audio_measurement.stimulus.program import (  # lazy: test_crossover_v2_measurement_volume_drift patches write_program_wav
-        write_program_wav,
-    )
-
     ordinals = count()
     bundle_dir = Path(store.bundle_dir)
 
@@ -222,8 +214,7 @@ def bind_program_composer(
         expected_graph = graph_yaml()
         if not expected_graph:
             raise ValueError("playback has no installed measurement graph")
-        from jasper.active_speaker.graph.static_gain import scope_gains_db  # lazy: numerical analysis at composition
-        from jasper.active_speaker.graph.transfer import GraphTransferError  # lazy: numerical analysis at composition
+        from jasper.active_speaker.graph.static_gain import scope_gains_db  # lazy: import cost
 
         try:
             gains = (None if level_reference_yaml is None else {} if spec.graph_scope == "candidate" else scope_gains_db(
@@ -245,7 +236,7 @@ def bind_program_composer(
 
         def render() -> Any:
             wav_path.parent.mkdir(parents=True, exist_ok=True)
-            write_program_wav(str(wav_path), program)
+            stimulus_program.write_program_wav(str(wav_path), program)
             return store.identify_artifact(wav_rel)
 
         artifact = await asyncio.to_thread(render)

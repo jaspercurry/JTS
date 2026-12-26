@@ -12,14 +12,19 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Mapping, cast
 
 from jasper.active_speaker.capture.session_graph import MeasurementSessionGraph
-from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
+from jasper.active_speaker.capture.session_volume import (
+    DEFAULT_SESSION_VOLUME_STATE_PATH, SessionVolumeOpenResult, SessionVolumePlan, SessionVolumePlanError,
+    SessionVolumeRestoreResult, live_measurement_session,
+)
 from jasper.active_speaker.capture.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor, camilla_fader_reader
 from jasper.active_speaker.capture.wiring import confirm_graph_is_live
 from jasper.active_speaker.declaration.draft import load_design_draft
 from jasper.active_speaker.plan.spec import CANDIDATE_SCOPES
 from jasper.active_speaker.refusals import REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_VOLUME_RESTORE_DEFERRED
+from jasper.active_speaker.tune import applied as tune_applied
 from jasper.active_speaker.tune.apply.restore_wait import resilient_restore
 from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate
+from jasper.active_speaker.tune.base import candidate_from_design_draft
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate
 from jasper.active_speaker.tune.compile import (
     MeasurementGraphProfile, TuningGraphScope, compile_tuning_graph, emit_measurement_graph, park_muted_outputs,
@@ -27,6 +32,7 @@ from jasper.active_speaker.tune.compile import (
 from jasper.audio_measurement.mic.wired_capture import WiredSplMonitor
 from jasper.camilla.apply import dsp_writer_lock
 from jasper.camilla.volume_owner import volume_owner
+from jasper.measurement_window import window
 from jasper.mics.input_presence import voice_parked_no_mic
 from jasper.platform.log_event import log_event
 
@@ -66,11 +72,6 @@ async def isolation_hold(
     volume_state_path: str | Path | None = None,
     wall_clock_ceiling_s: float | None = None, plan: Any = None,
 ) -> AsyncIterator[IsolationHold]:
-    from jasper.active_speaker.capture.session_volume import (  # lazy: live plan binding
-        DEFAULT_SESSION_VOLUME_STATE_PATH, SessionVolumePlan, live_measurement_session,
-    )
-    from jasper.measurement_window.window import measurement_window  # lazy: coordinator boundary
-
     state_path = DEFAULT_SESSION_VOLUME_STATE_PATH if volume_state_path is None else Path(volume_state_path)
     busy = live_measurement_session(state_path=state_path, action=action)
     if busy is not None:
@@ -85,7 +86,7 @@ async def isolation_hold(
     # write like any other.
     # Where jasper-voice runs, a voice pause the window cannot hold, at entry or on
     # renewal, ends the run into the restore below (#5925, comment 5921678274).
-    async with measurement_window(skip_voice_pause=voice_parked_no_mic()):
+    async with window.measurement_window(skip_voice_pause=voice_parked_no_mic()):
         await plan.enforce_ceiling(volume_door)
         body_error: BaseException | None = None
         try:
@@ -112,10 +113,6 @@ async def level_window(
     The plan takes the claim and confirms the fader before the graph loads. The
     fader goes back here; the graph goes back after it, as the hold ends.
     """
-    from jasper.active_speaker.capture.session_volume import (  # lazy: live plan binding
-        SessionVolumeOpenResult, SessionVolumePlanError,
-    )
-
     if spl_monitor is None:
         raise MeasurementDoorRefused(REASON_MEASURE_SPL_CALIBRATION_REQUIRED, "A level window needs an SPL watch")
     if hold.window_open:
@@ -224,13 +221,6 @@ def bind_measurement_graph(
 ) -> Any:
     """Bind neutral driver and complete tuning graphs to one session owner."""
 
-    from jasper.active_speaker.tune.applied import (  # lazy: baseline compilation imports the door
-        load_applied_baseline_profile_state,
-    )
-    from jasper.active_speaker.tune.base import (  # lazy: candidate parts imports baseline compilation
-        candidate_from_design_draft,
-    )
-
     def emit_scoped(scope: str, candidate_id: str, branch_channels: Mapping[str, int],
                     cleared_layers: tuple[str, ...] = (), side: str = "") -> str:
         selected = None
@@ -250,7 +240,7 @@ def bind_measurement_graph(
     try:
         if candidate is None:
             try:
-                applied = load_applied_baseline_profile_state() or {}
+                applied = tune_applied.load_applied_baseline_profile_state() or {}
                 fingerprint = (applied.get("source") or {}).get("measured_candidate_fingerprint", "")
                 reference = find_banked_candidate(fingerprint).candidate
             except (CandidateBankRefusal, OSError, ValueError):

@@ -48,7 +48,7 @@ from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from jasper.audio_measurement.mic.frame_ledger import REPORT_KEY_CAPTURE_GAP_FRAMES, REPORT_KEY_CAPTURE_GAPS
 from jasper.audio_measurement.mic.gain import set_full_scale_gain
-from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
+from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS, read_card_usb_id
 from jasper.audio_measurement.stimulus.ramp import SPL_CEILING_EXCEEDED
 
 #: Discloses WHICH capture chain produced these counters.
@@ -225,8 +225,6 @@ def resolve_wired_mic(
     coincidental id can never resolve. Lowest card index wins when several match.
     Any probe error, including an unreadable or non-UTF-8 proc file, answers ``None``.
     """
-    from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS, read_card_usb_id
-
     known: dict[str, str] = {}
     for registry_key, spec in SUPPORTED_MODELS.items():
         for declared in spec.get("usb_ids") or ():

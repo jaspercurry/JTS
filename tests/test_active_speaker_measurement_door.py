@@ -286,7 +286,7 @@ async def test_the_interlock_refuses_before_anything_is_taken(tmp_path, box):
     busy = "another measurement holds the speaker"
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
-            "jasper.active_speaker.capture.session_volume.live_measurement_session",
+            "jasper.active_speaker.capture.door.live_measurement_session",
             lambda **kw: busy,
         )
         with pytest.raises(MeasurementDoorRefused) as caught:

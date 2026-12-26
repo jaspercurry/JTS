@@ -44,6 +44,7 @@ from jasper.active_speaker.run.take_verdict import assess, level_drift_verdict
 from jasper.active_speaker.run.walk import announce_run, pose_batch_screens, position_geometry, position_screen_keys
 from jasper.active_speaker.run.words import PLACE_MICROPHONE, take_counts
 from jasper.active_speaker.takes.manifest import RunManifest, driver_level_mismatches
+from jasper.active_speaker.tune import base as tune_base
 from jasper.active_speaker.tune.apply.restore_wait import resilient_restore
 from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
 from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S, WiredSplMonitor
@@ -202,14 +203,12 @@ async def run_plan(
     admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
     assessor: Callable[..., TakeVerdict] | None = None,
 ) -> RunManifest:
-    from jasper.active_speaker.tune.base import baseline_candidate_id  # lazy: baseline composition loads DSP analysis
-
     manifest.preset, manifest.layout = request.program, request.layout
     manifest.planned = [_planned_row(index, stop) for index, stop in enumerate(request.stops, 1)]
     try:
         resolve_request(request)
         try:
-            baseline_id = (baseline_candidate_id()
+            baseline_id = (tune_base.baseline_candidate_id()
                            if any(capture.spec.candidate_id == BASE_CANDIDATE for capture in captures) else "")
         except MeasurementGraphRefused as exc:
             raise LateralWalkRefused(exc.code, str(exc)) from exc

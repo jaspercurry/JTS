@@ -12,6 +12,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Sequence
 
+from jasper.active_speaker.graph.emit.pipeline import program_channel_count
 from jasper.active_speaker.plan.phases import PHASE_CHECK
 from jasper.active_speaker.plan.spec import branch_channels_for, solo_target
 from jasper.audio_measurement.stimulus.branch_program import build_branch_program
@@ -110,10 +111,6 @@ def compose_summed_program(excitation: SessionExcitation, spec: Any,
 def _solo_take(excitation: SessionExcitation, spec: Any) -> tuple[RoleBand, float, int]:
     """A driver pose's target and band, its take's ceiling (full scale under the
     target's cap and the run's fader), and the width of the graph that plays it."""
-    from jasper.active_speaker.graph.emit.pipeline import (  # lazy: import cost, the emitter package for one max()
-        program_channel_count,
-    )
-
     target = solo_target(spec)
     return (RoleBand(target, 0, excitation.target_bands[target]),
             back_off_gain(DRIVER_TAKE_CEILING_DBFS, excitation.session_volume_db, excitation.caps_dbfs[target]),

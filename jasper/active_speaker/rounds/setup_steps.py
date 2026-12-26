@@ -37,7 +37,7 @@ def next_program_action(
     programs: tuple[str, ...],
 ) -> dict[str, Any]:
     """Choose from applied layers and each program's latest round, current before stale."""
-    from jasper.active_speaker.tune.applied import applied_layers  # lazy: baseline imports measurement
+    from jasper.active_speaker.tune.applied import applied_layers  # lazy: import cost
 
     # Decision d18 / ADR-0301: the trial verifies an apply; a new baseline round is not required.
     layers = applied_layers(profile)
@@ -78,8 +78,8 @@ def build_commissioning_view(
     recent_rounds: Mapping[str, Mapping[str, Any]] | None = None,
     programs: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
-    from jasper.active_speaker.tune.applied import APPLIED_PROFILE_DISPLACED  # lazy: baseline imports measurement
-    from jasper.active_speaker.tune.review import reviewed_candidate_refusal  # lazy: the review compiles graphs
+    from jasper.active_speaker.tune.applied import APPLIED_PROFILE_DISPLACED  # lazy: import cost
+    from jasper.active_speaker.tune.review import reviewed_candidate_refusal  # lazy: import cost
 
     draft, preview, review = design_draft or {}, crossover_preview or {}, baseline_profile or {}
     programs = programs_for_topology(topology) if programs is None else programs
@@ -148,7 +148,7 @@ def load_commissioning_view(topology: OutputTopology | None = None, *, review: b
     """Commissioning inputs for /sound/ and the crossover envelope. The review compiles and proves the tune; the next
     program and the offered programs need none.
     """
-    from jasper.active_speaker.takes.round_inputs import latest_banked_rounds  # lazy: reader imports baseline
+    from jasper.active_speaker.takes.round_inputs import latest_banked_rounds  # lazy: import cost
     from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: import cost
     from jasper.active_speaker.tune.base import declared_layer_fingerprints  # lazy: import cost (graph compilation)
     from jasper.active_speaker.tune.review import compile_commissioning_profile  # lazy: import cost (graph compilation)
