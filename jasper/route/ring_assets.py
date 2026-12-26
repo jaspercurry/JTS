@@ -72,10 +72,6 @@ class RingAssetPresence:
     conf_present: bool
     shm_dir_present: bool
 
-    @property
-    def all_present(self) -> bool:
-        return self.so_present and self.conf_present and self.shm_dir_present
-
     def missing(self) -> tuple[str, ...]:
         out: list[str] = []
         if not self.so_present:

@@ -14,8 +14,7 @@ from contextlib import ExitStack
 
 from jasper.fanin.coupling import COUPLING_SHM_RING
 from jasper.platform.log_event import log_event
-from jasper.platform import (
-    env_load, )
+from jasper.platform import env_load
 from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.logging_setup import configure_logging
 from jasper.volume.volume_process import install_env_canonical_target_provider
@@ -128,26 +127,6 @@ def _run_entry_verb(args) -> int:
     # JASPER_CAMILLA_{CHUNKSIZE,TARGET_LEVEL} and not the defaults (chunksize 1024). setdefault
     # semantics keep an explicit shell override winning.
     env_load.load_env_files()
-
-    # Converge the ACTIVE endpoint before the ring convergence reads it, UNATTENDED PATH ONLY. A
-    # refusal is NOT an abort: it leaves the box as it found it.
-    if args.auto:
-        from jasper.control.fanin_converge import converge_active_endpoint  # lazy: import cost, --auto only
-
-        # Guarded because this step runs BEFORE the rest of the pass: a convergence that cannot
-        # decide must cost the box its convergence, never its reconcile. A corrupt fanin.env
-        # arrives as ``UnicodeDecodeError`` (a ``ValueError``).
-        try:
-            converge_active_endpoint(reason=args.reason)
-        except (OSError, ValueError) as exc:
-            log_event(
-                logger,
-                "fanin.converge",
-                result="converge_raised",
-                reason=args.reason,
-                detail=f"{type(exc).__name__}: {exc}",
-                level=logging.ERROR,
-            )
 
     if args.auto:
         auto = reconcile_auto(reason=args.reason)

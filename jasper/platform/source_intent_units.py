@@ -102,12 +102,6 @@ def operation_ceiling_sec(timeout: float, *, reset_failed: bool) -> float:
     return preamble + timeout + _CLIENT_SOCKET_MARGIN_SEC
 
 
-# Bound on ``jasper.control.fanin_converge``'s blocking start of the audio-hardware
-# reconciler. A timeout costs only a delayed marker re-derivation, which the next
-# udev/boot/deploy event converges anyway.
-_HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
-
-
 # --- The ceiling one `--auto` pass needs -------------------------------------
 #
 # TimeoutStartSec of ``jasper-fanin-coupling-auto.service`` must outlast the blocking work
@@ -115,14 +109,11 @@ _HARDWARE_RECONCILE_TIMEOUT_SEC = 15.0
 # ``restart_broker.manage_units`` repeats a call directly on ``BrokerUnavailable``; that
 # time comes out of the headroom below.
 
-# Entry-lock wait (10 s), convergence gate/graph/applied-record reads (4 s), the baseline
-# re-emit (25 s, an unmeasured allowance for its imports, compile and proof on a Pi Zero
-# 2 W), and two :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS` waits
-# (10 s each: the combo write and the fanin write).
-_COUPLING_AUTO_NON_DAEMON_WORK_SEC = 59.0
+# Entry-lock wait (10 s) and two :data:`~jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS`
+# waits (10 s each: the combo write and the fanin write).
+_COUPLING_AUTO_NON_DAEMON_WORK_SEC = 30.0
 COUPLING_AUTO_ENUMERATED_WORST_SEC = (
     _COUPLING_AUTO_NON_DAEMON_WORK_SEC
-    + operation_ceiling_sec(_HARDWARE_RECONCILE_TIMEOUT_SEC, reset_failed=False)
     # ``reconcile_coupling`` restarts outputd and fan-in; when its fan-in restart
     # fails, the USB combo asks for one more.
     + 3 * operation_ceiling_sec(8.0, reset_failed=True)
@@ -130,7 +121,7 @@ COUPLING_AUTO_ENUMERATED_WORST_SEC = (
 # :func:`~jasper.route.coupling._reconcile_camilla` has NO timeout of its own, so no finite
 # ceiling covers the pass and this headroom is a courtesy. Removal condition: that call
 # carries its own bound.
-_COUPLING_AUTO_CEILING_HEADROOM_SEC = 270.0
+_COUPLING_AUTO_CEILING_HEADROOM_SEC = 319.0
 COUPLING_AUTO_TIMEOUT_START_SEC = (
     COUPLING_AUTO_ENUMERATED_WORST_SEC + _COUPLING_AUTO_CEILING_HEADROOM_SEC
 )

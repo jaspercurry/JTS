@@ -47,7 +47,6 @@ from jasper.camilla.config_contract import (
     parse_camilla_devices_config,
 )
 from jasper.cli.active_speaker import _baseline_reemit_endpoint, main
-from jasper.control.fanin_converge import _ring_gates
 from jasper.fanin import ring_conf, ring_header
 from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
@@ -69,8 +68,6 @@ from jasper.fanin.coupling import (
     ring_active_endpoint_armed,
 )
 from jasper.multiroom.active_profile import build_grouped_profile
-from jasper.output import topology_store
-from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import save_output_topology
 from jasper.platform import atomic_io
 from jasper.platform.env_file import read_env_file
@@ -83,12 +80,10 @@ from jasper.route.transport_coherence import transport_coherence_errors, transpo
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, flat_program_graph_block
 from jasper.web.correction_crossover_v2_apply import apply_candidate
 from tests.active_speaker_fixtures import (
-    _active_topology, bank_applied_fixture, compile_applied_fixture, declare_applied_fixture,
-    _full_range_stereo, mono_output_topology, _subwoofer_topology, _two_way_preset,
+    _active_topology, compile_applied_fixture, _full_range_stereo, mono_output_topology, _subwoofer_topology, _two_way_preset,
     valid_camilla_config,
 )
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
-from tests.active_speaker.rear.test_audition import _applied_profile
 from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
 from tests.transport_camilla_fixtures import (
@@ -290,71 +285,6 @@ def test_the_active_ring_is_a_recognized_output_endpoint(tmp_path):
 
     assert evidence.endpoint_recognized is True, evidence
     assert evidence.devices["playback_device"] == RING_ACTIVE_PLAYBACK_DEVICE
-
-
-def test_the_unattended_pass_asks_the_roleful_gate_first():
-    """It is the refusal that the operator of a crossover box must read."""
-    assert _ring_gates()[0][0] == "ring_roleful_unattended"
-
-
-def _corrupt_topology(*_args, **_kwargs):
-    raise OutputTopologyError("corrupt")
-
-
-@pytest.mark.parametrize(("applied", "ready", "reason"), [
-    (lambda topology: _applied(topology), True, ""),
-    (lambda _topology: None, False, "no applied active-speaker profile"),
-    (lambda topology: _applied(topology, topology_id="another-dac"), False, "ValueError"),
-    # A real DAC swap: the hardware moved under the applied record.
-    (lambda topology: _applied(topology, woofer="a-different-box"), False, "measurement_candidate_speaker_mismatch"),
-    (None, False, "no applied active-speaker profile"),
-], ids=["proven", "none-applied", "other-topology", "other-driver", "corrupt-record"])
-def test_the_unattended_arm_of_a_roleful_box_needs_a_baseline_for_these_drivers(
-    monkeypatch, tmp_path, applied, ready, reason
-):
-    """Whether the applied tune still matches the live graph is
-    ``applied_profile_displacement``'s question."""
-    topology = _active_topology("mono", "active_2_way")
-    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", str(tmp_path / "sessions"))
-    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "absent.yml"))
-    monkeypatch.setattr(topology_store, "load_output_topology_strict", lambda *a, **k: topology)
-    declare_applied_fixture(monkeypatch, topology, _applied(topology))
-    monkeypatch.setattr(tune_applied, "applied_profile_displacement", _never)
-    if applied is None:
-        _corrupt_record(monkeypatch, tmp_path)
-    else:
-        monkeypatch.setattr(tune_applied, "load_applied_baseline_profile_state", lambda *a, **k: applied(topology))
-
-    ok, detail = ring_readiness.ring_roleful_unattended_ready()
-
-    assert ok is ready, detail
-    assert reason in detail
-    assert ready or "jasper-fanin-coupling-reconcile shm_ring" in detail
-
-
-@pytest.mark.parametrize(("load", "ready"), [(lambda *a, **k: _full_range_stereo(), True), (_corrupt_topology, False)],
-                         ids=["passive-box", "unreadable-topology"])
-def test_the_roleful_gate_admits_a_passive_box_and_no_box_it_cannot_read(monkeypatch, load, ready):
-    monkeypatch.setattr(topology_store, "load_output_topology_strict", load)
-    assert ring_readiness.ring_roleful_unattended_ready()[0] is ready
-
-
-def _applied(topology, *, woofer: str | None = None, topology_id: str | None = None):
-    applied = _applied_profile(topology)
-    snapshot = applied["recomposition_snapshot"]
-    if woofer:
-        snapshot["preset"]["drivers"]["woofer"]["model"] = woofer
-    bank_applied_fixture(applied)
-    if topology_id:
-        snapshot["topology_id"] = topology_id
-    return applied
-
-
-def _corrupt_record(monkeypatch, tmp_path):
-    """Bytes that no UTF-8 reader accepts."""
-    record = tmp_path / "baseline_profile.json"
-    record.write_bytes(b'{"status": "applied", "x": "\xff\xfe not utf-8"}')
-    monkeypatch.setattr(tune_applied, "baseline_profile_state_path", lambda *a, **k: record)
 
 
 def test_the_stale_active_ring_file_is_deleted_like_the_other_two(tmp_path, monkeypatch):

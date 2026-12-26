@@ -4,9 +4,8 @@
 
 """Ring readiness: what this box can be proved to declare about the ring.
 
-Read-only. Every gate answers ``(ok, detail)`` and fails closed (ADR-0100).
-:mod:`jasper.control.fanin_converge` runs them. Heavy imports stay lazy because
-``jasper.route.plan`` imports this module (ADR-0226).
+Read-only. Heavy imports stay lazy because ``jasper.route.plan`` imports this
+module (ADR-0226).
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.graph import ring_wire
-from jasper.active_speaker.tune.bank import CandidateBankRefusal
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
 from jasper.camilla.config_contract import (
@@ -41,9 +39,6 @@ from jasper.route.grouping_ring import (
     GROUPING_RING_PCM,
 )
 from jasper.platform.paths import crossover_statefile
-
-
-RingGate = Callable[[], tuple[bool, str]]
 
 
 @dataclass(frozen=True)
@@ -354,15 +349,6 @@ def ring_wire_caps_ready() -> tuple[bool, str]:
     return support.ok, support.detail
 
 
-def ring_assets_ready() -> tuple[bool, str]:
-    """Without the ioplug, the conf.d and the shm directory CamillaDSP would crash-loop on
-    a graph whose devices do not resolve."""
-    presence = ring_assets.ring_asset_presence()
-    if presence.all_present:
-        return True, "ring platform assets present (ioplug .so + conf.d + shm dir)"
-    return False, "ring platform assets incomplete: " + "; ".join(presence.missing())
-
-
 def graph_at_active_ring_endpoint(
     graph: LoadedCamillaGraph,
 ) -> tuple[bool, str]:
@@ -435,47 +421,4 @@ def graph_at_active_ring_endpoint(
     return True, (
         f"at the ACTIVE ring endpoint, stating the box's ring wire "
         f"({wire.sample_format})"
-    )
-
-
-def ring_roleful_unattended_ready() -> tuple[bool, str]:
-    """Admit an applied candidate that matches the live declaration."""
-    from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: import cost
-    from jasper.active_speaker.tune.base import candidate_from_applied_profile  # lazy: import cost
-    from jasper.active_speaker.tune.compile import (  # lazy: import cost
-        load_tuning_declaration, require_candidate_speaker_identity,
-    )
-    from jasper.active_speaker.graph.output_contract import classify_output_contract  # lazy: import cost
-    from jasper.output.topology import OutputTopologyError  # lazy: import cost
-    from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
-
-    try:
-        topology = load_output_topology_strict()
-        contract = classify_output_contract(topology)
-    except (OutputTopologyError, OSError, ValueError) as exc:
-        return False, (
-            f"topology unreadable ({exc}); an unattended pass cannot prove this "
-            "box is not roleful, so it leaves the graph alone (fail-closed)"
-        )
-    if not contract.requires_roleful_graph:
-        return True, "topology is not roleful"
-
-    stale_detail = ""
-    applied = load_applied_baseline_profile_state()
-    if applied is not None:
-        try:
-            if (applied.get("recomposition_snapshot") or {}).get("topology_id") != topology.topology_id:
-                raise ValueError("applied_topology_mismatch")
-            declaration = load_tuning_declaration(topology)
-            candidate = candidate_from_applied_profile(topology, applied)
-            require_candidate_speaker_identity(candidate, declaration.preset)
-            return True, "roleful applied candidate matches the live speaker declaration"
-        except (CandidateBankRefusal, OSError, ValueError) as exc:
-            stale_detail = str(getattr(exc, "code", type(exc).__name__))
-
-    return False, (
-        "roleful topology, and the applied baseline is not proven "
-        f"({stale_detail or 'no applied active-speaker profile on this box'}). "
-        "Leaving the graph where it is; re-apply the speaker profile at "
-        "/sound/speaker/, then run `jasper-fanin-coupling-reconcile shm_ring`."
     )

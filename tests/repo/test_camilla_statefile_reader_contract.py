@@ -14,7 +14,6 @@ from jasper.route import plan as audio_plan
 from jasper.active_speaker.graph.proof import loaded_graph as env_mod
 from jasper.cli.doctor import correction as doctor_correction
 from jasper.multiroom import leader_config
-from jasper.platform.paths import DEFAULT_CAMILLA_STATEFILE, camilla_statefile
 
 
 def _pipe_wired_config(tmp_path: Path) -> Path:
@@ -126,37 +125,6 @@ def test_runtime_plan_delegates_to_the_canonical_reader(
     assert plan.camilla_config_hash == audio_plan.camilla_config_hash_for_path(
         str(config)
     )
-
-
-def test_converge_passes_the_owner_resolved_statefile(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-) -> None:
-    """``--statefile`` and the check it guards must name ONE statefile."""
-
-    from jasper.control import fanin_converge as converge
-
-    seen: list[list[str]] = []
-
-    def fake_main(argv: list[str]) -> int:
-        seen.append(list(argv))
-        return 0
-
-    monkeypatch.setattr("jasper.cli.active_speaker.main", fake_main)
-
-    override = str(tmp_path / "override.yml")
-    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", override)
-    converge._reemit_graph_at_ring()
-    assert seen == [
-        ["baseline-reemit", "--endpoint", "ring", "--statefile", override]
-    ]
-
-    seen.clear()
-    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", "")
-    converge._reemit_graph_at_ring()
-    assert seen == [
-        ["baseline-reemit", "--endpoint", "ring", "--statefile", str(DEFAULT_CAMILLA_STATEFILE)]
-    ]
-    assert camilla_statefile() == DEFAULT_CAMILLA_STATEFILE
 
 
 def test_leader_pipe_path_delegates_to_the_canonical_reader(

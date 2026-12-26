@@ -344,19 +344,13 @@ def test_a_deliberate_restart_clears_only_a_crash_budget_daemon(monkeypatch):
     calls = _units(monkeypatch)
 
     assert coupling._restart_outputd(reason="t") == (True, "")
-    assert coupling.start_audio_hardware_reconcile(reason="t") == (True, "")
 
     assert [call[:2] for call in calls] == [
-        (coupling.OUTPUTD_UNIT, "reset-failed"), (coupling.OUTPUTD_UNIT, "restart"),
-        (coupling.AUDIO_HARDWARE_RECONCILE_UNIT, "start")]
-    # The oneshot blocks: the caller returns with the env actions re-emitted.
-    assert calls[-1][2:] == (False, 15.0)
+        (coupling.OUTPUTD_UNIT, "reset-failed"), (coupling.OUTPUTD_UNIT, "restart")]
     # The broker permits each of these verbs, or the defence degrades to a
-    # warning for every restart. It denies the oneshot a reset.
+    # warning for every restart.
     assert "reset-failed" in restart_broker.ALLOWED_VERBS
     assert all(restart_broker._unit_allowed_for_verb(unit, "reset-failed") for unit in coupling._CRASH_BUDGET_UNITS)
-    assert [restart_broker._unit_allowed_for_verb(coupling.AUDIO_HARDWARE_RECONCILE_UNIT, verb)
-            for verb in ("start", "reset-failed")] == [True, False]
 
 
 def test_repeated_config_applies_never_reach_fanin_start_limit_reboot(monkeypatch):

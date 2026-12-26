@@ -715,8 +715,8 @@ def check_ring_transport_park() -> CheckResult:
     ``jasper.control.transport_eligibility``.
 
     Three shapes there are operator signals and not parks: the ADR-0184 coverage
-    seam, a converge refusal, and ADR-0189's mirror of the seam. Each is an ``ok``
-    carrying its reason. ``unclassified`` is a ``warn``: the ring cannot serve that
+    seam, a graph off its armed endpoint, and ADR-0189's mirror of the seam. Each is
+    an ``ok`` carrying its reason. ``unclassified`` is a ``warn``: the ring cannot serve that
     box.
     """
     label = "ring transport parks"
@@ -755,10 +755,9 @@ def check_ring_transport_park() -> CheckResult:
             return CheckResult(
                 label,
                 "ok",
-                f"the ring can serve this box, but {refusal}. Not parked — the "
+                f"the ring can serve this box, but {refusal}. Not parked: the "
                 "graph it already had keeps playing, so nothing is claimed to "
-                "the household. Re-emit the active-speaker baseline onto the "
-                "ring endpoint if sound is missing.",
+                "the household.",
                 reason=REASON_TRANSPORT_CONVERGE_REFUSED,
             )
         if state.get("endpoint_armed_without_active_modes"):

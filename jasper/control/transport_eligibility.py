@@ -126,10 +126,8 @@ def _endpoint_graph_refusal() -> str | None:
 
     The shape the named classes and ADR-0184's seam all miss: a box the ring can
     serve, whose active lane is armed, whose program was never moved onto
-    that endpoint. :mod:`jasper.control.fanin_converge` refuses such a box on
-    every unattended pass and leaves it as it found it. Not a park class: the
-    graph already loaded keeps running, so "this box emits nothing" would be
-    false.
+    that endpoint. No unattended pass moves it. Not a park class: the graph
+    already loaded keeps running, so "this box emits nothing" would be false.
 
     Answers only when it positively read a graph: an unreadable one is unknown,
     not a refusal.
@@ -145,8 +143,8 @@ def _endpoint_graph_refusal() -> str | None:
         return None
     return (
         "outputd's active lane is armed, but the loaded "
-        f"CamillaDSP graph is not at that endpoint ({detail}), so the converge "
-        "pass refuses every time and leaves the box as it found it"
+        f"CamillaDSP graph is not at that endpoint ({detail}). To move it: "
+        f"{ACTIVE_ENDPOINT_REMEDY}"
     )
 
 
