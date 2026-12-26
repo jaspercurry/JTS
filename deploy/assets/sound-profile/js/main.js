@@ -63,6 +63,7 @@ import {
   var limits = Object.assign({}, LIMIT_DEFAULTS);
 
   var draft = FLAT();          // working profile in the Draft tab
+  var peqDraft = null;         // its PEQ settings while Simple shows and no slider moved
   var allCollapsed = false;
 
   var applied = FLAT();        // persisted profile
@@ -651,13 +652,13 @@ import {
     requestLiveSource({immediate: true});
   }
   function newDraft() {
-    draft = FLAT(); eqEditor.editing = {kind: 'new'}; eqEditor.mode = 'simple'; eqEditor.activeBand = 0; resetEqEditor();
+    draft = FLAT(); peqDraft = null; eqEditor.editing = {kind: 'new'}; eqEditor.mode = 'simple'; eqEditor.activeBand = 0; resetEqEditor();
     eqEditor.view = 'draft'; status(''); render(); requestLiveSource({immediate: true});
   }
   function editEntry(id) {
     var entry = entryById(id);
     if (!entry) return;
-    draft = normalizeProfile(entry.profile);
+    draft = normalizeProfile(entry.profile); peqDraft = null;
     eqEditor.editing = {kind: entry.kind === 'custom' ? 'user' : 'preset', id: entry.id, name: entry.name};
     eqEditor.mode = draft.parametric_bands.length ? 'peq' : 'simple';
     eqEditor.activeBand = 0; resetEqEditor(); eqEditor.view = 'draft';
@@ -750,6 +751,7 @@ import {
     // Every tick updates the draft and the local graph only. The live draft goes out on
     // 'change' (release or keyboard step): one per tick would duck audio per tick (#3309).
     if (field) {
+      peqDraft = null;
       draft.simple_eq[field] = clamp(ev.target.value, -limits.simple_gain_db, limits.simple_gain_db);
       var readout = el('view-body').querySelector('[data-readout-field="' + field + '"]');
       if (readout) readout.textContent = fmtDb(draft.simple_eq[field]);
@@ -815,8 +817,12 @@ import {
         });
         if (nearest) newSimple[slot.field] = clamp(nearest.gain_db, -limits.simple_gain_db, limits.simple_gain_db);
       });
+      peqDraft = {simple_eq: draft.simple_eq, parametric_bands: draft.parametric_bands};
       draft.simple_eq = newSimple;
       draft.parametric_bands = [];
+    } else if (peqDraft) {
+      Object.assign(draft, peqDraft);
+      eqEditor.activeBand = 0;
     } else {
       draft.parametric_bands = (eqEditor.simpleBands || []).filter(function(s) {
         return Math.abs(draft.simple_eq[s.field] || 0) >= ACTIVE_GAIN_EPSILON_DB;
@@ -847,7 +853,7 @@ import {
     onDraftChanged(true);
   }
   function resetDraft() {
-    draft = sourceProfile();
+    draft = sourceProfile(); peqDraft = null;
     if (eqEditor.editing.kind !== 'new') draft = withIdentity(draft, eqEditor.editing.id, eqEditor.editing.name);
     eqEditor.mode = draft.parametric_bands.length ? 'peq' : 'simple';
     eqEditor.activeBand = 0; resetEqEditor();

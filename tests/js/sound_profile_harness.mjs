@@ -120,7 +120,8 @@ const basePayload = {
   limits: {
     simple_gain_db: 12, advanced_gain_db: 12, max_parametric_bands: 8,
     min_freq_hz: 20, max_freq_hz: 20000, min_q: 0.2, max_q: 10,
-    simple_bands: [], headroom_trim_max_db: 12,
+    cut_max_q: 1.4, headroom_trim_max_db: 12, volume_floor_min_db: -60, volume_floor_max_db: -10, volume_floor_default_db: -50,
+    simple_bands: [{ key: "bass", field: "bass_db", label: "Bass", freq_hz: 100, type: "Lowshelf" }],
   },
   curves: [{ id: "flat", filters: [] }],
   profile_library: library,
@@ -238,7 +239,7 @@ function setupHarness(fetchHandler, options = {}) {
       dataset: Object.fromEntries(Object.entries(attrs).filter(([key]) => key.startsWith('data-'))
         .map(([key, value]) => [key.slice(5), value])),
       closest(selector) {
-        return selector === "[data-act]" && 'data-act' in attrs ? this : null;
+        return selector.slice(1, -1) in attrs ? this : null;
       },
     };
     for (const fn of viewBody._listeners.click || []) {
@@ -428,6 +429,34 @@ async function testEqSliderDragSendsNoLiveAudioUntilRelease() {
     fail("releasing the slider ('change') should send exactly one live-draft", { liveDraftRequests });
   }
   return { eqSliderDragSendsNoLiveAudioUntilRelease: true };
+}
+
+// Simple plays its own gains only; the PEQ bands come back until a slider moves.
+async function testASwitchToSimpleKeepsThePeqBands() {
+  const liveDrafts = [];
+  const harness = setupHarness(baseFetch({
+    "./live-draft": (_path, options = {}) => {
+      liveDrafts.push(JSON.parse(options.body).profile);
+      return Promise.resolve(response({ live_status: "live" }));
+    },
+  }), { mode: "eq" });
+  await harness.flush(); await harness.flush();
+  const toMode = async (mode) => {
+    harness.dispatchClick({ "data-mode": mode });
+    for (let i = 0; i < 4; i += 1) await harness.flush();
+    return liveDrafts.at(-1).parametric_bands.length;
+  };
+  harness.dispatchClick({ "data-act": "new-draft" });
+  await toMode("peq");
+  for (let i = 0; i < 4; i += 1) harness.dispatchClick({ "data-act": "add-band" });
+  const untouched = [await toMode("simple"), await toMode("peq")];
+  await toMode("simple");
+  harness.dispatchInput({ "data-field": "bass_db" }, "3");
+  const moved = await toMode("peq");
+  if (JSON.stringify([...untouched, moved]) !== "[0,4,1]") {
+    fail("Simple should send no PEQ band, and give the bands back while no slider moved", { untouched, moved });
+  }
+  return { aSwitchToSimpleKeepsThePeqBands: true };
 }
 
 // Every way INTO the name box re-seeds the whole naming record, so every way
@@ -910,6 +939,7 @@ results.push(await testCardioidCompareStaysMountedAcrossTabs());
 const liveTabResult = await testLiveTabReplay();
 results.push(liveTabResult);
 results.push(await testEqSliderDragSendsNoLiveAudioUntilRelease());
+results.push(await testASwitchToSimpleKeepsThePeqBands());
 results.push(await testCancellingTheNameBoxClosesIt());
 results.push(await testVolumeFloorRequiresExplicitSaveButAuditionsDraft());
 results.push(await testBlockedSettingsSaveRendersOnTheCard());
