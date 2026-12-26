@@ -30,7 +30,6 @@ from __future__ import annotations
 import functools
 import html
 import logging
-import os
 import re
 import time
 import urllib.parse
@@ -756,7 +755,6 @@ def _parse_callback_url(pasted: str) -> tuple[str, str] | None:
 def _pkce_flow(cfg: dict[str, Any], cache_path: str, *, state: str | None = None) -> Any:
     from spotipy.oauth2 import SpotifyPKCE
     client_id, mode = _creds(cfg)
-    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
     return SpotifyPKCE(
         client_id=client_id,
         redirect_uri=_redirect_uri_for_mode(mode, cfg),
@@ -846,14 +844,8 @@ def _handle_start(
     if not valid_account_name(name):
         raise Refused("Invalid name (letters/digits/_- only)", render=page)
 
-    registry = Registry.load(cfg["registry_path"])
-    cache_path = default_cache_path_for(name)
-    registry.add_or_update(Account(name=name, cache_path=cache_path))
-    with saving(render=page):
-        registry.save()
-
     nonce = new_nonce()
-    auth = _pkce_flow(cfg, cache_path, state=nonce)
+    auth = _pkce_flow(cfg, default_cache_path_for(name), state=nonce)
     authorize_url = auth.get_authorize_url()
     _PENDING_FLOWS.add(nonce, (name, auth.code_verifier, auth.code_challenge))
 
@@ -932,15 +924,26 @@ def _exchange_code(
     cfg: dict[str, Any], account_name: str, code: str,
     verifier: str, challenge: str,
 ) -> None:
-    registry = Registry.load(cfg["registry_path"])
-    account = registry.get(account_name)
-    if account is None:
-        raise RuntimeError(f"unknown account: {account_name}")
-    auth = _pkce_flow(cfg, account.cache_path)
+    """Save the token, then the account that points to it. A sign-in that fails
+    adds no account and leaves a stored one as it was."""
+    stored = Registry.load(cfg["registry_path"]).get(account_name)
+    stored_path = stored.cache_path if stored else ""
+    cache_path = stored_path or default_cache_path_for(account_name)
+    auth = _pkce_flow(cfg, cache_path)
     # Both halves: see `_PENDING_FLOWS`.
     auth.code_verifier = verifier
     auth.code_challenge = challenge
     auth.get_access_token(code, check_cache=False)
+    if stored_path:
+        return
+    registry = Registry.load(cfg["registry_path"])
+    registry.add_or_update(Account(name=account_name, cache_path=cache_path))
+    try:
+        registry.save()
+    except OSError:
+        # No page can remove a token that no account points to.
+        delete_env_file(cache_path)
+        raise
 
 
 def _handle_remove(

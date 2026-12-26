@@ -448,14 +448,11 @@ def test_reset_beats_the_systemd_env_snapshot(patched_common, tmp_path, monkeypa
 def test_start_redirects_to_google_authorize(patched_common, tmp_path):
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     fake = _post_handler(cfg, "/start", {"name": "jasper"})
-    fake_registry = mock.Mock()
     fake_flow = SimpleNamespace(
         authorization_url=lambda **k: ("https://accounts.google.com/o/oauth2/auth?x=1", "jasper"),
         code_verifier="verifier123",
     )
-    with mock.patch.object(google_setup.GoogleRegistry, "load", return_value=fake_registry), \
-         mock.patch.object(google_setup, "default_token_path_for", return_value="/tok"), \
-         mock.patch.object(google_setup, "_build_flow", return_value=fake_flow) as bf:
+    with mock.patch.object(google_setup, "_build_flow", return_value=fake_flow) as bf:
         fake.do_POST()
     # The PKCE verifier and account name are stashed under an unguessable nonce.
     loc = patched_common.send_see_other.call_args.args[1]
@@ -483,11 +480,7 @@ def test_start_uses_creds_rewritten_under_a_running_server(patched_common, tmp_p
         handler_cls, "/start",
         body=_form_body({"name": "jasper"}), cookie=CSRF,
     )
-    with mock.patch.object(google_setup.GoogleRegistry, "load",
-                           return_value=mock.Mock()), \
-         mock.patch.object(google_setup, "default_token_path_for",
-                           return_value="/tok"):
-        fake.do_POST()
+    fake.do_POST()
 
     loc = patched_common.send_see_other.call_args.args[1]
     query = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query)
@@ -580,6 +573,59 @@ def test_callback_exchanges_code_and_restarts(patched_common, tmp_path):
     assert google_setup._PENDING_FLOWS.consume("nonce123") is None
     assert patched_common.restart_voice_daemon.called
     assert "Linked" in _flash(patched_common.send_see_other)
+
+
+def test_a_sign_in_that_does_not_finish_changes_no_account(
+    patched_common, monkeypatch, tmp_path,
+):
+    path = tmp_path / "accounts.json"
+    token = tmp_path / "tokens" / "britt.json"
+    monkeypatch.setattr(google_setup, "default_token_path_for", lambda name: str(token))
+    monkeypatch.setattr(
+        google_setup, "_fetch_userinfo", lambda access: {"email": "britt@example.com"},
+    )
+    cfg = _cfg(
+        creds_path=_write_creds(tmp_path / "creds.env"), registry_path=str(path),
+    )
+
+    def files():
+        return [p.read_bytes() if p.exists() else None for p in (path, token)]
+
+    def sign_in(refresh_token, **fetch):
+        before = files()
+        flow = SimpleNamespace(
+            authorization_url=lambda **k: ("https://accounts.google.com/", ""),
+            code_verifier="v", fetch_token=mock.Mock(**fetch),
+            credentials=SimpleNamespace(
+                refresh_token=refresh_token, scopes=None, token_uri=None, token="",
+            ),
+        )
+        with mock.patch.object(google_setup, "_build_flow", return_value=flow) as bf:
+            _post_handler(cfg, "/start", {"name": "britt"}).do_POST()
+            assert files() == before
+            nonce = bf.call_args.kwargs["state"]
+            _make_bound_handler(cfg, f"/callback?code=abc&state={nonce}").do_GET()
+
+    def failed_sign_ins_change_nothing():
+        before = files()
+        sign_in("refused", side_effect=OSError("offline"))
+        assert files() == before
+        with mock.patch.object(
+            google_setup.GoogleRegistry, "save", side_effect=OSError("disk"),
+        ) as save:
+            sign_in("refused")
+        assert save.called and files() == before
+
+    failed_sign_ins_change_nothing()
+    assert files() == [None, None]
+
+    sign_in("granted")
+    registry = google_setup.GoogleRegistry.load(str(path))
+    assert registry.default_name == "britt"
+    assert registry.get("britt").email == "britt@example.com"
+    assert b"granted" in token.read_bytes()
+
+    failed_sign_ins_change_nothing()
 
 
 def test_callback_exchange_failure_flash_is_redacted(patched_common, tmp_path, caplog):

@@ -9,6 +9,7 @@ from jasper.control.service_restart import RestartResult
 
 import http
 import logging
+import os
 import shutil
 import subprocess
 import types
@@ -16,6 +17,7 @@ import urllib.parse
 from email.message import Message
 from html.parser import HTMLParser
 from io import BytesIO
+from unittest import mock
 
 import pytest
 
@@ -417,7 +419,7 @@ def test_an_account_change_that_the_disk_refuses_flashes_a_failure(
         raise PermissionError(13, "Permission denied", str(path))
 
     for call in ("unlink", "replace"):
-        monkeypatch.setattr(spotify_setup.os, call, refused)
+        monkeypatch.setattr(os, call, refused)
     body = urllib.parse.urlencode({"csrf_token": token, "name": "housemate"}).encode()
     h = _Request(
         _handler_cls(registry_path=registry.path), route, body=body,
@@ -519,6 +521,55 @@ def test_post_unknown_route_404s():
 ])
 def test_parse_callback_url_reads_code_and_state_or_none(pasted, expected):
     assert spotify_setup._parse_callback_url(pasted) == expected
+
+
+def test_a_sign_in_that_does_not_finish_changes_no_account(monkeypatch, tmp_path):
+    token = "y" * 64
+    path = tmp_path / "accounts.json"
+    cache = tmp_path / "caches" / "britt.json"
+    monkeypatch.setattr(
+        spotify_setup, "default_cache_path_for", lambda name: str(cache),
+    )
+    monkeypatch.setattr(
+        spotify_setup, "_restart_spotify_consumers", lambda: RestartOutcome.RAN,
+    )
+    handler_cls = _handler_cls(_creds(tmp_path), str(path))
+    answer = mock.Mock(**{"json.return_value": {
+        "access_token": "a", "refresh_token": "r", "expires_in": 3600,
+    }})
+
+    def files():
+        return [p.read_bytes() if p.exists() else None for p in (path, cache)]
+
+    def sign_in(**post):
+        before = files()
+        start = _Request(handler_cls, "/start", cookies="jts_csrf=" + token, body=(
+            urllib.parse.urlencode({"csrf_token": token, "name": "britt"}).encode()
+        ))
+        start.do_POST()
+        assert files() == before
+        query = urllib.parse.urlparse(start.header_values("Location")[0]).query
+        state = urllib.parse.parse_qs(query)["state"][0]
+        with mock.patch("requests.Session.post", return_value=answer, **post):
+            _Request(handler_cls, f"/oauth-callback?code=abc&state={state}").do_GET()
+
+    sign_in(side_effect=OSError("offline"))
+    assert files() == [None, None]
+    with mock.patch.object(
+        spotify_setup.Registry, "save", side_effect=OSError("disk"),
+    ) as save:
+        sign_in()
+    assert save.called and files() == [None, None]
+
+    sign_in()
+    registry = spotify_setup.Registry.load(str(path))
+    assert registry.default_name == "britt"
+    assert registry.get("britt").cache_path == str(cache)
+    linked = files()
+    assert linked[1]
+
+    sign_in(side_effect=OSError("offline"))
+    assert files() == linked
 
 
 def test_manual_start_paste_form_preserves_session_csrf(monkeypatch, tmp_path):
