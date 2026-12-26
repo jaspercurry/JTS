@@ -408,7 +408,9 @@ def test_the_in_room_round_files_the_room_and_the_bass_view_from_one_seat_set(tm
     for purpose in ("speaker", "room", "bass")
     for view, _, _ in bookkeeping_views((purpose,))
 ])
-def test_every_bookkeeping_view_writes_from_one_run(tmp_path, monkeypatch, request, purpose, view):
+def test_every_bookkeeping_view_writes_from_one_run(
+    tmp_path, monkeypatch, request, real_savefig, purpose, view
+):
     from tests.test_active_speaker_crossover_v2_round_views import _make_round_dir
 
     monkeypatch.chdir(tmp_path)

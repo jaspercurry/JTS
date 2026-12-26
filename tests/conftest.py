@@ -11,6 +11,7 @@ import logging
 import os
 import socketserver
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -99,6 +100,23 @@ def _reset_doctor_evidence():
     module = sys.modules.get("jasper.cli.doctor._evidence")
     if module is not None:
         module.evidence.reset()
+
+
+@pytest.fixture
+def real_savefig():
+    """The test that asks for this keeps matplotlib's own picture writer."""
+
+
+@pytest.fixture(autouse=True)
+def _fake_savefig(request, monkeypatch):
+    """The layout and the raster are nearly all the cost of a graph, and most tests that
+    bank a round draw one or more. matplotlib loads lazily, so the first test of a
+    process that draws one stays real."""
+    figure = sys.modules.get("matplotlib.figure")
+    if figure is not None and "real_savefig" not in request.fixturenames:
+        monkeypatch.setattr(
+            figure.Figure, "savefig", lambda _, path, **kw: Path(path).write_bytes(b"\x89PNG")
+        )
 
 
 @pytest.fixture(autouse=True)
