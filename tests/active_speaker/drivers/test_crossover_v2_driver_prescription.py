@@ -19,7 +19,7 @@ from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.active_speaker.graph.emit.filters import _validated_linearization
 from jasper.active_speaker.graph.emit.filters import LINEARIZATION_BIQUAD_TYPES
 from jasper.active_speaker.declaration.draft import build_design_draft, design_draft_view
-from tests.active_speaker_fixtures import _active_topology, mono_output_topology
+from tests.active_speaker_fixtures import _active_topology, mono_output_topology, _two_way_preset
 from jasper.active_speaker.tune.applied import (
     BASELINE_PROFILE_KIND,
     SCHEMA_VERSION as BASELINE_SCHEMA_VERSION,
@@ -1190,7 +1190,6 @@ def test_the_emitters_own_gate_re_validates_and_accepts_the_prescribed_filters(
 ):
     from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
-    from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 
     preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
     # The emitter asks only for a positive, finite `q`, so an unbounded cut Q is

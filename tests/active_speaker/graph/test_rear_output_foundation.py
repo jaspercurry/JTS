@@ -31,32 +31,15 @@ from jasper.output.topology import (
     OutputTopology, OutputTopologyError,
     topology_config_fingerprint,
 )
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 from tests.active_speaker.graph.test_active_speaker_runtime_contract import (
     _dynamic_bass_descriptor, classify_camilla_graph,
 )
-from tests.active_speaker_fixtures import _active_topology, rear_recipe_document
+from tests.active_speaker_fixtures import (
+    _active_topology, _cardioid_baseline, _one_sided_stereo_cardioid, _rear_document, _rear_pair,
+    _two_way_preset,
+)
 from tests.output_topology_fixtures import saved_group
 from tests.active_speaker.declaration.test_active_speaker_preset_binding import _crossover_preview
-
-
-def _rear_pair(layout):
-    raw = _two_way_preset(layout)
-    topology = _active_topology(layout, "active_2_way").to_dict()
-    raw["artifact_schema_version"] = topology["artifact_schema_version"] = 2
-    outputs = raw["channel_map"]["outputs"]
-    # Synthetic wiring, preserving the original primary indices.
-    for group in topology["speaker_groups"]:
-        index = len(outputs)
-        outputs.append({
-            "index": index, "side": group["kind"], "driver_role": "woofer",
-            "output_variant": "rear", "label": f"{group['kind']} rear", "startup_muted": True,
-        })
-        group["channels"].append({
-            "role": "woofer", "output_variant": "rear", "physical_output_index": index,
-            "startup_muted": True, "identity_verified": False,
-        })
-    return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(topology)
 
 
 _PROGRAM_KWARGS = {
@@ -186,23 +169,6 @@ def test_runtime_refuses_audible_rear_graph(mutation):
 
 
 ACTIVE_PCM = "jts_ring_active_playback"
-
-
-def _rear_document(**overrides) -> dict:
-    """The computed recipe, audible unless a case asks otherwise; its cancellation branch is delayed 1 ms
-    unless the case sets ``rear``."""
-    document = rear_recipe_document(**overrides)
-    if "rear" not in overrides:
-        document["rear"]["cancellation"]["delay_ms"] = 1.0
-    return document
-
-
-def _cardioid_baseline(document: dict | None = None, layout: str = "mono",
-                       **kwargs) -> tuple[ActiveSpeakerPreset, OutputTopology, str]:
-    preset, topology = _rear_pair(layout)
-    return preset, topology, emit_baseline.emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, rear_calibration=document or _rear_document(), **kwargs,
-    )
 
 
 def _classify(topology, text: str, *, document: dict | None = None):
@@ -571,17 +537,6 @@ def _rear_pair_with_sub() -> tuple[ActiveSpeakerPreset, OutputTopology]:
     raw["local_subwoofer"] = {"physical_output_index": 3, "label": "Sub"}
     saved["speaker_groups"].append(saved_group("subwoofer", first=3))
     saved["routing"]["subwoofer_group_ids"] = ["sub"]
-    return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(saved)
-
-
-def _one_sided_stereo_cardioid() -> tuple[ActiveSpeakerPreset, OutputTopology]:
-    preset, topology = _rear_pair("stereo")
-    raw, saved = preset.to_dict(), topology.to_dict()
-    raw["channel_map"]["outputs"] = [output for output in raw["channel_map"]["outputs"]
-                                     if (output["side"], output.get("output_variant")) != ("right", "rear")]
-    for group in saved["speaker_groups"]:
-        group["channels"] = [channel for channel in group["channels"]
-                             if (group["id"], channel.get("output_variant")) != ("right", "rear")]
     return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(saved)
 
 

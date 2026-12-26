@@ -44,7 +44,7 @@ from tests.audio_measurement.test_audio_measurement_program_analysis import (
     _synthesize,
 )
 from tests.active_speaker.tune.test_crossover_v2_tuning_scope import _trial_candidate
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_pair
+from tests.active_speaker_fixtures import _rear_pair
 from jasper.active_speaker.tune.bank import find_banked_candidate
 from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.active_speaker.rounds.prescription.judge import judge_prescription_document

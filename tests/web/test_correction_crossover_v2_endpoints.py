@@ -35,7 +35,7 @@ from jasper.active_speaker.capture.door import IsolationHold, level_window
 from jasper.active_speaker.capture.session_volume import SessionVolumeOpenResult, SessionVolumeRestoreResult
 from jasper.web import correction_crossover_v2_wired as wired
 from tests.web.test_correction_crossover_v2_wired import _device
-from tests.active_speaker_fixtures import mono_output_topology, research_design_draft
+from tests.active_speaker_fixtures import mono_output_topology, research_design_draft, _room_correction
 from jasper.audio_measurement.mic.calibration import CalibrationCurve
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.plan.speaker_inputs import V2ConductorContext
@@ -2064,7 +2064,6 @@ def test_apply_after_draft_edit_loads_the_trial_composers_exact_bytes(monkeypatc
     from jasper.active_speaker.tune.compile import compile_tuning_graph
 
     topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
-    from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _room_correction
     from tests.active_speaker.tune.test_crossover_v2_tuning_scope import BASS_EXTENSION
 
     candidate = replace(_run6_measured_candidate(preset), analysis={"measurement_status": "unmeasured"},

@@ -53,11 +53,13 @@ from jasper.web import correction_capture, correction_crossover_v2 as v2host, co
 from jasper.web import correction_crossover_backend
 from jasper.web import correction_crossover_v2_evidence as v2evidence, correction_crossover_v2_volume as v2volume
 from jasper.web.correction_runtime import refusal_envelope
-from tests.active_speaker_fixtures import _active_topology, deny_reading, isolated_candidate_bank as isolated_candidate_bank
+from tests.active_speaker_fixtures import (
+    _active_topology, _candidate, deny_reading, isolated_candidate_bank as isolated_candidate_bank,
+    _rear_document, _rear_pair,
+)
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES, mono_output_topology, standard_design_draft
 from tests.crossover_v2_banked_round import bank_measure_round
 from tests.crossover_v2_fixtures import _RecordingCheckStore, with_rear_target
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.active_speaker.run.test_arm_walk import (
     FakeMover, FakeSession, FakeWalkClock, LiveThen, _COMPLETE, _STOPPED, _IN_FLIGHT_QUIET, _RecordingTrail, _own_signals,
 )
@@ -68,7 +70,6 @@ from jasper.output import topology_store as output_topology_store
 from tests.active_speaker.tune.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
 from jasper.active_speaker.run.preflight import PreflightIssue
 from tests.active_speaker.run.test_preflight import ready_facts
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_document, _rear_pair
 
 
 class _FakeResponse:

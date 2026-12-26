@@ -72,13 +72,13 @@ from jasper.active_speaker.drivers.round_fit import (
 from jasper.active_speaker.crossover.corner_admissibility import recornered_preset
 from jasper.active_speaker.crossover.analysis_priors import configured_crossover_transfers
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, compile_candidate_config
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_document, _rear_pair
 from jasper.active_speaker.tune.bank import find_banked_candidate
 from jasper.active_speaker.tune import base as tune_base
 from jasper.active_speaker.tune.base import baseline_candidate_id, candidate_from_design_draft
-from tests.active_speaker_fixtures import base_is, mono_output_topology, standard_design_draft
+from tests.active_speaker_fixtures import (
+    base_is, _candidate, mono_output_topology, _rear_document, _rear_pair, standard_design_draft,
+    _two_way_preset,
+)
 from tests.run_manifest_fixture import manifest_set, own_record, write_manifest
 from tests.crossover_v2_fixtures import _fixture_applied_profile, _one_way_preset
 

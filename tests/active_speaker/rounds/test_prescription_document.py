@@ -74,11 +74,10 @@ from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.web.correction_runtime import refusal_envelope
 from tests.active_speaker.declaration.test_crossover_declaration import _preset as _floor_preset, _region as _floor_region
-from tests.active_speaker_fixtures import bank_applied_fixture, empty_protection, mono_output_topology
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import (
-    _candidate, _rear_document, _room_correction,
+from tests.active_speaker_fixtures import (
+    bank_applied_fixture, _candidate, empty_protection, mono_output_topology, _rear_document,
+    _rear_pair, _room_basis, _room_correction,
 )
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_pair
 from tests.active_speaker.declaration.test_active_speaker_local_subwoofer import _stereo_topology
 from tests.active_speaker.tune.test_crossover_v2_candidate_republish import _publish
 from tests.active_speaker.drivers.test_crossover_v2_driver_prescription import (
@@ -1233,7 +1232,6 @@ def test_room_digest_names_judged_envelope_and_inheritance_drops_stale_match(bas
 
 @pytest.mark.parametrize("gain,trim,expected_spend", [(6.0, -9.52, 0.0), (39.0, 0.0, 40.0)])
 def test_driver_door_prices_the_resolved_program(base, bank, evidence, gain, trim, expected_spend):
-    from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _room_basis
 
     boosted_room = _room_correction(
         sides={"mono": [{"freq": 100.0, "q": 2.0, "gain": 2.0}]},

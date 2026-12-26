@@ -30,8 +30,10 @@ from jasper.camilla.emit import fmt
 from jasper.platform.biquad import PeqFilter
 
 
-from tests.active_speaker.declaration.test_active_speaker_profile import _three_way_preset, _two_way_preset
-from tests.active_speaker.graph.test_rear_output_foundation import _one_sided_stereo_cardioid, _rear_document, _rear_pair
+from tests.active_speaker_fixtures import (
+    _candidate, _one_sided_stereo_cardioid, _rear_document, _rear_pair, _room_basis,
+    _room_correction, _three_way_preset, _two_way_preset,
+)
 
 
 def _preset(layout: str = "mono") -> ActiveSpeakerPreset:
@@ -40,42 +42,6 @@ def _preset(layout: str = "mono") -> ActiveSpeakerPreset:
 
 def _three_way(layout: str = "mono") -> ActiveSpeakerPreset:
     return ActiveSpeakerPreset.from_mapping(_three_way_preset(layout))
-
-
-def _candidate(
-    *,
-    preset: ActiveSpeakerPreset | None = None,
-    trims: dict[str, float] | None = None,
-    alignment: MeasuredCrossoverAlignment | None = None,
-    program_id: str = "prog-abc123",
-    linearization: dict | None = None,
-    exclusion_evidence: dict | None = None,
-    room_correction: dict | None = None,
-    bass_extension: dict | None = None,
-    rear_calibration: dict | None = None,
-) -> MeasuredCrossoverCandidate:
-    preset = preset or _preset()
-    trims = trims if trims is not None else {"woofer": 0.0, "tweeter": -3.5}
-    kwargs: dict = {}
-    if alignment is not None:
-        kwargs["alignment"] = alignment
-    if linearization is not None:
-        kwargs["linearization"] = linearization
-    if exclusion_evidence is not None:
-        kwargs["exclusion_evidence"] = exclusion_evidence
-    if room_correction is not None:
-        kwargs["room_correction"] = room_correction
-    if bass_extension is not None:
-        kwargs["bass_extension"] = bass_extension
-    if rear_calibration is not None:
-        kwargs["rear_calibration"] = rear_calibration
-    return MeasuredCrossoverCandidate(
-        program_id=program_id,
-        analysis={"drift_ppm": 12.5, "sweeps": ["w", "t", "w"]},
-        source_preset=preset,
-        role_attenuations_db=trims,
-        **kwargs,
-    )
 
 
 def test_alignment_defaults_to_absent():
@@ -540,32 +506,8 @@ def test_to_dict_writes_every_optional_field_even_when_empty():
     } | set(_OPTIONAL_FIELD_TYPES)
 
 
-def _room_basis(**overrides: object) -> dict:
-    return {
-        "round_id": "round-7",
-        "room_median_sha256": "a" * 64,
-        "admitted_boosts_hz": [45.0],
-        **overrides,
-    }
-
-
 def _mono_side(*filters: dict) -> dict:
     return {"mono": list(filters)}
-
-
-def _room_correction(**overrides: object) -> dict:
-    return {
-        "sides": _mono_side(
-            {"freq": 45.0, "q": 3.0, "gain": -4.0},
-            {"freq": 120.0, "q": 2.0, "gain": -2.0},
-        ),
-        "ceiling_hz": 300.0,
-        "ceiling_source": "applied_candidate",
-        "basis": _room_basis(),
-        "boost_db_total": 0.0,
-        "level_cost_db": 0.0,
-        **overrides,
-    }
 
 
 @pytest.mark.parametrize(

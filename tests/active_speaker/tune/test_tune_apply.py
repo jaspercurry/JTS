@@ -40,14 +40,15 @@ from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRI
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from jasper.web import correction_crossover_backend, correction_crossover_v2_apply as v2apply
 from jasper.web.correction_runtime import refusal_envelope
-from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank  # noqa: F401
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
+from tests.active_speaker_fixtures import (
+    _candidate, isolated_candidate_bank as isolated_candidate_bank, _rear_document, _rear_pair,
+    _room_correction,
+)
 from tests.cli.test_tune_run import _lost, _opener
 from tests.web.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 from tests.active_speaker.tune.test_crossover_v2_tuning_scope import BASS_EXTENSION
 from tests.active_speaker.rounds.test_prescription_document import bank as bank, base as base  # noqa: F401
 from tests.active_speaker.rounds.test_prescription_document import document, timing_evidence
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_document, _rear_pair
 
 A, B = "a" * 64, "b" * 64
 T1 = {"delay_us": 22, "polarity": "inverted", "provenance": "set_by_user"}

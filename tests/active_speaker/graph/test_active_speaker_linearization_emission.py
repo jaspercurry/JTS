@@ -27,10 +27,11 @@ from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
 from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
 from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q, PeqFilter
 from tests._log_events import event_fields
-from tests.active_speaker_fixtures import _active_topology, full_band_rear_document
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
+from tests.active_speaker_fixtures import (
+    _active_topology, _cardioid_baseline, full_band_rear_document, _two_way_preset,
+)
 from tests.active_speaker.graph.test_active_speaker_runtime_contract import _dynamic_bass_descriptor
-from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline, _classify as _classify_rear
+from tests.active_speaker.graph.test_rear_output_foundation import _classify as _classify_rear
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 

@@ -83,18 +83,12 @@ from jasper.route.transport_coherence import transport_coherence_errors, transpo
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, flat_program_graph_block
 from jasper.web.correction_crossover_v2_apply import apply_candidate
 from tests.active_speaker_fixtures import (
-    _active_topology,
-    _full_range_stereo,
-    _subwoofer_topology,
-    bank_applied_fixture,
-    compile_applied_fixture,
-    declare_applied_fixture,
-    mono_output_topology,
+    _active_topology, bank_applied_fixture, compile_applied_fixture, declare_applied_fixture,
+    _full_range_stereo, mono_output_topology, _subwoofer_topology, _two_way_preset,
     valid_camilla_config,
 )
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from tests.active_speaker.rear.test_active_speaker_audition import _applied_profile
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 from tests.web.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
 from tests.transport_camilla_fixtures import (

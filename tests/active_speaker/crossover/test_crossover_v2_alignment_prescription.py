@@ -34,7 +34,7 @@ from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
 from jasper.audio_measurement.program_analysis.response import half_period_us
 
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
+from tests.active_speaker_fixtures import _two_way_preset
 
 #: The commissioned corner on jts3.
 FC_HZ = 1648.7

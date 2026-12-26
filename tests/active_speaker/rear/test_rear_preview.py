@@ -30,10 +30,11 @@ from jasper.active_speaker.rear.pair_evidence import confident_arrival_gap_s, gr
 from jasper.audio_measurement.response.series_stats import magnitude_db
 from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_UNREADABLE
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
-from tests.active_speaker_fixtures import _active_topology, full_band_rear_document, rear_recipe_document
+from tests.active_speaker_fixtures import (
+    _active_topology, _candidate, full_band_rear_document, _rear_document, _rear_pair,
+    rear_recipe_document,
+)
 from tests.active_speaker.rounds.test_prescription_document import document
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.active_speaker.rear.test_round_views_rear import (
     _PAIR_GAP_MS, _PAIR_LEVEL_GAP_DB,
     banked_candidates, packet_of, pair_round, pair_solos, pair_take_blocks, rear_round,

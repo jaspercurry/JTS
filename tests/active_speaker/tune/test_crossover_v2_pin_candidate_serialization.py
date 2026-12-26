@@ -17,7 +17,7 @@ from jasper.active_speaker.tune.candidate import (
 )
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
-from tests.active_speaker.declaration.test_active_speaker_profile import _three_way_preset, _two_way_preset
+from tests.active_speaker_fixtures import _three_way_preset, _two_way_preset
 
 # The jts3 run's numbers, so a reader can trace each one back to the incident.
 JTS3_CONFIGURED_FC_HZ = 2000.0

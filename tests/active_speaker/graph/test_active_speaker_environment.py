@@ -19,8 +19,7 @@ from jasper.active_speaker.graph.proof.loaded_graph import (
     probe_alsa_playback_devices,
     probe_active_speaker_environment,
 )
-from tests.active_speaker_fixtures import valid_camilla_config as _valid_config
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
+from tests.active_speaker_fixtures import _two_way_preset, valid_camilla_config as _valid_config
 from tests.transport_camilla_fixtures import RETIRED_ALOOP_PLAYBACK_DEVICE
 
 

@@ -28,7 +28,7 @@ from jasper.active_speaker.graph.predicates import (
 
 # Reuse the canonical preset fixtures (mono 2-way == JTS3 single cabinet:
 # output 0 = woofer, output 1 = tweeter).
-from tests.active_speaker.declaration.test_active_speaker_profile import _three_way_preset, _two_way_preset
+from tests.active_speaker_fixtures import _three_way_preset, _two_way_preset
 from tests._log_events import event_field_maps
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"

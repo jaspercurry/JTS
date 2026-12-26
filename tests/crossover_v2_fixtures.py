@@ -62,9 +62,8 @@ from jasper.audio_measurement.program_analysis.model import (
 from jasper.audio_measurement.program_analysis.verify_integrity import _verify_capture_integrity
 from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
-from tests.active_speaker_fixtures import empty_protection, epique_preset
+from tests.active_speaker_fixtures import empty_protection, epique_preset, _two_way_preset
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 from jasper.active_speaker.declaration.crossover_section import CrossoverSection, sections_by_role
 from jasper.active_speaker.graph.branch_chain import crossover_response_db
 

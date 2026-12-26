@@ -13,7 +13,7 @@ from jasper.active_speaker.tune.bank import (
 )
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from tests._log_events import event_fields
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
+from tests.active_speaker_fixtures import _candidate
 
 BUNDLE = "bundle0000aa"
 CAPTURE = "capture-session-1"

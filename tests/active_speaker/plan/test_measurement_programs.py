@@ -29,8 +29,7 @@ from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OC
 from jasper.active_speaker.tune.bank import BankedCandidate
 from jasper.active_speaker.rounds.prescription.compose import compose_candidate
 from jasper.active_speaker.rounds.prescription import judge as pd, contract as pc
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
-from tests.active_speaker_fixtures import mono_output_topology
+from tests.active_speaker_fixtures import _candidate, mono_output_topology
 from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW, BOOKKEEPING_ORDER, bookkeeping_views
 from jasper.audio_measurement.response.gating import NEAR_FIELD_EXEMPT
 from jasper.audio_measurement.response.interference_nulls import FEATURE_MIN_DEEP_POSITIONS

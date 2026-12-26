@@ -23,7 +23,7 @@ from jasper.active_speaker.crossover.summed_alignment import timing_prior
 from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
 
 from tests.crossover_v2_fixtures import FC_HZ, _preset
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_pair
+from tests.active_speaker_fixtures import _rear_pair
 
 PRESET = _preset()
 PROTECTION = sections_by_role(PRESET.crossover_regions)

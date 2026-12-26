@@ -35,10 +35,9 @@ from jasper.audio_measurement.program_analysis.model import DriverResponse, Prog
 from jasper.cli import tune
 from jasper.cli.tune_fit import TRIM_ROLE_WITHOUT_FILTER
 
-from tests.active_speaker_fixtures import mono_output_topology
+from tests.active_speaker_fixtures import _candidate, mono_output_topology
 from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside
 from tests.run_manifest_fixture import manifest_set, write_manifest
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.active_speaker.drivers.test_speaker_fit import _bank_candidate
 
 GRID = np.geomspace(100, 22000, 512)

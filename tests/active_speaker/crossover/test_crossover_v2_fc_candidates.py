@@ -14,7 +14,7 @@ from jasper.active_speaker.crossover.corner_admissibility import (
     _fc_rejection,
 )
 from jasper.active_speaker.declaration.draft_inputs import declared_by_target
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_pair
+from tests.active_speaker_fixtures import _rear_pair
 
 # The JTS3 declaration, so the numbers below are the ones the owner's speaker
 # actually produces rather than a synthetic shape.

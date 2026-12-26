@@ -39,7 +39,9 @@ from jasper.fanin.coupling import RING_SLOT_FRAMES, RingWire
 from jasper.route.ring_assets import ring_conf_wire_report
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import parse_event, stderr_event, stderr_events
-from tests.active_speaker_fixtures import _full_range_stereo, driver_domain_graph
+from tests.active_speaker_fixtures import (
+    driver_domain_graph, _full_range_stereo, _three_way_preset, _two_way_preset,
+)
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_layout
 from tests.systemd_unit_helpers import values_for
 from tests.reconcile_fixtures import (
@@ -380,7 +382,6 @@ def _dual_apple_cards(tmp_path: Path, cards=_DUAL_APPLE_CARDS) -> dict[str, str]
 
 def _preset_and_topology(channels: int, *, strict: bool = False):
     from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
-    from tests.active_speaker.declaration.test_active_speaker_profile import _three_way_preset, _two_way_preset
     from tests.active_speaker_fixtures import _active_topology
 
     known = {

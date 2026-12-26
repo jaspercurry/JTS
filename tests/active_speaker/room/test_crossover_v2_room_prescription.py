@@ -59,10 +59,9 @@ from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_round_beside, bank_seat_round
-from tests.active_speaker_fixtures import base_is
+from tests.active_speaker_fixtures import base_is, _candidate
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.bass_extension.test_bass_extension_dynamic import _descriptor as _bass_descriptor
 
 #: The digest the fixture document echoes when the test does not care which.

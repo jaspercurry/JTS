@@ -54,17 +54,16 @@ from jasper.cli.tune_fit import ALIGNMENT_BRIEF, _alignment_brief
 from jasper.platform.biquad import PeqFilter, total_positive_boost_db
 
 from tests.active_speaker_fixtures import (
-    _active_topology, _full_range_mono, _full_range_stereo, base_is, declared_graph_fixture, research_design_draft,
+    _active_topology, base_is, _candidate, declared_graph_fixture, _full_range_mono,
+    _full_range_stereo, _one_sided_stereo_cardioid, _rear_pair, research_design_draft,
     standard_design_draft,
 )
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_round_beside, bank_seat_round
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.active_speaker.room.test_crossover_v2_room_prescription import _room_median
 from tests.active_speaker.tune.test_crossover_v2_tuning_scope import BASS_EXTENSION
 from tests.active_speaker.rear import test_round_views_rear
-from tests.active_speaker.graph.test_rear_output_foundation import _one_sided_stereo_cardioid, _rear_pair
 
 SEATS = 5
 

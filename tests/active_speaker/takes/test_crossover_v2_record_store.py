@@ -35,8 +35,7 @@ from jasper.active_speaker.tune.candidate import (
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.active_speaker.takes.manifest import RUN_MANIFEST_KIND
 from tests._log_events import event_fields
-from tests.active_speaker_fixtures import mono_output_topology
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
+from tests.active_speaker_fixtures import mono_output_topology, _two_way_preset
 
 CAPTURE = "cap-capture-1"
 

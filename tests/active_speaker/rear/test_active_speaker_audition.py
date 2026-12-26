@@ -4,7 +4,10 @@
 
 from __future__ import annotations
 
-from tests.active_speaker_fixtures import compile_applied_fixture, isolated_candidate_bank as isolated_candidate_bank
+from tests.active_speaker_fixtures import (
+    _cardioid_baseline, compile_applied_fixture, isolated_candidate_bank as isolated_candidate_bank,
+    _rear_document, _two_way_preset,
+)
 
 
 import asyncio
@@ -33,7 +36,6 @@ from jasper.camilla.audition_claim import audition_state_path
 from jasper.output.topology import topology_config_fingerprint
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 from tests.active_speaker_fixtures import _active_topology
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
@@ -433,7 +435,6 @@ def test_rear_compare_changes_only_the_rear_mutes_and_the_headroom(muted, trim, 
     from jasper.active_speaker.rear.audition import rear_compare_yaml
     from jasper.active_speaker.graph.rear_stage import rear_stage_gain_name
     from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
-    from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline
 
     applied = _cardioid_baseline(layout=layout)[2]
     wanted = rear_compare_yaml(applied, rear_muted=muted, trim_db=trim)
@@ -454,7 +455,6 @@ def test_rear_compare_yaml_writes_a_dumpable_graph_for_a_numpy_trim():
     import numpy as np
 
     from jasper.active_speaker.rear.audition import rear_compare_yaml
-    from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline
 
     applied = _cardioid_baseline()[2]
     text = rear_compare_yaml(applied, rear_muted=False, trim_db=np.float64(0.41))
@@ -466,7 +466,6 @@ def test_rear_compare_yaml_writes_a_dumpable_graph_for_a_numpy_trim():
 @pytest.mark.parametrize("trim", [-0.1, 6.1, float("nan"), float("inf")])
 def test_rear_compare_trim_bounds(trim):
     from jasper.active_speaker.rear.audition import rear_compare_yaml
-    from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline
 
     with pytest.raises(ValueError):
         rear_compare_yaml(_cardioid_baseline()[2], rear_muted=True, trim_db=trim)
@@ -476,7 +475,6 @@ def test_rear_compare_trim_bounds(trim):
 def test_rear_compare_requires_an_audible_rear_stage(case, code):
     from jasper.active_speaker.rear.audition import rear_compare_yaml
     from jasper.active_speaker.graph.rear_stage import rear_stage_gain_name
-    from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline, _rear_document
 
     graph = yaml_lib.safe_load(_cardioid_baseline(_rear_document(rear_muted=case == "muted"))[2])
     if case == "missing":
@@ -488,7 +486,6 @@ def test_rear_compare_requires_an_audible_rear_stage(case, code):
 
 @pytest.fixture()
 def compare_box(audition_box, monkeypatch):
-    from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline
 
     cam, anchor, _, state = audition_box
     applied = _cardioid_baseline()[2]
@@ -748,7 +745,6 @@ def test_compare_refuses_unsaved_live_edit(compare_box, change):
 @pytest.mark.parametrize("damage", ["missing", "null"])
 def test_malformed_compare_graph_is_named(path, damage):
     from jasper.active_speaker.rear.audition import rear_compare_yaml
-    from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline
 
     graph = yaml_lib.safe_load(_cardioid_baseline()[2])
     node = graph

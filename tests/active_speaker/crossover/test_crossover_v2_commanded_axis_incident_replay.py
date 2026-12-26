@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from jasper.active_speaker.crossover import applied_corner as cmd
+from tests.active_speaker_fixtures import _two_way_preset
 
 #: The round-3 profile the round-1 apply replaced.
 PREVIOUS_TWEETER_TRIM_DB = -10.2141
@@ -19,7 +20,6 @@ FC_HZ = 1500.0
 
 def _incident_profile(*, fc_hz: float = FC_HZ) -> dict[str, object]:
     """The round-3 applied profile, in the shape the reader consumes."""
-    from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 
     preset = _two_way_preset()
     preset["crossover_regions"] = [

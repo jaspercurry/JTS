@@ -84,9 +84,9 @@ from tests._camilla_readback_double import (
 )
 from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import (
-    empty_protection, driver_domain_graph, mono_output_topology, passive_stereo_output_topology,
-    _topology, _full_range_stereo, _full_range_mono,
-    _active_topology, _subwoofer_topology,
+    _active_topology, _cardioid_baseline, driver_domain_graph, empty_protection, _full_range_mono,
+    _full_range_stereo, mono_output_topology, passive_stereo_output_topology, _rear_document,
+    _subwoofer_topology, _three_way_preset, _topology, _two_way_preset,
 )
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.output.topology_store import (
@@ -96,7 +96,6 @@ from jasper.output.topology_store import (
     stamp_statefile_convergence,
     statefile_unproved_stamp_path,
 )
-from tests.active_speaker.declaration.test_active_speaker_profile import _three_way_preset, _two_way_preset
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 
@@ -229,7 +228,6 @@ async def test_compare_trim_cannot_become_durable_headroom_proof(tmp_path, monke
     from unittest.mock import Mock
     from jasper.active_speaker.rear.audition import MAX_COMPARE_TRIM_DB, rear_compare_yaml
     from tests.camilla.test_camilla_controller import _controller, _FakeClient
-    from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline
 
     _, topology, applied = _cardioid_baseline(linearization={"woofer": [
         {"biquad_type": "Peaking", "freq": 100.0, "q": 1.0, "gain": 3.0}]})
@@ -311,7 +309,6 @@ def test_persisted_dynamic_graph_matches_saved_descriptor(
 
 @pytest.mark.parametrize("tamper", ["rear_detector", "missing_rear_delta", "swapped_variants"])
 def test_cardioid_dynamic_graph_uses_the_declared_front_detector(tamper):
-    from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline, _rear_document  # lazy: test fixture cycle
 
     descriptor = _dynamic_bass_descriptor()
     _, topology, text = _cardioid_baseline(bass_extension=descriptor)

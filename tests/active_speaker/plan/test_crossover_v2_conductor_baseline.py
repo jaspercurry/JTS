@@ -16,7 +16,7 @@ from jasper.active_speaker.graph.branch_chain import crossover_response_complex
 from jasper.active_speaker.declaration.crossover_section import CrossoverSection, sections_by_role
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
+from tests.active_speaker_fixtures import _two_way_preset
 from tests.crossover_v2_fixtures import (
     CAPS,
     FakeSeams,

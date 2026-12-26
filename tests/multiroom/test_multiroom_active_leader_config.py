@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from jasper.platform import atomic_io
 from jasper.output import topology_store as output_topology_mod
-from tests.active_speaker_fixtures import declared_profile_fixture
+from tests.active_speaker_fixtures import declared_profile_fixture, valid_camilla_config as _valid_config
 
 from tests.active_speaker_fixtures import compile_applied_fixture, isolated_candidate_bank as isolated_candidate_bank
 from tests.multiroom_reconcile_fixtures import _FakeCamilla
@@ -41,11 +41,7 @@ from jasper.sound.profile import SoundProfile
 from tests.bass_extension.test_bass_extension_dynamic import _descriptor
 
 # The same evidence shape that the solo apply and the follower use.
-from tests.active_speaker.tune.test_active_speaker_baseline_profile import (
-    _draft,
-    _dac8x_topology,
-    _valid_config,
-)
+from tests.active_speaker.tune.test_active_speaker_baseline_profile import _draft, _dac8x_topology
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.output.topology import OutputTopologyError
 

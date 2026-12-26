@@ -53,11 +53,10 @@ from jasper.output.topology import OutputTopology
 from jasper.platform.json_fields import parse_utc_iso
 from jasper.web import __main__ as web_main
 from tests import nginx_site
-from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
+from tests.active_speaker_fixtures import _candidate, mono_output_topology, standard_design_draft
 from tests.crossover_v2_banked_round import store_banked_evidence
 from tests.run_manifest_fixture import write_manifest
 from tests.active_speaker.rounds.test_active_speaker_commissioning_coordinator import _applied_anchor
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.active_speaker.capture.test_active_speaker_program_admission import _profile_and_targets
 from tests.active_speaker.crossover.test_crossover_v2_blend_prescription import _bank_take_with_diagnostic, _bundle
 from tests.active_speaker.tune.test_crossover_v2_candidate_republish import _publish

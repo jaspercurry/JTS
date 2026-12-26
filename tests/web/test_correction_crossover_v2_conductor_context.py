@@ -38,13 +38,14 @@ from jasper.active_speaker.plan import speaker_inputs as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
 from tests._log_events import event_fields
 from tests.crossover_v2_fixtures import fake_measurement_mic
-from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, current_research, epique_preset, mono_output_topology
+from tests.active_speaker_fixtures import (
+    _active_topology, current_research, epique_preset, _full_range_stereo, mono_output_topology,
+    _rear_pair, _three_way_preset,
+)
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from tests.active_speaker.declaration.test_active_speaker_protection_floor import _driver_research
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from tests.active_speaker.declaration.test_active_speaker_crossover_preview import _research as preview_research
-from tests.active_speaker.declaration.test_active_speaker_profile import _three_way_preset
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_pair
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
 from jasper.active_speaker.tune.base import candidate_from_design_draft

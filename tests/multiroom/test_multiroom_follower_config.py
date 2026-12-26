@@ -13,7 +13,10 @@ from types import SimpleNamespace
 import pytest
 
 from tests._log_events import event_field_maps
-from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
+from tests.active_speaker_fixtures import (
+    isolated_candidate_bank as isolated_candidate_bank, _two_way_preset,
+    valid_camilla_config as _valid_config,
+)
 from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
 from tests.multiroom_reconcile_fixtures import _FakeCamilla
 
@@ -34,11 +37,7 @@ from jasper.multiroom import role_stash
 from jasper.grouping.config import GroupingConfig
 
 # The same evidence that the solo apply uses.
-from tests.active_speaker.tune.test_active_speaker_baseline_profile import (
-    _draft,
-    _dac8x_topology,
-    _valid_config,
-)
+from tests.active_speaker.tune.test_active_speaker_baseline_profile import _draft, _dac8x_topology
 from jasper.active_speaker.tune.base import candidate_from_design_draft
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.layout import build_speaker_layout
@@ -54,7 +53,6 @@ from jasper.route.grouping_ring import (
     GROUPING_RING_PERIOD_FRAMES,
 )
 from tests.active_speaker_fixtures import driver_domain_graph
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 
 _REAL_PROVE_LIVE_BASS_EXTENSION_GRAPH = fc.prove_live_bass_extension_graph
 

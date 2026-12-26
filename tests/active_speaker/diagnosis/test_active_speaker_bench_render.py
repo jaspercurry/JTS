@@ -27,7 +27,7 @@ from jasper.bass_extension.dynamic_graph import apply_dynamic_bass_graph
 from jasper.cli.round_views import dsp_replay
 from tests.bass_extension.test_bass_extension_dynamic import _base_graph, _descriptor
 from tests.active_speaker.diagnosis.test_active_speaker_emit_bench_derivation import _emit
-from tests.active_speaker.graph.test_rear_output_foundation import _cardioid_baseline
+from tests.active_speaker_fixtures import _cardioid_baseline
 
 
 class _FakeCompleted:

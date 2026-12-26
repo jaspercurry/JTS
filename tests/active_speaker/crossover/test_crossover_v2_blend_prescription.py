@@ -43,7 +43,7 @@ from jasper.active_speaker.tune.candidate import (
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.camilla.emit import emit_peaking_biquad
 
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
+from tests.active_speaker_fixtures import _two_way_preset
 
 #: The CLI tests give no --drivers/--applied-profile, so none may read this machine's own.
 pytestmark = pytest.mark.usefixtures("no_real_pi_paths")

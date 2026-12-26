@@ -28,6 +28,7 @@ from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.stimulus.program import RoleBand, build_check_program, build_verify_program
 from tests._log_events import event_field_maps, event_fields, event_records
+from tests.active_speaker_fixtures import _candidate
 
 PROVENANCE_LOGGER = "jasper.active_speaker.capture.play_context"
 GRAPH_KIND = "tuning_measurement"
@@ -440,7 +441,6 @@ def _drive_one_capture(
     monkeypatch.setattr(wiring, "play_wav_bytes", emit)
     from dataclasses import replace
     from jasper.active_speaker.tune import bank as tune_bank
-    from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
 
     candidate = replace(_candidate(), bass_extension=bass_extension or {})
     monkeypatch.setattr(tune_bank, "find_banked_candidate", lambda *_: SimpleNamespace(candidate=candidate))

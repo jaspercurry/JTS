@@ -34,7 +34,7 @@ from jasper.cli import tune
 
 from tests.crossover_v2_banked_round import bank_round_beside
 from tests.run_manifest_fixture import manifest_set, write_manifest
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
+from tests.active_speaker_fixtures import _candidate
 from tests.active_speaker.drivers.test_speaker_fit import speaker_round as speaker_round
 
 #: A fit the commit rule passes: margin above the repeat spread, in the seed's lobe.

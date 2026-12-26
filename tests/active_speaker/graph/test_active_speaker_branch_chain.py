@@ -35,7 +35,7 @@ from jasper.platform.biquad import (
     EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, HEADROOM_MARGIN_DB, PEAK_EPS_DB, RESPONSE_NYQUIST_HZ, RESPONSE_SAMPLE_RATE_HZ,
     SHELF_BIQUAD_TYPES, FilterSpec, filter_response_complex, headroom_charge_db,
 )
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_document
+from tests.active_speaker_fixtures import _rear_document
 
 # The woofer branch of a graph that a JTS3 speaker ran: LR4 at 2000 Hz. Its
 # emitted headroom of -22.4581 dB is the sum of the positive gains.

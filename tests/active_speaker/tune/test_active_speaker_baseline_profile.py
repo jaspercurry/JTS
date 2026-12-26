@@ -34,13 +34,10 @@ from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNT
 from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import (
-    current_research, declared_profile_fixture, declared_graph_fixture, research_design_draft, standard_design_draft,
-    mono_output_topology, snapshot_candidate,
-    valid_camilla_config as _valid_config,  # noqa: F401 - shared fixture export
+    current_research, declared_graph_fixture, declared_profile_fixture, mono_output_topology,
+    _rear_document, _rear_pair, research_design_draft, _room_correction, snapshot_candidate,
+    standard_design_draft, _two_way_preset,
 )
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _rear_document, _room_correction
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_pair
 
 
 _MEASURE_EVIDENCE = {

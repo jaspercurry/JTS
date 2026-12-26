@@ -90,14 +90,13 @@ from jasper.audio_measurement.stimulus.program import (
 )
 from tests._log_events import event_field_maps, event_fields, event_records
 from tests.active_speaker_fixtures import (
-    _active_topology, _full_range_stereo, empty_protection, epique_preset, full_band_rear_document, mono_output_topology,
-    isolated_candidate_bank as isolated_candidate_bank, snapshot_candidate,
+    _active_topology, empty_protection, epique_preset, full_band_rear_document, _full_range_stereo,
+    isolated_candidate_bank as isolated_candidate_bank, mono_output_topology, _rear_document,
+    _rear_pair, snapshot_candidate, _two_way_preset,
 )
 from tests.active_speaker.rear.test_active_speaker_audition import ACTIVE_PCM, _applied_profile
 from tests.active_speaker.tune.test_crossover_v2_tuning_scope import BASS_EXTENSION, _trial_candidate
 from tests.active_speaker.capture.test_crossover_v2_session_graph import FakeCam, _entry, _graph as _session_graph
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_document, _rear_pair
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 from tests.crossover_v2_fixtures import SESSION_VOLUME_DB, _preset
 
 

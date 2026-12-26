@@ -65,7 +65,6 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 
-from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 from tests.bass_extension.test_bass_extension_dynamic import _descriptor
 from tests.active_speaker.crossover.test_crossover_v2_blend_prescription import _bundle
 from tests.active_speaker.drivers.test_crossover_v2_driver_prescription import _draft, applied_profile
@@ -73,7 +72,8 @@ from tests.active_speaker.room.test_crossover_v2_room_prescription import _room_
 from tests.active_speaker.diagnosis.test_crossover_v2_harmonic_evidence import _artifact, _bundle as harmonic_bundle
 from tests.run_manifest_fixture import write_manifest
 from tests.active_speaker_fixtures import (
-    base_is, bind_role_rows, mono_output_topology, rear_recipe_document,
+    base_is, bind_role_rows, _candidate, mono_output_topology, _rear_document, _rear_pair,
+    rear_recipe_document, _two_way_preset,
 )
 from jasper.active_speaker.rounds.prescription.contract_short import short_section
 from jasper.active_speaker.rounds.prescription.judge import (
@@ -82,9 +82,7 @@ from jasper.active_speaker.rounds.prescription.judge import (
 from jasper.active_speaker.crossover.corner_admissibility import recornered_preset
 from jasper.active_speaker.tune.bank import BankedCandidate, publish_authored_candidate
 from tests.active_speaker.graph.test_rear_calibration import ACCEPTED, REFUSED
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.active_speaker.rear.test_round_views_rear import packet_of, pair_round
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.crossover_v2_fixtures import _one_way_preset
 from tests.active_speaker_fixtures import _active_topology
 

@@ -60,9 +60,8 @@ from jasper.active_speaker.rounds.bank import (
 from jasper.active_speaker.tune.applied_record import recomposition_snapshot_for
 from jasper.active_speaker.declaration.crossover_section import sections_by_role
 from jasper.active_speaker.tune.compile import MeasurementGraphProfile
-from tests.active_speaker_fixtures import base_is, mono_output_topology
+from tests.active_speaker_fixtures import base_is, _candidate, mono_output_topology, _room_correction
 from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside, bank_seat_round, located_calls
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
 from tests.active_speaker.drivers.test_crossover_v2_driver_prescription import _draft
 
 

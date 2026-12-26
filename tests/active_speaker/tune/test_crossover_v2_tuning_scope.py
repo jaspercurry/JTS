@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 from tests.active_speaker_fixtures import (
-    bank_applied_fixture, compile_applied_fixture, standard_design_draft, empty_protection, isolated_candidate_bank as isolated_candidate_bank, snapshot_candidate,
+    bank_applied_fixture, compile_applied_fixture, empty_protection,
+    isolated_candidate_bank as isolated_candidate_bank, _room_correction, snapshot_candidate,
+    standard_design_draft,
 )
 
 
@@ -70,7 +72,6 @@ from jasper.sound.profile import (
     sound_filter_slot_names,
 )
 from tests.active_speaker.rear.test_active_speaker_audition import ACTIVE_PCM, LINEARIZATION, _applied_profile
-from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _room_correction
 from tests.active_speaker_fixtures import _active_topology
 
 FLAT = SoundProfile()

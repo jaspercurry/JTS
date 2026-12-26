@@ -39,10 +39,10 @@ from jasper.cli import tune, tune_run
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.platform import control_client
 from tests.active_speaker_fixtures import (
-    FRONT_AND_BEHIND_POSES, REAR_RECIPE_GEOMETRY, mono_output_topology, standard_design_draft,
+    FRONT_AND_BEHIND_POSES, mono_output_topology, _rear_document, _rear_pair, REAR_RECIPE_GEOMETRY,
+    standard_design_draft,
 )
 from tests._log_events import event_field_maps
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.active_speaker.capture.test_active_speaker_program_admission import _profile_and_targets
 from tests.active_speaker.tune.test_crossover_v2_tuning_scope import (
     BASS_EXTENSION, _room_candidate, _trial_candidate, tuning_profile as tuning_profile,

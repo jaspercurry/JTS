@@ -50,11 +50,10 @@ from jasper.active_speaker.capture.wiring import bass_reserve_db
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.web.correction_run_host import compose_plan_program
-from tests.active_speaker_fixtures import mono_output_topology
+from tests.active_speaker_fixtures import mono_output_topology, _rear_pair
 from tests.active_speaker.run.test_preflight import _boost
 from tests.active_speaker.rear.test_active_speaker_audition import ACTIVE_PCM
 from tests.active_speaker.capture.test_active_speaker_program_admission import _profile_and_targets
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_pair
 
 from tests.crossover_v2_fixtures import (
     CAPS,

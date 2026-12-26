@@ -32,11 +32,10 @@ from jasper.active_speaker.capture.admission import readmit_program_from_wav, re
 from jasper.audio_measurement.stimulus.program import BASE_STIMULUS_PEAK_DBFS, RoleBand, write_program_wav
 from jasper.web.correction_run_host import compose_plan_program
 from tests.active_speaker.declaration.test_active_speaker_excitation_safety_plan import _profile_and_targets as _three_way_safety
-from tests.active_speaker.declaration.test_active_speaker_profile import _three_way_preset, _two_way_preset
+from tests.active_speaker_fixtures import _rear_document, _rear_pair, _three_way_preset, _two_way_preset
 from tests.active_speaker.capture.test_active_speaker_program_admission import _profile_and_targets
 from tests.active_speaker.tune.test_crossover_v2_tuning_scope import _trial_candidate
 from tests.active_speaker.run.test_preflight import ready_facts
-from tests.active_speaker.graph.test_rear_output_foundation import _rear_document, _rear_pair
 
 LAYOUTS = ('one_way_passive', 'two_way_active', 'three_way_active', 'cardioid')
 # Every preset at every layout it offers.
