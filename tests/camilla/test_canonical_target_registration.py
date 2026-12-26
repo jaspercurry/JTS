@@ -27,8 +27,7 @@ _REGISTRARS = {
 # Keys are the console-script / `python -m` targets in pyproject.toml and the
 # ExecStart lines under deploy/.
 _ENTRY_POINTS = {
-    # `python -m jasper.web` — hosts /sound/eq/ and /sound/, which apply generated
-    # DSP configs (sound_setup's `apply_dsp_config` calls).
+    # `python -m jasper.web` — hosts the sound pages, which apply generated DSP configs.
     "jasper/web/__main__.py": "main",
     # `jasper-correction-web` — hosts the crossover-v2 flow and the sync wizard.
     "jasper/web/correction_setup.py": "main",
