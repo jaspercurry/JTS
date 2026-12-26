@@ -103,8 +103,7 @@ class _FakeIO:
         self.queue_calls = 0
         self.convergence_values = iter((0, 1))
         self.fail_product = fail_product
-        # jts.local's own run 4: the room measured 5.45 dB of raw excess SNR
-        # at MEASUREMENT_VOLUME_DB, well under the product gate's floor.
+        # A measured room: 5.45 dB raw excess SNR, well under the product gate's floor.
         self.level_probe = LevelProbe(5.45, 0, -60.0, -55.0)
         self.lease = aec_commission.IsolationLease(
             aec_commission.COMMISSION_GATE_OWNER
@@ -139,12 +138,8 @@ class _FakeIO:
     def start_outputd(self) -> None:
         self.events.append("outputd_started")
 
-    # Three windows, all DISTINCT: preflight, the one taken before the final
-    # timing, and the one K is built from. Degenerate windows (identical
-    # before/after, both length 8) let a constant-zero delta, a sign flip, and
-    # a before-echoes-after all read as correct — the +/-2 cross-check is the
-    # only place K's median term meets a second measurement, so its
-    # instrumentation has to be pinned by value.
+    # Three DISTINCT windows: preflight, before the final timing, and the one K is
+    # built from. Equal windows would hide a zero delta, a sign flip or an echo.
     PREFLIGHT_SAMPLES = (282,) * 9
     BEFORE_SAMPLES = (282, 283, 284, 283, 283, 283, 283, 282, 284, 283, 283)
     AFTER_SAMPLES = (284, 285, 286, 285, 285, 285, 285, 284, 286, 285, 285, 285, 285)
@@ -182,8 +177,7 @@ class _FakeIO:
         lag = (20, 17, 19, 21)[mic] if label == "initial" else (21, 18, 20, 22)[mic]
         return (lag,) * TIMING_TRIALS
 
-    # The real loop over a fake chip: it only needs `adapt` and `convergence`,
-    # so the cap and the refusal under test are the shipped ones.
+    # The shipped loop, cap and refusal; it needs only `adapt` and `convergence`.
     adapt_until_converged = aec_commission.SystemIO.adapt_until_converged
 
     def adapt(self, _stimulus) -> None:
@@ -251,11 +245,8 @@ def test_commissioning_resets_once_publishes_k_after_cleanup(
 def test_passed_evidence_records_the_queue_cross_check_margin(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
-    # `abs(queue_median - before_median) > 2` is the only place K's median term
-    # is cross-checked against a second measurement, and it is the tightest
-    # tolerance in the run. A spread means nothing without the count it came
-    # from, and a tolerance means nothing without the margin it passed by — so
-    # the record has to carry both windows' medians and their difference.
+    # `abs(queue_median - before_median) > 2` is the only cross-check of K's median
+    # term and the tightest tolerance in the run, so the record carries its margin.
     caplog.set_level("INFO", logger="jasper.aec_commission")
     io = _FakeIO()
 
@@ -267,9 +258,7 @@ def test_passed_evidence_records_the_queue_cross_check_margin(
     )
 
     fields = event_fields(caplog, "chip_aec_commission.passed")
-    # VALUES, including the sign of the delta: a constant zero, a flipped sign,
-    # and a before that echoes the after all satisfy a label-only assertion,
-    # and all three would misreport the one margin this check passed by.
+    # Values with the sign: a label-only check passes a zero delta or a flipped sign.
     for key, value in (
         ("queue_median", "285"),
         ("queue_median_before", "283"),
@@ -279,8 +268,7 @@ def test_passed_evidence_records_the_queue_cross_check_margin(
     ):
         assert fields[key] == value, key
     assert len(_FakeIO.AFTER_SAMPLES) != len(_FakeIO.BEFORE_SAMPLES)
-    # The commissioned delay travels in the artifact so boot can bound against
-    # it; it is the same number the evidence reports.
+    # Boot bounds against the commissioned delay in the artifact.
     assert artifact.sys_delay == -38
     assert fields["sys_delay"] == str(artifact.sys_delay)
 
@@ -309,12 +297,10 @@ def test_failed_evidence_preserves_old_artifact_and_restores_lifecycle(
     assert "volume_restored" in io.events
     assert io.events[-1] == "reconciled"
     assert not marker.exists()
-    # The failure reason is persisted for /aec's `commission` object — a
-    # rejected run must be visible on the page, not only in the journal.
+    # /aec's `commission` object shows the reason.
     outcome = json.loads((tmp_path / "commission-state.json").read_text())
     assert outcome["state"] == "failed"
-    # A refusal the analyzer raised without evidence fields is exactly the one
-    # whose captures have to survive, and the record has to name where.
+    # The analyzer raised without evidence fields, so the captures must survive.
     retained = sorted(rejections.iterdir())
     assert sorted(path.name for path in retained[0].iterdir()) == [
         "aec-off.wav",
@@ -327,14 +313,14 @@ def test_failed_evidence_preserves_old_artifact_and_restores_lifecycle(
 @pytest.mark.parametrize(
     "probe, expected_offset_db",
     [
-        # Run 4 (too quiet), on target, loud enough to come back DOWN, and a
-        # clipped capture — which understates its own excitation.
+        # Too quiet, on target, loud enough to come back DOWN, and a clipped
+        # capture, which understates its own excitation.
         (LevelProbe(5.45, 0, -60.0, -55.0), 9.55),
         (LevelProbe(TARGET_RAW_EXCESS_SNR_DB, 0, -60.0, -55.0), 0.0),
         (LevelProbe(25.0, 0, -60.0, -55.0), -10.0),
         (LevelProbe(5.45, 12, -60.0, -55.0), 0.0),
-        # HEARING: a whole audible step or more from the target is refused,
-        # never commanded in one jump and never silently under-shot.
+        # HEARING: a step of one audible ramp or more is refused, never commanded
+        # in one jump and never silently under-shot.
         (LevelProbe(2.0, 0, -60.0, -55.0), None),
     ],
 )
@@ -394,7 +380,7 @@ def test_the_warmup_probe_sets_one_capped_measurement_level(
 
 
 class _RejectingIO(_FakeIO):
-    """`_FakeIO` whose first timing trial writes a capture and is then refused."""
+    """The first timing trial writes a capture and is then refused."""
 
     def timing(
         self, _dev, _hardware, mic, _stimulus, _reference, directory, label, _lease,
@@ -407,7 +393,7 @@ class _RejectingIO(_FakeIO):
 
 
 class _ProductRejectingIO(_FakeIO):
-    """`_FakeIO` whose product pair is captured and then refused by the gate."""
+    """The product pair is captured and then refused by the gate."""
 
     def product(
         self, _dev, _hardware, _delay, _stimulus, _active, directory, _lease,
@@ -422,7 +408,7 @@ class _ProductRejectingIO(_FakeIO):
 
 
 class _NeverConvergingIO(_FakeIO):
-    """`_FakeIO` that captures timing, plays the train, and never converges."""
+    """Timing and the train play, and the chip never converges."""
 
     def timing(
         self, dev, hardware, mic, stimulus, reference, directory, label, lease,
@@ -436,14 +422,12 @@ class _NeverConvergingIO(_FakeIO):
         return 0
 
 
-# Every rejected run used to unwind the captures that would explain it
-# (#3271), leaving a ratio in the journal and nothing to analyze. Each refusal
-# carries its numbers and the retained directory in the journal event and the
-# operator-facing error alike. `None` in `fields` means present, any value.
+# A rejected run must keep the captures that explain it (#3271). `None` in
+# `fields` means present, any value.
 @pytest.mark.parametrize(
     ("io", "captures", "event", "fields", "refusal"),
     [
-        # 121 - 20 samples is what a reflection hypothesis is tested against.
+        # A reflection hypothesis is tested against the offset, 121 - 20 samples.
         (
             _RejectingIO, ["initial-m0-0.wav"], "chip_aec_commission.timing_rejected",
             {"lag": "20", "competitor_lag": "121", "competitor_offset_ms": "6.31",
@@ -501,8 +485,8 @@ def test_a_rejected_run_retains_its_captures_and_reports_its_numbers(
 
 def test_only_the_newest_rejections_are_retained(tmp_path: Path) -> None:
     root = tmp_path / "rejections"
-    # Stamped ahead of this run: the box has no RTC, so the newest captures are
-    # the ones a restored clock names oldest, and they are what the owner wants.
+    # Stamped ahead of this run: the box has no RTC, so a restored clock can name
+    # the newest captures oldest.
     for stamp in ("20270101T000000Z", "20270102T000000Z", "20270103T000000Z"):
         (root / stamp).mkdir(parents=True)
     directory = tmp_path / "run"
@@ -513,8 +497,7 @@ def test_only_the_newest_rejections_are_retained(tmp_path: Path) -> None:
     destination = aec_commission._retain_rejected_captures(directory, root)
 
     assert destination is not None
-    # The product pair is as much a rejected run's evidence as the timing
-    # trials; the adaptation file it was recorded against is not.
+    # The adaptation file is not evidence.
     assert sorted(path.name for path in destination.iterdir()) == [
         "aec-off.wav",
         "aec-on.wav",
@@ -539,15 +522,13 @@ def _supported_xvf() -> xvf3800.RuntimeProfile:
 
 
 class _ProductionDetectIO(_FakeIO):
-    """`_FakeIO` wearing the production `detect`, so its refusals are real."""
+    """The production `detect`, so its refusals are real."""
 
     def __init__(
         self, *, dac_id: str = "apple_usb_c_dongle", env_dac_id: str | None = None
     ) -> None:
         super().__init__(dac_id=dac_id)
-        # Production reads one env value, but a fabricated identity's output_id
-        # may not be empty (AlignmentIdentity forbids it), so the unset case
-        # needs its own knob.
+        # AlignmentIdentity forbids an empty output_id, so the unset case needs its own knob.
         self.env_dac_id = dac_id if env_dac_id is None else env_dac_id
 
     def detect(self):
@@ -560,7 +541,7 @@ class _ProductionDetectIO(_FakeIO):
 def test_a_registered_dac_commissions_and_the_record_names_it(
     tmp_path: Path, caplog, monkeypatch, dac_id: str
 ) -> None:
-    # Any registered DAC commissions; no DAC gates chip-AEC (ADR-0450).
+    # No DAC gates chip-AEC (ADR-0450).
     caplog.set_level("INFO", logger="jasper.aec_commission")
     monkeypatch.setattr(
         aec_commission.xvf3800, "detect_runtime_profile", _supported_xvf
@@ -580,10 +561,8 @@ def test_a_registered_dac_commissions_and_the_record_names_it(
 def test_an_unregistered_dac_is_refused_before_anything_is_disturbed(
     tmp_path: Path, monkeypatch, dac_id: str
 ) -> None:
-    # Registry membership is not qualification. `output_hardware_key` refuses an
-    # unknown output edge outright — a deliberate don't-guess park — so the
-    # commissioner must refuse it too, and BEFORE the volume move, the service
-    # stop, and the XVF reset that would otherwise buy the same dead end.
+    # `output_hardware_key` parks on an unknown output edge, so the commissioner must
+    # refuse BEFORE the volume move, the service stop and the XVF reset.
     monkeypatch.setattr(
         aec_commission.xvf3800, "detect_runtime_profile", _supported_xvf
     )
@@ -605,11 +584,9 @@ def test_an_unregistered_dac_is_refused_before_anything_is_disturbed(
 def test_commissioning_arms_reference_vector_between_stop_and_measurement(
     tmp_path: Path,
 ) -> None:
-    # The reconciler routes into its reference-vector arm only for the
-    # reason-keyed call while the marker is LIVE, so the arm reconcile must
-    # carry both — after the services stop (a plain outputd start, not a
-    # bounce) and before any measurement; the cleanup reconcile must run
-    # after the marker is removed so it restores the resting vector.
+    # The reconciler enters its reference-vector arm only for this reason while the
+    # marker is LIVE; the cleanup reconcile runs after the marker is gone, so it
+    # restores the resting vector.
     marker = tmp_path / "active"
 
     class MarkerRecordingIO(_FakeIO):
@@ -657,18 +634,14 @@ def test_a_release_racing_the_hold_is_honoured_rather_than_dropped(
     gate: list[dict],
 ) -> None:
     # A signal can unwind `start()` before `hold` owns the asyncio.Event that
-    # `release` wakes it through. Driven straight against HeldWindow, and NOT
-    # through IsolationLease.start()/stop(), because that is the only way to
-    # force the interleave deterministically: release first, loop second.
-    # Without the flag `release` sets, nothing ever wakes the hold and the
-    # lease's join parks until its timeout.
+    # `release` wakes. Only a direct HeldWindow forces that order: release first,
+    # loop second. Without the flag the hold parks forever.
     window = coordinator.HeldWindow(
         gate_owner=aec_commission.COMMISSION_GATE_OWNER, skip_voice_pause=True
     )
     window.release()
 
-    # daemon: a regression leaves this hold parked forever, and the assertion
-    # below should be what reports that rather than a hang at interpreter exit.
+    # daemon: a regression parks this hold, and the assertion must report it.
     holder = threading.Thread(target=lambda: asyncio.run(window.hold()), daemon=True)
     holder.start()
     holder.join(timeout=5)
@@ -681,10 +654,8 @@ def test_a_release_racing_the_hold_is_honoured_rather_than_dropped(
 def test_a_window_that_refuses_to_open_raises_out_of_start_rather_than_parking(
     monkeypatch,
 ) -> None:
-    # `start()` waits on `entered` with no timeout, so signalling it from a
-    # window that never opened is all that stands between a refused gate and
-    # a commissioning run that never returns. A regression parks the helper
-    # thread forever, so the join bound reports it instead of hanging pytest.
+    # `start()` waits on `entered` with no timeout, so a window that never opened
+    # must signal it. The join bound reports a regression instead of a hang.
     @asynccontextmanager
     async def refusing_window(**kwargs):
         raise MeasurementWindowError("window refused", reason="gate_not_confirmed")
@@ -714,7 +685,7 @@ async def _cancel_when_set(trip: threading.Event, owner) -> None:
 
 
 class _LosingIsolationIO(_FakeIO):
-    """`_FakeIO` that plays on while mux drops the diagnostic gate under it."""
+    """Plays on while mux drops the diagnostic gate under it."""
 
     def __init__(self, lose_at: str) -> None:
         super().__init__()
@@ -743,8 +714,7 @@ class _LosingIsolationIO(_FakeIO):
         return lags
 
     def convergence(self, dev) -> int:
-        # Never converge, so the adaptation train is stopped by the per-chunk
-        # isolation check rather than by the chip agreeing to finish.
+        # Never converge, so that only the per-chunk isolation check can stop the train.
         return 0 if self.lose_at == "adapt" else super().convergence(dev)
 
     def adapt(self, stimulus) -> None:
@@ -759,17 +729,14 @@ class _LosingIsolationIO(_FakeIO):
         return result
 
 
-# `warmup` loses it before a gated phase; `timing` and `adapt` lose it INSIDE
-# one, where only the per-capture and per-chunk checks can stop it; `product`
-# loses it after the last phase, where only the check in front of publication
-# can.
+# `warmup` loses it before a gated phase; `timing` and `adapt` lose it INSIDE one;
+# `product` loses it after the last phase, where only the check in front of
+# publication can stop the run.
 @pytest.mark.parametrize("lose_at", ["warmup", "timing", "adapt", "product"])
 def test_isolation_lost_mid_run_publishes_nothing_and_hands_the_music_back(
     tmp_path: Path, monkeypatch, gate: list[dict], lose_at: str
 ) -> None:
-    # The window aborts by cancelling whoever entered it, so a lost mux lease
-    # has to reach the body: a sweep that shared the speaker with the household
-    # must never become this box's published alignment.
+    # A sweep that shared the speaker with the household must never become its alignment.
     io = _LosingIsolationIO(lose_at)
 
     @asynccontextmanager
@@ -804,15 +771,12 @@ def test_isolation_lost_mid_run_publishes_nothing_and_hands_the_music_back(
     assert not artifact_path.exists()
     assert json.loads(state_path.read_text())["state"] == "failed"
     assert [call["action"] for call in gate] == ["acquire", "release"]
-    # And it stops chirping at the next capture or chunk rather than sweeping
-    # on over whatever the household is playing.
     captures = len([event for event in io.events if event.startswith("timing:")])
     every_capture = 2 * MIC_COUNT
     assert (captures, io.events.count("adapted")) == {
         "warmup": (0, 0),
-        # These fakes stand in for a whole `SystemIO.timing`/`product` call, so
-        # what stops them is the next phase boundary. The real per-capture
-        # guard lives on `_capture` and is pinned separately below.
+        # These fakes replace a whole `SystemIO` call, so the next phase boundary
+        # stops them; the per-capture guard is on `_capture` (next test).
         "timing": (MIC_COUNT, 0),
         "adapt": (every_capture, 1),
         "product": (every_capture, 1),
@@ -820,23 +784,21 @@ def test_isolation_lost_mid_run_publishes_nothing_and_hands_the_music_back(
 
 
 def test_no_capture_plays_once_isolation_is_lost() -> None:
-    # `SystemIO.timing` plays TIMING_TRIALS captures per call and `product`
-    # plays two, so a guard at the phase boundary alone would let the rest of
-    # them out over the household. Every capture in this CLI is taken through
-    # `_capture`, which is why the guard sits there.
+    # `timing` plays TIMING_TRIALS captures per call and `product` plays two, so a
+    # guard at the phase boundary alone is not enough.
     lease = aec_commission.IsolationLease(aec_commission.COMMISSION_GATE_OWNER)
     lease.lost.set()
 
     with pytest.raises(aec_commission.CommissioningError):
-        # Nothing after the guard runs, so the arguments never get read.
+        # Nothing after the guard runs, so the arguments are never read.
         aec_commission.SystemIO()._capture(None, Path("in.wav"), Path("out.wav"), lease)
 
 
 def test_a_release_failure_after_a_pass_is_its_own_event_not_a_failed_run(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
-    # Music stays gated until mux's 60 s lease lapses, so the operator has to
-    # see it — but the sweep passed, and the artifact it published is good.
+    # Music stays gated until mux's 60 s lease lapses, so the operator must see it;
+    # the published artifact is good.
     caplog.set_level("INFO", logger="jasper.aec_commission")
 
     @asynccontextmanager
@@ -866,9 +828,7 @@ def test_a_release_failure_after_a_pass_is_its_own_event_not_a_failed_run(
 def test_a_refused_body_hands_the_music_back_once_after_its_own_cleanup(
     tmp_path: Path, gate: list[dict]
 ) -> None:
-    # A signal unwinds `_commission` on the main thread like any other refusal:
-    # its finally closes the device and restores the fader, and only then —
-    # after the cleanup reconcile has restarted outputd — does the gate lift.
+    # The gate lifts only after the cleanup reconcile has restarted outputd.
     io = _FakeIO(fail_product=True)
 
     with pytest.raises(aec_commission.CommissioningError):
@@ -914,8 +874,7 @@ def test_help_exits_without_starting_commissioning(monkeypatch, capsys) -> None:
 def test_emitting_a_class_entry_reads_the_artifact_and_commissions_nothing(
     monkeypatch, capsys, tmp_path: Path
 ) -> None:
-    # The harvest step: it prints source the owner pastes into the shipped
-    # registry, and touches nothing else on the box it runs on.
+    # The owner pastes this source into the shipped registry.
     monkeypatch.setattr(
         aec_commission,
         "run_commissioning",
@@ -934,12 +893,10 @@ def test_emitting_a_class_entry_reads_the_artifact_and_commissions_nothing(
     monkeypatch.setattr(shipped, "REGISTRY", (row,))
     assert shipped.for_identity(artifact.identity) is row
 
-    # An unreadable artifact is a message, not a traceback.
     assert aec_commission.main(["--emit-class-entry", str(tmp_path / "absent")]) == 1
 
-    # An unset shell variable arrives as an empty path. That is still the
-    # harvest path: falling through to a commissioning run would stop the
-    # services and play sweeps at someone who asked to print a registry row.
+    # An unset shell variable arrives as an empty path. A commissioning run here
+    # would stop the services and play sweeps.
     assert aec_commission.main(["--emit-class-entry", ""]) == 1
 
 
@@ -1003,8 +960,7 @@ def test_final_timing_refuses_a_delay_off_center_or_at_the_cusp(lags, refusal) -
 
 
 def test_a_full_run_stays_inside_the_chirp_budget() -> None:
-    # The figure held to the budget is the worst case — every adaptation chunk
-    # spent — because that is what a run that never converges costs.
+    # The worst case: every adaptation chunk spent, as when a run never converges.
     stereo, _reference, _active = commissioning_stimulus()
 
     assert (
@@ -1016,7 +972,7 @@ def test_a_full_run_stays_inside_the_chirp_budget() -> None:
 def _stateful_camilladsp(
     monkeypatch, *, level_db: float, freeze_readback: bool = False
 ) -> dict[str, float]:
-    """Install a fake `camilladsp` whose main volume remembers what was set."""
+    """A fake `camilladsp` whose main volume remembers what was set."""
     state = {"db": level_db}
     client = types.SimpleNamespace(
         volume=types.SimpleNamespace(
@@ -1035,9 +991,8 @@ def _stateful_camilladsp(
 
 
 def _commissioning_io(monkeypatch) -> aec_commission.SystemIO:
-    """The real `SystemIO` with only the volume-ramp sleep stubbed; the fader
-    path itself stays production. The owner install is the shape `main()`
-    registers through `install_env_canonical_target_provider`."""
+    """The production fader path with only the volume-ramp sleep stubbed. The
+    owner is installed as `main()` installs it."""
     from jasper.camilla.client import primary_controller
     from jasper.camilla.volume_owner import VolumeOwner, install_volume_owner
 
@@ -1056,9 +1011,7 @@ def _commissioning_io(monkeypatch) -> aec_commission.SystemIO:
 def test_commissioning_volume_round_trips_through_the_camilla_helper(
     monkeypatch,
 ) -> None:
-    """`prepare_volume` ducks to the measurement level and hands back the
-    household level; `restore_volume` puts that level back.
-    """
+    """The household level comes back after the duck to the measurement level."""
     state = _stateful_camilladsp(monkeypatch, level_db=-18.0)
     io = _commissioning_io(monkeypatch)
 
@@ -1073,9 +1026,8 @@ def test_commissioning_volume_round_trips_through_the_camilla_helper(
 def test_a_commissioning_volume_above_the_ceiling_lands_clamped_and_refuses(
     monkeypatch,
 ) -> None:
-    """One hardware door: the write reaches `_coerce_main_volume_db`, so a
-    request above 0 dB lands AT 0 dB and the readback confirm then refuses,
-    rather than the caller believing a level the speaker never played."""
+    """HEARING: a request above 0 dB lands AT 0 dB in `_coerce_main_volume_db`,
+    and the readback check then refuses."""
     from jasper.camilla.client import CamillaVolumeError
 
     state = _stateful_camilladsp(monkeypatch, level_db=-18.0)
@@ -1098,15 +1050,14 @@ def test_a_non_finite_commissioning_fader_value_is_refused(monkeypatch) -> None:
     _stateful_camilladsp(monkeypatch, level_db=math.nan, freeze_readback=True)
     io = _commissioning_io(monkeypatch)
 
-    # The READ: what `prepare_volume` calls to learn the household level.
+    # The READ of the household level in `prepare_volume`.
     with pytest.raises(CamillaVolumeError):
         read_main_volume_db()
 
-    # The REQUEST: a caller asking for a level that is not a number.
+    # The REQUEST.
     with pytest.raises(CamillaVolumeError):
         declare_main_volume_db(math.nan)
 
-    # The READBACK, through the commissioning path: the write is accepted but
-    # the fader never reports a level anyone can name.
+    # The READBACK: the write is accepted, but the fader reports no usable level.
     with pytest.raises(CamillaVolumeError):
         io.set_volume(-20.0)
