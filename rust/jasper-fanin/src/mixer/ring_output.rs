@@ -244,7 +244,6 @@ enum RingStallEvent {
 /// periods. Each event fires at most once per run.
 #[derive(Debug, Clone)]
 pub(super) struct RingStallTracker {
-    run_active: bool,
     run_reason: StallReason,
     run_dropped_periods: u64,
     logged: bool,
@@ -258,7 +257,6 @@ pub(super) struct RingStallTracker {
 impl RingStallTracker {
     pub(super) fn new() -> Self {
         Self {
-            run_active: false,
             run_reason: StallReason::StuckReader,
             run_dropped_periods: 0,
             logged: false,
@@ -279,9 +277,6 @@ impl RingStallTracker {
 
     fn observe(&mut self, input: RingStallInput) -> Option<RingStallEvent> {
         if !input.dropped_this_period {
-            if self.run_active {
-                self.run_active = false;
-            }
             let dropped = self.run_dropped_periods;
             self.run_dropped_periods = 0;
             self.unrecovered_logged = false;
@@ -302,10 +297,6 @@ impl RingStallTracker {
         } else {
             StallReason::NoReader
         };
-        if !self.run_active {
-            self.run_active = true;
-            self.run_dropped_periods = 0;
-        }
         self.run_reason = reason;
         self.run_dropped_periods = self.run_dropped_periods.saturating_add(1);
 

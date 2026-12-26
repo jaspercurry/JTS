@@ -56,14 +56,13 @@ pub(crate) const fn periods_for_ms(ms: u64) -> u64 {
 /// stimuli are never faded, because the measurement loop deconvolves against the signal
 /// it believes it played (`mixer::lane_fade`).
 pub const MEASUREMENT_LANE: &str = "correction";
-pub const USB_DIRECT_LANE: &str = "usbsink";
 
 /// STATUS order; USB has no aloop pair, and correction keeps pair 4 (ADR-0281).
 pub const INPUT_LANES: [(&str, &str); 5] = [
     ("spotify", "hw:Loopback,1,0"),
     ("airplay", "hw:Loopback,1,1"),
     ("bluealsa", "hw:Loopback,1,2"),
-    (USB_DIRECT_LANE, ""),
+    ("usbsink", ""),
     (MEASUREMENT_LANE, "hw:Loopback,1,4"),
 ];
 

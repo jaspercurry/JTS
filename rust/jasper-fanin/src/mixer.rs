@@ -37,7 +37,7 @@ use jasper_resampler::RMS_DBFS_FLOOR;
 
 use crate::config::{
     Config, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES, RING_PATH, RING_SLOT_FRAMES,
-    TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
+    TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS,
 };
 use crate::lane_clock::SteeredLane;
 use crate::tts::{TtsInput, TtsMixer};
@@ -328,12 +328,6 @@ impl Mixer {
             stall: RingStallTracker::new(),
         };
 
-        if config.usb_direct_enabled {
-            info!(
-                "event=fanin.usb_direct.armed lane={} device={} (bridge hop + aloop cable removed on this lane)",
-                USB_DIRECT_LANE, config.usb_direct_device,
-            );
-        }
         Ok(Self {
             inputs,
             output,

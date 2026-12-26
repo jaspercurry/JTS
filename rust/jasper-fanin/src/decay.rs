@@ -297,9 +297,9 @@ impl CushionDecay {
 
     // Called after rendering. Integrate only the motion actually used in that period,
     // then prepare the next period's motion.
-    pub fn tick(&mut self, s: DecaySignals) -> u64 {
+    pub fn tick(&mut self, s: DecaySignals) {
         if !self.enabled {
-            return self.held();
+            return;
         }
         if !s.locked {
             self.motion_ppm = 0.0;
@@ -308,7 +308,7 @@ impl CushionDecay {
                 self.reuse_last_good();
             }
             self.frozen_reason = Some(DecayFrozenReason::Unlocked);
-            return self.held();
+            return;
         }
         self.held = (self.held - self.motion_ppm * self.period_frames / 1e6)
             .clamp(self.learned_floor as f64, self.ceiling as f64);
@@ -328,15 +328,13 @@ impl CushionDecay {
             if self.held < self.ceiling as f64 {
                 self.motion_ppm = -BUFFER_ADJUST_PPM
                     .min((self.ceiling as f64 - self.held) * 1e6 / self.period_frames);
-                return self.held();
+                return;
             }
             self.refilling = false;
         }
         if self.failed || (!s.dll_l0_locked && self.connection == 0) {
-            self.motion_ppm = 0.0;
-            self.stable_periods = 0;
             self.snap_back(DecayFrozenReason::NotL0);
-            return self.held();
+            return;
         }
         if self.held == self.learned_floor as f64 && self.motion_ppm == 0.0 && s.dll_l0_locked {
             self.settled_periods = self.settled_periods.saturating_add(1);
@@ -349,7 +347,7 @@ impl CushionDecay {
         if s.buffer_low {
             self.motion_ppm = 0.0;
             self.frozen_reason = Some(DecayFrozenReason::BufferLow);
-            return self.held();
+            return;
         }
         self.stable_periods = self.stable_periods.saturating_add(1);
         if self.stable_periods < self.stability_periods {
@@ -369,7 +367,6 @@ impl CushionDecay {
                 DecayFrozenReason::AtFloor
             });
         }
-        self.held()
     }
 }
 
