@@ -159,7 +159,6 @@ def test_manual_prewarn_page_is_canonical():
         CSRF,
     ).decode()
     assert_canonical_page(out)
-    assert "prewarn" in out
     assert 'name="csrf_token"' in out
     assert "https://accounts.spotify.com/authorize?x=1" in out
 

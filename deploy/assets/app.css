@@ -772,8 +772,10 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
   background: color-mix(in oklab, var(--tone, var(--status-idle)) 14%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone, var(--status-idle)) 45%, transparent);
 }
+.banner > * + * { margin-top: 8px; }
 .banner--ok { --tone: var(--status-ok); }
 .banner--info { --tone: var(--status-idle); }
+.banner--warn { --tone: var(--status-warn); }
 .banner--danger { --tone: var(--status-danger); }
 
 /* The markup is toggle_html()'s. The native checkbox carries the state (keyboard and

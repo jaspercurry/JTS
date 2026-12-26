@@ -168,7 +168,7 @@ function wireConnected() {
     }
     const card = document.querySelector(".info-card");
     const chip = document.createElement("div");
-    chip.className = "ha-chip ha-chip--busy";
+    chip.className = "banner banner--warn";
     chip.append(
       spinner(),
       Object.assign(document.createElement("span"), {
@@ -183,7 +183,7 @@ function wireConnected() {
     while (Date.now() < deadline) {
       if (await pollReady()) {
         const data = await fullVerify();
-        chip.className = "ha-chip ha-chip--ok";
+        chip.className = "banner banner--ok";
         chip.replaceChildren(
           Object.assign(document.createElement("strong"), {
             textContent: "Ready.",
@@ -196,7 +196,7 @@ function wireConnected() {
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
-    chip.className = "ha-chip ha-chip--warn";
+    chip.className = "banner banner--danger";
     chip.replaceChildren(
       document.createTextNode(
         "The restart is taking longer than expected. ",

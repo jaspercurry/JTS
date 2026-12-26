@@ -105,34 +105,6 @@
   margin-top: 0.2rem;
 }
 
-/* post-save restart chip (state 3) */
-
-.ha-chip {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 1rem 0;
-  padding: 0.6rem 0.9rem;
-  border: 1px solid var(--tone, var(--border, #ccc));
-  border-radius: var(--radius-md, 0.5rem);
-  font-size: 0.94em;
-}
-
-.ha-chip--busy {
-  --tone: var(--status-warn, #f0c060);
-  background: color-mix(in oklch, var(--status-warn, #f0c060) 12%, transparent);
-}
-
-.ha-chip--ok {
-  --tone: var(--status-ok, #1db954);
-  background: color-mix(in oklch, var(--status-ok, #1db954) 12%, transparent);
-}
-
-.ha-chip--warn {
-  --tone: var(--status-danger, #cc4b4b);
-  background: color-mix(in oklch, var(--status-danger, #cc4b4b) 10%, transparent);
-}
-
 /* status text (Test connection + copy feedback) */
 
 .ha-ok {

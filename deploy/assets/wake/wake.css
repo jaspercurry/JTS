@@ -35,16 +35,6 @@
   margin-top: 0.16rem;
   overflow-wrap: anywhere;
 }
-.mic-status-warning {
-  margin-top: 0.85rem;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid color-mix(in oklch, var(--status-warn) 35%, var(--border));
-  border-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--status-warn) 10%, transparent);
-  color: var(--foreground);
-  font-size: 0.86rem;
-  line-height: 1.4;
-}
 .usb-mic-row {
   display: flex;
   align-items: center;

@@ -350,9 +350,9 @@ def _manual_prewarn_page_html(
 <p class="form-hint">Adding account <strong>{html.escape(account_name)}</strong>
    in manual mode.</p>
 
-<div class="prewarn">
+<div class="banner banner--warn">
   <h3>What's going to happen</h3>
-  <ol>
+  <ol class="steps">
     <li>Tap <strong>Open Spotify Authorization</strong> below.</li>
     <li>Approve on Spotify.</li>
     <li>Your phone will try to load <code>http://127.0.0.1:8888/&hellip;</code>
@@ -460,7 +460,7 @@ def _relink_notice_html(status: AccountStatus | None, name: str, csrf_token: str
         return ""
     safe_name = html.escape(name)
     return f"""
-<div class="relink-notice">
+<div class="banner banner--danger">
   <p><strong>Spotify signed {safe_name} out of this speaker.</strong>
      Voice commands targeting this account won't work until you re-link.
      This usually happens after a password change, signing out of all

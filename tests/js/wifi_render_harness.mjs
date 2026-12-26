@@ -258,17 +258,17 @@ const SCAN_HEALTH_CASES = [
   {
     name: "degraded",
     scan: { degraded: true, reason: "x", suspect: false, debug: {} },
-    note: ["scan-note", "warn"],
+    note: ["banner", "banner--warn"],
   },
   {
     name: "suspect-only",
     scan: { degraded: false, suspect: true, debug: {} },
-    note: ["scan-note"],
+    note: ["banner", "banner--info"],
   },
   {
     name: "refused",
     answer: { ok: false, message: "nope" },
-    note: ["scan-note", "warn"],
+    note: ["banner", "banner--warn"],
   },
 ];
 
@@ -374,7 +374,7 @@ for (const c of CONNECT_FAILURE_CASES) {
   const [panel] = slot.children;
   assert.ok(panel, `${c.name}: a panel is rendered`);
   assert.equal(hasClass(panel, "panel"), true, `${c.name}: .panel wrapper`);
-  const [errDiv] = findAll(panel, (n) => hasClass(n, "result") && hasClass(n, "err"));
+  const [errDiv] = findAll(panel, (n) => hasClass(n, "banner--danger"));
   assert.ok(errDiv, `${c.name}: .result.err present`);
   const [dismissBtn] = findAll(panel, (n) => n.tagName === "button" && hasClass(n, "btn--ghost"));
   assert.ok(dismissBtn, `${c.name}: Dismiss button present`);

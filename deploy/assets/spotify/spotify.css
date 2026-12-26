@@ -83,15 +83,7 @@
 .account-actions { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
 .account-actions form { margin: 0; }
 
-.relink-notice {
-  --tone: var(--status-danger);
-  background: color-mix(in oklab, var(--tone) 10%, transparent);
-  border: 1px solid color-mix(in oklab, var(--tone) 30%, transparent);
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-  margin-bottom: 12px;
-}
-.relink-notice p { margin: 0 0 10px; }
+.account .banner { margin: 12px 0; }
 
 .pl-list { list-style: none; padding: 0; margin: 4px 0 8px; }
 .pl-list li {
@@ -137,17 +129,7 @@
 .pl-preview.success { color: var(--status-ok); font-weight: 600; }
 .pl-preview.error { color: var(--status-danger); }
 
-/* Manual-mode pre-warn callout (after /start in manual mode). */
-.prewarn {
-  --tone: var(--status-warn);
-  background: color-mix(in oklab, var(--tone) 10%, transparent);
-  border: 1px solid color-mix(in oklab, var(--tone) 30%, transparent);
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-}
-.prewarn h3 { margin-top: 0; }
-.prewarn ol { padding-left: 1.3em; margin: 8px 0 0; }
-.prewarn ol > li { margin-bottom: 6px; line-height: 1.5; }
+.banner h3 { margin-top: 0; }
 
 /* Paste-the-callback-URL textarea (manual mode + bounce fallback). */
 .paste {

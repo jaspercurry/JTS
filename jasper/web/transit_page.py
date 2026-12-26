@@ -216,7 +216,7 @@ def _bus_card_html(
     <h2 class="provider-card__title">{html.escape(provider.label)}</h2>
     <span class="badge badge--warn">needs an API key</span>
   </div>
-  <div class="locked-card">
+  <div class="banner banner--warn">
     <p>🔑 <strong>MTA BusTime needs a free API key</strong></p>
     <p>The endpoint that finds nearby bus stops requires a key. It's free, no payment info — but takes about 30 minutes to approve after you request one.</p>
     <p>
