@@ -2,11 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The cause-naming overrides `compose_audio_health` layers onto the signal
-path: a parked transport, a stopped CamillaDSP, and hardware detected but
-never declared.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -34,15 +29,9 @@ from .audio_health_fixtures import (
 )
 
 
-# --- parked transport (structurally-mute box) ------------------------------
-#
-# The jts5 shape: CamillaDSP plays an active graph into an snd-aloop lane that
-# nothing drains while outputd captures the passive lane, so the speaker emits
-# digital silence with every daemon "healthy". ``transport_coherence_errors``
-# already detected it for doctor; these pin that /state stops calling it ready.
-
+# The mute case: CamillaDSP plays into an snd-aloop lane that nothing drains, and
+# outputd reads the other lane. The speaker is silent while every daemon is healthy.
 def test_transport_coherence_error_is_not_disguised_as_audio_is_ready() -> None:
-    """A structurally-mute box must not report the idle "Audio is ready" line."""
     health = _compose(transport={
         "coherence_errors": [_ROUTE_DISCONNECTED],
         "capability_gap": None,
@@ -52,8 +41,7 @@ def test_transport_coherence_error_is_not_disguised_as_audio_is_ready() -> None:
     assert health["signal_path"]["code"] == "transport_parked"
     assert health["overall"]["status"] == "issue"
     assert health["overall"]["headline"] == health["signal_path"]["headline"]
-    # The contradiction itself is operator evidence and stays off the card
-    # (#2472); doctor and the transport evidence keep it.
+    # The contradiction is for the operator, so it stays off the card (#2472).
     assert _ROUTE_DISCONNECTED not in health["signal_path"]["detail"]
 
 
@@ -141,7 +129,6 @@ def test_specific_incident_outranks_or_replaces_the_coherence_park(
 
 
 def test_parked_status_is_the_value_the_dashboard_alerts_on() -> None:
-    """The household's parked surface is keyed to this status string."""
     from pathlib import Path
 
     health = _compose(transport={
@@ -166,7 +153,6 @@ def test_parked_status_is_the_value_the_dashboard_alerts_on() -> None:
 def test_parked_detail_names_the_dac_that_cannot_drive_an_active_layout(
     device_label: str,
 ) -> None:
-    """The capability cause is named in household language with the fix path."""
     health = _compose(transport={
         "coherence_errors": [_ROUTE_DISCONNECTED],
         "capability_gap": {
@@ -181,7 +167,6 @@ def test_parked_detail_names_the_dac_that_cannot_drive_an_active_layout(
 
 
 def test_live_output_failure_keeps_priority_over_the_parked_reason() -> None:
-    """A concrete live failure outranks the standing structural reason."""
     health = _compose(
         outputd=_outputd(progress_age_ms=30_000),
         transport={
@@ -193,22 +178,13 @@ def test_live_output_failure_keeps_priority_over_the_parked_reason() -> None:
     assert health["signal_path"]["code"] == "output_stalled"
 
 
-# --- undeclared hardware: "finish setup" hint -------------------------------
-#
-# #2812: outputd's control socket never answering must not read as a generic,
-# unexplained failure once the reconciler has positively identified ready
-# hardware the household never declared.
-
 @pytest.mark.parametrize(
     "outputd",
     [None, _outputd(backend="fake")],
     ids=["outputd_absent", "non_alsa_backend"],
 )
 def test_setup_hint_fires_for_absent_or_non_alsa_output(outputd: dict | None) -> None:
-    """Both halves of "outputd is not delivering" get the same hint: never
-    started at all (``outputd is None``), and a parked outputd that keeps its
-    socket alive on a ``fake`` backend without ever opening ALSA.
-    """
+    """A parked outputd keeps its socket open on the ``fake`` backend."""
     health = compose_audio_health(
         airplay=_airplay(),
         outputd=outputd,
@@ -230,9 +206,6 @@ def test_setup_hint_fires_for_absent_or_non_alsa_output(outputd: dict | None) ->
 
 
 def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path) -> None:
-    """#2812 B2: the feature's primary case -- a box that has NEVER saved a
-    topology at all -- must still get the hint.
-    """
     monkeypatch.setenv(
         "JASPER_OUTPUT_TOPOLOGY_PATH", str(tmp_path / "never-saved.json")
     )
@@ -254,8 +227,7 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
         outputd_probe=lambda: None,
         mux_probe=lambda: {"sources": {}},
         route_probe=_route,
-        # output_hardware_probe AND output_topology_probe are deliberately
-        # left at their real defaults -- see the docstring above.
+        # The other two probes stay real.
         time_fn=lambda: 1000.0,
     )
 
@@ -273,7 +245,7 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
 @pytest.mark.parametrize(
     ("output_hardware", "output_topology_snapshot"),
     [
-        # #2812 B1: already declared and armed exactly the hardware attached.
+        # The attached hardware is already declared.
         (
             OutputHardwareState(
                 profile_id="apple_usb_c_dongle",
@@ -288,11 +260,11 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
                 physical_output_count=2,
             ),
         ),
-        # No record at all (reconciler never ran, or unreadable).
+        # No record: the reconciler never ran, or the file cannot be read.
         (None, _declared_topology()),
-        # No topology read yet (before the sampler's first slow-cadence tick).
+        # Before the sampler's first slow tick.
         (_output_hardware(), None),
-        # Detection blocked from adoption (degraded/ambiguous).
+        # Detected, but not allowed to be adopted.
         (
             _output_hardware(
                 status="partial",
@@ -311,11 +283,6 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
 def test_setup_hint_does_not_fire_without_a_genuine_undeclared_match(
     output_hardware, output_topology_snapshot,
 ) -> None:
-    """False-positive guards: adoption being allowed is not, by itself,
-    enough to fire the hint — each case here fails one of #2812 B1's two
-    conjuncts, or leaves an input unread, and must fall back to the
-    pre-existing generic ``output_absent`` wording rather than guess.
-    """
     health = compose_audio_health(
         airplay=_airplay(),
         outputd=None,
@@ -337,13 +304,8 @@ def test_setup_hint_does_not_fire_without_a_genuine_undeclared_match(
 @pytest.mark.parametrize(
     ("outputd", "expected_code"),
     [
-        # Healthy outputd: the ready/mismatched record alone is not the
-        # trigger, only `classify_signal_path`'s own generic absent/non-ALSA
-        # wording is refined.
         (_outputd(), "clean"),
-        # A concrete, differently-worded live failure keeps its own
-        # diagnosis, the same precedence `parked_signal` and
-        # `stopped_dsp_signal` hold.
+        # A concrete failure keeps its own words.
         (_outputd(progress_age_ms=30_000), "output_stalled"),
     ],
 )
@@ -383,8 +345,7 @@ def test_setup_hint_yields_to_signal_paths_own_verdict(outputd, expected_code) -
         ),
         (None, False, "clean", "ok"),  # no systemctl
         ({}, False, "clean", "ok"),  # before the first probe
-        # Same boot gate as the issue row, so a deploy's bounce cannot
-        # flicker the card.
+        # During a boot or a deploy the bounce must not show on the card.
         (_CAMILLA_CLEAN_STOP, True, "clean", "ok"),
     ],
 )
@@ -394,11 +355,7 @@ def test_camilla_state_shapes_the_signal_path(
     expected_code: str,
     expected_status: str,
 ) -> None:
-    """The whole payload has to agree (#2163): before this,
-    `classify_signal_path` read only fan-in and outputd — neither of which
-    notices CamillaDSP leaving — so one response reported a clean path and an
-    idle "ready" overall while carrying its own stopped-processing incident.
-    """
+    """Neither fan-in nor outputd notices when CamillaDSP leaves (#2163)."""
     health = _compose_camilla(camilla_state, warmup=warmup)
 
     assert health["signal_path"]["code"] == expected_code
@@ -407,19 +364,17 @@ def test_camilla_state_shapes_the_signal_path(
         assert health["overall"]["status"] == "issue"
         assert health["overall"]["headline"] == health["signal_path"]["headline"]
     else:
-        # No source selected in any of these fixtures, so a clean path reads
-        # idle ("Audio is ready"), never a stale "ok" from a prior tick.
+        # No source is selected here, so a clean path reads as idle.
         assert health["overall"]["status"] == "idle"
 
-    # A never-installed unit keeps its own remedy: no restart installs a
-    # unit that is not there, so it must not share the stopped unit's detail.
+    # A restart cannot help a unit that is not installed, so the advice must differ.
     if expected_code == "camilla_not_installed":
         stopped = _compose_camilla(_CAMILLA_CLEAN_STOP)["signal_path"]
         assert health["signal_path"]["detail"] != stopped["detail"]
 
 
 def test_stopped_camilla_outranks_the_deafness_it_causes() -> None:
-    """The stopped DSP is the ring writer, so `output_deaf` is its symptom."""
+    """CamillaDSP writes the ring, so `output_deaf` is only the symptom."""
     health = _compose_camilla(
         _CAMILLA_CLEAN_STOP, outputd=_outputd(content_deaf=True)
     )
@@ -428,7 +383,7 @@ def test_stopped_camilla_outranks_the_deafness_it_causes() -> None:
 
 
 def test_a_park_outranks_the_deafness_it_causes() -> None:
-    """A parked lane IS a lane with no producer, so it reads deaf by design."""
+    """A parked lane has no producer, so it always reads as deaf."""
     for park in _live_parks():
         health = compose_audio_health(
             airplay=_airplay(),
@@ -455,19 +410,16 @@ def test_a_park_outranks_the_deafness_it_causes() -> None:
 
 
 def test_stopped_camilla_outranks_a_source_that_looks_like_it_is_playing() -> None:
-    """mux still calls AirPlay "playing"; nothing reaches the drivers."""
     health = _compose_camilla(_CAMILLA_CLEAN_STOP, selected="airplay")
 
     assert health["overall"]["status"] == "issue"
     assert health["signal_path"]["code"] == "camilla_stopped"
-    # The active source card carries the same reason, not a green "ok".
     airplay_card = next(c for c in health["sources"] if c["id"] == "airplay")
     assert airplay_card["status"] == "issue"
     assert airplay_card["headline"] == health["signal_path"]["headline"]
 
 
 def test_a_live_path_failure_still_outranks_a_stopped_camilla() -> None:
-    """Deference, not precedence: the override only claims a clean path."""
     health = _compose_camilla(
         _CAMILLA_CLEAN_STOP,
         outputd=_outputd(progress_age_ms=OUTPUTD_STALE_MS + 1),

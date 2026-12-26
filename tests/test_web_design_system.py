@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Invariants for the shared canonical design system."""
 from __future__ import annotations
 
 import re
@@ -38,14 +37,9 @@ def test_app_css_exists():
     assert APP_CSS.is_file(), f"missing shared stylesheet {APP_CSS}"
 
 
-# Bare selectors app.css owns outright: no page sheet may redeclare these
-# (a scoped override like `.wake-page .btn { … }` is unaffected — only a
-# bare `.toggle`/`.disclosure`/`.badge` compound at the start of a rule
-# is checked).
-#
-# `.setting-row` is deliberately absent: app.css owns it only inside
-# `.settings-list`, because sound-profile/sound.css has an unrelated
-# page-local block of the same name.
+# app.css owns these. A scoped rule such as `.wake-page .btn { … }` is allowed.
+# `.setting-row` is not here, because sound-profile/sound.css has an unrelated block
+# of that name.
 OWNED_BARE_SELECTORS = (
     ".toggle", ".disclosure", ".badge",
     ".form-actions", ".status-line", ".wizard-steps",
@@ -55,8 +49,6 @@ OWNED_BARE_SELECTORS = (
 
 def test_page_css_does_not_redeclare_owned_selectors():
     offenders = []
-    # The same inventory used by the focus-contract guards includes static
-    # sheets/HTML and every jasper.web module.
     for path in _focus_ring_css_sources():
         if path == APP_CSS:
             continue
@@ -102,8 +94,7 @@ def test_web_css_only_uses_outline_to_suppress_focus_chrome():
 
 
 def test_asset_version_is_url_safe_and_failsoft():
-    # Fail-soft: with no readable build.txt the token falls back to a
-    # valid (un-busted) value rather than raising.
+    # Without a readable build.txt there is still a valid token.
     version = chrome._asset_version()
     assert version
     assert re.fullmatch(r"[\w.-]+", version), version
@@ -112,7 +103,7 @@ def test_asset_version_is_url_safe_and_failsoft():
 def test_canonical_page_observes_manifest_replacement_in_warm_process(
     monkeypatch, tmp_path,
 ):
-    """A wizard activated mid-deploy must not keep the prior asset URL."""
+    """A page process that starts in the middle of a deploy must not keep the old URL."""
     manifest = tmp_path / "build.txt"
     manifest.write_text("JASPER_GIT_SHA=old123\n")
     monkeypatch.setattr(chrome, "BUILD_MANIFEST_FILE", manifest)
@@ -134,16 +125,10 @@ def test_canonical_page_observes_manifest_replacement_in_warm_process(
     assert '/assets/system-status/system.css?v=new456' in second
 
 
-# ---------------------------------------------------------------- #
-# docs/design-language.md — the craft rules, pinned.                 #
-# Each test below is the enforcement arm of one section of that doc; #
-# when a rule changes, change it there and here in the same PR.      #
-# ---------------------------------------------------------------- #
+# The tests below pin docs/design-language.md. Change a rule there and here together.
 
-# A neutral text tier derived in a page: the FIRST colour of the mix is a
-# foreground/neutral token, i.e. "take our text colour and weaken it". Tinting
-# a STATUS tone toward the foreground for legibility (--status-warn mixed with
-# --text) is a different, allowed thing — it is not a ramp tier.
+# A mix that starts with a text colour makes a new text tier. A STATUS tone mixed with
+# --text for legibility is allowed.
 _PAGE_TEXT_TIER = re.compile(
     r"(?<![-\w])color:\s*color-mix\(\s*in\s+\w+\s*,\s*"
     r"var\(\s*--(?:foreground|muted-foreground|text|muted)\s*\)"
@@ -152,14 +137,13 @@ _PAGE_TEXT_TIER = re.compile(
 
 
 def test_pages_do_not_invent_their_own_text_tiers():
-    """design-language.md §4: a text colour derived by weakening a foreground
-    token is a fourth tier invented in one file. Mixing belongs in the token
-    layer, where --muted-faint is defined once."""
+    """docs/design-language.md §4: a page must not weaken a text colour. The token layer
+    has --muted-faint for that."""
     ledgered = {"deploy/assets/sound-profile/sound.css"}
     offenders: list[str] = []
     for path in _focus_ring_css_sources():
         if path == APP_CSS:
-            continue  # the token layer is where mixing is allowed
+            continue
         rel = str(path.relative_to(ROOT))
         if rel in ledgered:
             continue
@@ -173,12 +157,8 @@ def test_pages_do_not_invent_their_own_text_tiers():
     )
 
 
-# Off-ladder font sizes HELD per sheet until that page's own pass corrects
-# them. The landing page's three are held under docs/design-language.md §2 as
-# well — it is the protected reference implementation and 0.92rem -> 14px
-# reflows the pair banner. SHRINK-ONLY: the guard asserts a sheet's off-ladder
-# set EQUALS its entry here, so a corrected value must be deleted from this
-# table and any new stray fails.
+# Sizes that a sheet still holds until its own pass corrects them. Only shrink this
+# table. The landing page also keeps its sizes under docs/design-language.md §2.
 OFF_LADDER_HELD: dict[str, set[str]] = {
     "deploy/index.html": {"0.86rem", "0.88rem", "0.92rem"},
     "deploy/assets/bluetooth/bluetooth.css": {"0.7rem", "0.85rem", "0.95rem"},
@@ -203,7 +183,6 @@ TYPE_LADDER_PX = {"11px", "12px", "13px", "14px", "16px"}
 
 
 def _off_ladder_sizes(css: str) -> set[str]:
-    """font-size values that are not on the ladder."""
     out: set[str] = set()
     for raw in re.findall(r"font-size:\s*([^;}]+)", css):
         value = raw.strip()
@@ -221,7 +200,7 @@ def _off_ladder_sizes(css: str) -> set[str]:
     "path", _focus_ring_css_sources(), ids=lambda p: str(p.relative_to(ROOT))
 )
 def test_page_type_stays_on_the_ladder(path: Path):
-    """design-language.md §3: 11/12/13/14/16 px, and no new off-ladder value."""
+    """See docs/design-language.md §3."""
     rel = str(path.relative_to(ROOT))
     found = _off_ladder_sizes(_without_css_comments(path.read_text()))
     held = OFF_LADDER_HELD.get(rel, set())
@@ -233,36 +212,25 @@ def test_page_type_stays_on_the_ladder(path: Path):
 
 
 def test_off_ladder_held_table_has_no_dead_keys():
-    """A key that doesn't match an enumerated source's relative path is never
-    read by test_page_type_stays_on_the_ladder (OFF_LADDER_HELD.get(rel) would
-    just miss) — it would silently hold a stray value forever instead of
-    failing when the value is corrected or the path renamed."""
+    """No test reads a key that matches no source, so a renamed page would keep its
+    stray sizes for good."""
     sources = {str(p.relative_to(ROOT)) for p in _focus_ring_css_sources()}
     assert set(OFF_LADDER_HELD) <= sources
 
 
 def test_type_ladder_guard_actually_catches_a_new_off_ladder_value():
-    """The guard is only worth having if it fires. An earlier version excluded
-    anything containing "em", which silently swallowed `rem` too — the exact
-    case it exists to catch."""
+    """A test for "em" must not let "rem" pass."""
     assert _off_ladder_sizes("a { font-size: 0.95rem; }") == {"0.95rem"}
     assert _off_ladder_sizes("a { font-size: 15px; }") == {"15px"}
-    # …while the genuinely-exempt shapes stay quiet.
+    # These are allowed.
     assert _off_ladder_sizes("a { font-size: 0.95em; }") == set()
     assert _off_ladder_sizes("a { font-size: 14px; }") == set()
-    # Held values are held per sheet (OFF_LADDER_HELD), never tree-wide.
+    # OFF_LADDER_HELD holds a size for one sheet, never for the whole tree.
     assert _off_ladder_sizes("a { font-size: 0.92rem; }") == {"0.92rem"}
 
 
-# ---------------------------------------------------------------- #
-# docs/UX-AUDIT-2026-09-03.md §5.2 — every page shell renders        #
-# `.app-header` (recurrence: /balance/ and /sync/, both deleted).    #
-# ---------------------------------------------------------------- #
-
-# A "page" is a *_setup.py/*_flow.py/*_page.py module that owns a page shell
-# (it calls canonical_page() itself). A pure router that delegates every GET
-# route to another such module, or a stateless helper, renders no shell of
-# its own and is not a page for this guard.
+# A page is a module that calls canonical_page() itself. A router or a helper has no
+# shell.
 _PAGE_SHELL_MODULES = tuple(
     p for p in (
         sorted((ROOT / "jasper" / "web").glob("*_setup.py"))
@@ -275,11 +243,10 @@ _PAGE_SHELL_MODULES = tuple(
 
 def _renders_app_header(path: Path) -> bool:
     text = path.read_text()
-    # canonical_page(back_href=...) draws the shared header itself.
+    # canonical_page(back_href=...) draws the header.
     if "back_href=" in text:
         return True
-    # Client-rendered pages (chat, system-status): the header comes from the
-    # page's own JS module graph, not the Python source.
+    # The JS modules of a client-rendered page draw it.
     for slug in re.findall(r"/assets/([\w-]+)/js/", text):
         js_dir = ROOT / "deploy" / "assets" / slug / "js"
         if not js_dir.is_dir():
