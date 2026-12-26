@@ -1,12 +1,15 @@
 # Classify the output DAC again when a sound card appears, disappears or changes. Keyed on the
-# sound control node, not on a USB id, so that a new DAC profile needs no change here.
-#
-# The Apple dongle also has a RUN on its USB device: on some remove paths the control node that
-# goes away does not activate SYSTEMD_WANTS, and the output role would stay stale until a reboot.
+# sound card, not on a USB id, so that a new DAC profile needs no change here.
+ACTION=="add|change", SUBSYSTEM=="sound", KERNEL=="controlC*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="jasper-audio-hardware-reconcile.service"
+
+# SYSTEMD_WANTS does nothing on a removal: hence the RUN. On `card*`, because the kernel removes
+# the control node before the PCM leaves /proc/asound/pcm, and a pass that reads the old list
+# there finds nothing changed.
+ACTION=="remove", SUBSYSTEM=="sound", KERNEL=="card*", RUN+="/usr/bin/systemctl --no-block start jasper-audio-hardware-reconcile.service"
+
+# The Apple dongle also asks from its USB device, which goes away after the card. Delete this
+# rule and its script when an unplug of the dongle on a speaker proves the rule above.
 #
 # The kernel formats the USB uevent as `PRODUCT=%x/%x/%x`, WITHOUT leading zeros: vendor 0x05ac
 # is `5ac`, and a match on `05ac` never fires.
-
-ACTION=="add|remove|change", SUBSYSTEM=="sound", KERNEL=="controlC*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="jasper-audio-hardware-reconcile.service"
-
 ACTION=="remove", SUBSYSTEM=="usb", ENV{PRODUCT}=="5ac/110a/*", RUN+="/usr/local/sbin/jasper-output-hardware-hotplug"

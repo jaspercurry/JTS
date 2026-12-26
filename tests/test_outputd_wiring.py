@@ -148,8 +148,13 @@ def test_audio_hardware_reconciler_is_installed_and_udev_triggered():
         line for line in unit.splitlines() if line.startswith("Before=")
     )
     assert "jasper-dac-init.service" not in before_line
-    assert 'ACTION=="add|remove|change", SUBSYSTEM=="sound", KERNEL=="controlC*"' in rule
     assert 'ENV{SYSTEMD_WANTS}+="jasper-audio-hardware-reconcile.service"' in rule
+    # SYSTEMD_WANTS does nothing on a removal, so the removal of any card needs a RUN.
+    assert [
+        "RUN+=" in line and "SYSTEMD_WANTS" not in line
+        for line in rule.splitlines()
+        if line.startswith("ACTION==") and "remove" in line and '"sound"' in line
+    ] == [True]
     # The kernel prints the USB uevent as `PRODUCT=%x/%x/%x`, so the vendor id is
     # unpadded: a `05ac` spelling matches nothing.
     apple_matches = [

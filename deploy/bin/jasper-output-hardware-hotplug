@@ -4,9 +4,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Asks for an output-hardware pass from a udev event. Some USB remove paths do not activate
-# the sound device that goes away, so the Apple-dongle rule also calls this from the parent
-# USB device. Fails open: udev must never block on this.
+# Asks for an output-hardware pass when the USB device of the Apple dongle goes away.
+# Fails open: udev must never block on this.
 
 set -uo pipefail
 
