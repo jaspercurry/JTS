@@ -51,7 +51,6 @@ from .input_policy import (
     normalize_openai_noise_reduction,
     validate_openai_noise_reduction,
 )
-from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT, DEFAULT_AEC_UDP_HOST
 from jasper.voice.wake_events import (
     DEFAULT_MAX_AUDIO_BYTES as DEFAULT_WAKE_EVENTS_MAX_AUDIO_BYTES,
 )
@@ -205,8 +204,6 @@ def _parse_wake_input_env() -> dict[str, Any]:
             "JASPER_MANUAL_MIC_SOURCES",
             "",
         ),
-        aec_udp_port=_env_int("JASPER_AEC_UDP_PORT", DEFAULT_AEC_ON_PORT),
-        aec_udp_host=_env("JASPER_AEC_UDP_HOST", DEFAULT_AEC_UDP_HOST),
         aec_chip_aec_enabled=env_bool(
             CHIP_AEC_ENABLED_ENV, False,
         ),
@@ -457,8 +454,6 @@ class Config:
     manual_mic_sources: MappingProxyType[str, str]
     aec_chip_aec_enabled: bool
     aec_echo_cancelling: bool
-    aec_udp_port: int
-    aec_udp_host: str
     mic_capture_rate: int
     mic_capture_channels: int
     wake_events_dir: str

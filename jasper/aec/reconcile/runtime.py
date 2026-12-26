@@ -14,9 +14,10 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from jasper.aec.bridge_config import OUTPUTD_REF_UDP_PORT
+from jasper.aec.bridge_config import OUTPUTD_REF_ENDPOINT
 from jasper.aec.reconcile.observe import card_id, observe
 from jasper.aec.ready import aec_bridge_ready_marker_path
+from jasper.aec.wake_ports import AEC_ON_PORT
 from jasper.platform.atomic_io import atomic_write_json, locked_upsert_env_file
 from jasper.chip_aec.health import (
     ACTION_KEY, ACTION_WAIT_FOR_OUTPUTD, REASON_KEY, STATUS_DISCLOSED_STALE, STATUS_KEY, STATUS_READY,
@@ -37,13 +38,15 @@ from jasper.platform.paths import VOICE_PROVIDER_IDS_FILE
 
 # A changed reason alone is no cause to restart voice.
 VOICE_IRRELEVANT_ENV_KEYS = frozenset({REASON_KEY})
-# Lines that an earlier reconciler wrote to jasper.env and nothing reads; every write
-# drops them. Remove this when every box has taken one pass with it.
+# Lines that an earlier reconciler or env template wrote to jasper.env and nothing
+# reads; every write drops them. Remove this when every box has taken one pass with it.
 RETIRED_ENV_KEYS = (
     "JASPER_XVF_PRESENT", "JASPER_XVF_DISPLAY_NAME", "JASPER_XVF_GEOMETRY",
     "JASPER_XVF_ALSA_CARD", "JASPER_XVF_CAPTURE_CHANNELS", "JASPER_XVF_CHIP_BEAM_PLAN",
     "JASPER_XVF_CHIP_AEC_SUPPORTED", "JASPER_XVF_REASON",
     "JASPER_XVF_SUPPORTED_ALSA_CARDS", "JASPER_XVF_RECOMMENDED_CHANNELS",
+    "JASPER_AEC_UDP_HOST", "JASPER_AEC_UDP_PORT",
+    "JASPER_AEC_OUTPUTD_REF_UDP_HOST", "JASPER_AEC_OUTPUTD_REF_UDP_PORT",
 )
 XVF_2CH_DISCLOSURE = "echo cancellation unavailable until DFU flash to 6-channel firmware"
 XVF_2CH_ACTION = "Re-flash the XVF to 6-channel firmware; docs/bringup.md 'XVF firmware: switch to 6-channel variant via DFU' has the procedure"
@@ -225,20 +228,14 @@ class Reconcile:
         # The bridge only ever runs as the chip-AEC carrier (ADR-0450).
         running = bridge == "1"
         chip = running or bridge == "reference"
-        port = self.values.get("JASPER_AEC_OUTPUTD_REF_UDP_PORT") or str(OUTPUTD_REF_UDP_PORT)
-        updates = {
-            "JASPER_AEC_CHIP_AEC_ENABLED": str(int(chip)),
-            "JASPER_AEC_OUTPUTD_REF_UDP_HOST": "127.0.0.1",
-            "JASPER_AEC_OUTPUTD_REF_UDP_PORT": port,
-        }
         output = {
             "JASPER_OUTPUTD_CHIP_REF_PCM": self.chip_ref_pcm if chip else "",
-            "JASPER_OUTPUTD_REFERENCE_UDP_TARGET": f"127.0.0.1:{port}" if running else "",
+            "JASPER_OUTPUTD_REFERENCE_UDP_TARGET": OUTPUTD_REF_ENDPOINT if running else "",
         }
         for key, value in output.items():
             if self.values.get(key, "") != value:
                 self.outputd_restart_needed = True
-        self.publish(updates | output)
+        self.publish({"JASPER_AEC_CHIP_AEC_ENABLED": str(int(chip))} | output)
 
     def stop_aec(self) -> None:
         if self.system("is-active", "--quiet", "jasper-aec-bridge.service"):
@@ -426,7 +423,6 @@ class Reconcile:
         if not mic or not mic.alsa_card_name:
             self.chip_ref_pcm = self.values.get("JASPER_OUTPUTD_CHIP_REF_PCM") or self.chip_ref_pcm
         self.current_mic = self.values.get("JASPER_MIC_DEVICE", "")
-        self.udp_device = f"udp:{self.values.get('JASPER_AEC_UDP_PORT') or '9876'}"
         if self.arm:
             self.write_legs("reference")
             return 0 if self.outputd_restart(strict=True) else 1
@@ -456,7 +452,7 @@ class Reconcile:
             if self.aec_ready():
                 self.repair_mixer()
             if self.aec_ready() and chip_available:
-                self.publish({"JASPER_MIC_DEVICE": self.udp_device})
+                self.publish({"JASPER_MIC_DEVICE": f"udp:{AEC_ON_PORT}"})
                 self.activate_chip()
             elif not self.voice_mic(self.aec_mic):
                 reason = "no usable managed XVF capture device present"

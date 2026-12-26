@@ -22,11 +22,7 @@ from jasper.platform.env_load import (
     parse_env_file as _shared_parse_env_file,
 )
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE
-from ...aec.bridge_config import (
-    OUTPUTD_REF_UDP_HOST_ENV,
-    OUTPUTD_REF_UDP_PORT_ENV, OUTPUTD_REF_UDP_PORT,
-    REF_SOURCE,
-)
+from ...aec.bridge_config import OUTPUTD_REF_ENDPOINT, REF_SOURCE
 from ...aec.bridge_telemetry import (
     BRIDGE_STATS_SCHEMA_VERSION,
     BRIDGE_STATS_STALE_SEC,
@@ -345,7 +341,7 @@ _AEC_REFERENCE_INPUT_STARTUP_GRACE_SEC = 10.0
 _AEC_REFERENCE_INPUT_STALE_SEC = 5.0
 
 
-def _publisher(endpoint: str) -> tuple[str, str, str]:
+def _publisher() -> tuple[str, str, str]:
     """(reason, what outputd STATUS says of its UDP sender, the remedy). Read only
     for a failing row; a successful send is not receiver proof."""
     restart = (
@@ -366,7 +362,7 @@ def _publisher(endpoint: str) -> tuple[str, str, str]:
     )
     if not target:
         return REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN, seen, restart
-    if target != endpoint:
+    if target != OUTPUTD_REF_ENDPOINT:
         return REASON_BRIDGE_OUTPUT_REF_SILENT_ENDPOINT_MISMATCH, seen, restart
     return REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED, seen, (
         "Restart jasper-aec-bridge, then jasper-outputd if the reference stays silent."
@@ -375,14 +371,14 @@ def _publisher(endpoint: str) -> tuple[str, str, str]:
 
 
 def _assess_reference_receiver(
-    stats: dict, now_monotonic: float, *, endpoint: str,
+    stats: dict, now_monotonic: float,
 ) -> tuple[CheckResult, bool]:
     """``(row, startup_grace)``: whether the bridge's reference receiver makes
     progress. The caller skips the window assessment during the grace."""
     label = "AEC bridge output"
 
     def failed(reason: str, detail: str) -> tuple[CheckResult, bool]:
-        _reason, seen, remedy = _publisher(endpoint)
+        _reason, seen, remedy = _publisher()
         return CheckResult(label, "fail", f"{detail}; {seen}", reason=reason, remedy=remedy), False
 
     fresh = bridge_stats_freshness(stats, now_monotonic)
@@ -395,11 +391,11 @@ def _assess_reference_receiver(
     if fresh.state != "fresh" or fresh.age_sec is None:
         return failed(REASON_REF_STATS_UNREADABLE, "the bridge's stats snapshot is unreadable")
     ref = stats["reference_input"]
-    if (ref["source"], ref["endpoint"]) != (REF_SOURCE, endpoint):
+    if (ref["source"], ref["endpoint"]) != (REF_SOURCE, OUTPUTD_REF_ENDPOINT):
         return failed(
             REASON_REF_ROUTE_MISMATCH,
             f"the bridge listens on {ref['source']} {ref['endpoint']}, not on "
-            f"{REF_SOURCE} {endpoint}",
+            f"{REF_SOURCE} {OUTPUTD_REF_ENDPOINT}",
         )
     process_age = ref["process_age_ms"] / 1000.0 + fresh.age_sec
     frame_age = (
@@ -425,10 +421,7 @@ def _assess_reference_receiver(
 
 
 def _assess_aec_bridge_output(
-    windows: list[_RmsWindow],
-    music_chain_active: bool | None = None,
-    *,
-    endpoint: str,
+    windows: list[_RmsWindow], *, music_chain_active: bool,
 ) -> CheckResult:
     """Assess the RMS windows the bridge published.
 
@@ -440,7 +433,7 @@ def _assess_aec_bridge_output(
     `music_chain_active=False` turns the FAIL into an OK: with no renderer writing
     the loopback, a silent reference proves nothing. It means "no snd-aloop renderer
     lane is open", NOT "the speaker is silent": USB Audio Input reaches the DAC
-    without one (ADR-0107). None is unknown, so the FAIL stands.
+    without one (ADR-0107).
     """
     silent_ref_count = 0
     healthy_ref_windows = 0
@@ -456,7 +449,7 @@ def _assess_aec_bridge_output(
 
     if silent_ref_count >= 5 and healthy_ref_windows == 0:
         # No renderer writes the loopback, so a silent ref is expected.
-        if music_chain_active is False:
+        if not music_chain_active:
             return CheckResult(
                 "AEC bridge output", "ok",
                 f"{silent_ref_count} mic-loud windows have "
@@ -471,7 +464,7 @@ def _assess_aec_bridge_output(
                 f"exercises the ref path; only this gate is snd-aloop-scoped.",
                 reason=REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC,
             )
-        reason, seen, remedy = _publisher(endpoint)
+        reason, seen, remedy = _publisher()
         return CheckResult(
             "AEC bridge output", "fail",
             f"{silent_ref_count} recent windows show mic>{_AEC_MIC_MUSIC_THRESHOLD} "
@@ -554,10 +547,6 @@ def check_aec_bridge_output_health() -> CheckResult:
             reason=REASON_BRIDGE_OUTPUT_BRIDGE_NOT_RUNNING,
         )
 
-    expected_endpoint = (
-        f"{os.environ.get(OUTPUTD_REF_UDP_HOST_ENV, '127.0.0.1').strip()}:"
-        f"{os.environ.get(OUTPUTD_REF_UDP_PORT_ENV, str(OUTPUTD_REF_UDP_PORT)).strip()}"
-    )
     bridge_stats = read_bridge_stats()
     if not _current_schema(bridge_stats):
         return CheckResult(
@@ -567,15 +556,12 @@ def check_aec_bridge_output_health() -> CheckResult:
             reason=REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE,
         )
     now_monotonic = time.monotonic()
-    receiver, startup_grace = _assess_reference_receiver(
-        bridge_stats, now_monotonic, endpoint=expected_endpoint,
-    )
+    receiver, startup_grace = _assess_reference_receiver(bridge_stats, now_monotonic)
     if receiver.status == "fail" or startup_grace:
         return receiver
     result = _assess_aec_bridge_output(
         _rms_windows_from_stats(bridge_stats, now_monotonic),
         music_chain_active=_loopback_playback_active(),
-        endpoint=expected_endpoint,
     )
     result.detail += f"; {receiver.detail}"
     return result

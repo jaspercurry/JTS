@@ -1,10 +1,10 @@
 [Unit]
 Description=AEC bridge — carries the XVF chip-AEC beam to jasper-voice
 # Captures the 6-channel XVF ALSA card (`Array`, or `L16K6Ch` for Flex LINEAR-4)
-# and sends the chip's echo-cancelled beam to 127.0.0.1:JASPER_AEC_UDP_PORT
-# (default 9876). The bridge has no canceller of its own: outputd feeds the XVF
-# USB-IN reference, and its UDP monitor is here for RMS telemetry only
-# (ADR-0450). UDP to jasper-voice, not a second snd-aloop card: ADR-0102.
+# and sends the chip's echo-cancelled beam to 127.0.0.1:9876 (jasper/aec/wake_ports.py).
+# The bridge has no canceller of its own: outputd feeds the XVF USB-IN reference, and
+# its UDP monitor is here for RMS telemetry only (ADR-0450). UDP to jasper-voice, not a
+# second snd-aloop card: ADR-0102.
 After=jasper-fanin.service jasper-camilla.service jasper-outputd.service jasper-aec-init.service sound.target
 # jasper-aec-init applies the XVF tuning that this unit needs. The ready marker
 # below fails closed.

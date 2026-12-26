@@ -10,10 +10,6 @@ import logging
 import os
 from pathlib import Path
 
-from jasper.aec.wake_ports import (
-    DEFAULT_AEC_ON_PORT,
-    DEFAULT_AEC_UDP_HOST as OUT_HOST,
-)
 from jasper.platform.log_event import log_event
 from jasper.aec.bridge_telemetry import (
     BRIDGE_STATS_PATH,
@@ -22,7 +18,6 @@ from jasper.aec.bridge_telemetry import (
 )
 from jasper.usbsink.usb_mic import (
     INTENT_PATH as USB_MIC_INTENT_PATH,
-    USB_HOST_MIC_UDP_PORT,
     USB_MIC_LEG_KEY,
     USB_MIC_PRIMARY_LEG,
     USB_MIC_RAW_XVF_LEG,
@@ -31,16 +26,14 @@ from jasper.usbsink.usb_mic import (
 from ..mics import xvf3800 as _mic_profile
 
 # `sounddevice` is imported inside the device validator, not here: the doctor
-# reads the env keys below. tests/test_lazy_imports.py pins it.
+# reads the constants below. tests/test_lazy_imports.py pins it.
 
 OUTPUTD_REF_UDP_HOST = "127.0.0.1"
 OUTPUTD_REF_UDP_PORT = 9891
+OUTPUTD_REF_ENDPOINT = f"{OUTPUTD_REF_UDP_HOST}:{OUTPUTD_REF_UDP_PORT}"
 # The bridge's only reference source: outputd's final speaker monitor.
 REF_SOURCE = "outputd_udp"
 
-# Written by the reconciler; read by this bridge and jasper-doctor.
-OUTPUTD_REF_UDP_HOST_ENV = "JASPER_AEC_OUTPUTD_REF_UDP_HOST"
-OUTPUTD_REF_UDP_PORT_ENV = "JASPER_AEC_OUTPUTD_REF_UDP_PORT"
 AEC_MIC_GAIN_DB_DEFAULT = "6"
 
 
@@ -53,13 +46,8 @@ class BridgeConfig:
     chip_aec_primary_leg: str
     chip_reference_pcm: str
     mic_variant: str
-    out_host: str
-    out_port: int
-    out_port_usb_host_mic: int
     emit_usb_host_mic: bool
     usb_mic_leg: str
-    outputd_ref_udp_host: str
-    outputd_ref_udp_port: int
     bridge_stats_path: Path
 
     @classmethod
@@ -76,24 +64,10 @@ class BridgeConfig:
             chip_aec_primary_leg=_chip_aec_primary_leg(chip_beam_plan),
             chip_reference_pcm=os.environ.get("JASPER_OUTPUTD_CHIP_REF_PCM", "").strip(),
             mic_variant=os.environ.get("JASPER_XVF_VARIANT", "unknown"),
-            out_host=os.environ.get("JASPER_AEC_UDP_HOST", OUT_HOST),
-            out_port=int(os.environ.get("JASPER_AEC_UDP_PORT", str(DEFAULT_AEC_ON_PORT))),
-            # Product wiring, not an operator knob.
-            out_port_usb_host_mic=USB_HOST_MIC_UDP_PORT,
             emit_usb_host_mic=usb_mic_enabled(USB_MIC_INTENT_PATH),
             usb_mic_leg=(
                 os.environ.get(USB_MIC_LEG_KEY, USB_MIC_PRIMARY_LEG).strip()
                 or USB_MIC_PRIMARY_LEG
-            ),
-            outputd_ref_udp_host=os.environ.get(
-                OUTPUTD_REF_UDP_HOST_ENV,
-                OUTPUTD_REF_UDP_HOST,
-            ),
-            outputd_ref_udp_port=int(
-                os.environ.get(
-                    OUTPUTD_REF_UDP_PORT_ENV,
-                    str(OUTPUTD_REF_UDP_PORT),
-                )
             ),
             bridge_stats_path=Path(os.environ.get(
                 BRIDGE_STATS_PATH_ENV,

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT
+from jasper.aec.wake_ports import AEC_ON_PORT
 from jasper.aec.ready import read_aec_bridge_ready
 from jasper.aec.reconcile.runtime import RETIRED_ENV_KEYS, VOICE_IRRELEVANT_ENV_KEYS
 from jasper.aec.reconcile import runtime as reconcile_runtime
@@ -24,7 +24,6 @@ from jasper.chip_aec import health as chip_aec_health
 from jasper.accessories.constants import WIIM_REMOTE_2_MIC_DEVICE
 from jasper.chip_aec.health import AlignmentHealth, alignment_health
 from jasper.aec import bridge_telemetry
-from jasper.aec.bridge_config import OUTPUTD_REF_UDP_HOST_ENV, OUTPUTD_REF_UDP_PORT_ENV
 from jasper.platform.env_load import parse_env_file
 from jasper.voice.mic_presence import (
     MIC_ABSENT_ACCESSORY_UNKNOWN,
@@ -185,13 +184,10 @@ def _write_env(
     mic_device: str,
     extra: str = "",
     voice_provider: str = "gemini",
-    aec_port: int | None = 9876,
 ) -> Path:
     env_file = tmp_path / "jasper.env"
-    port_line = "" if aec_port is None else f"JASPER_AEC_UDP_PORT={aec_port}\n"
     env_file.write_text(
         f"JASPER_MIC_DEVICE={mic_device}\n"
-        f"{port_line}"
         "JASPER_AUDIO_DAC_ID=apple_usb_c_dongle\n"
         f"{extra}"
     )
@@ -241,7 +237,6 @@ def _stage(
     *,
     extra: str = "",
     voice_provider: str = "gemini",
-    aec_port: int | None = 9876,
     card: str = "Array",
     channels: int | None = None,
     bonded: bool = False,
@@ -252,7 +247,6 @@ def _stage(
         mic,
         extra=extra,
         voice_provider=voice_provider,
-        aec_port=aec_port,
     )
     if channels is not None:
         _write_card(tmp_path, card=card, channels=channels)
@@ -1826,11 +1820,9 @@ def test_chip_aec_sets_the_carrier_and_the_reference_producer(tmp_path: Path) ->
     _run_reconcile(tmp_path, "--reason", "test")
     body = (tmp_path / "jasper.env").read_text()
     assert "JASPER_AEC_CHIP_AEC_ENABLED=1" in body
-    assert "JASPER_AEC_OUTPUTD_REF_UDP_HOST=127.0.0.1" in body
-    assert "JASPER_AEC_OUTPUTD_REF_UDP_PORT=9891" in body
     assert "JASPER_OUTPUTD_CHIP_REF_PCM=hw:CARD=Array,DEV=0" in body
     assert "JASPER_OUTPUTD_REFERENCE_UDP_TARGET=127.0.0.1:9891" in body
-    assert f"JASPER_MIC_DEVICE=udp:{DEFAULT_AEC_ON_PORT}" in body
+    assert f"JASPER_MIC_DEVICE=udp:{AEC_ON_PORT}" in body
     commands = _systemctl_log(tmp_path)
     assert "restart jasper-outputd.service" in commands
 
@@ -2492,8 +2484,7 @@ def test_a_pass_publishes_each_key_that_is_read_and_drops_the_retired_lines(
     result = _run_reconcile(tmp_path)
     assert result.returncode == 0, result.stderr
     expected = VOICE_IRRELEVANT_ENV_KEYS | set(chip_aec_health.ENV_KEYS) | {
-        xvf3800.AEC_MIC_DEVICE_ENV, xvf3800.CHIP_AEC_ENABLED_ENV,
-        OUTPUTD_REF_UDP_HOST_ENV, OUTPUTD_REF_UDP_PORT_ENV, "JASPER_XVF_VARIANT",
+        xvf3800.AEC_MIC_DEVICE_ENV, xvf3800.CHIP_AEC_ENABLED_ENV, "JASPER_XVF_VARIANT",
     }
     keys = parse_env_file(str(tmp_path / "jasper.env")).keys()
     assert expected <= keys
