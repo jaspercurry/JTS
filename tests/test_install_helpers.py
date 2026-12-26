@@ -1192,7 +1192,10 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
 def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fetches):
     camilla = tmp_path / "opt/camilladsp/camilladsp"
     camilla.parent.mkdir(parents=True)
-    (tmp_path / "etc/camilladsp").mkdir(parents=True)
+    # Only render_flat_cutover_configs writes it: the muted output of a mono layout.
+    graph = tmp_path / "etc/camilladsp/outputd-cutover.yml"
+    graph.parent.mkdir(parents=True)
+    graph.write_text("rendered\n", encoding="utf-8")
     camilla.write_text(f"#!/bin/sh\necho CamillaDSP {reports}\n", encoding="utf-8")
     camilla.chmod(0o755)
     stamped = f"stamp_artifact {shlex.quote(str(camilla))} {stamp}\n" if stamp else ""
@@ -1201,13 +1204,15 @@ def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fe
         f"set -euo pipefail\nROOT={shlex.quote(str(tmp_path))}\nREPO_DIR={shlex.quote(str(REPO_ROOT))}\n"
         f"SYSTEMD_DIR=\"$ROOT/systemd\"\nsource {shlex.quote(str(_SYSTEMD_UNITS_LIB))}\n"
         f"source {shlex.quote(str(_BUILD_SANDBOX_LIB))}\n"
-        f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'dsp-runtime.sh'))}\ninstall() {{ :; }}\n{stamped}"
+        f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'dsp-runtime.sh'))}\n{stamped}"
+        'install() { [[ "$1" == -d ]] || cp -- "${@: -2}"; }\n'
         + _CAMILLA_SITE.replace("curl() {", f"curl() {{ : > {shlex.quote(str(fetched))};")
     )
 
     result = run_bash(["-c", script], timeout=30)
 
     assert result.returncode == 0, result.stderr
+    assert graph.read_text(encoding="utf-8") == "rendered\n"
     assert fetched.exists() is fetches
     assert (camilla.read_text(encoding="utf-8") == "new\n") is fetches
     assert Path(f"{camilla}.jts-key").read_text(encoding="utf-8").split()[0] == "0"
