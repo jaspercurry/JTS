@@ -6,23 +6,23 @@
 
 # Package and pinned source-archive dependencies for deploy/install.sh.
 
+# fetch_verified_file <url> <sha256> <destination>
+fetch_verified_file() {
+    echo "    fetching $1"
+    curl -fsSL --retry 3 --retry-connrefused --max-time 300 -o "$3" "$1"
+    echo "$2  $3" | sha256sum -c -
+}
+
+# fetch_verified_source_archive <url> <sha256> <destination directory>
 fetch_verified_source_archive() {
     # Replace ${dest_dir} only after a good download, hash and extract.
-    local url="$1"
-    local expected_sha="$2"
-    local dest_dir="$3"
-    local label="$4"
-    local tmpdir archive staging
+    local dest_dir="$3" tmpdir archive staging
 
     tmpdir="$(mktemp -d)"
     archive="${tmpdir}/source.tar.gz"
     staging="${tmpdir}/extracted"
 
-    echo "    fetching ${label} source archive"
-    echo "    from: ${url}"
-    curl -fsSL --retry 3 --retry-connrefused --max-time 300 \
-        -o "${archive}" "${url}"
-    echo "${expected_sha}  ${archive}" | sha256sum -c -
+    fetch_verified_file "$1" "$2" "${archive}"
     mkdir -p "${staging}"
     tar -xzf "${archive}" -C "${staging}" --strip-components=1
     rm -rf "${dest_dir}"
@@ -42,6 +42,21 @@ pinned_binary_current() {
     artifact_is_current "$1" "$2"
 }
 
+# build_pinned_source <directory> <name> <url> <sha256> <configure argument>...
+build_pinned_source() {
+    local dir="$1" name="$2" url="$3" sha="$4"
+    shift 4
+    echo "Building ${name} from source..."
+    fetch_verified_source_archive "${url}" "${sha}" "${dir}"
+    park_units_before_build
+    (
+        cd "${dir}" || exit 1
+        autoreconf -fi
+        ./configure "$@"
+        run_contained_build "${name}" -- make -j"$(build_sandbox_jobs)"
+    )
+}
+
 _install_renderer_native_deps() {
     # Raspberry Pi OS Lite has mDNS resolution only: avahi-daemon publishes
     # <hostname>.local and the _jasper-control._tcp service.
@@ -56,35 +71,24 @@ _install_renderer_native_deps() {
 }
 
 install_deps() {
+    # A full speaker gets Snapcast on its first grouping opt-in
+    # (jasper.multiroom.provision).
+    local -a profile_packages=(dfu-util)
+    [[ "$1" == full ]] || profile_packages=(snapclient snapserver)
     apt-get update
     apt-get install -y --no-install-recommends \
         python3 python3-venv python3-dev \
         build-essential libasound2-dev libasound2 portaudio19-dev \
         libasound2-plugins \
         libsndfile1 curl ca-certificates rsync \
-        dfu-util \
         nginx-light \
         dnsmasq-base \
-        rustc cargo
+        rustc cargo \
+        "${profile_packages[@]}"
     # dnsmasq-base and not dnsmasq, which would enable a global dnsmasq.service.
     # Without libasound2-plugins the rate_converter line of
     # deploy/alsa/asoundrc.jasper silently falls back to a linear resampler:
     # 12 dB less at 4-8 kHz, which hurts the AEC.
-
-    _install_renderer_native_deps
-}
-
-install_streambox_deps() {
-    apt-get update
-    apt-get install -y --no-install-recommends \
-        python3 python3-venv python3-dev \
-        build-essential rustc cargo \
-        libasound2-dev libasound2 portaudio19-dev \
-        libasound2-plugins libsndfile1 \
-        curl ca-certificates rsync \
-        nginx-light \
-        dnsmasq-base \
-        snapclient snapserver
 
     _install_renderer_native_deps
 }

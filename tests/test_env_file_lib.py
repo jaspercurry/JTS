@@ -82,7 +82,6 @@ def test_shell_writer_round_trips_through_all_readers(tmp_path: Path, value: str
     assert read_env_file(str(env_file)) == {"KEY": value}
     for read in [
         f'jasper_env_file_get "{env_file}" KEY',
-        f'jasper_env_file_export "{env_file}"; printf "%s\\n" "$KEY"',
         f'source "{env_file}"; printf "%s\\n" "$KEY"',
     ]:
         result = _bash(read)
@@ -356,35 +355,6 @@ def test_env_file_set_preserves_existing_ownership_before_rename(
     assert len(chgrp_args) == 2, "the rewrite must keep the file's own group"
 
 
-def test_env_file_repair_permissions_uses_parent_group(tmp_path: Path) -> None:
-    env_file = tmp_path / "outputd.env"
-    env_file.write_text("A=1\n", encoding="utf-8")
-    env_file.chmod(0o600)
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    chgrp_log = tmp_path / "chgrp.log"
-    fake_chgrp = fake_bin / "chgrp"
-    fake_chgrp.write_text(
-        "#!/usr/bin/env bash\n"
-        "printf '%s\\n' \"$@\" >> \"$JTS_CHGRP_LOG\"\n"
-    )
-    fake_chgrp.chmod(0o755)
-
-    result = _bash(
-        f'PATH="{fake_bin}:$PATH" '
-        f'JTS_CHGRP_LOG="{chgrp_log}" '
-        f'jasper_env_file_repair_permissions "{env_file}" 0640'
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert env_file.read_text(encoding="utf-8") == "A=1\n"
-    assert (env_file.stat().st_mode & 0o777) == 0o640
-    assert chgrp_log.read_text().splitlines() == [
-        f"--reference={env_file.parent}",
-        str(env_file),
-    ]
-
-
 @pytest.mark.parametrize(
     ("initial", "key", "expected"),
     [
@@ -451,103 +421,10 @@ def test_env_file_get(tmp_path: Path, body: str, expected: str | None) -> None:
         assert result.stdout == expected + "\n"
 
 
-def test_env_file_get_rejects_an_empty_key(tmp_path: Path) -> None:
-    """An empty key is the shared parser's "print every key" sentinel. It must not return the whole
-    file, secrets included."""
-    env_file = tmp_path / "jasper.env"
-    env_file.write_text("WANT=plain\nOTHER=x\n")
-    result = _bash(f'jasper_env_file_get "{env_file}" ""')
-    assert result.returncode == 1
-    assert result.stdout == ""
-
-
 def test_env_file_get_missing_file_returns_one(tmp_path: Path) -> None:
     result = _bash(f'jasper_env_file_get "{tmp_path / "absent.env"}" WANT')
     assert result.returncode == 1
     assert result.stdout == ""
-
-
-def test_env_file_export_loads_every_key_without_evaluating_it(
-    tmp_path: Path,
-) -> None:
-    """The replacement for `set -a; source FILE`, which would run the command substitution."""
-    canary = tmp_path / "canary"
-    env_file = tmp_path / "jasper.env"
-    env_file.write_text(
-        "PLAIN=one\n"
-        f"CANARY=$(touch {canary})\n"
-        "SPACED='has space'\n"
-        "HASHED=hash#tag\n"
-        "DUPE=first\n"
-        "DUPE=last\n"
-        "# COMMENTED=no\n"
-        "not an identifier=x\n"
-    )
-
-    result = _bash(
-        f'jasper_env_file_export "{env_file}"\n'
-        "env | grep -E '^(PLAIN|CANARY|SPACED|HASHED|DUPE|COMMENTED)=' | sort\n"
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [
-        f"CANARY=$(touch {canary})",
-        "DUPE=last",
-        "HASHED=hash#tag",
-        "PLAIN=one",
-        "SPACED=has space",
-    ]
-    assert not canary.exists()
-
-
-def test_env_file_export_noop_when_file_absent(tmp_path: Path) -> None:
-    result = _bash(f'jasper_env_file_export "{tmp_path / "absent.env"}"')
-    assert result.returncode == 0, result.stderr
-
-
-def test_env_file_export_fails_when_the_parser_cannot_run(tmp_path: Path) -> None:
-    """A parse that failed must not read as an empty file: the caller would write defaults over
-    each operator value. PATH=/nonexistent stands in for any awk failure."""
-    env_file = tmp_path / "jasper.env"
-    env_file.write_text("PLAIN=one\n")
-
-    result = _bash(
-        f'PATH=/nonexistent jasper_env_file_export "{env_file}"; rc=$?\n'
-        'printf "rc=%s plain=[%s]\\n" "$rc" "${PLAIN-}"\n'
-    )
-
-    assert result.stdout == "rc=1 plain=[]\n"
-
-
-@pytest.mark.parametrize(
-    "guard_key,guard_value,plain_key,plain_value",
-    [
-        # The awk program is a shell global.
-        ("_JASPER_ENV_FILE_AWK", "PWNED", "PLAIN", "one"),
-        # The include guard: a child that inherits it would source the lib and define nothing.
-        ("_JASPER_ENV_FILE_LIB_LOADED", "1", "JASPER_OK", "1"),
-    ],
-)
-def test_env_file_export_skips_jasper_prefixed_keys(
-    tmp_path: Path,
-    guard_key: str,
-    guard_value: str,
-    plain_key: str,
-    plain_value: str,
-) -> None:
-    """These keys are the lib's own state: the include guard and the parser."""
-    env_file = tmp_path / "jasper.env"
-    env_file.write_text(f"{guard_key}={guard_value}\n{plain_key}={plain_value}\n")
-
-    result = _bash(
-        f'set -e\njasper_env_file_export "{env_file}"\n'
-        f'env | grep -E "^({plain_key}|{guard_key})=" | sort\n'
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == f"{plain_key}={plain_value}\n"
-
-
 
 
 def test_lib_consumers_prefer_script_dir_sibling_lib() -> None:

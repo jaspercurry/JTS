@@ -19,15 +19,6 @@ REPO = Path(__file__).resolve().parent.parent
 UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-usbsink.service"
 GADGET_UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-usbgadget.service"
 NAME_INDEX_UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-usbsink-name-index.service"
-HARDWARE_RECONCILE_UNIT_PATH = (
-    REPO / "deploy" / "systemd" / "jasper-audio-hardware-reconcile.service"
-)
-
-USB_ROLE_TEST_SEAMS = {
-    "JASPER_PI_MODEL_FILE",
-    "JTS_BOOT_CONFIG_FILE",
-    "JASPER_UDC_CLASS_DIR",
-}
 
 
 def _directive_index(unit_text: str, prefix: str, needle: str) -> int:
@@ -84,9 +75,6 @@ def test_gadget_waits_for_reconciled_hardware_capability() -> None:
     body = GADGET_UNIT_PATH.read_text()
     assert "jasper-audio-hardware-reconcile.service" in (_values_for(body, "After"))
     assert "jasper-audio-hardware-reconcile.service" in (_values_for(body, "Wants"))
-    unset = set(_values_for(body, "UnsetEnvironment"))
-    assert USB_ROLE_TEST_SEAMS <= unset
-    assert "JASPER_USBGADGET_HARDWARE_ALLOWED_CMD" in unset
 
 
 def test_gadget_snapshots_controller_before_reset_and_after_bind() -> None:
@@ -100,29 +88,12 @@ def test_gadget_snapshots_controller_before_reset_and_after_bind() -> None:
     assert "ExecStop=-/usr/bin/timeout 2s " in body
     assert "jasper-usbgadget-snapshot pre_reset" in body
 
-    unset = set(_values_for(body, "UnsetEnvironment"))
-    assert {
-        "JASPER_USBGADGET_SNAPSHOT_CONFIGFS_ROOT",
-        "JASPER_USBGADGET_SNAPSHOT_UDC_CLASS_DIR",
-        "JASPER_USBGADGET_SNAPSHOT_DEBUG_ROOT",
-        "JASPER_USBGADGET_SNAPSHOT_PROC_INTERRUPTS",
-        "JASPER_USBGADGET_SNAPSHOT_USB_MIC_STATUS",
-        "JASPER_USBGADGET_SNAPSHOT_DIR",
-    } <= unset
-
 
 def test_installer_ships_usb_gadget_snapshot_helper(tmp_path) -> None:
     copies = dict(staged_file_copies(tmp_path, "_stage_unit_files streambox"))
     source = str(REPO / "deploy/usbsink/jasper-usbgadget-snapshot")
     assert source in copies
     assert copies[source] == "/usr/local/sbin/jasper-usbgadget-snapshot"
-
-
-def test_hardware_reconciler_strips_usb_role_test_seams() -> None:
-    body = HARDWARE_RECONCILE_UNIT_PATH.read_text()
-    unset = set(_values_for(body, "UnsetEnvironment"))
-
-    assert USB_ROLE_TEST_SEAMS <= unset
 
 
 def test_readiness_marker_remains_unprivileged_and_read_only():

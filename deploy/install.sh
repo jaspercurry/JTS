@@ -72,13 +72,11 @@ LIBRESPOT_VERSION="0.8.0"
 RASPOTIFY_URL="https://github.com/dtcooper/raspotify/releases/download/${RASPOTIFY_VERSION}/raspotify_${RASPOTIFY_VERSION}.librespot.v${LIBRESPOT_VERSION}-ea81314_arm64.deb"
 RASPOTIFY_SHA256="dc1bc4d209378ef1f8348fd7aa6d1a7865fa83abc30c08990d171012d038a717"
 SHAIRPORT_SYNC_VERSION="5.2.3"
-SHAIRPORT_SYNC_COMMIT="7b1bee65b2b0f8fee2e34684db4e20a53cd6c13a"
 NQPTP_VERSION="1.2.8"
-NQPTP_COMMIT="c925f27c1fd12e4033ac477e5a405969b0b0260b"
-# Upstream (not fetched here): https://github.com/mikebrady/nqptp/archive/${NQPTP_COMMIT}.tar.gz
+# Upstream (not fetched here): https://github.com/mikebrady/nqptp/archive/c925f27c1fd12e4033ac477e5a405969b0b0260b.tar.gz
 NQPTP_ARCHIVE_URL="https://github.com/jaspercurry/JTS/releases/download/build-deps-v1/nqptp-c925f27c1fd1.tar.gz"
 NQPTP_SHA256="d2c2fe5d2574d447a817b1585e82c38f4c98774dac8284e5a3f17e188a3a75f9"
-# Upstream (not fetched here): https://github.com/mikebrady/shairport-sync/archive/${SHAIRPORT_SYNC_COMMIT}.tar.gz
+# Upstream (not fetched here): https://github.com/mikebrady/shairport-sync/archive/7b1bee65b2b0f8fee2e34684db4e20a53cd6c13a.tar.gz
 SHAIRPORT_SYNC_ARCHIVE_URL="https://github.com/jaspercurry/JTS/releases/download/build-deps-v1/shairport-sync-7b1bee65b2b0.tar.gz"
 SHAIRPORT_SYNC_SHA256="c8d860c68723d78aea3d3eef0861bfbd01aa2f52d81c768c4e359ccabf42cbb5"
 # One journal line, for `journalctl -t jasper-install`. Never fails a run. _mem_log
@@ -156,13 +154,13 @@ install_run_bounded() {
 }
 
 # The install, once. Rows are `name|profiles|fn|phrase` in execution order;
-# `profiles` is full, streambox or both. main() and --dry-run read the same rows.
+# `profiles` is full, streambox or both; each fn gets the profile of the install as
+# $1. main() and --dry-run read the same rows.
 INSTALL_STEPS=(
     "build_swap|both|setup_build_swap_if_needed|add temporary high-priority build swap on a low-RAM host"
     "service_users|both|create_jasper_service_users|create the jasper group and the non-root service users"
     "park_build_units|both|park_smallest_host_units|park the audio/runtime daemons now on a 415 MB host"
-    "deps|full|install_deps|apt-get update and the full-tier runtime/build packages"
-    "deps|streambox|install_streambox_deps|apt-get update and the streambox renderer/DSP packages"
+    "deps|both|install_deps|apt-get update and the runtime/build packages of the profile"
     "alsa|both|install_alsa|render /etc/asound.conf and apply the snd-aloop options"
     "camilladsp|both|install_camilladsp|fetch and install the pinned CamillaDSP binary"
     "support_files|both|install_jasper_support_files|publish the shared shell libraries under /usr/local/lib/jasper"
@@ -170,12 +168,10 @@ INSTALL_STEPS=(
     "headless_boot|both|reconcile_headless_boot_config|trim the Pi boot config for headless operation"
     "usb_role|both|reconcile_usb_data_role|reconcile the USB data role from board topology"
     "wifi_airplay|both|tune_wifi_for_airplay|disable WiFi power-save on the active wlan0 connection"
-    "jasper|full|install_jasper|copy the Python package and build the full-tier venv"
-    "jasper|streambox|install_streambox_jasper|copy the Python package and build the streambox venv"
+    "jasper|both|install_jasper|copy the Python package and build the venv of the profile"
     # nginx and jasper-web share one table of public paths, so the routes follow
     # the code at once: an install that stops further down keeps its pages.
-    "nginx_site|full|install_nginx_site|install the full-tier nginx route set"
-    "nginx_site|streambox|install_streambox_nginx_site|install the streambox nginx route set"
+    "nginx_site|both|install_nginx_site|install the nginx route set of the profile"
     # Before systemd_units: jasper-aec-reconcile can restart jasper-voice there, and
     # its no-provider park needs the cue WAVs (AGENTS.md non-negotiable 6, #4814). A
     # row that makes something a unit needs comes before the unit rows.
@@ -197,14 +193,11 @@ INSTALL_STEPS=(
     # daemons that read /var/lib/jasper as group `jasper`.
     "state_modes|both|heal_shared_state_modes|heal the group modes on shared state files an upgrade left behind"
     "retired|both|retire_leftovers|retire the files earlier releases left behind"
-    "control_polkit|both|install_jasper_control_polkit|install the jasper-control polkit rules"
-    "systemd_units|full|install_systemd_units|install, enable and start the full-tier systemd units"
-    "systemd_units|streambox|install_streambox_systemd_units|install, enable and start the streambox systemd units"
+    "systemd_units|both|install_systemd_units|install, enable and start the systemd units of the profile"
     "wifi_guardian|both|migrate_wifi_guardian|seed the WiFi guardian recovery stash"
     "memory_resilience|both|migrate_memory_resilience|apply the sysctl, MGLRU and zram memory resilience"
     "cgroup_memory|both|migrate_cgroup_memory_enabled|add the memory cgroup/PSI kernel args"
     "journald|both|install_journald_persistent_storage|enable persistent journald storage"
-    "web_polkit|both|install_jasper_web_polkit|install the jasper-web NetworkManager polkit rules"
     "web_writable_dirs|both|widen_jasper_web_writable_dirs|widen /etc/bluetooth and the camilladsp configs for jasper-web"
     "control_env_modes|both|widen_control_secret_env_modes|widen the config/state files jasper-control reads"
     # The LAST mutation: when it runs, every row above succeeded under `set -e`. See
@@ -296,7 +289,7 @@ main() {
         INSTALL_CURRENT_STEP="${name}"
         jasper_install_log "event=install.step profile=${install_profile} step=${name} fn=${fn}"
         echo "==> ${name}: ${phrase}"
-        "${fn}"
+        "${fn}" "${install_profile}"
     done 3<<<"${rows}"
 }
 

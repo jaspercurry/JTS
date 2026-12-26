@@ -14,7 +14,7 @@
 # jasper.local_sources.registry: that one also parks bluealsa, bt-agent and usbsink, and no
 # core daemon. A missing unit is harmless: the consumer ignores not-found.
 
-# SC2034 (appears unused) — consumed by deploy/lib/install/systemd-units.sh.
+# SC2034 (appears unused) — consumed by deploy/lib/install/unit-park.sh.
 # shellcheck disable=SC2034
 JASPER_CORE_GRAPH_PARK_UNITS=(
     jasper-voice.service

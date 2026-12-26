@@ -121,25 +121,16 @@ if [[ -z "$AVAHI_HOSTNAME" ]]; then
     # Logged below, and only on a change: not every 5 minutes on a box without Avahi.
 fi
 
-# grep, never source: a person owns jasper.env, and root must not execute it from a timer.
-# The last assignment wins, as in systemd's EnvironmentFile=.
-CONFIGURED_HOSTNAME=""
-if [[ -f "$JASPER_ENV_FILE" ]]; then
-    CONFIGURED_HOSTNAME="$(grep -E '^JASPER_HOSTNAME=' "$JASPER_ENV_FILE" \
-        2>/dev/null | tail -n1 | cut -d= -f2- || true)"
-    CONFIGURED_HOSTNAME="${CONFIGURED_HOSTNAME%$'\r'}"
-    # Strip one pair of quotes, as jasper.platform.env_file.parse_env_mapping does: a
-    # hand-edited JASPER_HOSTNAME="x.local" would otherwise read as drift forever.
-    case "$CONFIGURED_HOSTNAME" in
-        \"*\") CONFIGURED_HOSTNAME="${CONFIGURED_HOSTNAME#\"}"
-               CONFIGURED_HOSTNAME="${CONFIGURED_HOSTNAME%\"}" ;;
-        \'*\') CONFIGURED_HOSTNAME="${CONFIGURED_HOSTNAME#\'}"
-               CONFIGURED_HOSTNAME="${CONFIGURED_HOSTNAME%\'}" ;;
-    esac
-    CONFIGURED_HOSTNAME="$(normalize "$CONFIGURED_HOSTNAME")"
-fi
-# The code's default, so that readers never derive it again.
-[[ -z "$CONFIGURED_HOSTNAME" ]] && CONFIGURED_HOSTNAME="jts.local"
+# The sibling library first, so that a run from the checkout uses the checkout's one.
+# Without a library or a value the name is the code's default, so that readers never derive
+# it again.
+ENV_FILE_LIB="${BASH_SOURCE[0]%/*}/../lib/jasper-env-file.sh"
+[[ -r "$ENV_FILE_LIB" ]] || ENV_FILE_LIB="/usr/local/lib/jasper/jasper-env-file.sh"
+# shellcheck source=deploy/lib/jasper-env-file.sh
+source "$ENV_FILE_LIB" 2>/dev/null || true
+CONFIGURED_HOSTNAME="$(normalize \
+    "$(jasper_env_file_get "$JASPER_ENV_FILE" JASPER_HOSTNAME 2>/dev/null || true)")"
+CONFIGURED_HOSTNAME="${CONFIGURED_HOSTNAME:-jts.local}"
 
 AVAHI_BASE="${AVAHI_HOSTNAME%.local}"
 COLLISION=0

@@ -5,8 +5,6 @@
 # stopped answering. ConfigFS and service checks then look healthy, and the
 # evidence is only in debugfs. The unit runs this before the teardown and after
 # the bring-up, so a service restart keeps both sides.
-#
-# The unit strips the JASPER_USBGADGET_SNAPSHOT_* test seams.
 set -euo pipefail
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 

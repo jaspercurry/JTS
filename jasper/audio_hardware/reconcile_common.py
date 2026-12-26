@@ -31,7 +31,7 @@ class _Abort(Exception):
 
 
 def _log_token(value: str) -> str:
-    """Match the shell renderer's ``jasper_asound_log_token``: one grep-safe token."""
+    """``value`` as one grep-safe token."""
     if not value:
         return "direct"
     return _LOG_TOKEN_UNSAFE.sub("_", value)

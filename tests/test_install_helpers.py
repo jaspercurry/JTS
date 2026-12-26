@@ -124,26 +124,8 @@ def test_install_env_seeds_preserve_saved_values(tmp_path, helper, filename, def
     stubs = r'''
 systemctl() { :; }
 /usr/local/sbin/jasper-aec-reconcile() { :; }
-seed_speaker_name_env() { :; }
-curl() { :; }
-sha256sum() { cat >/dev/null; }
-apt() { :; }
-apt-get() { :; }
-librespot() { :; }
-autoreconf() { :; }
-run_contained_build() { :; }
-build_sandbox_jobs() { echo 1; }
-make() { :; }
 getent() { return 0; }
 chgrp() { :; }
-install() { :; }
-bash() { :; }
-rm() { case "${!#}" in /etc/*|/usr/*) return 0 ;; esac; command rm "$@"; }
-fetch_verified_source_archive() {
-    mkdir -p "$3"
-    printf '#!/bin/sh\nexit 0\n' > "$3/configure"
-    chmod 0755 "$3/configure"
-}
 '''
     for _ in range(2):
         result = _run_install_helper(stubs + "\n" + helper, tmp_path)
@@ -583,7 +565,7 @@ _MANIFEST = (
 _LIVE_ENTRIES = ("jasper", "pyproject.toml")
 
 
-def _run_install_streambox_jasper(
+def _run_install_jasper_on_a_streambox(
     tmp_path: Path,
     *,
     stubs: tuple[str, ...] = ("install",),
@@ -595,7 +577,7 @@ def _run_install_streambox_jasper(
     failed_staged_entries: tuple[str, ...] = (),
     orphaned_done_tree: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
-    """Run install_streambox_jasper against a scratch root.
+    """Run `install_jasper streambox` against a scratch root.
 
     The `install` stub drops `-o root -g root`, which CI may not use. `checkout=None`
     leaves REPO_DIR empty: rsync fails and the run stops at dir-prep.
@@ -701,7 +683,7 @@ def _run_install_streambox_jasper(
         f"INSTALL_DIR={shlex.quote(str(paths['install']))}",
         "trap '_call_if_defined remove_staged_install_tree' EXIT",
     ]
-    run = "install_streambox_jasper >/dev/null"
+    run = "install_jasper streambox >/dev/null"
     if epilogue:
         run = f'{run}; rc=$?; {epilogue}; exit "$rc"'
     result = run_bash(
@@ -713,9 +695,9 @@ def _run_install_streambox_jasper(
     return result, paths
 
 
-def test_install_streambox_jasper_does_not_rechmod_an_existing_state_dir(tmp_path):
+def test_install_jasper_does_not_rechmod_an_existing_state_dir(tmp_path):
     """An existing 0770 STATE_DIR must not go back to 0750 on a streambox install."""
-    result, paths = _run_install_streambox_jasper(
+    result, paths = _run_install_jasper_on_a_streambox(
         tmp_path, state_dir_mode=0o770, checkout=None
     )
 
@@ -729,13 +711,13 @@ def test_install_streambox_jasper_does_not_rechmod_an_existing_state_dir(tmp_pat
         else []
     )
     assert all(line.split()[-1] != str(paths["state"]) for line in call_lines), (
-        "install_streambox_jasper called `install -d` directly on STATE_DIR: "
+        "install_jasper called `install -d` directly on STATE_DIR: "
         f"{call_lines}"
     )
 
 
-@pytest.mark.parametrize("function", ["install_jasper", "install_streambox_jasper"])
-def test_runtime_install_keeps_shared_env_readable_during_upgrade(tmp_path, function):
+@pytest.mark.parametrize("profile", ["full", "streambox"])
+def test_runtime_install_keeps_shared_env_readable_during_upgrade(tmp_path, profile):
     env_dir = tmp_path / "etc"
     env_dir.mkdir(mode=0o755)
     env_file = env_dir / "jasper.env"
@@ -751,7 +733,7 @@ install() {{
     command install "$@"
     if [[ "${{!#}}" == "$ENV_DIR" ]]; then exit 23; fi
 }}
-{function}
+install_jasper {profile}
 """
     result = run_bash(["-c", script], timeout=5)
     assert result.returncode == 23
@@ -762,7 +744,7 @@ install() {{
 def test_streambox_env_refresh_writes_the_profile_through_the_shared_lib(tmp_path):
     """systemd reads jasper.env through EnvironmentFile=, so the key must never be
     absent from it."""
-    result, paths = _run_install_streambox_jasper(
+    result, paths = _run_install_jasper_on_a_streambox(
         tmp_path,
         env_file_text="JASPER_HOSTNAME=jts.local\nJASPER_INSTALL_PROFILE=full\n",
         epilogue=(
@@ -789,7 +771,7 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
     tmp_path: Path, scenario: str
 ):
     """No half-replaced `jasper/`, no new source on old dependencies (#4123)."""
-    result, paths = _run_install_streambox_jasper(
+    result, paths = _run_install_jasper_on_a_streambox(
         tmp_path,
         pip_rc=1 if scenario == "dependency_install_fails" else 0,
         failed_staged_entries={
@@ -841,9 +823,9 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
 
 
 @pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
-@pytest.mark.parametrize("function", ["install_jasper", "install_streambox_jasper"])
+@pytest.mark.parametrize("profile", ["full", "streambox"])
 def test_a_deleted_package_leaves_no_directory_in_the_staged_tree(
-    tmp_path: Path, function: str
+    tmp_path: Path, profile: str
 ):
     """A deleted package's directory stays in the checkout while it holds
     `__pycache__`; once installed, it imports as a namespace package."""
@@ -872,7 +854,7 @@ ensure_state_dir() {{ :; }}; ensure_secrets_dir() {{ :; }}
 ensure_intsecrets_dir() {{ :; }}; remove_staged_install_tree() {{ :; }}
 install() {{ command install -d "${{@: -1}}"; }}
 install_staged_dependencies() {{ exit 23; }}
-{function}
+install_jasper {profile}
 """
     result = run_bash(["-c", script], timeout=30)
 
@@ -1736,7 +1718,7 @@ def _run_fetch_verified(
     script = (
         f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
         f"fetch_verified_source_archive {shlex.quote(url)} "
-        f"{shlex.quote(sha)} {shlex.quote(str(dest))} test-archive"
+        f"{shlex.quote(sha)} {shlex.quote(str(dest))}"
     )
     return run_bash(
         ["-c", script],
@@ -2299,7 +2281,7 @@ echo "event rc=$rc"
     assert [p.name for p in release.iterdir()] == ["jasper-fanin"]
 
 
-def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
+def _run_install_renderers(tmp_path, passes: str) -> subprocess.CompletedProcess[str]:
     rooted = tmp_path / "renderers.sh"
     rooted.write_text(
         re.sub(
@@ -2330,31 +2312,54 @@ fetch_verified_source_archive() {{
 park_units_before_build() {{ echo "event park"; }}
 run_contained_build() {{ echo "event build $1"; }}
 make() {{
-    case "$PWD" in
+    case "$2" in
         */nqptp) binary /usr/local/bin/nqptp -V "Version: $NQPTP_VERSION" ;;
-        *) binary /usr/local/bin/shairport-sync -V "$SHAIRPORT_SYNC_VERSION-AirPlay2" ;;
+        *) binary /usr/local/bin/shairport-sync -V "$SHAIRPORT_SYNC_VERSION-AirPlay2-smi10" ;;
     esac
 }}
+{passes}
+"""
+    return _run_contained_build(script)
+
+
+def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
+    result = _run_install_renderers(tmp_path, """
 for pass in first current unstamped repinned; do
     echo "event $pass"
     [[ $pass != unstamped ]] || rm "$ROOT"/usr/bin/*.jts-key "$ROOT"/usr/local/bin/*.jts-key
-    [[ $pass != repinned ]] || {{ RASPOTIFY_SHA256=new; NQPTP_SHA256=new; }}
+    [[ $pass != repinned ]] || { RASPOTIFY_SHA256=new; NQPTP_SHA256=new; SHAIRPORT_SYNC_SHA256=new; }
     install_renderers
 done
-"""
-
-    result = _run_contained_build(script)
+""")
 
     assert result.returncode == 0, result.stderr
-    pinned = ["fetch librespot", "fetch nqptp", "park", "build nqptp"]
+    pinned = [
+        "fetch librespot", "fetch nqptp", "park", "build nqptp",
+        "fetch shairport-sync", "park", "build shairport-sync",
+    ]
     assert [
         line.removeprefix("event ")
         for line in result.stdout.splitlines()
         if line.startswith("event ")
     ] == [
-        "first", *pinned, "fetch sps", "park", "build shairport-sync",
-        "current", "unstamped", "repinned", *pinned,
+        "first", *pinned, "current", "unstamped", "repinned", *pinned,
     ]
+
+
+def test_a_shairport_that_make_install_did_not_place_stops_the_install(tmp_path):
+    """`make install` may fail at its unit-file step, but not before the binary."""
+    result = _run_install_renderers(tmp_path, """
+eval "$(declare -f make | sed '1s/make/real_make/')"
+make() { [[ "$2" != */shairport-sync ]] || return 1; real_make "$@"; }
+_record_parked_unit() { echo "event recorded $1"; }
+binary /usr/local/bin/shairport-sync -V 4.3.7-AirPlay2
+set -e
+install_renderers
+""")
+
+    assert result.returncode != 0
+    assert "event recorded shairport-sync.service" in result.stdout.splitlines()
+    assert not (tmp_path / "usr/local/bin/shairport-sync.jts-key").exists()
 
 
 def _systemd_run_stub(tmp_path: Path, rc: int) -> tuple[dict[str, str], Path]:

@@ -26,6 +26,7 @@ _INSTALL_SCRIPTS = installer_shell_paths()
 _SHIPPED_GLOBS = (
     "systemd/**/*",
     "udev/*.rules",
+    "polkit/*.rules",
     "bin/*",
     "usbsink/*",
     "nginx/*.conf",
