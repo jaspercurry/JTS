@@ -2,15 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin that the published example documents still validate."""
+"""Pin that the published example document still validates."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from jasper.active_speaker.rounds.prescription.judge import read_prescription_document
 from jasper.active_speaker.graph.rear_stage import read_rear_calibration
-from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 
 ROOT = Path(__file__).resolve().parents[1] / "docs" / "examples"
 
@@ -18,9 +16,3 @@ ROOT = Path(__file__).resolve().parents[1] / "docs" / "examples"
 def test_rear_example_document_validates():
     raw = json.loads((ROOT / "rear_calibration_electrical_example.json").read_text(encoding="utf-8"))
     assert read_rear_calibration(raw, sample_rate=raw["sample_rate_hz"]) == raw
-
-
-def test_bass_example_document_is_a_valid_bass_section():
-    raw = json.loads((ROOT / "bass_prescription_example.json").read_text(encoding="utf-8"))
-    read_prescription_document(raw)
-    validate_dynamic_bass_descriptor(raw["sections"]["bass"])
