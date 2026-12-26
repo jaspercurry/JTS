@@ -2,19 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Drift guard: the Tier-A daemons keep their hardening stanza.
+"""Drift guard: the always-on, network-facing daemons keep their hardening.
 
-A compromise of an always-on, network-facing `jasper-*` daemon is contained by
-this hardening: a root RCE can no longer write the filesystem, load kernel
-modules, change kernel tunables, or enter new namespaces — measured on
-hardware to drop `systemd-analyze security` from 8.7-9.6 (EXPOSED/UNSAFE) to
-~6.2-6.6 (MEDIUM). Each unit also runs as a dedicated non-root user (see
-test_user_drop below).
-
-This test pins that contract: an edit that removes `ProtectSystem=strict` or any
-of the hardening directives from a Tier-A unit fails CI. It deliberately encodes
-the per-unit nuances (the reason a uniform block would break things), so the
-exceptions are explicit, not silent.
+The hardening limits what a compromised daemon can do as root. The per-unit
+exceptions are explicit here because one uniform block would break some units.
 """
 
 from __future__ import annotations
@@ -41,7 +32,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SYSTEMD_UNIT_DIR = ROOT / "deploy/systemd"
 USBSINK_READINESS_UNIT = ROOT / "deploy/systemd/jasper-usbsink.service"
 
-# Tier-A unit -> its file (jasper-web lives in deploy/, the rest in deploy/systemd/).
 TIER_A = {
     "jasper-voice": ROOT / "deploy/systemd/jasper-voice.service",
     "jasper-control": ROOT / "deploy/systemd/jasper-control.service",
@@ -56,16 +46,11 @@ ACCESSORY_RECONCILERS = {
     ),
 }
 
-# Per-unit TimeoutStartSec overrides; anything absent expects the 60s default.
+# TimeoutStartSec in seconds; a unit not named here must have 60.
 RECONCILE_ONESHOT_TIMEOUTS = {
-    # activate_chip runs jasper-aec-init BLOCKING up to twice per pass. The
-    # derivation is pinned by tests/test_aec_init.py against the aec_init
-    # constants and aec-init's own TimeoutStartSec.
+    # Runs jasper-aec-init, blocking, up to twice per pass. tests/test_aec_init.py
+    # pins the sum.
     "jasper-aec-reconcile": "210",
-    # The arithmetic now lives in code, as
-    # jasper.platform.source_intent_units.COUPLING_AUTO_ENUMERATED_WORST_SEC, and the
-    # unit ships that plus a stated headroom. The unit's hand-kept tally drifted
-    # twice before it was derived; cite the constant, never a second copy.
     "jasper-fanin-coupling-auto": str(
         int(units.COUPLING_AUTO_TIMEOUT_START_SEC)
     ),
@@ -81,7 +66,6 @@ RECONCILE_ONESHOTS = {
     "jasper-grouping-reconcile": (
         ROOT / "deploy/systemd/jasper-grouping-reconcile.service"
     ),
-    # P3/P4 default-flip: the boot-time fan-in coupling + USB combo resolver.
     "jasper-fanin-coupling-auto": (
         ROOT / "deploy/systemd/jasper-fanin-coupling-auto.service"
     ),
@@ -106,17 +90,14 @@ REQUIRED_ALL = {
     "RestrictAddressFamilies": None,
 }
 
-# ProtectKernelLogs is intentionally OMITTED on the two units that shell out to
-# diagnostic/network tools reading the kernel log ring buffer (dmesg). Required
-# everywhere else.
+# These two units run tools that read the kernel log ring buffer (dmesg).
 KERNEL_LOGS_EXEMPT = {"jasper-control", "jasper-web"}
 
-# ProtectHome=tmpfs (hide /root) on the daemons that need no home dir.
+# These units need no home directory.
 TMPFS_HOME = {"jasper-voice", "jasper-mux"}
 
 
 def _directives(path: Path) -> list[tuple[str, str]]:
-    """All `Key=Value` directive lines in a unit file (comments/blank stripped)."""
     out: list[tuple[str, str]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         s = line.strip()
@@ -178,12 +159,8 @@ def test_tier_a_required_directives(unit, path):
 
 
 def test_accessory_bridge_host_keeps_the_folded_adapter_sandbox():
-    """The accessory mic adapter used to be its own unit with its own sandbox.
-    Folding it into jasper-input (ADR-0225) must not have quietly dropped that
-    sandbox on the way in. PrivateDevices=/ProtectProc=/ProcSubset=/
-    MemoryDenyWriteExecute= are deliberately absent: the first would hide
-    /dev/input/event*, and the rest are unverified against the evdev/pyudev
-    ctypes path — see the ADR."""
+    """jasper-input also hosts the accessory mic adapter (ADR-0225).
+    PrivateDevices= would hide /dev/input/event*."""
     pairs = set(_directives(TIER_A["jasper-input"]))
     for directive in (
         ("ProtectClock", "true"),
@@ -195,13 +172,13 @@ def test_accessory_bridge_host_keeps_the_folded_adapter_sandbox():
         ("UMask", "0077"),
     ):
         assert directive in pairs, f"jasper-input lost {directive[0]}"
-    # ProtectSystem=strict makes a bare mkdir under /run fail, so the
-    # supervisor's status file exists only if the unit owns that directory.
+    # ProtectSystem=strict makes a bare mkdir under /run fail, so the unit must
+    # own the directory of the supervisor's status file.
     status_dir = PurePosixPath(accessory_status.STATUS_PATH).parent
     assert status_dir.parent == PurePosixPath("/run")
     assert ("RuntimeDirectory", status_dir.name) in pairs
     assert ("PrivateDevices", "true") not in pairs
-    # The BlueZ grant is a user-database membership, never a unit directive.
+    # The service user holds the BlueZ grant, not the unit.
     assert not any(k == "SupplementaryGroups" and "bluetooth" in v for k, v in pairs)
 
 
@@ -233,25 +210,15 @@ def test_accessory_reconciler_unit_is_hardened_root_oneshot(unit, path):
     assert ("UMask", "0022") in pairs
     rwpaths = " ".join(v for k, v in pairs if k == "ReadWritePaths")
     assert "/var/lib/jasper" in rwpaths
-    # It publishes the env file and refreshes units; it enables none, so it
-    # must not be able to write unit files.
+    # It enables no unit, so it must not be able to write unit files.
     assert "/etc/systemd/system" not in rwpaths
 
 
 @pytest.mark.parametrize("unit,path", sorted(RECONCILE_ONESHOTS.items()))
 def test_reconcile_oneshots_have_bounded_start_timeout(unit, path):
-    """Short-lived reconcilers must not remain `activating` forever if a future
-    blocking child sneaks in; timeout turns that into an observable failure."""
+    """Without a limit, a blocked child leaves a reconciler in `activating` forever."""
     pairs = set(_directives(path))
     assert ("Type", "oneshot") in pairs
-    # jasper-fanin-coupling-auto holds the entry lock across its full pass, the
-    # outputd and fan-in restarts included, so its timeout must outlast the
-    # pass. Grouping may wait for one prior source activation before it queues a
-    # guaranteed-fresh role pass, and source intent owns its own complete
-    # multi-source transaction.
-    # jasper-aec-reconcile starts jasper-aec-init blocking and inherits its whole
-    # bounded runtime. Their finite outer bounds cover those declared child
-    # budgets. The other reconcilers keep 60.
     expected_timeout = RECONCILE_ONESHOT_TIMEOUTS.get(unit, "60")
     assert ("TimeoutStartSec", expected_timeout) in pairs, (
         f"{unit}: reconcile oneshots need a finite start timeout so startup "
@@ -270,10 +237,8 @@ HOTPLUG_BURST_RECONCILERS = {
 
 @pytest.mark.parametrize("unit,path", sorted(HOTPLUG_BURST_RECONCILERS.items()))
 def test_hotplug_burst_reconcilers_disable_start_rate_limit(unit, path):
-    """A DAC replug (or aec profile) uevent burst inside systemd's default
-    5-starts/10s window must not exhaust the start budget before the terminal
-    pass that would see the hardware present runs; jasper-accessory-reconcile
-    already carries this fix for the same reason."""
+    """A hotplug event burst inside systemd's default limit (5 starts in 10 s)
+    must not use up the starts before the pass that sees the hardware."""
     pairs = set(_directives(path))
     assert ("StartLimitIntervalSec", "0") in pairs, (
         f"{unit} must disable start-rate limiting so a hot-plug burst cannot "
@@ -283,7 +248,6 @@ def test_hotplug_burst_reconcilers_disable_start_rate_limit(unit, path):
 
 
 def test_grouping_timeout_outlasts_two_source_passes_and_the_snapcast_install():
-    """The source reconciler's own ceiling is computed and can grow (#4416)."""
     grouping_unit = RECONCILE_ONESHOTS["jasper-grouping-reconcile"]
     configured = float(dict(_directives(grouping_unit))["TimeoutStartSec"])
     assert configured > (
@@ -292,8 +256,6 @@ def test_grouping_timeout_outlasts_two_source_passes_and_the_snapcast_install():
 
 
 def test_accessory_parallel_budget_matches_owner_and_caller_barriers():
-    """Full bounded On work fits one owner window, with callers just above."""
-
     accessory_unit = ACCESSORY_RECONCILERS["jasper-accessory-reconcile"]
     owner_timeout = float(dict(_directives(accessory_unit))["TimeoutStartSec"])
     assert accessory_reconcile._ADAPTER_SYSTEMCTL_CALLS == 2
@@ -324,51 +286,26 @@ def test_tmpfs_home_where_no_home_needed(unit):
     )
 
 
-# --------------------------------------------------------------------------
-# The non-root user drop. voice/mux/input dropped first; jasper-control dropped next (polkit rule
-# for its broker/supervisor systemctl+reboot + group-readable secret env for the jasper-doctor
-# it spawns); jasper-web dropped last (polkit rule for its NetworkManager wifi management +
-# bluetooth / systemd-journal groups). All five Tier-A daemons now run non-root.
-# --------------------------------------------------------------------------
-
-# unit -> (expected User=, expected SupplementaryGroups set)
+# unit -> (User=, exact SupplementaryGroups=). jasper-secrets reads the LLM keys
+# and the Google tree; jasper-intsecrets reads the HA and Spotify secrets.
 DROPPED = {
-    # 4a: `jasper-secrets` grants read of the split-out LLM API keys + Google
-    # client secret/token tree in /var/lib/jasper-secrets (mux/control/input are
-    # NOT in it — exact-set assertion below is the exclusion guard). 4b:
-    # `jasper-intsecrets` grants HA + Spotify integration secrets to
-    # voice/control/mux/web (input excluded). `audio` = ALSA.
     "jasper-voice": ("jasper-voice", {"audio", "jasper-secrets", "jasper-intsecrets"}),
     "jasper-mux": ("jasper-mux", {"audio", "jasper-intsecrets"}),
-    # NOT `bluetooth`, even though ADR-0225 folded the accessory mic adapter
-    # into this process: an unresolvable group name fails the unit 216/GROUP,
-    # and this one carries the volume and push-to-talk buttons. The adapter
-    # gets that group from the service user instead — see the unit file.
+    # NOT `bluetooth`: a group name that does not exist yet fails the unit with
+    # 216/GROUP, and this unit carries the volume and push-to-talk buttons. The
+    # service user has that group instead.
     "jasper-input": ("jasper-input", {"input"}),
-    # control's privileged restarts/reboots are granted by polkit
-    # (deploy/polkit/49-jasper-control.rules), not a group; it opens no
-    # ALSA/input device. `systemd-journal` — the airplay_health and
-    # wifi_guardian /state cards read the journal. `jts-ring` (#2786) — /state's
-    # grouping `ring` block reads the grouping ring's 128-byte shared header,
-    # which is 0660 root:jts-ring; control is the only member of that group that
-    # never WRITES a ring, and the unit file carries why no narrower grant
-    # exists. `video` — `vcgencmd get_throttled` opens /dev/vcio.
-    # Deliberately NOT in jasper-secrets: it reads the active provider
-    # NAME from the (now keyless) voice_provider.env, never the keys (Phase 4a).
+    # Polkit grants the restarts and reboots. systemd-journal: /state reads the
+    # journal. jts-ring: /state reads the ring header (0660 root:jts-ring).
+    # video: `vcgencmd get_throttled` opens /dev/vcio. NOT jasper-secrets: it
+    # needs only the provider name.
     "jasper-control": (
         "jasper-control",
         {"systemd-journal", "jasper-intsecrets", "jts-ring", "video"},
     ),
-    # web's NetworkManager writes (the /wifi/ wizard) are granted by polkit
-    # (deploy/polkit/49-jasper-web.rules), not a group. Its supplementary groups
-    # are `audio` (ALSA correction_substream for active-speaker commissioning),
-    # `bluetooth` (BlueZ Adapter1 Alias for the /speaker rename — a D-Bus policy
-    # grant), `systemd-journal` (journalctl -k Wi-Fi diagnostics), and, since 4a,
-    # `jasper-secrets` (the wizards write + render the secret files). No
-    # CAP_NET_ADMIN — NL80211 scan-repair routes through a root helper.
-    # U3/P6c adds `jts-ring` (/dev/shm/jts-ring write for the wizard-spawned
-    # correction-lane aplay children; exercised only while this box's
-    # correction lane is armed — unarmed boxes spawn on the aloop alias).
+    # Polkit grants the NetworkManager writes. bluetooth: the speaker rename
+    # (BlueZ Adapter1 Alias). systemd-journal: Wi-Fi diagnostics. jasper-secrets:
+    # the wizards write the keys. audio + jts-ring: correction playback.
     "jasper-web": (
         "jasper-web",
         {
@@ -395,9 +332,7 @@ def test_user_drop(unit, expected):
         f"{unit}: must join the shared `jasper` group for cross-daemon "
         "/run socket + /var/lib/jasper access."
     )
-    # CapabilityBoundingSet= (empty value) drops ALL capabilities — none of the
-    # dropped daemons need one (no RT/mlock/raw-USB; audio + input come from
-    # supplementary groups).
+    # An empty value drops all capabilities.
     assert ("CapabilityBoundingSet", "") in pairs, (
         f"{unit}: must set CapabilityBoundingSet= (empty) to drop all caps."
     )
@@ -415,11 +350,6 @@ def test_user_drop(unit, expected):
 
 
 def test_control_keeps_runtimedir_and_avahi_rwpaths_after_drop():
-    """jasper-control's non-root drop must KEEP the directives the non-root user
-    relies on: Group=jasper (broker socket reachable by mux/web), the
-    RuntimeDirectory for the broker socket bind, and ReadWritePaths covering
-    /etc/avahi/services (the peering advert it renders). ProtectHome must stay
-    read-only (NOT tmpfs) for the diagnostic subprocesses it spawns."""
     pairs = set(_directives(TIER_A["jasper-control"]))
     assert ("Group", "jasper") in pairs
     assert ("RuntimeDirectory", "jasper-control") in pairs, (
@@ -433,7 +363,6 @@ def test_control_keeps_runtimedir_and_avahi_rwpaths_after_drop():
     assert "/etc/avahi/services" in rwpaths, (
         "control renders the peering advert into /etc/avahi/services."
     )
-    # ProtectKernelLogs stays OMITTED (the spawned doctor reads dmesg).
     assert ("ProtectKernelLogs", "true") not in pairs, (
         "ProtectKernelLogs must stay omitted for the doctor's dmesg fingerprint read."
     )
@@ -453,8 +382,8 @@ def test_web_owns_the_active_speaker_runtime_dir():
 
 
 def test_install_creates_every_dropped_user():
-    """A unit whose User= the installer did not create fails to start, and
-    D-Bus reads a group grant from the user database, not from the unit."""
+    """A unit fails to start when its User= does not exist, and D-Bus reads a
+    group grant from the user database, not from the unit."""
     rc, _, users = create_service_users()
     assert rc == 0
     for unit, (user, supp) in DROPPED.items():
@@ -500,34 +429,23 @@ def test_web_sources_only_the_operator_env_file():
 
 
 def test_secrets_compartment_phase4a():
-    """The high-value secrets (LLM API keys, Google client secret/token tree, Google Routes API key)
-    live in the group-`jasper-secrets` compartment, readable only by jasper-voice + jasper-web. Pin:
-    (1) voice sources the files — jasper-web reads them per request
-    through the group instead (test_web_sources_only_the_operator_env_file);
-    (2) only jasper-web (which WRITES the compartment via the /voice + /google
-    wizards) gets it in ReadWritePaths — jasper-voice only READS (keys via EnvironmentFile, Google
-    tree via the group), so under ProtectSystem=strict it needs NO write grant; (3) the daemons that
-    must NOT see the keys (mux/control/input) don't source voice_keys.env."""
+    """The LLM keys, the Google secrets and the Routes key are readable only by
+    jasper-voice and jasper-web (group jasper-secrets, see DROPPED). Voice only
+    reads them, so it must not have the write grant. mux, control and input must
+    not source them."""
     secret_keys = "/var/lib/jasper-secrets/voice_keys.env"
     secret_google = "/var/lib/jasper-secrets/google_credentials.env"
     secret_routes = "/var/lib/jasper-secrets/google_routes.env"
 
-    # (1) voice sources the secret files it consumes from the environment.
-    #     (Both units are in the group, asserted by test_user_drop's exact-set check.)
     voice_envfiles = " ".join(
         v for k, v in _directives(TIER_A["jasper-voice"]) if k == "EnvironmentFile"
     )
     for path in (secret_keys, secret_google, secret_routes):
         assert path in voice_envfiles, f"jasper-voice must source {path}"
-    # The OLD broad path must be gone (no dual-source re-exposure).
     assert "/var/lib/jasper/google_credentials.env" not in voice_envfiles, (
         "jasper-voice still sources the pre-4a broad google_credentials.env path"
     )
 
-    # (2) WRITE grant is asymmetric on purpose: web writes the compartment (OAuth
-    #     + wizard saves) so it needs ReadWritePaths; voice only reads, so it must
-    #     NOT have the write grant (least privilege + no hard dep on a
-    #     non-StateDirectory path for the most critical daemon).
     web_rw = " ".join(
         v for k, v in _directives(TIER_A["jasper-web"]) if k == "ReadWritePaths"
     )
@@ -543,7 +461,6 @@ def test_secrets_compartment_phase4a():
         "Google tree via the group); it must NOT get a write grant"
     )
 
-    # (3) the excluded daemons must NOT source the secret env files.
     for unit in ("jasper-mux", "jasper-control", "jasper-input"):
         pairs = list(_directives(TIER_A[unit]))
         envfiles = " ".join(v for k, v in pairs if k == "EnvironmentFile")
@@ -556,12 +473,9 @@ def test_secrets_compartment_phase4a():
 
 
 def test_secrets_compartment_phase4b():
-    """Integration secrets (Home Assistant token + Spotify credentials/cache tree) live in the
-    group-`jasper-intsecrets` compartment. Pin: (1) Spotify creds are
-    sourced from the relocated file by every daemon that plays (jasper-web reads the file per
-    request, test_web_sources_only_the_operator_env_file); (2) the old broad env paths are gone;
-    (3) voice/control/mux/web all have the write grant because spotipy can persist refreshed tokens
-    from each; (4) jasper-input is excluded."""
+    """The HA token and the Spotify secrets are in the jasper-intsecrets
+    directory. spotipy can save refreshed tokens from voice, control, mux and
+    web, so all four need the write grant. jasper-input has no access."""
     int_spotify = "/var/lib/jasper-intsecrets/spotify_credentials.env"
     int_ha = "/var/lib/jasper-intsecrets/home_assistant.env"
     int_dir = "/var/lib/jasper-intsecrets"
@@ -596,14 +510,8 @@ def test_secrets_compartment_phase4b():
     assert int_dir not in input_rwpaths
 
 
-# --------------------------------------------------------------------------
-# Remaining scope - Tier-B / adjacent privileged support units.
-#
-# These are not Tier-A network-facing daemons, but they still run privileged boot/udev/recovery
-# work. The next increments should move them only one validated vertical slice at a time. Guard
-# against accidental half-drops: adding User= here must come with the matching hardware
-# validation and installer user/group contract.
-# --------------------------------------------------------------------------
+# These root units have no User= yet. Adding one needs a hardware check and the
+# matching installer user and group.
 
 DEFERRED_PRIVILEGED_SUPPORT_UNITS = {
     "jasper-aec-reconcile": ROOT / "deploy/systemd/jasper-aec-reconcile.service",
@@ -616,10 +524,7 @@ DEFERRED_PRIVILEGED_SUPPORT_UNITS = {
     "jasper-wifi-scan-repair": (
         ROOT / "deploy/systemd/jasper-wifi-scan-repair.service"
     ),
-    # The BLE connection-event reservation for the WiiM remote mic writes a
-    # raw HCI command, which the kernel gates on CAP_NET_RAW. It stays root
-    # (with a CAP_NET_RAW-only bounding set) until a validated slice moves
-    # it; see test_wiim_remote_ce_unit_grants_only_raw_hci below.
+    # A raw HCI write needs CAP_NET_RAW.
     "jasper-wiim-remote-ce": ROOT / "deploy/systemd/jasper-wiim-remote-ce.service",
     "jasper-grouping-reconcile": (
         ROOT / "deploy/systemd/jasper-grouping-reconcile.service"
@@ -627,11 +532,7 @@ DEFERRED_PRIVILEGED_SUPPORT_UNITS = {
     "jasper-identity-reconcile": (
         ROOT / "deploy/systemd/jasper-identity-reconcile.service"
     ),
-    # The composite ConfigFS gadget owner replaces the retired
-    # jasper-usbsink-init. It is a root oneshot of exactly that class
-    # (modprobe libcomposite, write ConfigFS descriptors, rmmod the gadget
-    # modules on stop) and stays root by design — no User= until a validated
-    # slice moves it.
+    # Loads libcomposite and writes ConfigFS, so it stays root.
     "jasper-usbgadget": ROOT / "deploy/systemd/jasper-usbgadget.service",
     "jasper-bootloop-guard": ROOT / "deploy/systemd/jasper-bootloop-guard.service",
 }
@@ -658,18 +559,9 @@ WIIM_REMOTE_CE_UNIT = ROOT / "deploy/systemd/jasper-wiim-remote-ce.service"
 
 
 def test_wiim_remote_ce_unit_grants_only_raw_hci():
-    """The BLE connection-event helper is root, but narrowly.
-
-    It exists to write ONE raw HCI command (HCI_LE_Connection_Update), which
-    the kernel gates on CAP_NET_RAW, and to ask BlueZ over the system bus
-    which live LE link is the remote. So the whole privileged surface is
-    CAP_NET_RAW + AF_BLUETOOTH + AF_UNIX. A future edit that copies a broader
-    capability or address-family set from another root unit fails here.
-
-    Also pinned: no [Install]. The reservation is per-connection, requested on
-    demand by the adapter on every reconnect; enabling it at boot would run it
-    when there is no link to tune.
-    """
+    """It writes one raw HCI command (CAP_NET_RAW + AF_BLUETOOTH) and asks BlueZ
+    over D-Bus (AF_UNIX). It has no [Install]: the adapter asks for it on every
+    reconnect, and at boot there is no link to tune."""
     assert WIIM_REMOTE_CE_UNIT.is_file(), f"missing {WIIM_REMOTE_CE_UNIT}"
     pairs = set(_directives(WIIM_REMOTE_CE_UNIT))
     keys = {k for k, _ in pairs}
@@ -693,33 +585,27 @@ def test_wiim_remote_ce_unit_grants_only_raw_hci():
     assert ("NoNewPrivileges", "true") in pairs
     assert ("ProtectKernelModules", "true") in pairs
     assert ("ProtectKernelTunables", "true") in pairs
-    # Valued, not just present. The unit's own comment justifies 64M against a
-    # measured 18.9/21.3/22.2 MB peak — the bound is only meaningful if a leak
-    # or runaway import is actually killed rather than left to compete with the
-    # audio daemons for the Zero 2 W's ~139 MB of free memory, and `MemoryMax=64G`
-    # would satisfy a presence-only assertion while bounding nothing.
+    # The measured peak is about 22 MB; the Zero 2 W has about 139 MB free.
     assert ("MemoryMax", "64M") in pairs, (
         "the helper must stay bounded at the measured-and-justified 64M; "
         "changing it means re-doing the measurement in the unit's comment"
     )
-    # TimeoutStartSec, not RuntimeMaxSec: the latter has no effect on oneshot.
+    # RuntimeMaxSec has no effect on a oneshot.
     assert "TimeoutStartSec" in keys
     assert "WantedBy" not in keys, (
         "jasper-wiim-remote-ce is started on demand, never enabled — it must "
         "not carry an [Install] section."
     )
 
-    # A flapping BLE link makes the adapter re-request on every reconnect, and
-    # its retry floor is 2 s. Without this, systemd's default 5-starts/10 s
-    # limit parks the unit `failed` and that connection stays at ~24% of
-    # realtime — the exact failure this helper exists to fix. Both sibling
-    # on-demand oneshots set it for the same reason.
+    # The adapter asks again on every reconnect, at most every 2 s. systemd's
+    # default limit (5 starts in 10 s) would leave the unit `failed` and the
+    # link at about 24% of real time.
     assert ("StartLimitIntervalSec", "0") in pairs, (
         "jasper-wiim-remote-ce must disable start-rate limiting (mirrors "
         "jasper-fanin-coupling-auto / jasper-source-intent-reconcile)"
     )
-    # A request landing mid-deploy must skip cleanly, not fail 203/EXEC into
-    # `failed` — nothing in this repo ever reset-failed's this unit.
+    # During a deploy the binary can be missing: the unit must skip, because
+    # nothing resets it from `failed`.
     assert (
         "ConditionPathExists",
         "/opt/jasper/.venv/bin/jasper-wiim-remote-ce",
@@ -730,29 +616,18 @@ USBNET_DHCP_UNIT = ROOT / "deploy/systemd/jasper-usbnet-dhcp.service"
 
 
 def test_usbnet_dhcp_unit_is_hardened_scoped_dnsmasq():
-    """The scoped dnsmasq for the USB management network ships the hardening
-    set the brief promises, and its device-activated
-    lifecycle bounds (BindsTo/After/WantedBy on the usb0 device unit +
-    MemoryMax + RuntimeDirectory).
-
-    review core-5/surfaces-2: neither new root unit was pinned by any hardening
-    test, which is also how the CapabilityBoundingSet privilege-drop kill
-    (core-1) shipped uncaught. This is the guard.
-    """
     assert USBNET_DHCP_UNIT.is_file()
     pairs = set(_directives(USBNET_DHCP_UNIT))
     keys = {k for k, _ in pairs}
 
-    # Core sandbox.
     assert ("ProtectSystem", "strict") in pairs
     assert ("NoNewPrivileges", "true") in pairs
     assert ("ProtectKernelModules", "true") in pairs
     assert ("ProtectKernelTunables", "true") in pairs
     assert ("RestrictSUIDSGID", "true") in pairs
 
-    # Capability bounding set: the raw DHCP caps PLUS CAP_SETUID/CAP_SETGID,
-    # which the process needs to drop to nobody:nogroup (a failed drop is fatal
-    # to dnsmasq — core-1). Ambient keeps only the net caps across the drop.
+    # dnsmasq needs CAP_SETUID/CAP_SETGID to drop to nobody:nogroup; a failed
+    # drop is fatal to it.
     boundings = [v for k, v in pairs if k == "CapabilityBoundingSet"]
     assert boundings, "jasper-usbnet-dhcp must set CapabilityBoundingSet="
     bounding = boundings[-1].split()
@@ -776,7 +651,6 @@ def test_usbnet_dhcp_unit_is_hardened_scoped_dnsmasq():
         "retain the ability to change identity after dropping to nobody."
     )
 
-    # Bounded + device-activated lifecycle.
     assert "MemoryMax" in keys, "the DHCP server must be MemoryMax-bounded"
     assert "RuntimeDirectory" in keys, "lease file lives in a tmpfs RuntimeDirectory"
     assert ("BindsTo", "sys-subsystem-net-devices-usb0.device") in pairs
@@ -788,10 +662,8 @@ def test_usbnet_dhcp_unit_is_hardened_scoped_dnsmasq():
 
 
 def _effective_units() -> dict[str, str]:
-    """Each shipped unit's text with its own drop-ins appended, as PID 1 reads
-    them: `<name>.service.d/*.conf` in lexical order, after the base file. A
-    unit with only drop-ins here (a distro daemon JTS re-hardens) still gets an
-    entry — that is where its `Restart=` lives."""
+    """Each shipped unit's text plus its drop-ins in lexical order, as PID 1 reads
+    them. A distro daemon with only drop-ins here also gets an entry."""
     merged: dict[str, list[str]] = {}
     for path in SYSTEMD_UNIT_DIR.glob("*.service"):
         merged.setdefault(path.name, []).append(path.read_text(encoding="utf-8"))
@@ -804,18 +676,10 @@ def _effective_units() -> dict[str, str]:
 
 
 def test_no_restart_always_daemon_hard_depends_on_a_oneshot():
-    """A unit that must never stay stopped may not be gated on a oneshot.
-
-    `Requires=`/`BindsTo=` propagate a dependency FAILURE into the dependent's
-    start job, and systemd does not retry a start that failed that way — a
-    Restart=always daemon left down by a failed Type=oneshot has nothing left
-    to bring it back (jasper-camilla + jasper-audio-hardware-reconcile, #4416
-    R8). `After=` alone still holds the start until the oneshot is terminal,
-    so ordering costs nothing here; where the daemon must also refuse a start
-    the oneshot would have blocked, that is an `ExecCondition=` reading what
-    the oneshot published, not a requirement dependency. Targets that ship no
-    unit file in this tree are distro daemons and out of scope.
-    """
+    """systemd does not retry a start that failed through `Requires=` or
+    `BindsTo=`, so a failed oneshot would leave a Restart=always daemon down
+    (#4416). `After=` alone still holds the order, and an `ExecCondition=` can
+    refuse a start. Targets with no unit file here are distro daemons."""
     shipped = _effective_units()
     offenders = {
         name: sorted(
@@ -834,26 +698,10 @@ USB_NETWORK_PLAN_UNIT = ROOT / "deploy/systemd/jasper-usb-network-plan.service"
 
 
 def test_usb_network_plan_unit_allows_netlink_for_if_nameindex():
-    """RestrictAddressFamilies must allow AF_NETLINK, or the gate dies with
-    errno 97 on real hardware.
-
-    `jasper-usb-network-plan.service` runs `jasper.net.usb_network promote`,
-    which calls `observe_ipv4_cidr()` before promoting the plan (to avoid
-    clobbering a live legacy USB address mid-session). `observe_ipv4_cidr`
-    calls `socket.if_nameindex()` (jasper/net/usb_network.py) to check whether
-    `usb0` exists yet. On Linux/glibc, `if_nameindex()` opens an AF_NETLINK
-    socket internally to do that enumeration — invisible at the call site,
-    unlike an explicit `socket.socket(AF_NETLINK, ...)`. Without AF_NETLINK
-    allowed, the kernel refuses that socket with `OSError: [Errno 97]
-    Address family not supported by protocol`, `observe_ipv4_cidr` returns
-    an ERROR observation, `promote_plan` raises, the gate unit exits 1, and
-    `jasper-usbgadget.service` (Requires=) dependency-fails — the USB
-    management network never comes up. Root-caused on jts3 hardware
-    2026-08-13 (issue #2436): 4/4 boot-time starts failed identically. CI
-    cannot catch this on its own because tests run without the systemd
-    sandbox that RestrictAddressFamilies enforces — this directive
-    assertion is the guard.
-    """
+    """glibc's if_nameindex() opens an AF_NETLINK socket. Without that family the
+    unit fails with errno 97 and jasper-usbgadget.service, which requires it,
+    does not start (#2436). Tests run without the systemd sandbox, so only this
+    check can catch it."""
     assert USB_NETWORK_PLAN_UNIT.is_file()
     pairs = set(_directives(USB_NETWORK_PLAN_UNIT))
     families = [v for k, v in pairs if k == "RestrictAddressFamilies"]
@@ -868,12 +716,6 @@ def test_usb_network_plan_unit_allows_netlink_for_if_nameindex():
 
 @pytest.mark.parametrize("unit,path", sorted(TIER_B_DAC_MIXER_UNITS.items()))
 def test_dac_mixer_units_run_as_recon_user(unit, path):
-    """Tier-B DAC mixer slice: the boot pin is non-root.
-
-    The matching installer contract is below. The udev RUN+= fast path is tested
-    separately because it deliberately remains root-owned for immediate hotplug
-    recovery.
-    """
     pairs = set(_directives(path))
     assert ("User", "jasper-recon") in pairs, (
         f"{unit}: Apple DAC mixer pinning should run as jasper-recon."
@@ -896,14 +738,8 @@ def test_dac_mixer_units_run_as_recon_user(unit, path):
 
 
 def test_apple_dongle_udev_mixer_fast_path_remains_root_exception():
-    """The DAC mixer-pin slice must account for the udev hotplug fast path too.
-
-    `jasper-dac-init.service` is not the only root-owned Headphone=100% writer:
-    the Apple dongle udev rule also runs amixer on sound-card add, and udev
-    RUN+= executes as root. The boot pin runs as jasper-recon, but this root
-    fast path stays explicit until a fixed helper or systemd oneshot
-    replacement is hardware-validated against real replug.
-    """
+    """udev runs RUN+= as root, so this rule is a second root writer of
+    Headphone=100% next to jasper-dac-init.service."""
     vendor, product = APPLE_DONGLE_USB_ID.split(":")
     text = APPLE_DONGLE_UDEV_RULE.read_text(encoding="utf-8")
     assert (
@@ -919,14 +755,12 @@ def test_apple_dongle_udev_mixer_fast_path_remains_root_exception():
 
 
 def test_camilla_unit_rate_limits_external_log_floods():
-    """External Camilla WARN floods must not consume persistent journal history."""
     text = (ROOT / "deploy/systemd/jasper-camilla.service").read_text(encoding="utf-8")
     assert "LogRateLimitIntervalSec=60s" in text
     assert "LogRateLimitBurst=120" in text
 
 
 def test_snapclient_unit_rate_limits_leader_offline_log_floods():
-    """Optional grouping must not let a refused-connection loop eat forensics."""
     text = (ROOT / "deploy/systemd/jasper-snapclient.service").read_text(
         encoding="utf-8"
     )
@@ -934,12 +768,8 @@ def test_snapclient_unit_rate_limits_leader_offline_log_floods():
     assert "LogRateLimitBurst=30" in text
 
 
-# The root audio daemons whose UDS the now-non-root voice/mux must connect to.
-# A UNIX socket needs WRITE permission to connect(), so these stay root but join
-# the `jasper` group with UMask=0007 — making their umask-derived sockets
-# root:jasper 0770 instead of 0755 (which only root could connect to). Removing
-# either directive silently re-bricks the non-root voice/mux (the exact failure
-# caught during hardware validation), so it gets its own guard.
+# connect() on a UNIX socket needs write permission. These root daemons join the
+# `jasper` group with UMask=0007 so that the non-root voice and mux can connect.
 _CROSS_USER_IPC_DAEMONS = {
     "jasper-fanin": ROOT / "deploy/systemd/jasper-fanin.service",
     "jasper-outputd": ROOT / "deploy/systemd/jasper-outputd.service",
@@ -964,15 +794,9 @@ def test_cross_user_ipc_socket_contract(unit, path):
     )
 
 
-# The shared-state writers set UMask=0007 so files they CREATE in
-# /var/lib/jasper are group-`jasper`-writable (0660), not the umask-default 0644.
-# usage.db / wake-events.sqlite3 / timers.db / speaker_volume.json are written by
-# more than one of these same-group daemons; jasper-voice (the sole
-# StateDirectory=jasper owner since S2) re-chowns the tree to jasper-voice on its
-# restart, so the others (same `jasper` group) write shared files via the group
-# bit — a 0644 file would be group-read-only and the non-owner would hit "attempt
-# to write a readonly database" (the 2026-06-19 incident). Same directive as the
-# fanin/outputd socket UMask contract above; here it's about the files, not the socket.
+# More than one of these daemons writes the same files in /var/lib/jasper. With
+# the default umask (0644) the second writer fails with "attempt to write a
+# readonly database".
 _SHARED_STATE_WRITERS = {
     "jasper-voice": TIER_A["jasper-voice"],
     "jasper-mux": TIER_A["jasper-mux"],
@@ -993,9 +817,8 @@ def test_shared_state_writers_set_group_write_umask(unit, path):
 
 
 def test_single_statedirectory_owner():
-    """S2: jasper-voice is the SOLE StateDirectory=jasper owner. mux dropping its
-    StateDirectory is what removes the owner-flip re-chown race; if mux ever
-    re-declares it, the race (and the 2026-06-19 readonly-DB class) returns."""
+    """systemd gives a StateDirectory= to the user of the unit that started last,
+    so two owners would break each other's writes."""
     voice = set(_directives(TIER_A["jasper-voice"]))
     mux = _directives(TIER_A["jasper-mux"])
     assert ("StateDirectory", "jasper") in voice, (
@@ -1012,19 +835,11 @@ def test_single_statedirectory_owner():
         "with no StateDirectory, mux must reach /var/lib/jasper via ReadWritePaths "
         "(its source pin + speaker_volume.json writes under ProtectSystem=strict)."
     )
-    # The USB lean-lane (which live-swapped a CamillaDSP config from mux) was
-    # deleted in the USB dead-pipeline sweep, so mux no longer writes
-    # /var/lib/camilladsp/configs and must NOT keep that write path (tightening
-    # attack surface under ProtectSystem=strict).
+    # mux writes no CamillaDSP config, so it must not have this path.
     assert "/var/lib/camilladsp/configs" not in mux_rwp, (
         "mux no longer live-swaps CamillaDSP configs (lean lane deleted); drop "
         "/var/lib/camilladsp/configs from its ReadWritePaths."
     )
-
-
-# ----------------------------------------------------------------------
-# 7 — code that relies on a unit value agrees with the unit file
-# ----------------------------------------------------------------------
 
 
 def _stop_sec(unit: str) -> float:
@@ -1037,8 +852,7 @@ def _stop_sec(unit: str) -> float:
     "budget, spent",
     [
         pytest.param(
-            # park_output_audio stops voice and outputd blocking, inside the
-            # hardware reconciler's own start budget.
+            # park_output_audio stops both, blocking, inside this start budget.
             lambda: seconds_for(
                 (SYSTEMD_UNIT_DIR / "jasper-audio-hardware-reconcile.service").read_text(),
                 "TimeoutStartSec",
@@ -1047,7 +861,7 @@ def _stop_sec(unit: str) -> float:
             id="hardware-reconcile-outlasts-the-voice-and-outputd-stops",
         ),
         pytest.param(
-            # aec-init's settle wait covers one outputd restart's stop.
+            # The settle wait covers the stop of one outputd restart.
             lambda: aec_init.OUTPUTD_ENV_SETTLE_SEC,
             lambda: _stop_sec("jasper-outputd.service"),
             id="aec-init-settle-outlasts-the-outputd-stop",
@@ -1059,7 +873,6 @@ def test_code_budgets_outlast_the_unit_stop_timeouts(budget, spent):
 
 
 def _shipped_oom_scores() -> dict[str, int]:
-    """Unit name -> OOMScoreAdjust, from every unit file and drop-in we ship."""
     scores: dict[str, int] = {}
     paths = [*SYSTEMD_UNIT_DIR.glob("*.service"), *SYSTEMD_UNIT_DIR.glob("*.service.d/*.conf")]
     for path in paths:
@@ -1073,9 +886,8 @@ def _shipped_oom_scores() -> dict[str, int]:
 
 
 def test_oom_scores_keep_the_audio_path_last_to_die():
-    """The kernel kills the highest score first: the DAC owner last, then the
-    DSP, the mixer and the mic path; a wizard web page before any daemon.
-    The unit files own the numbers (ADR-0487); this pins only their order."""
+    """The kernel kills the highest score first. The unit files own the numbers
+    (ADR-0487); this pins only their order."""
     scores = _shipped_oom_scores()
     ladder = ["jasper-outputd", "jasper-camilla", "jasper-fanin", "jasper-aec-bridge"]
     rest = [scores[u] for u in scores if u not in ladder]

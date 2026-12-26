@@ -2,10 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exercise lane tool resolution, routing, cached failures and final verdicts
-in scratch repositories, including worktrees without their own virtualenv.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -35,13 +31,8 @@ from tests.lane_fixtures import (
 _REPO = Path(__file__).resolve().parent.parent
 _SCRIPTS = _REPO / "scripts"
 
-# Externals the lanes invoke before, during, and after tool resolution: `git`
-# for the `cd`, `dirname` for the sibling-resolver `source`, `python3` for
-# test-fast's checked-in routing-policy target registry, and the coreutils a
-# FULL run to completion needs (temp files, the changed-file-selection
-# pipeline, the last-failed cache read/prune). The FATAL block itself needs
-# nothing -- it is printed with the `printf` builtin precisely so a mangled
-# $PATH cannot swallow it (see test_fatal_block_survives_an_empty_path).
+# The tools that the lanes call themselves. The FATAL block needs none: it uses the
+# `printf` builtin, so that a broken $PATH cannot hide it.
 _SANDBOX_TOOLS = (
     "git", "dirname", "python3", "mktemp", "rm", "awk", "sort", "sed", "find", "tee",
     "grep", "tail",
@@ -51,7 +42,6 @@ _LANES = ("test-fast", "test-merge")
 
 
 def _other_gate_stand_ins(lane: str, stand_in: str = TRUE_BIN) -> dict[str, str]:
-    """Overrides that clear the gates ``lane`` runs ahead of its pytest phase."""
     if lane == "test-fast":
         return {"RUFF": stand_in}
     return {"MYPY": stand_in, "LINT_IMPORTS": stand_in}
@@ -59,7 +49,6 @@ def _other_gate_stand_ins(lane: str, stand_in: str = TRUE_BIN) -> dict[str, str]
 
 @pytest.fixture
 def lane_sandbox(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    """A scratch git repo with the lanes copied in, and a pytest-free PATH."""
     repo = tmp_path / "worktree"
     (repo / "scripts").mkdir(parents=True)
     for name in (*_LANES, "_test_lane.sh"):
@@ -69,9 +58,7 @@ def lane_sandbox(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         ["git", "init", "-q"], cwd=repo, check=True, capture_output=True
     )
 
-    # A PATH containing only the utilities above guarantees the "no pytest
-    # anywhere" branch is exercised on a developer machine that happens to
-    # have a global pytest installed.
+    # Without the host's own $PATH, a global pytest cannot answer.
     sandbox_bin = tmp_path / "bin"
     sandbox_bin.mkdir()
     for tool in _SANDBOX_TOOLS:
@@ -82,7 +69,6 @@ def lane_sandbox(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     env = {
         "PATH": str(sandbox_bin),
         "HOME": str(tmp_path),
-        # Keep git from reading the developer's config into the scratch repo.
         "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"),
         "GIT_CONFIG_SYSTEM": os.devnull,
     }
@@ -110,7 +96,7 @@ def _run(
 def test_lane_refuses_loudly_when_pytest_is_unresolvable(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """The false-green case: no .venv, no pytest on PATH."""
+    """Issue #1836: with no pytest the lane must not end green."""
     repo, env = lane_sandbox
     result = _run(repo, env, lane)
 
@@ -121,7 +107,6 @@ def test_lane_refuses_loudly_when_pytest_is_unresolvable(
     combined = result.stdout + result.stderr
     assert "FATAL" in combined
     assert "pytest" in combined
-    # The operator-facing promise: an unmissable statement that nothing ran.
     assert "NO TESTS WERE RUN" in combined
     assert "issue #1836" in combined
 
@@ -129,7 +114,6 @@ def test_lane_refuses_loudly_when_pytest_is_unresolvable(
 def test_test_fast_also_refuses_on_a_missing_ruff(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """test-fast resolves two tools; the second must be guarded like the first."""
     repo, env = lane_sandbox
     result = _run(repo, {**env, "PYTEST": TRUE_BIN}, "test-fast")
 
@@ -143,7 +127,7 @@ def test_test_fast_also_refuses_on_a_missing_ruff(
 def test_lane_announces_the_resolved_interpreter_on_stderr(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """Provenance is announced, and stdout stays pure test output."""
+    """stdout must stay pure test output."""
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
     pytest_stub = _recording_stub(repo, "pytest", calls)
@@ -167,7 +151,6 @@ def test_lane_announces_the_resolved_interpreter_on_stderr(
 def test_lane_works_when_invoked_by_a_relative_path_from_a_subdirectory(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """The lanes are cwd-independent, and that must survive the `source`."""
     repo, env = lane_sandbox
     (repo / "tests").mkdir()
     calls = repo / "calls.jsonl"
@@ -194,7 +177,7 @@ def test_lane_works_when_invoked_by_a_relative_path_from_a_subdirectory(
 def test_fatal_names_the_rejected_override_and_no_unsearched_path(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """An override short-circuits the search; the message must say so."""
+    """An override replaces the search, so the message must name no searched path."""
     repo, env = lane_sandbox
     typo = str(repo / "no" / "such" / "pytest")
     result = _run(repo, {**env, "PYTEST": typo}, lane)
@@ -207,7 +190,6 @@ def test_fatal_names_the_rejected_override_and_no_unsearched_path(
 
 
 def test_fatal_block_survives_an_empty_path(tmp_path: Path) -> None:
-    """A mangled $PATH is the likeliest cause -- the message must outlive it."""
     shutil.copy2(_SCRIPTS / "_test_lane.sh", tmp_path / "_test_lane.sh")
     result = subprocess.run(
         [BASH, "-c", "source ./_test_lane.sh; resolve_lane_tool test-fast pytest PYTEST"],
@@ -226,7 +208,7 @@ def test_fatal_block_survives_an_empty_path(tmp_path: Path) -> None:
 def test_fatal_headline_survives_tail_truncation(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """Operators pipe lanes through `| tail -N`; the last line must still warn."""
+    """Operators pipe the lanes through `| tail -N`."""
     repo, env = lane_sandbox
     last_line = _run(repo, env, "test-merge").stderr.rstrip("\n").splitlines()[-1]
 
@@ -248,10 +230,7 @@ def test_fatal_headline_survives_tail_truncation(
             (),
         ),
         (
-            # The tests/*.py arm (any non-test helper under tests/) routes
-            # by grepping each routed test for the changed module's own
-            # stem, so the stand-in test files need that stem in them, same
-            # as a real importer.
+            # A changed helper in tests/ selects the tests that contain its stem.
             "tests/widget_fixtures.py",
             (
                 "tests/test_widget_a.py",
@@ -269,10 +248,8 @@ def test_fatal_headline_survives_tail_truncation(
             (),
         ),
         (
-            # issue #3142: a module nested one directory deeper than its
-            # package would miss the doctor family's test_doctor_<module>.py
-            # convention; test_doctor_env.py, pulled in only by the
-            # family-wide glob, pins that the fix covers the whole package.
+            # Issue #3142: a module one directory deeper than its package.
+            # test_doctor_env.py comes only from the glob for the whole family.
             "jasper/cli/doctor/audio_runtime_camilla.py",
             (
                 "tests/test_audio_runtime_camilla.py",
@@ -284,8 +261,7 @@ def test_fatal_headline_survives_tail_truncation(
             (),
         ),
         (
-            # add_tests_naming (issue #4194, #4248): a basename match and a
-            # helper-importer match (tests/_h.py) both select; `absent` below don't.
+            # A test selects by the script's name, or by a helper that names it.
             "scripts/widget.sh",
             ("tests/test_basename.py", "tests/test_via_helper.py"),
             {
@@ -303,7 +279,7 @@ def test_fatal_headline_survives_tail_truncation(
             ("tests/test_unrelated.py",),
         ),
         (
-            # An installer lib's tests mostly name install.sh, which sources it.
+            # The tests of an installer lib mostly name install.sh, which sources it.
             "deploy/lib/install/widget.sh",
             ("tests/test_basename.py", "tests/test_via_installer.py"),
             {
@@ -330,8 +306,6 @@ def test_fast_lane_routes_internal_support_files_to_their_guards(
     test_contents: dict[str, str] | None,
     absent: tuple[str, ...],
 ) -> None:
-    """Support-file-only edits must select their dependent test contracts."""
-
     selected = fast_lane_selected_tests(
         tmp_path,
         changed_path=changed_path,
@@ -344,10 +318,6 @@ def test_fast_lane_routes_internal_support_files_to_their_guards(
 
 
 def _load_ci_classifier():
-    """Same load-a-hyphenated-script technique as tests/test_ci_classifier.py
-    (a fresh module object under its own name, not a package import) -- so
-    the landing registry below is read from the one real source rather than
-    copied into this file as a second literal that could drift from it."""
     spec = importlib.util.spec_from_file_location(
         "ci_classifier_for_lane_test", _SCRIPTS / "ci-classify.py"
     )
@@ -365,14 +335,10 @@ _ci_classifier = _load_ci_classifier()
 def test_fast_lane_routes_deploy_index_html_to_the_landing_bundle(
     tmp_path: Path,
 ) -> None:
-    """issue #1973: editing deploy/index.html must select the landing-page
-    bundle registered in scripts/ci-classify.py."""
     landing_test_files: tuple[str, ...] = _ci_classifier.LANDING_TEST_FILES
     landing_targets: tuple[str, ...] = _ci_classifier.LANDING_PYTEST_TARGETS
     qualified_targets = tuple(target for target in landing_targets if "::" in target)
     bare_targets = tuple(target for target in landing_targets if "::" not in target)
-    # Sanity on the registry shape this test assumes, so a future third kind
-    # of entry (or the qualified one disappearing) fails here, not silently.
     assert bare_targets == landing_test_files
     assert len(qualified_targets) == 1, qualified_targets
 
@@ -396,8 +362,6 @@ def test_fast_lane_routes_deploy_index_html_to_the_landing_bundle(
 def test_fast_lane_propagates_routing_policy_failure_before_later_work(
     tmp_path: Path,
 ) -> None:
-    """The cheap policy gate must stop the lane before lint or broad tests."""
-
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
     for name in ("test-fast", "_test_lane.sh", "ci-classify.py"):
@@ -440,13 +404,7 @@ def test_fast_lane_propagates_routing_policy_failure_before_later_work(
     assert call == ["-q", "--tb=short", "tests/test_ci_classifier.py"]
 
 
-# --------------------------------------------------------------------------- #
-# issue #1850 -- terminal verdict sentinel
-# --------------------------------------------------------------------------- #
-
-
 def _fake_pytest_script(path: Path, *, fail_argv_substring: str | None = None) -> None:
-    """Write a pytest stand-in that prints a real-looking ``-q`` summary line."""
     path.write_text(
         "#!/usr/bin/env python3\n"
         "import sys\n"
@@ -490,7 +448,6 @@ def test_lane_pipe_preserves_failures_in_a_conditional(
 def test_lane_prints_passed_sentinel_as_the_last_stdout_line_on_success(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A clean run's last stdout line names the lane and a real passed count."""
     repo, env = lane_sandbox
     stand_in = repo / "fake-pytest"
     _fake_pytest_script(stand_in)
@@ -506,8 +463,7 @@ def test_lane_prints_passed_sentinel_as_the_last_stdout_line_on_success(
     assert last_line.startswith(prefix) and last_line.endswith(suffix), result.stdout
     count = last_line[len(prefix) : -len(suffix)]
     assert count.isdigit(), result.stdout
-    # test-merge's one invocation, and test-fast's unconditional always-on
-    # guards phase, both always run in a fresh sandbox -- each reports 3.
+    # Each pytest call of the stand-in reports 3.
     assert int(count) >= 3, result.stdout
 
 
@@ -515,24 +471,16 @@ def test_lane_prints_passed_sentinel_as_the_last_stdout_line_on_success(
 def test_lane_prints_failed_sentinel_as_the_last_stdout_line_on_a_real_failure(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A failure inside a real phase must ALSO end with the FAILED sentinel."""
     repo, env = lane_sandbox
     stand_in = repo / "fake-pytest"
-    # test-fast's always-on guards phase is the one call site every run of
-    # it reaches when nothing is stale/selected, so failing there exercises
-    # the LATEST point in the lane, not just the first gate. test-merge has
-    # one invocation; `--durations=25` is part of its hardcoded
-    # argv, so it fails that one call.
+    # test-fast: the always-on guards phase, which is the last one in a fresh
+    # sandbox. test-merge: its only call always has this argument.
     fail_marker = (
         "test_dependency_groups.py"
         if lane == "test-fast"
         else "--durations=25"
     )
     _fake_pytest_script(stand_in, fail_argv_substring=fail_marker)
-    # The other gates must CLEAR here: the failure under test is specifically
-    # the fake pytest's own nonzero exit, not a resolution-path FATAL (those
-    # are covered separately below) and not a gate rejecting the run before
-    # pytest is ever reached.
     result = _run(
         repo,
         {**env, **_other_gate_stand_ins(lane), "PYTEST": str(stand_in)},
@@ -548,7 +496,6 @@ def test_lane_prints_failed_sentinel_as_the_last_stdout_line_on_a_real_failure(
 def test_lane_prints_failed_sentinel_as_the_last_stdout_line_when_unresolvable(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """Composes with the #1846 FATAL block: still ends in the same sentinel."""
     repo, env = lane_sandbox
     result = _run(repo, env, lane)
 
@@ -561,7 +508,7 @@ def test_lane_prints_failed_sentinel_as_the_last_stdout_line_when_unresolvable(
 def test_lane_verdict_sentinel_survives_tail_truncation_when_unresolvable(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """The scenario issue #1850 is actually about: `<lane> 2>&1 | tail -3`."""
+    """Issue #1850: `<lane> 2>&1 | tail -3`."""
     repo, env = lane_sandbox
     result = subprocess.run(
         [BASH, f"scripts/{lane}"],
@@ -577,25 +524,16 @@ def test_lane_verdict_sentinel_survives_tail_truncation_when_unresolvable(
     assert f"==> {lane}: FAILED" in last_three, result.stdout
 
 
-# --------------------------------------------------------------------------- #
-# the sentinel must never claim a verdict for a run that did not finish
-# --------------------------------------------------------------------------- #
-
-# The poison shape: the sentinel a truncated transcript reads as success.
-# Matched with `search`, not `fullmatch`, because real pytest `-q` progress
-# dots carry no trailing newline, so the sentinel is glued to the end of the
-# dot line -- exactly as in the 2026-08-15 transcript.
+# `search`, not `fullmatch`: the progress dots of `pytest -q` have no newline, so
+# the verdict lands at the end of the dot line.
 _PASSED_SENTINEL_RE = re.compile(r"==> \S+: \d+ passed$")
 
-# Bounds for the signal test. Generous enough to survive a loaded CI box,
-# finite so a stand-in that never starts (or a lane that never dies) fails
-# the test instead of hanging the suite.
+# Seconds. Long enough for a loaded CI machine.
 _STUB_START_DEADLINE_SEC = 30.0
 _LANE_EXIT_DEADLINE_SEC = 30.0
 
 
 def _blocking_pytest_stub(repo: Path, marker: Path) -> Path:
-    """A pytest stand-in that reproduces the observed transcript, then blocks."""
     path = repo / "blocking-pytest"
     path.write_text(
         "#!/usr/bin/env python3\n"
@@ -614,17 +552,16 @@ def _blocking_pytest_stub(repo: Path, marker: Path) -> Path:
 
 
 def _kill_group(proc: "subprocess.Popen[str]", sig: int) -> None:
-    """Signal the whole process group, as a real Ctrl-C / job kill would."""
     try:
         os.killpg(os.getpgid(proc.pid), sig)
-    except (ProcessLookupError, PermissionError):  # already reaped
+    except (ProcessLookupError, PermissionError):
         pass
 
 
 def test_lane_killed_by_a_signal_does_not_print_a_passed_shaped_verdict(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """THE regression: a SIGTERM'd lane must not end in the success shape."""
+    """A lane that SIGTERM ends must not end in the shape of a success."""
     repo, env = lane_sandbox
     marker = repo / "pytest-started"
     proc = subprocess.Popen(
@@ -673,7 +610,6 @@ def test_lane_killed_by_a_signal_does_not_print_a_passed_shaped_verdict(
 
 
 def _emit_verdict(status: int, *, preamble: str = "") -> subprocess.CompletedProcess:
-    """Call ``lane_emit_verdict`` directly, under the lanes' own shell options."""
     script = (
         "set -euo pipefail\n"
         f"source {shlex.quote(str(_SCRIPTS / '_test_lane.sh'))}\n"
@@ -686,7 +622,7 @@ def _emit_verdict(status: int, *, preamble: str = "") -> subprocess.CompletedPro
 
 
 def test_lane_emit_verdict_names_the_signal_when_the_status_is_honest() -> None:
-    """When the status IS 128+N, say which signal -- and say it first."""
+    """The lanes return 128+N when signal N ends them."""
     result = _emit_verdict(
         143, preamble="_lane_finished=true\n_lane_summary_seen=1\n_lane_passed_total=7"
     )
@@ -708,7 +644,6 @@ def test_lane_emit_verdict_names_the_signal_when_the_status_is_honest() -> None:
 
 
 def test_lane_emit_verdict_refuses_a_verdict_when_the_lane_never_finished() -> None:
-    """A stale-zero status with real parsed passes still gets no verdict."""
     result = _emit_verdict(0, preamble="_lane_summary_seen=1\n_lane_passed_total=7")
 
     assert result.returncode == 0, result
@@ -720,7 +655,6 @@ def test_lane_emit_verdict_refuses_a_verdict_when_the_lane_never_finished() -> N
 def test_lane_that_parsed_no_pytest_summary_says_so_instead_of_zero_passed(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A completed run that never saw a pytest summary must not say "0 passed"."""
     repo, env = lane_sandbox
     stand_in = repo / "silent-pytest"
     stand_in.write_text(
@@ -738,11 +672,6 @@ def test_lane_that_parsed_no_pytest_summary_says_so_instead_of_zero_passed(
     assert last_line == f"==> {lane}: NO VERDICT (no pytest summary parsed)", (
         result.stdout
     )
-
-
-# --------------------------------------------------------------------------- #
-# issue #1758 -- a stale --last-failed id must not fall back to a full run
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize(
@@ -859,30 +788,21 @@ def test_fast_lane_coalesces_targets_after_policy_and_prunes_stale_failures(
     assert len([call for call in argv if "--collect-only" not in call]) == 2
 
 
-# --------------------------------------------------------------------------- #
-# issue #1910 -- test-merge carries its static gates ahead of pytest
-# --------------------------------------------------------------------------- #
-
-
 def test_test_merge_also_refuses_on_a_missing_mypy(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """test-merge resolves three tools; mypy must be guarded like pytest."""
     repo, env = lane_sandbox
     result = _run(repo, {**env, "PYTEST": TRUE_BIN}, "test-merge")
 
     assert result.returncode != 0
     combined = result.stdout + result.stderr
     assert "FATAL" in combined
-    # The exact resolve_lane_tool phrasing, not a bare "mypy" substring: a
-    # loose membership check would also pass if the FATAL named some other
-    # tool but "mypy" happened to appear elsewhere in the transcript.
+    # The exact phrase, because "mypy" can appear elsewhere in the output.
     assert "could not resolve 'mypy'" in combined
     assert "NO TESTS WERE RUN" in combined
 
 
 def _recording_stub(repo: Path, name: str, calls_path: Path, *, exit_code: int = 0) -> Path:
-    """A stand-in executable that appends ``name`` to ``calls_path`` and exits."""
     path = repo / f"recording-{name}"
     path.write_text(
         "#!/usr/bin/env python3\n"
@@ -902,7 +822,6 @@ def _recording_stub(repo: Path, name: str, calls_path: Path, *, exit_code: int =
 def test_test_merge_runs_its_gates_before_pytest(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """Both gates run, and they run strictly before the pytest phase."""
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
     mypy_stub = _recording_stub(repo, "mypy", calls)
@@ -932,7 +851,6 @@ def test_test_merge_runs_its_gates_before_pytest(
 def test_test_merge_gate_failure_stops_before_pytest_and_fails_the_lane(
     failing_gate: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A failed gate must fail the #1850 sentinel AND never reach pytest."""
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
     pytest_stub = _recording_stub(repo, "pytest", calls)
@@ -965,11 +883,7 @@ def test_test_merge_gate_failure_stops_before_pytest_and_fails_the_lane(
         ),
         ("jasper-apply-airplay-mode", ("tests/test_airplay_render.py",), "grep"),
         (
-            # issue #3846's tests/test_aec_reconcile_rule_pins.py sits beside
-            # the convention match (tests/test_aec_reconcile.py) rather than
-            # replacing it, so the convention branch alone silently ran only
-            # one of the two -- caught only by re-deriving the same glob idiom
-            # the jasper/*/*.py arm already uses for sibling test files.
+            # Issue #3846: a second test file for one script must also run.
             "jasper-aec-reconcile",
             ("tests/test_aec_reconcile.py", "tests/test_aec_reconcile_rule_pins.py"),
             "glob",
@@ -982,7 +896,6 @@ def test_fast_lane_routes_deploy_bin_scripts_to_their_tests(
     routed_tests: tuple[str, ...],
     expected: str,
 ) -> None:
-    """A deploy/bin shell script must select the tests that exercise it."""
     selected = fast_lane_selected_tests(
         tmp_path,
         changed_path=f"deploy/bin/{script}",

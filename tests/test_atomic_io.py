@@ -115,8 +115,8 @@ def test_post_publish_directory_fsync_failure_is_soft(
     monkeypatch,
     caplog,
 ):
-    """Content fsync (pre-rename) still raises on failure; the directory
-    fsync after publish is fail-soft — the file is already published."""
+    """The first fsync is for the content; the second, for the directory, comes after
+    the file is already published."""
     path = tmp_path / "boot-config.txt"
     fsync_calls = 0
 
@@ -245,9 +245,8 @@ def test_env_writers_preserve_target_owner_when_permitted(
 def test_writers_publish_parent_group_by_default(
     tmp_path, monkeypatch, foreign_parent_gid, writer
 ):
-    """Every publishing writer defaults to ``group_from_parent=True``, so a
-    root-run wizard or installer cannot publish root:root into a state
-    directory a non-root daemon reads."""
+    """A root-run writer must not publish root:root into a state directory that a
+    non-root daemon reads."""
     path = tmp_path / "wizard.env"
     fchowns: list[tuple[int, int, int]] = []
     monkeypatch.setattr(
@@ -261,16 +260,14 @@ def test_writers_publish_parent_group_by_default(
     assert fchowns, "the writers must publish the parent group by default"
     inode, uid, gid = fchowns[-1]
     assert (uid, gid) == (-1, foreign_parent_gid)
-    # The rename keeps the inode, so this is the file that got published.
+    # The rename keeps the inode.
     assert inode == os.stat(path).st_ino
 
 
 def test_advisory_lock_publishes_parent_group_by_default(
     tmp_path, monkeypatch, foreign_parent_gid
 ):
-    """The lock the env writers serialize on carries the same default: without
-    the kwarg it chgrps the descriptor, so a root-held lock does not lock a
-    group peer out of a shared state directory."""
+    """A lock that root holds must not shut out the other writers of the group."""
     fchowns: list[tuple[int, int]] = []
     monkeypatch.setattr(
         atomic_io_module.os, "fchown", lambda fd, uid, gid: fchowns.append((uid, gid))
@@ -286,9 +283,7 @@ def test_advisory_lock_publishes_parent_group_by_default(
 def test_writers_keep_their_own_group_when_the_chgrp_is_denied(
     tmp_path, monkeypatch, caplog, foreign_parent_gid, writer
 ):
-    """Publication is BEST EFFORT and has no strict mode. A writer that may not
-    chgrp — every non-root CLI writing to a path an operator named — publishes
-    the file anyway, under its own group (never a wider one), and says so."""
+    """A non-root CLI may not chgrp, but must still publish, never to a wider group."""
     probe = tmp_path / "probe"
     probe.touch()
     own_gid = probe.stat().st_gid
@@ -311,8 +306,7 @@ def test_writers_keep_their_own_group_when_the_chgrp_is_denied(
 def test_shared_lock_does_not_chmod_an_already_correct_root_owned_mode(
     tmp_path, monkeypatch
 ):
-    """A group writer must not need owner privilege to open a healed lock."""
-
+    """Only the owner may chmod, so a group writer must not have to."""
     lock_path = tmp_path / "shared.lock"
     lock_path.touch(mode=0o660)
     os.chmod(lock_path, 0o660)
@@ -326,10 +320,8 @@ def test_shared_lock_does_not_chmod_an_already_correct_root_owned_mode(
 
 
 def test_lock_is_acquired_when_the_mode_repair_is_denied(tmp_path, monkeypatch, caplog):
-    """Mode repair is BEST EFFORT: the open already succeeded, so a non-owner
-    that cannot chmod the lock still gets a functional lock. Only the
-    install-time heal can repair the mode for it."""
-
+    """The open already succeeded, so the lock works. Only the installer can repair
+    the mode."""
     lock_path = tmp_path / "foreign.lock"
     lock_path.touch(mode=0o644)
 
@@ -345,11 +337,8 @@ def test_lock_is_acquired_when_the_mode_repair_is_denied(tmp_path, monkeypatch, 
     assert stat.S_IMODE(lock_path.stat().st_mode) == 0o644
 
 
-# ---------- advisory_file_lock_async --------------------------------------
-#
-# A successor acquire is how these pin "released, not stranded": a stranded
-# flock never frees, so the bound is a hang-breaker, not a timing assertion
-# (tests/_async_wait.py).
+# These tests prove a release by a second acquire. Its limit only stops a hang; it
+# is not a timing check (tests/_async_wait.py).
 _SUCCESSOR_BUDGET_S = 1.0
 
 
@@ -390,8 +379,7 @@ async def test_async_lock_admits_the_next_waiter_when_the_holder_releases(
 async def test_async_lock_releases_a_lock_settled_after_the_deadline(
     tmp_path, monkeypatch,
 ):
-    """A saturated executor can hand a lock back after the caller's deadline."""
-
+    """A busy executor can give the lock back after the deadline."""
     path = tmp_path / "op.lock"
     real_lock = atomic_io_module.advisory_file_lock
 
@@ -414,7 +402,6 @@ async def test_async_lock_releases_a_lock_won_after_the_waiter_was_cancelled(
     tmp_path, monkeypatch,
 ):
     """``asyncio.to_thread`` cannot be cancelled, so its worker still wins."""
-
     path = tmp_path / "op.lock"
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -422,8 +409,8 @@ async def test_async_lock_releases_a_lock_won_after_the_waiter_was_cancelled(
     real_lock = atomic_io_module.advisory_file_lock
 
     class Watched:
-        """Deliberately not a generator CM — its finaliser would report a
-        release the helper never made."""
+        """Not a generator: its finaliser would report a release that the helper never
+        made."""
 
         def __init__(self, lock_path, **kwargs):
             self._inner = real_lock(lock_path, **kwargs)
@@ -448,8 +435,7 @@ async def test_async_lock_releases_a_lock_won_after_the_waiter_was_cancelled(
 
     holder = asyncio.create_task(hold())
     await wait_signalled(entered, "holder took the async lock", producer=holder)
-    # Armed only now, so the event reports the WAITER's release, not the
-    # holder's.
+    # Set only now, so the event reports the release of the WAITER, not of the holder.
     monkeypatch.setattr(
         atomic_io_module,
         "advisory_file_lock",
@@ -471,8 +457,6 @@ async def test_async_lock_releases_a_lock_won_after_the_waiter_was_cancelled(
 async def test_async_lock_retrieves_an_acquire_that_fails_after_a_cancel(
     tmp_path, monkeypatch,
 ):
-    """A cancelled waiter whose acquire then fails leaves nothing to report."""
-
     reported: list[dict] = []
     asyncio.get_running_loop().set_exception_handler(
         lambda _loop, context: reported.append(context)
@@ -504,9 +488,8 @@ async def test_async_lock_retrieves_an_acquire_that_fails_after_a_cancel(
 
 @pytest.mark.parametrize("writer", ["update", "transform"])
 def test_env_lock_is_group_writable_whatever_the_creators_umask(tmp_path, writer):
-    """Some env files have writers in two units running as different service
-    users, and the units disagree on ``UMask=``. The lock is opened ``O_RDWR``,
-    so one left at the creator's 0644 EACCESes the peer's acquire."""
+    """Two service users write some env files, and their units differ in ``UMask=``.
+    The lock is opened ``O_RDWR``, so 0644 would shut out the second user."""
     path = tmp_path / "wake_model.env"
     previous_umask = os.umask(0o022)
     try:
@@ -612,7 +595,6 @@ def test_overwrites_existing_file_atomically(tmp_path):
     atomic_write_text(path, "old contents")
     atomic_write_text(path, "new contents")
     assert path.read_text(encoding="utf-8") == "new contents"
-    # No stray temp files left from either write.
     assert [p.name for p in tmp_path.iterdir()] == ["state.txt"]
 
 
@@ -634,8 +616,6 @@ def test_failure_cleans_up_temp_and_propagates(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         atomic_write_text(path, "doomed")
 
-    # The target was never created, and the temp file was unlinked — the
-    # directory is left exactly as it was.
     assert list(tmp_path.iterdir()) == []
 
 
@@ -663,9 +643,7 @@ def test_cleanup_failure_is_observable_without_masking_publish_error(
 
 
 def test_chmod_failure_also_cleans_up_temp(tmp_path, monkeypatch):
-    # A failure at chmod (inside the try, after the write, BEFORE the rename)
-    # is a different raise point than os.replace but the same cleanup branch:
-    # the temp must still be unlinked and the error propagate.
+    # A chmod fails before the rename, unlike os.replace above.
     path = tmp_path / "state.txt"
 
     def boom(*_args, **_kwargs):
@@ -679,7 +657,6 @@ def test_chmod_failure_also_cleans_up_temp(tmp_path, monkeypatch):
 
 
 def test_accepts_str_path(tmp_path):
-    # The API is str | os.PathLike; the round-trip tests use Path, so pin str.
     p = str(tmp_path / "as_str.txt")
     atomic_write_text(p, "y")
     with open(p, encoding="utf-8") as f:
@@ -687,8 +664,7 @@ def test_accepts_str_path(tmp_path):
 
 
 def test_never_publishes_a_mixed_file_under_concurrent_writers(tmp_path):
-    # The threaded wizard server runs several /save handlers against one file.
-    # Each publish must land whole -- never byte-mixed -- and leak no temp.
+    # The threaded wizard server runs several /save handlers on one file.
     path = str(tmp_path / "race.env")
     values = [f"value_{i}_" + "x" * 200 for i in range(8)]
     errors: list[Exception] = []
@@ -712,8 +688,7 @@ def test_never_publishes_a_mixed_file_under_concurrent_writers(tmp_path):
 
 
 def test_bare_filename_uses_cwd(tmp_path, monkeypatch):
-    # No directory component => os.path.dirname(...) is "" and the `or "."`
-    # fallback resolves the tempfile into the cwd. Pins that branch.
+    # Without a directory part, os.path.dirname() gives "".
     monkeypatch.chdir(tmp_path)
     atomic_write_text("bare.txt", "x")
     assert (tmp_path / "bare.txt").read_text(encoding="utf-8") == "x"
@@ -721,9 +696,7 @@ def test_bare_filename_uses_cwd(tmp_path, monkeypatch):
 
 
 def test_preserve_target_stat_keeps_the_existing_mode(tmp_path):
-    """The replace-in-place case: a repair that rewrites somebody else's file
-    must not re-permission it. The existing file's mode WINS over ``mode=``.
-    """
+    """A repair of another owner's file must not change its permissions."""
     p = tmp_path / "owned.json"
     p.write_text("old", encoding="utf-8")
     p.chmod(0o600)
@@ -736,8 +709,6 @@ def test_preserve_target_stat_keeps_the_existing_mode(tmp_path):
 
 
 def test_preserve_target_stat_falls_back_to_mode_when_absent(tmp_path):
-    """No target yet => nothing to preserve, so ``mode=`` keeps its normal
-    meaning and the flag is a no-op rather than an error."""
     p = tmp_path / "fresh.json"
 
     atomic_write_text(p, "x", mode=0o640, preserve_target_stat=True)
@@ -747,9 +718,8 @@ def test_preserve_target_stat_falls_back_to_mode_when_absent(tmp_path):
 
 
 def test_preserve_target_stat_copies_owner_when_it_can(tmp_path, monkeypatch):
-    """uid/gid are copied from the target before the rename — the property a
-    root-run migration over a daemon-owned file depends on. Real chown needs
-    root, so this pins the CALL (uid and gid, on the tempfile, pre-rename)."""
+    """A root-run migration of a daemon's file needs this. A real chown needs root, so
+    the test looks at the call."""
     p = tmp_path / "owned.json"
     p.write_text("old", encoding="utf-8")
     target = p.stat()
@@ -769,8 +739,7 @@ def test_preserve_target_stat_copies_owner_when_it_can(tmp_path, monkeypatch):
 
 
 def test_preserve_target_stat_survives_a_chown_permission_error(tmp_path, monkeypatch):
-    """A non-root caller cannot chown to another uid — but it is normally
-    already the owner, so the write must still land rather than fail."""
+    """A non-root caller is normally the owner already, so the write must succeed."""
     p = tmp_path / "owned.json"
     p.write_text("old", encoding="utf-8")
     p.chmod(0o600)
@@ -790,13 +759,12 @@ def test_locked_transform_replaces_and_can_drop_keys(tmp_path):
     path.write_text("A=1\nB=2\nC=3\n", encoding="utf-8")
 
     def transform(cur):
-        # drop B, keep A, change C, add D
         return {"A": cur["A"], "C": "changed", "D": "new"}
 
     result = locked_transform_env_file(path, transform)
     assert result == {"A": "1", "C": "changed", "D": "new"}
     text = path.read_text(encoding="utf-8")
-    assert "B=" not in text  # a merge-only helper could not drop this
+    assert "B=" not in text
     assert "A=1" in text and "C=changed" in text and "D=new" in text
 
 
@@ -816,13 +784,11 @@ def test_locked_transform_absent_file_is_empty_dict(tmp_path):
         return {"X": "1"}
 
     locked_transform_env_file(path, transform)
-    assert seen["cur"] == {}  # missing file -> empty parsed dict
+    assert seen["cur"] == {}
     assert path.read_text(encoding="utf-8") == "X=1\n"
 
 
 def test_locked_transform_serializes_concurrent_read_modify_writes(tmp_path):
-    """N threads each add a distinct key via a read-modify-write with a sleep
-    between the (internal) read and write."""
     path = tmp_path / "weather.env"
     path.write_text("", encoding="utf-8")
     n = 12
@@ -830,8 +796,7 @@ def test_locked_transform_serializes_concurrent_read_modify_writes(tmp_path):
     def add_key(i):
         def transform(cur):
             result = dict(cur)
-            # Sleep INSIDE the critical section: an unlocked read-modify-write
-            # would interleave here and lose updates; the flock must not.
+            # Without the lock another writer would read here, and one key would be lost.
             time.sleep(0.005)
             result[f"K{i}"] = str(i)
             return result
@@ -844,17 +809,14 @@ def test_locked_transform_serializes_concurrent_read_modify_writes(tmp_path):
         t.join(5.0)
 
     final = parse_env_mapping(path.read_text(encoding="utf-8"))
-    assert final == {f"K{i}": str(i) for i in range(n)}  # nothing lost
+    assert final == {f"K{i}": str(i) for i in range(n)}
 
 
 def test_locked_upsert_preserves_the_targets_owner_and_surrounding_text(
     tmp_path, monkeypatch
 ):
-    """The reconcilers' shared writer republishes an EXISTING env file in
-    place: comments/order survive the edit, and so does the owner install gave
-    it (``root:jasper 0640`` inside a ``root:root`` directory — republished by
-    parent group alone it would revert to root and lock the non-root status
-    daemons out)."""
+    """The installer gives the file root:jasper 0640 in a root:root directory. The
+    parent's group would shut out the non-root daemons that read it."""
 
     path = tmp_path / "outputd.env"
     path.write_text("# owned by the reconciler\nKEEP=yes\nDROP=1\n", encoding="utf-8")
@@ -903,9 +865,8 @@ def test_every_env_writer_repairs_a_byte_that_is_not_utf8(tmp_path, write):
 
 
 def test_locked_upsert_publishes_an_emptied_file_unless_asked_to_delete_it(tmp_path):
-    """The two callers differ here and both are load-bearing: the audio-hardware
-    reconciler matches ``jasper_env_file_unset``'s zero-byte publish, the
-    coupling reconciler unlinks."""
+    """The audio-hardware reconciler needs the empty file; the coupling reconciler
+    needs the delete."""
 
     for delete, exists in ((False, True), (True, False)):
         path = tmp_path / f"delete-{delete}.env"
@@ -932,10 +893,6 @@ def test_locked_upsert_publishes_an_emptied_file_unless_asked_to_delete_it(tmp_p
     ids=["plain", "single", "double", "spaces", "escaped", "empty"],
 )
 def test_both_env_readers_resolve_one_written_file_identically(tmp_path, value):
-    """``atomic_io`` and ``env_file`` are two doors onto the same
-    ``EnvironmentFile``; a value written once must read back the same through
-    either."""
-
     path = tmp_path / "shared.env"
     path.write_text(format_env_text({"K": value}), encoding="utf-8")
 
@@ -946,8 +903,7 @@ def test_both_env_readers_resolve_one_written_file_identically(tmp_path, value):
 
 
 def test_write_env_file_round_trips_at_the_default_secret_mode(tmp_path):
-    # API keys live in these files; a wider default would leak them under a
-    # daemon-readable path.
+    # These files hold API keys.
     path = tmp_path / "v.env"
     write_env_file(str(path), {"A_KEY": "abc", "PROVIDER": "acme"})
     assert os.stat(path).st_mode & 0o777 == 0o600
@@ -955,8 +911,7 @@ def test_write_env_file_round_trips_at_the_default_secret_mode(tmp_path):
 
 
 def test_write_env_file_owner_header_is_a_comment_line_readers_skip(tmp_path):
-    # AGENTS.md: a /var/lib/jasper/*.env file's header names its writer.
-    # The header must not become a parsed key/value pair for either reader.
+    # The header names the file's one writer, and must not read as a setting.
     path = tmp_path / "v.env"
     write_env_file(
         str(path), {"A_KEY": "abc"}, owner="the /example wizard",
@@ -968,8 +923,7 @@ def test_write_env_file_owner_header_is_a_comment_line_readers_skip(tmp_path):
 
 
 def test_write_env_file_rejects_a_newline_value_leaving_the_file_intact(tmp_path):
-    # systemd's parser neither quotes nor escapes, so a newline would land a
-    # bogus second assignment. Rejecting mid-write must publish nothing.
+    # systemd's parser has no escape, so a newline would add a second assignment.
     path = tmp_path / "v.env"
     write_env_file(str(path), {"OK": "first"})
     with pytest.raises(ValueError):

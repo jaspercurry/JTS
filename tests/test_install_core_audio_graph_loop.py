@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behavior pins for transactional unit installation."""
-
 from __future__ import annotations
 
 import os
@@ -26,9 +24,8 @@ _REAL_INSTALL = shutil.which("install") or "/usr/bin/install"
 _REAL_CP = shutil.which("cp") or "/bin/cp"
 _REAL_MV = shutil.which("mv") or "/bin/mv"
 
-# Shim `rm`: confine every call to the temp root, so a destructive absolute
-# path anywhere in the fragment can never delete the real file on a host that
-# ran install.sh. A call outside `{tmp_path}` is logged and refused (not
+# Refuse every `rm` outside the temp root: the fragment has absolute paths, and
+# the suite also runs on hosts that ran install.sh.
 # executed) rather than silently allowed through.
 _RM_ESCAPE_GUARD_SHIM = """\
 rm() {{
@@ -54,8 +51,7 @@ def _assert_no_rm_escaped(tmp_path: Path) -> None:
 
 
 def _coupling_fence_paths(tmp_path: Path) -> str:
-    """The park's coupling entry lock and fence drop-in live under /run on a
-    speaker; point both into the sandbox."""
+    """Both files are under /run on a speaker."""
     return (
         f'FANIN_COUPLING_ENTRY_LOCK="{tmp_path}/coupling.lock"\n'
         f'FANIN_COUPLING_FENCE_DROPIN="{tmp_path}/run/coupling-fence.conf"\n'
@@ -101,11 +97,10 @@ park_audio_clients_for_core_graph_restart
 
 
 def test_the_two_park_lists_overlap_only_by_the_crossover(tmp_path):
-    """The core-graph park and the low-memory build park write ONE record, and
-    forget_core_graph_park_record drops every entry the core-graph list names.
-    jasper-camilla-crossover sits in both and is safe to drop because the
-    grouping reconciler the tail runs re-arms it. Another unit added to the
-    overlap would be dropped with no such owner, so pin the overlap exactly."""
+    """Both parks write one record, and forget_core_graph_park_record drops every
+    core-graph name. That is safe for jasper-camilla-crossover, because the
+    grouping reconciler starts it again. No other unit in the overlap has such an
+    owner."""
     r = subprocess.run(
         [
             "bash",
@@ -127,10 +122,8 @@ def test_the_two_park_lists_overlap_only_by_the_crossover(tmp_path):
 
 
 def _stateful_systemctl(tmp_path: Path) -> str:
-    """A `systemctl` that keeps real active/inactive state under
-    `<tmp_path>/down`, so `is-active` answers truthfully across a park and
-    `try-restart` stays the no-op it is on an inactive unit. Every argv is
-    appended to one ordered call log."""
+    """Keeps active and inactive state under `<tmp_path>/down`, and logs every call
+    in order."""
     return f"""
 mkdir -p "{tmp_path}/down"
 systemctl() {{
@@ -160,10 +153,7 @@ systemctl() {{
 
 
 def _abort_mid_tail_harness(tmp_path: Path) -> str:
-    """install.sh's shape around the core-graph park: the REAL EXIT trap entry
-    (`install_exit_cleanup`, which reaches the unpark through
-    `_call_if_defined`), the park, then the first restart-tail command made to
-    fail under `set -euo pipefail`."""
+    """The real EXIT trap and park, with the first restart command made to fail."""
     return f"""
 set -euo pipefail
 REPO_DIR="{ROOT}"
@@ -183,10 +173,8 @@ ensure_outputd_camilla_statefile
 
 
 def test_an_abort_mid_tail_leaves_no_parked_core_graph_unit_stopped(tmp_path):
-    """F-S2-1: `park_audio_clients_for_core_graph_restart` stops voice, the
-    output owner, mux and every renderer, and the restart tail below it runs
-    unguarded under `set -e`. An abort there must not leave a silent speaker:
-    once the trap has run, nothing the park stopped is still stopped."""
+    """The park stops voice, outputd, mux and every renderer. An abort in the
+    restart tail must not leave a silent speaker."""
     r = subprocess.run(
         ["bash", "-c", _abort_mid_tail_harness(tmp_path)],
         capture_output=True,
@@ -196,7 +184,7 @@ def test_an_abort_mid_tail_leaves_no_parked_core_graph_unit_stopped(tmp_path):
     assert r.returncode != 0, r.stdout
     calls = (tmp_path / "calls.log").read_text().splitlines()
     stopped = {c.split()[2] for c in calls if c.startswith("systemctl stop ")}
-    # Not vacuous: the park has to have taken the speaker down first.
+    # Not vacuous: the park did stop the speaker.
     assert {"jasper-voice.service", "jasper-outputd.service"} <= stopped, calls
     still_down = {p.name for p in (tmp_path / "down").iterdir()}
     assert not still_down, f"left stopped after the trap: {sorted(still_down)}"
@@ -216,11 +204,7 @@ source "{FRAGMENT}"
 """
 
 
-# `rm` rides along here (not a recorder's own shim, but excluded from the stub
-# loop for the same reason): _shim_preamble's temp-root guard has to survive
-# the loop, because _stateful_systemctl's own start/restart branch below calls
-# real `rm -f "{tmp_path}/down/$arg"` to clear a unit's down-marker, and a
-# stub swallowing that call would leave every unit reading as still-down.
+# `rm` stays real for the stub loop: a stub would leave every unit marked as down.
 _RECORDER_SHIMS = ("systemctl", "clear_install_in_progress", "mktemp", "rm")
 
 
@@ -240,7 +224,6 @@ def _profile_runtime_harness(
     extra_shims: str = "",
     epilogue: str = "",
 ) -> str:
-    # Both profile entry points end in the one shared tail, so it runs real.
     real = " ".join(
         shlex.quote(name)
         for name in (function, "_converge_runtime_units", *keep, *_RECORDER_SHIMS)
@@ -260,9 +243,7 @@ done
 """
 
 
-# The park/record/unpark chain, left real inside the profile harness so the
-# trap sees the record the profile's own park built. The shared core-graph
-# tail rides along: it is what both profiles reach the park through.
+# These stay real, so that the trap sees the record that the park wrote.
 _PARK_RECORD_CHAIN = (
     "_start_core_graph_units",
     "park_audio_clients_for_core_graph_restart",
@@ -274,7 +255,7 @@ _PARK_RECORD_CHAIN = (
     "_jasper_unit_was_off_at_park",
 )
 
-# Units the restart tail deliberately leaves stopped in the scenario below.
+# The restart tail leaves these stopped on purpose.
 _LEFT_OFF_BY_THE_TAIL = frozenset(
     {
         "jasper-outputd.service",
@@ -284,13 +265,9 @@ _LEFT_OFF_BY_THE_TAIL = frozenset(
     }
 )
 
-# The reconcilers own the core-graph units once the tail has run.
-# require_outputd_ready stands in for a park_output_audio that refused to
-# validate the DAC lane. reconcile_grouping_state genuinely stops
-# snapclient/snapserver: both ship disabled and are reconciler-started, so they
-# are in OFF_AT_PARK and the unpark's "left off on purpose" skip can never
-# protect them. The two absolute-path reconcilers do not exist here; shim them
-# converged so each one's own WARN arm is the one variable a degraded run changes.
+# require_outputd_ready stands in for a DAC lane that the hardware reconciler
+# refused. snapclient and snapserver ship disabled and a reconciler starts them,
+# so the unpark's "left off on purpose" rule cannot protect them.
 _TAIL_RECONCILER_SHIMS = """
 install_run_bounded() { shift 2; "$@"; }
 /usr/local/sbin/jasper-audio-hardware-reconcile() { return 0; }
@@ -315,17 +292,15 @@ def _run_tail(
     low_memory: bool = False,
     degraded: str = "",
 ) -> tuple[list[str], list[str]]:
-    """Run one profile's whole restart tail with the park/record/unpark chain
-    real, a stateful systemctl and reconcilers that leave
-    `_LEFT_OFF_BY_THE_TAIL` stopped, then enter the installer's REAL EXIT trap
-    entry. Returns the call log split at the sentinel: what the tail did, then
-    what the trap did. `degraded` names a reconciler that WARNs instead."""
+    """Run one profile's restart tail and then the installer's real EXIT trap.
+    Returns the calls of the tail and the calls of the trap. `degraded` names a
+    reconciler that only WARNs."""
     shims = _stateful_systemctl(tmp_path) + _TAIL_RECONCILER_SHIMS
     if degraded:
         shims += f"{degraded}() {{ return 1; }}\n"
     if low_memory:
-        # low_memory_host lives in build-sandbox.sh, which the stub loop
-        # must not have seen; force the constrained-build park on.
+        # low_memory_host is in build-sandbox.sh, which the harness has not
+        # sourced yet.
         shims += (
             "low_memory_host() { return 0; }\npark_units_before_build\n"
         )
@@ -363,17 +338,12 @@ def _run_tail(
 def test_the_exit_trap_starts_nothing_after_a_green_restart_tail(
     tmp_path, function
 ):
-    """The park record exists for an abort, not for a success. Once the
-    restart tail has run, its reconcilers own every parked core-graph unit and
-    one they left stopped is stopped ON PURPOSE — an output lane the hardware
-    reconciler refused to validate, a follower's snapserver. Replaying the
-    record then would start a renderer against a rejected lane, and would start
-    a second snapserver on a leader. After a green tail the trap must start
-    nothing."""
+    """After a green tail the reconcilers own the units, and one that is stopped is
+    stopped ON PURPOSE. To replay the park record would start a renderer on a
+    refused lane, or a second snapserver on a leader."""
     tail, trap = _run_tail(tmp_path, function)
 
-    # Not vacuous: the park must have recorded these (the shim reports every
-    # unit active until it is stopped) and the tail must have left them down.
+    # Not vacuous: the park recorded these and the tail left them down.
     parked = {c.split()[2] for c in tail if c.startswith("systemctl stop ")}
     assert _LEFT_OFF_BY_THE_TAIL <= parked, tail
     still_down = {p.name for p in (tmp_path / "down").iterdir()}
@@ -389,10 +359,8 @@ def test_the_exit_trap_starts_nothing_after_a_green_restart_tail(
 
 
 def test_a_green_tail_keeps_the_low_memory_build_park_restorable(tmp_path):
-    """The other half of the same record. `park_units_before_build` stops a
-    phase the restart tail does NOT put back: bt-agent is reached only by a
-    `try-restart`, a no-op while it is stopped. Dropping the core-graph entries at the end of the tail must not
-    take that phase with them — the trap is still its only restore."""
+    """The build park stops bt-agent, and the tail only runs `try-restart` on it,
+    which does nothing to a stopped unit. The trap is its only restore."""
     _, trap = _run_tail(tmp_path, "install_systemd_units", low_memory=True)
     started = {
         call.split()[2] for call in trap if call.startswith("systemctl start ")
@@ -410,14 +378,11 @@ def test_a_green_tail_keeps_the_low_memory_build_park_restorable(tmp_path):
     ("start_streambox_runtime_units", "install_systemd_units"),
 )
 def test_a_degraded_tail_keeps_the_core_graph_park_restorable(tmp_path, function, failing):
-    """The forget is only earned by a tail that CONVERGED. Every step that
-    justifies it is non-fatal (`|| WARN`), so one of them WARNing leaves the
-    parked units down with no reconciler that owns them. Dropping the record
-    there would end the install green on a silent speaker with nothing left to
-    restore it, so a WARNed tail must reach the trap with the record intact."""
+    """Every reconcile step is `|| WARN`. After a WARN no reconciler owns the parked
+    units, so the trap must still have the record, or the speaker stays silent."""
     tail, trap = _run_tail(tmp_path, function, degraded=failing)
 
-    # Not vacuous: the park has to have taken the speaker down first.
+    # Not vacuous: the park did stop the speaker.
     parked = {c.split()[2] for c in tail if c.startswith("systemctl stop ")}
     assert _LEFT_OFF_BY_THE_TAIL <= parked, tail
 
@@ -621,12 +586,10 @@ remove_stale_jts_ring_data_files
 def test_the_graph_park_drains_the_coupling_pass_and_fences_new_ones(
     tmp_path, function, abort
 ):
-    """#5470: a coupling pass's broker restart of fan-in, accepted before the
-    install parked the graph, canceled the install's fan-in stop. The park now
-    waits the pass out on its entry lock, and refuses coupling-auto starts —
-    whose Wants= would restart the graph daemons — until the graph is back. An
-    install that dies inside the window restores the graph first and leaves no
-    fence behind."""
+    """A coupling pass that is still running can cancel the install's fan-in stop
+    (#5470). So the park waits for the pass's entry lock and refuses new
+    coupling-auto starts, whose Wants= would restart the graph daemons, until the
+    graph is back."""
     log = tmp_path / "calls.log"
     down = tmp_path / "down"
     loaded = tmp_path / "fence.loaded"
@@ -716,21 +679,18 @@ trap install_exit_cleanup EXIT
 
     assert result.returncode == (3 if abort else 0), result.stderr
     calls = log.read_text().splitlines()
-    # The drain is only a drain on the lock the pass itself takes.
+    # It must be the same lock that the pass takes.
     assert f"entry lock: {ENTRY_LOCK_PATH}" in calls
     reloads = [i for i, call in enumerate(calls) if call == "systemctl daemon-reload"]
     assert len(reloads) == 2, calls
     raised, lifted = reloads
     park = calls.index("systemctl stop jasper-fanin.service")
     unlinked = calls.index("rings unlinked")
-    # Fence loaded, then the drain outlasts the pass's accepted restart, and
-    # only then does the park stop fan-in.
     assert raised < calls.index("pass done") < park < unlinked, calls
     window = calls[park:lifted]
     assert "coupling-auto refused" in window
     assert "coupling-auto admitted" not in window
     if abort:
-        # The trap restores the parked graph before it lifts the fence.
         assert calls.index("systemctl start jasper-camilla.service") < lifted
         parked = {c.split()[2] for c in calls[park:unlinked] if c.startswith("systemctl stop ")}
         assert not parked & {p.name for p in down.iterdir()}
@@ -747,12 +707,12 @@ _ACCESSORY_PASS = (
     "fn install_run_bounded 65 -- /opt/jasper/.venv/bin/jasper-accessory-reconcile --reason install --restart-hosts"
 )
 _INPUT_INVOCATION = "systemctl show -p InvocationID --value jasper-input.service"
-# Each profile's steps once the core graph is back, in order; the local-source
-# refresh is one step (its roster is pinned against the registry below).
+# Each profile's steps after the core graph is back, in order. The refresh of the
+# local sources is one step.
 _TAIL_TO_AEC = (
     "systemctl enable --now jasper-mux.service", "systemctl try-restart", "fn reapply_source_intent",
     *(f"systemctl stop {unit}.service" for unit in _WIZARD_UNITS),
-    # A spent StartLimitAction=reboot burst is cleared first; the HID bridge posts to control.
+    # Clears a spent StartLimitAction=reboot count. The HID bridge posts to control.
     "systemctl reset-failed jasper-control.service", "systemctl restart jasper-control.service",
     # Started, not restarted: the accessory pass restarts it (ADR-0372).
     "systemctl enable --now jasper-input.service", _INPUT_INVOCATION, _ACCESSORY_PASS, _INPUT_INVOCATION,
@@ -771,9 +731,8 @@ _RUNTIME_TAILS = {
 
 
 def _install_sh_recorders(tmp_path: Path, *, pass_restarts_input: bool) -> str:
-    """install.sh, not the fragment, owns install_run_bounded, so the stub loop
-    never sees it. Its recorder stands in for the accessory pass, which starts a
-    new jasper-input invocation exactly when it restarts the host."""
+    """The recorder stands in for the accessory pass, which restarts jasper-input
+    only when it has a reason."""
     invocation = tmp_path / "jasper-input.invocation"
     restart = f'echo restarted > "{invocation}"' if pass_restarts_input else ":"
     return f"""
@@ -820,8 +779,8 @@ def test_both_profiles_run_one_ordered_runtime_tail(tmp_path, function, pass_res
     refresh = next(c for c in tail if c.startswith("systemctl try-restart "))
     assert set(local_source_audio_refresh_units()) <= set(refresh.split()[2:])
 
-    # A deploy must never transiently start a household-Off renderer: only
-    # the coordinator may make a canonical On transition, and it runs last.
+    # A deploy must never start a renderer that the household turned off. Only the
+    # last step may start one.
     assert calls.count("fn enable_usbgadget") == 1
     assert calls.index("fn enable_usbgadget") < calls.index("fn reapply_source_intent")
     assert not [
@@ -887,14 +846,12 @@ def test_both_profiles_close_the_install_window_between_staging_and_runtime(
         < mutations[0]
         <= first("systemctl restart jasper-control.service")
     )
-    # Parking and masking issue `disable --now`/`mask`, which no rollback can
-    # undo, so both profiles keep them outside the transaction.
+    # No rollback can undo `disable --now` and `mask`.
     assert all(cleared < first(f"fn {name}") for name in post_commit)
 
 
 def _rooted_fragment(tmp_path: Path) -> Path:
-    """The fragment with only its host roots moved under tmp_path; every stage
-    helper and the rollback run unchanged."""
+    """Only the host roots move; the code stays the same."""
     fragment = tmp_path / "systemd-units.sh"
     source = FRAGMENT.read_text()
     for root in ("/etc/", "/usr/local/", "/var/lib/", "/sys/"):
@@ -905,10 +862,9 @@ def _rooted_fragment(tmp_path: Path) -> Path:
     return fragment
 
 
-# PATH stubs for the steps of one file write (`cp` takes the backup): `install` logs each copy;
-# each stub runs the real tool inside the temp root and fails once when
-# JTS_STUB_STEP names it and its target names JTS_STUB_FAIL_NAME. Not the real
-# `sync`: on macOS it takes no file and flushes every disk.
+# PATH stubs: each runs the real tool inside the temp root, and fails once when
+# JTS_STUB_STEP and JTS_STUB_FAIL_NAME name it. `sync` is not real: on macOS it
+# takes no file and flushes every disk.
 _STUB_FAULT = """\
 fault() {
   [[ -n "${JTS_STUB_STEP:-}" && "$1" == "$JTS_STUB_STEP" ]] || return 1
@@ -1253,8 +1209,7 @@ def test_a_streambox_stages_a_subset_of_the_full_unit_generation(tmp_path):
         for name in (
             "nginx.service.d/jts-recovery.conf",
             "bluetooth.service.d/jts-timeout.conf",
-            # A paired remote on a streambox: its buttons, and the voice that the
-            # accessory reconciler starts (ADR-0217).
+            # The buttons of a paired remote, and its voice (ADR-0217).
             "jasper-input.service",
             "jasper-accessory-reconcile.service",
             "jasper-accessory-reconcile.path",
@@ -1269,8 +1224,8 @@ def test_a_streambox_stages_a_subset_of_the_full_unit_generation(tmp_path):
     [("jasper-fanin.service", True), ("jasper-camilla-guard-common.sh", False)],
 )
 def test_one_failed_row_hides_no_other_and_a_failed_library_stops(tmp_path, failed, still_attempted):
-    """One run reports every bad row. The guards that source a library stay the
-    old ones when it did not land."""
+    """A guard that sources a library keeps its old version when the library did
+    not land."""
     result = subprocess.run(
         ["bash", "-c", _stage_rollback_harness(tmp_path, "_stage_unit_files full")],
         capture_output=True, text=True, timeout=60,
