@@ -166,29 +166,3 @@ reconcile_usb_data_role() {
         --udc-class-dir "${JASPER_UDC_CLASS_DIR:-/sys/class/udc}" ||
         echo "event=install.usb_role_reconcile_incomplete status=$?" >&2
 }
-
-tune_wifi_for_airplay() {
-    # powersave 2 = off: radio sleeps stall AirPlay 2's UDP, which has no
-    # retransmit. autoconnect-retries 0 = for ever. ipv6 link-local keeps fast
-    # .local resolution on iOS and macOS.
-    if ! command -v nmcli >/dev/null 2>&1; then
-        echo "  nmcli not present; skipping WiFi power-save tweak."
-        return 0
-    fi
-    local wlan_conn
-    wlan_conn=$(nmcli -t -f NAME,DEVICE c show --active 2>/dev/null \
-        | awk -F: '$2=="wlan0" {print $1; exit}')
-    if [[ -z "$wlan_conn" ]]; then
-        echo "  no active wlan0 connection; skipping WiFi power-save tweak."
-        return 0
-    fi
-    nmcli c modify "$wlan_conn" \
-        connection.autoconnect yes \
-        connection.autoconnect-retries 0 \
-        802-11-wireless.powersave 2 \
-        ipv6.method link-local \
-        2>/dev/null || true
-    # Some brcmfmac variants refuse this; the change then waits for a reconnect.
-    nmcli dev reapply wlan0 2>/dev/null || true
-    echo "  WiFi power-save disabled, autoconnect retries set to forever, and link-local IPv6 enabled on connection '$wlan_conn'."
-}

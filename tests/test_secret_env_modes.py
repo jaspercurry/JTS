@@ -66,8 +66,7 @@ def test_install_widens_secret_env_on_upgrade():
         "state-and-secrets.sh must define widen_control_secret_env_modes"
     )
     # Scope the checks to the widen function's body (it's the last function in
-    # the file), so an unrelated reference (migrate_wifi_guardian writes the
-    # stash) doesn't false-match.
+    # the file), so an unrelated reference doesn't false-match.
     mig = full.split("widen_control_secret_env_modes() {", 1)[1]
     loop_match = re.search(r"for entry in (?P<items>.*?); do", mig, flags=re.S)
     assert loop_match is not None, "widening must iterate an explicit file list"
