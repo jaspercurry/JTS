@@ -14,7 +14,7 @@ from jasper.local_sources.renderer import (
     _parse_mpris_metadata,
     audible_source,
 )
-from jasper.local_sources.music_sources import Source
+from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
 
 from tests._librespot_state import write_librespot_state
 from tests._spotify_tool_fakes import FakeRenderer
@@ -114,6 +114,38 @@ async def test_selected_source_reads_mux_effective_source(
         new=AsyncMock(return_value=(reader, writer)),
     ):
         assert await renderer.selected_source() == expected
+
+
+@pytest.mark.parametrize(
+    ("active", "started", "allowed", "expected"),
+    [
+        ("idle", {"spotify": 1, "airplay": 2}, {"spotify", "airplay"}, Source.AIRPLAY),
+        ("idle", {}, {"spotify", "airplay"}, None),
+        # Turned off by the household, or parked on a follower.
+        ("idle", {"spotify": 1, "airplay": 2}, {"spotify"}, None),
+        # An idle Bluetooth has no linked phone.
+        ("idle", {"spotify": 1, "bluetooth": 2}, {"spotify", "bluetooth"}, None),
+        # A measurement holds the fan-in lane.
+        ("correction", {"spotify": 1}, {"spotify"}, None),
+    ],
+)
+async def test_paused_source(
+    renderer, monkeypatch, tmp_path, active, started, allowed, expected,
+):
+    monkeypatch.setattr("jasper.local_sources.markers.MARKER_DIR", str(tmp_path))
+    for label in allowed:
+        (tmp_path / label).touch()
+    status = {
+        "active_source": active,
+        "sources": {
+            s.value: {"started_seq": started.get(s.value, 0)} for s in MUSIC_SOURCES
+        },
+    }
+    with patch(
+        "jasper.local_sources.renderer.mux_socket_command",
+        new=AsyncMock(return_value=status),
+    ):
+        assert await renderer.paused_source() is expected
 
 
 async def test_selected_source_times_out_on_stalled_connect(renderer):

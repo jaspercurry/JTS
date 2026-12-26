@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from jasper.local_sources.music_sources import Source
 from jasper.platform.busctl import BusctlResult, run_busctl
 from jasper.tools.transport import (
     _airplay_remote_available,
@@ -242,6 +243,35 @@ def test_toggle_no_source_returns_error():
     result = asyncio.run(dispatch("toggle"))
     assert "error" in result
     assert result["source"] == "none"
+
+
+@pytest.mark.parametrize("source", [Source.SPOTIFY, Source.AIRPLAY])
+def test_a_resume_leaves_an_account_that_moved_to_a_second_speaker_alone(source):
+    sp = FakeSpotify(devices={"devices": [
+        {"id": "pi", "name": "JTS", "type": "Speaker", "is_active": False},
+        {"id": "kitchen", "name": "Kitchen", "type": "Speaker", "is_active": True},
+    ]})
+    account = FakeAccountClient("jasper", sp)
+    dispatch = make_transport_dispatcher(
+        FakeRenderer(selected_source="idle", paused_source=source),
+        FakeRouter(transport_match=account, active_account=account),
+    )
+    with patch(
+        "jasper.tools.transport.speaker_runtime_name", return_value="JTS",
+    ), patch(
+        "jasper.tools.transport.airplay_client_name",
+        new=AsyncMock(return_value="Jasper's iPhone"),
+    ), patch(
+        "jasper.tools.transport.airplay_now_playing",
+        new=AsyncMock(return_value={"title": "Hey Jude"}),
+    ), patch(
+        "jasper.tools.transport._airplay_remote_available",
+        new=AsyncMock(return_value=False),
+    ):
+        result = asyncio.run(dispatch("toggle"))
+    assert "error" in result
+    sp.start_playback.assert_not_called()
+    sp.pause_playback.assert_not_called()
 
 
 def test_dispatch_bluetooth_avrcp_failure_returns_error():

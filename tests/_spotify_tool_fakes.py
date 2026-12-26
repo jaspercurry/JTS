@@ -16,11 +16,13 @@ class FakeRenderer:
         currentsong=None,
         selected_source=None,
         selected_source_error=None,
+        paused_source=None,
     ) -> None:
         self._renderers = renderers or {}
         self._currentsong = currentsong or {}
         self._selected_source = selected_source
         self._selected_source_error = selected_source_error
+        self._paused_source = paused_source
 
     async def active_renderers(self) -> dict:
         return self._renderers
@@ -32,6 +34,9 @@ class FakeRenderer:
         if self._selected_source_error is not None:
             raise self._selected_source_error
         return self._selected_source
+
+    async def paused_source(self):
+        return self._paused_source
 
 
 class FakeAccountClient:

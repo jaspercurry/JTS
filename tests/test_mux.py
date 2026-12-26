@@ -33,7 +33,8 @@ from jasper.local_sources.spotify_router import (
     BuildResult,
     Router,
 )
-from jasper.local_sources.renderer import audible_source
+from jasper.local_sources.renderer import RendererClient, audible_source
+from jasper.tools.transport import make_transport_dispatcher
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_handoff import SourceHandoff
@@ -42,6 +43,7 @@ from jasper.volume.volume_persistence import VolumePersistence
 from ._async_wait import wait_signalled
 from .volume_coordinator_fixtures import _coord, _real_coord, pushes as pushes
 from ._log_events import event_field_maps, event_fields, event_records
+from ._spotify_tool_fakes import FakeAccountClient, FakeRouter, FakeSpotify
 from .fake_clock_fixtures import FakeClock
 
 # Shorthand for the snapshot tables below.
@@ -704,6 +706,44 @@ async def test_the_volume_coordinator_reads_the_winner_in_process(
         probes.play(source)
         await m._tick()
         assert await audible_source(backend) is source
+
+
+@pytest.mark.parametrize("action", ["play", "toggle"])
+@pytest.mark.parametrize("source", [S, A])
+async def test_resume_starts_the_source_that_was_paused(
+    mux, probes, monkeypatch, tmp_path, source, action,
+):
+    _stub_pauses(mux)
+    monkeypatch.setattr("jasper.local_sources.markers.MARKER_DIR", str(tmp_path))
+    (tmp_path / source.value).touch()
+    monkeypatch.setattr(
+        "jasper.local_sources.renderer.mux_socket_command",
+        AsyncMock(side_effect=lambda *_a, **_kw: mux._status_payload()),
+    )
+    monkeypatch.setattr("jasper.tools.transport.speaker_runtime_name", lambda: "JTS")
+    monkeypatch.setattr(
+        "jasper.tools.transport._airplay_remote_available", AsyncMock(return_value=True),
+    )
+    mpris = AsyncMock()
+    monkeypatch.setattr("jasper.tools.transport._mpris_call", mpris)
+    sp = FakeSpotify(devices={"devices": [{"id": "pi", "name": "JTS", "is_active": True}]})
+    dispatch = make_transport_dispatcher(
+        RendererClient(), FakeRouter(active_account=FakeAccountClient("jasper", sp)),
+    )
+    for playing in ((U,), (U, source), (source,), ()):
+        probes.play(*playing)
+        await mux._tick()
+
+    result = await dispatch(action)
+
+    assert (result.get("ok"), result["source"]) == (True, source.value)
+    if source is S:
+        sp.start_playback.assert_called_once_with(device_id="pi")
+        mpris.assert_not_awaited()
+    else:
+        mpris.assert_awaited_once_with("Play")
+        sp.start_playback.assert_not_called()
+    sp.pause_playback.assert_not_called()
 
 
 async def test_source_observations_serialize_probe_and_record(mux):
