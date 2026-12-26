@@ -24,7 +24,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Callable
 
-from jasper.platform.http_json import JsonBodyError, read_json_object
+from jasper.platform.http_json import JsonBodyError, RequestFailureAnswer, read_json_object
 from jasper.platform.log_event import log_event
 from jasper.platform import flight_recorder
 from jasper.platform.logging_setup import configure_logging
@@ -547,7 +547,7 @@ def _make_handler(
     return Handler
 
 
-class ControlHTTPServer(ThreadingHTTPServer):
+class ControlHTTPServer(RequestFailureAnswer, ThreadingHTTPServer):
     """Bounded ThreadingHTTPServer whose accept loop drives the watchdog.
 
     `service_actions()` runs on every `serve_forever()` poll (~0.5 s) **in the

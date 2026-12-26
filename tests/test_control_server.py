@@ -42,7 +42,7 @@ from jasper.identity.install_profile import install_profile_has_capability
 from jasper.multiroom import household_credential
 from jasper.platform.control_client import PEER_RESPONSE_MAX_BYTES, ControlError, ControlResponse
 from tests._async_wait import wait_until_sync
-from tests._log_events import event_records
+from tests._log_events import event_fields, event_records
 from tests.control_server_fixtures import (
     _explicit_passive_output_topology,
     _get,
@@ -243,6 +243,23 @@ def test_control_http_server_sheds_when_worker_cap_is_full():
         server.shutdown()
         server.server_close()
         http_thread.join(timeout=2)
+
+
+def test_a_route_that_raises_answers_500(monkeypatch, caplog):
+    def fail():
+        raise LookupError("boom")
+
+    monkeypatch.setattr(control_server.measurement_hold, "snapshot", fail)
+    server = ControlHTTPServer(("127.0.0.1", 0), _make_handler("127.0.0.1", 9, "/nonexistent.sock"))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert _get(f"http://127.0.0.1:{server.server_port}/measurement")[0] == 500
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert event_fields(caplog, "web.request_failed")["error"] == "LookupError"
 
 
 def test_control_http_server_coalesces_overload_logs(caplog):

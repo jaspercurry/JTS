@@ -2,12 +2,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""JSON over a stdlib request handler, for the settings pages and jasper-control."""
+"""The HTTP seam that the settings pages and jasper-control share: one strict JSON
+body reader, and a 500 for a route that raises."""
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
+import sys
 from http.server import BaseHTTPRequestHandler
 from typing import Any
+
+from jasper.platform.log_event import log_event
+
+logger = logging.getLogger(__name__)
 
 
 class JsonBodyError(ValueError):
@@ -69,3 +77,29 @@ def read_json_object(
     if not isinstance(parsed, dict):
         raise JsonBodyError("non_object", "JSON body must be an object")
     return parsed
+
+
+_REQUEST_FAILED = (
+    b"HTTP/1.0 500 Internal Server Error\r\n"
+    b"Content-Length: 0\r\n"
+    b"Connection: close\r\n\r\n"
+)
+
+
+class RequestFailureAnswer:
+    """Mix into a server, ahead of its ``socketserver`` base."""
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Answer 500 and log one event, where socketserver would print to stderr and drop
+        the connection. A hung-up client is no event."""
+        exc = sys.exc_info()[1]
+        if not isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+            log_event(
+                logger,
+                "web.request_failed",
+                level=logging.ERROR,
+                exc_info=True,
+                error=type(exc).__name__,
+            )
+        with contextlib.suppress(OSError):
+            request.sendall(_REQUEST_FAILED)
