@@ -13,7 +13,6 @@ import urllib.parse
 import urllib.request
 from email.message import Message
 from io import BytesIO
-from pathlib import Path
 from typing import Any
 
 
@@ -229,10 +228,4 @@ def assert_verify_uses_constant_time_compare(monkeypatch, tmp_path, module, file
     assert module.verify("wrong") is False
     assert calls == [(b"wrong", secret.encode())]
 
-
-_SOUND_JS_DIR = (
-    Path(__file__).resolve().parent.parent
-    / "deploy" / "assets" / "sound-profile" / "js"
-)
-_SOUND_PAGE_JS_SIBLINGS = frozenset({"eq-math.js"})
 

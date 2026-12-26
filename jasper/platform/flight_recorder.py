@@ -31,7 +31,7 @@ import time
 from jasper.platform import debug_mode
 from jasper.platform.logging_setup import REDACTING_FILTER
 
-logger = logging.getLogger("jasper.flight_recorder")
+logger = logging.getLogger(__name__)
 
 DEFAULT_CAPACITY = 1000  # stores formatted lines (~0.3 KB) -> ~0.3 MB/daemon
 FLUSH_LEVEL = logging.WARNING

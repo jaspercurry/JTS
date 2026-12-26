@@ -26,7 +26,7 @@ from pathlib import Path
 
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.env_file")
+logger = logging.getLogger(__name__)
 
 # A real assignment ``(key, value)``, or a line preserved verbatim (comment,
 # blank, malformed) as ``(raw, None)``.

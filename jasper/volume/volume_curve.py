@@ -28,7 +28,7 @@ from jasper.camilla.volume_floor import (
     normalize_volume_floor_db,
 )
 
-logger = logging.getLogger("jasper.volume_curve")
+logger = logging.getLogger(__name__)
 
 MUTE_DB_EPSILON = 1e-6
 

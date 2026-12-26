@@ -161,14 +161,13 @@ def read_active_speaker_setup_status(
     except OutputTopologyError as exc:
         read_error = str(exc)
     if topology is not None and crossover_speaker_groups(topology):
-        from .baseline_profile import load_applied_baseline_profile_state  # lazy: passive speakers skip baseline imports
+        from .baseline_profile import applied_record_unreadable, load_applied_baseline_profile_state  # lazy: passive speakers skip baseline imports
 
         if active_config_path is None:
             active_config_path = active_config_path_from_statefile()
-        try:
-            applied_profile = load_applied_baseline_profile_state()
-        except _READINESS_DERIVATION_ERRORS as exc:
-            read_error = type(exc).__name__
+        applied_profile = load_applied_baseline_profile_state()
+        if applied_profile is None and applied_record_unreadable():
+            read_error = "apply a tune again to replace it"
     status = readiness_snapshot(
         topology, applied_profile=applied_profile,
         active_config_path=active_config_path, read_error=read_error,

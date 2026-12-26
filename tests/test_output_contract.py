@@ -13,12 +13,13 @@ from jasper.active_speaker.output_contract import (
     ring_channels_for_topology,
     topology_allows_flat_dac_graph,
 )
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from jasper.output.topology import OutputTopology
 
 from tests.active_speaker_fixtures import (
     _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology,
     _topology,
 )
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 
 # --- Ring-B eligibility ------------------------------------------------------
@@ -28,13 +29,7 @@ def test_a_mono_topology_with_issues_still_supports_no_ring():
     # Eligibility is gated on a CLEAN contract for mono exactly as for stereo.
     unassigned = _topology(
         [
-            {
-                "id": "mono",
-                "label": "Mono speaker",
-                "kind": "mono",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range"}],
-            }
+            saved_group("mono", physical_output_index=None),
         ],
         {"mono_group_id": "mono"},
     )
@@ -108,80 +103,34 @@ def test_roleful_topology_has_no_ring_width_despite_a_declared_active_lane():
 # _active_topology / _subwoofer_topology).
 
 
+_ONE_APPLE_CARD = {
+    "card_id": "A",
+    "child_devices": [{
+        "child_id": "apple_dac_1",
+        "device_id": "apple_usb_c_dongle",
+        "device_label": "Apple USB-C audio adapter",
+        "physical_output_indexes": [0, 1],
+        "serial": "DWH00000000000002",
+        "card_id": "A",
+    }],
+}
+
+
 def _apple_dongle_shipped_default() -> OutputTopology:
     """The out-of-box shipped-default Apple USB-C dongle topology."""
-    return OutputTopology.from_mapping(
-        {
-            "artifact_schema_version": 1,
-            "kind": OUTPUT_TOPOLOGY_KIND,
-            "topology_id": "default",
-            "name": "Speaker outputs",
-            "status": "draft",
-            "hardware": {
-                "device_id": "apple_usb_c_dongle",
-                "device_label": "Apple USB-C audio adapter",
-                "physical_output_count": 2,
-                "card_id": "A",
-                "child_devices": [
-                    {
-                        "child_id": "apple_dac_1",
-                        "device_id": "apple_usb_c_dongle",
-                        "device_label": "Apple USB-C audio adapter",
-                        "physical_output_indexes": [0, 1],
-                        "serial": "DWH00000000000002",
-                        "card_id": "A",
-                    },
-                ],
-                "outputs": [
-                    {"index": 0, "human_label": "Left", "terminal_label": "1",
-                     "state": "unused"},
-                    {"index": 1, "human_label": "Right", "terminal_label": "2",
-                     "state": "unused"},
-                ],
-            },
-            "speaker_groups": [],
-            "routing": {},
-        }
-    )
+    return saved_topology(hardware=saved_hardware(
+        "apple_usb_c_dongle", **_ONE_APPLE_CARD,
+        outputs=[
+            {"index": 0, "human_label": "Left", "terminal_label": "1", "state": "unused"},
+            {"index": 1, "human_label": "Right", "terminal_label": "2", "state": "unused"},
+        ],
+    ))
 
 
 def _apple_dongle_with_stale_subwoofer() -> OutputTopology:
     """A plain Apple dongle box carrying a STALE subwoofer speaker_group."""
-    return OutputTopology.from_mapping(
-        {
-            "artifact_schema_version": 1,
-            "kind": OUTPUT_TOPOLOGY_KIND,
-            "topology_id": "default",
-            "name": "Speaker outputs",
-            "status": "draft",
-            "hardware": {
-                "device_id": "apple_usb_c_dongle",
-                "device_label": "Apple USB-C audio adapter",
-                "physical_output_count": 2,
-                "card_id": "A",
-                "child_devices": [
-                    {
-                        "child_id": "apple_dac_1",
-                        "device_id": "apple_usb_c_dongle",
-                        "device_label": "Apple USB-C audio adapter",
-                        "physical_output_indexes": [0, 1],
-                        "serial": "DWH00000000000002",
-                        "card_id": "A",
-                    },
-                ],
-            },
-            "speaker_groups": [
-                {
-                    "id": "sub",
-                    "label": "Subwoofer",
-                    "kind": "subwoofer",
-                    "mode": "subwoofer",
-                    "channels": [{"role": "subwoofer", "physical_output_index": 0}],
-                }
-            ],
-            "routing": {"subwoofer_group_ids": ["sub"]},
-        }
-    )
+    return saved_topology(
+        saved_group("subwoofer"), hardware=saved_hardware("apple_usb_c_dongle", **_ONE_APPLE_CARD))
 
 
 def test_shipped_default_apple_dongle_is_parked_until_layout_is_saved():

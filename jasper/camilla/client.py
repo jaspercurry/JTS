@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 # time. (Production code instantiates CamillaController in voice_daemon /
 # web setup / control server; tests use fakes.)
 
-logger = logging.getLogger("jasper.camilla")
+logger = logging.getLogger(__name__)
 
 MIN_MAIN_VOLUME_DB = -150.0
 MAX_MAIN_VOLUME_DB = DEFAULT_VOLUME_LIMIT_DB

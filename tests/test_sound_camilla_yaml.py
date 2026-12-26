@@ -14,6 +14,7 @@ from jasper.sound.camilla_yaml import (
     extract_room_peqs_from_config_text,
 )
 from jasper.sound.profile import SimpleEq, SoundProfile, build_sound_filters
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 
 def test_sound_config_preserves_room_peqs_before_preference_eq():
@@ -32,7 +33,7 @@ def test_sound_config_preserves_room_peqs_before_preference_eq():
     assert "volume_limit: 0.0" in yaml
     assert 'device: "jts_ring_playback"' in yaml
     assert "room_peq_1:" in yaml
-    assert "  sound_preamp:" in yaml  # default trim 0: boosts boost
+    assert "  sound_preamp:" in yaml  # default trim is 0
     assert "sound_curve_bass:" in yaml
     assert "type: Lowshelf" in yaml
     assert "type: Highshelf" in yaml
@@ -43,15 +44,8 @@ def test_sound_config_preserves_room_peqs_before_preference_eq():
 
 
 def test_emit_sound_config_writes_group_readable_file(tmp_path):
-    # Regression (false "bond degraded" incident, 2026-06-21): the bonded-leader
-    # config grouping_leader.yml is written by emit_sound_config and read off-disk
-    # by the non-root jasper-control /state leader-pipe health check
-    # (active_leader_pipe_path). The old hand-rolled writer left it at the
-    # NamedTemporaryFile default 0600, so after the WS1 non-root drop jasper-control
-    # (group jasper) could not read it -> /state falsely reported the bond
-    # "degraded — stream is silent" while audio was flowing. The writer now
-    # delegates to atomic_write_text(mode=0o640), matching the active-speaker
-    # emitter. Pin the group-readable mode so a non-root reader keeps working.
+    # The non-root jasper-control reads this file for /state. With 0600 it
+    # reported a healthy bond as "degraded".
     import os
     import stat
 
@@ -76,8 +70,8 @@ def test_disabled_sound_config_bypasses_preference_eq_but_keeps_room_peqs():
     )
 
     assert "room_peq_1:" in yaml
-    # Bypass is spelled as values: the curve's filters stay in the graph at
-    # 0 dB so toggling bypass is a parameter write, not a pipeline change.
+    # The filters stay in the graph at 0 dB, so bypass is a parameter write, not a
+    # pipeline change.
     assert "sound_curve_bass:" in yaml
     assert not [
         spec for spec in build_sound_filters(profile)
@@ -98,7 +92,6 @@ def test_output_trim_emits_single_preamp_before_filters():
 
 
 def test_default_preamp_is_inert_so_boosts_boost():
-    """No trim configured means the preamp is present and 0 dB, not absent."""
     profile = SoundProfile(enabled=True, simple_eq=SimpleEq(bass_db=6.0))
     yaml = emit_sound_config(profile)
 
@@ -109,7 +102,6 @@ def test_default_preamp_is_inert_so_boosts_boost():
 
 
 def test_a_configured_trim_applies_even_on_a_flat_profile():
-    """The dropped promise, pinned in the direction it now runs."""
     yaml = emit_sound_config(
         SoundProfile(enabled=True, curve_id="flat"), output_trim_db=6.0
     )
@@ -123,7 +115,7 @@ def _legacy_correction_config_text(
     *,
     peqs_right: list[PeqFilter] | None = None,
 ) -> str:
-    """Minimal historical correction-emitter shape for parser compatibility."""
+    """The `peq_` names of the older correction config, which the parser accepts."""
     lines = ["---", "filters:"]
     for prefix, filters in (("peq_", peqs), ("peq_r", peqs_right or [])):
         for i, peq in enumerate(filters, start=1):
@@ -153,8 +145,6 @@ def test_extract_room_peqs_from_legacy_correction_config():
 
 
 def test_extract_room_peqs_from_legacy_right_channel_config_warns(caplog):
-    """Historical standalone correction configs used peq_r* for the
-    leader-bake right channel."""
     import logging
 
     old_yaml = _legacy_correction_config_text(
@@ -191,23 +181,17 @@ def test_extract_room_peqs_ignores_sound_peaking_filters():
     ]
 
 
-# ---------------------------------------------------------------------------
-# room_peqs_right — the multi-room leader-bake axis.
-# Only the ROOM segment is per-channel (per-seat correction); preference EQ
-# is shared household taste and stays identical on both chains.
-# ---------------------------------------------------------------------------
+# room_peqs_right: only the ROOM segment differs per channel. Preference EQ is the
+# same on both.
 
 
 def _pipeline_chains(yaml: str) -> list[str]:
-    """The two per-channel `names: [...]` pipeline lines, in channel order."""
     return [
         line for line in yaml.splitlines() if line.startswith("    names: [")
     ]
 
 
 def test_solo_sound_pipeline_unchanged_without_room_peqs_right():
-    """The solo-impact contract: no room_peqs_right ⇒ both channels carry
-    the SAME chain and no right-channel room filter exists anywhere."""
     profile = SoundProfile(
         enabled=True,
         curve_id="harman",
@@ -238,24 +222,20 @@ def test_room_peqs_right_bakes_per_seat_room_segment_with_shared_tail():
         output_trim_db=4.0,
     )
     left, right = _pipeline_chains(yaml)
-    # Per-seat ROOM segments differ…  The right seat carries a +1 dB boost,
-    # so a shared room_headroom rides the tail (audio-safety; see
-    # test_room_boost_emits_headroom_preamp).
+    # The right seat has a +1 dB boost, so both chains share one room_headroom.
     assert left.startswith("    names: [room_peq_1, room_headroom, sound_preamp,")
     assert right.startswith(
         "    names: [room_peq_r1, room_peq_r2, room_headroom, sound_preamp,"
     )
-    # …the preference tail (preamp + curve/EQ + flat) is IDENTICAL…
     assert left.split("sound_preamp", 1)[1] == right.split("sound_preamp", 1)[1]
-    # …and shared filters are DEFINED once (referenced by both chains).
     assert yaml.count("sound_preamp:") == 1
     assert yaml.count("room_headroom:") == 1
     assert "room_peq_r1:" in yaml and "room_peq_r2:" in yaml
 
 
 def test_room_peqs_right_empty_bakes_flat_right_room_segment():
-    """[] is distinct from None: an uncalibrated follower's room segment
-    ships FLAT, never the leader's wrong-room curve."""
+    """[] is not None: a follower with no calibration gets a FLAT room segment,
+    never the leader's curve."""
     profile = SoundProfile(
         enabled=False, curve_id="bk", simple_eq=SimpleEq(bass_db=6.0)
     )
@@ -269,12 +249,9 @@ def test_room_peqs_right_empty_bakes_flat_right_room_segment():
     assert "room_peq_r" not in yaml
 
 
-# --- Audio-safety: room-correction boost headroom ---------------------------
-# Room-correction BOOSTS raise specific bands with no compensating attenuation,
-# so a hot note in a boosted band can clip above full scale. The emitter pulls
-# the whole signal down by the room chain's netted peak plus the 1.0 dB margin
-# (ADR-0399). Cuts-only correction never leaves unity, so the trim emits
-# nothing and the config stays byte-identical.
+# A room BOOST can clip above full scale. The emitter lowers the whole signal by
+# the netted peak of the room chain plus a 1.0 dB margin (ADR-0399). Cuts alone
+# never go above unity, so they emit nothing.
 def test_cuts_only_room_correction_emits_no_headroom():
     profile = SoundProfile(enabled=False, curve_id="bk", simple_eq=SimpleEq())
     yaml = emit_sound_config(
@@ -298,27 +275,24 @@ def test_room_boost_emits_headroom_preamp_so_net_gain_stays_at_unity():
             PeqFilter(freq=120.0, q=4.0, gain=1.0),  # boost
         ],
     )
-    # The netted peak is 1.9355 dB, under the 3 dB sum of the boosts; plus the
-    # 1.0 dB margin, the headroom preamp is -2.9355 dB.
+    # The netted peak is 1.9355 dB, less than the 3 dB sum of the boosts. With the
+    # 1.0 dB margin the preamp is -2.9355 dB.
     assert "room_headroom:" in yaml
     assert "gain: -2.9355" in yaml
-    # …and it rides the chain right after the room PEQs.
     assert _room_prefix(yaml) == [
         "room_peq_1", "room_peq_2", "room_peq_3", "room_headroom",
     ]
 
 
 def test_room_headroom_trims_by_the_louder_channel_for_leader_bake():
-    """Asymmetric per-seat correction: the shared headroom must protect the
-    louder channel so neither can clip."""
+    """The louder channel sets the shared headroom, so that neither can clip."""
     profile = SoundProfile(enabled=False, curve_id="bk", simple_eq=SimpleEq())
     yaml = emit_sound_config(
         profile,
         room_peqs=[PeqFilter(freq=50.0, q=4.0, gain=1.0)],        # +1 left
         room_peqs_right=[PeqFilter(freq=90.0, q=4.0, gain=3.0)],  # +3 right (louder)
     )
-    # Trim by the louder (+3 dB) channel plus the 1.0 dB margin, defined once
-    # and shared by both chains.
+    # +3 dB plus the 1.0 dB margin.
     assert yaml.count("room_headroom:") == 1
     assert "gain: -4.0000" in yaml
     left, right = _pipeline_chains(yaml)
@@ -326,9 +300,6 @@ def test_room_headroom_trims_by_the_louder_channel_for_leader_bake():
 
 
 def test_extract_room_peqs_skips_right_channel_filters_and_warns(caplog):
-    """The extractor serves the SOLO re-emit path: it must return the
-    left/solo chain only and stay blind to leader-bake right-channel
-    filters (the leader apply path composes from stored profiles)."""
     import logging
 
     yaml = emit_sound_config(
@@ -339,7 +310,6 @@ def test_extract_room_peqs_skips_right_channel_filters_and_warns(caplog):
     with caplog.at_level(logging.WARNING):
         extracted = extract_room_peqs_from_config_text(yaml)
     assert extracted == [PeqFilter(freq=80.0, q=4.0, gain=-3.0)]
-    # Stable, parseable event= line (house observability style), not prose.
     assert any(
         "event=sound.extract_room_peqs" in record.message
         and "result=right_channel_ignored" in record.message
@@ -348,8 +318,6 @@ def test_extract_room_peqs_skips_right_channel_filters_and_warns(caplog):
 
 
 def test_extract_room_peqs_stays_quiet_on_solo_configs(caplog):
-    """No right-channel filters ⇒ no warning — the solo path must not
-    acquire log noise (solo-impact contract)."""
     import logging
 
     yaml = emit_sound_config(
@@ -365,9 +333,6 @@ def test_extract_room_peqs_stays_quiet_on_solo_configs(caplog):
 
 
 def test_playback_pipe_path_emits_file_sink_for_the_bonded_leader():
-    """The bonded-leader playback axis: playback becomes a File sink
-    writing the shared stereo program to snapserver's FIFO; capture and
-    the rest of the config are untouched."""
     yaml = emit_sound_config(
         SoundProfile(enabled=True, curve_id="harman", simple_eq=SimpleEq()),
         room_peqs=[PeqFilter(freq=80.0, q=4.0, gain=-3.0)],
@@ -378,18 +343,12 @@ def test_playback_pipe_path_emits_file_sink_for_the_bonded_leader():
     assert "type: File" in yaml
     assert 'filename: "/run/jasper-snapserver/snapfifo"' in yaml
     assert "enable_rate_adjust: false" in yaml
-    # The ALSA loopback sink is fully replaced…
     assert 'device: "jts_ring_playback"' not in yaml
-    # …but the capture side stays the emitter's default, Ring A.
     assert 'device: "jts_ring_capture"' in yaml
-    # Loud-output safety survives the sink swap.
     assert "volume_limit: 0.0" in yaml
 
 
 def test_playback_pipe_path_none_is_byte_identical_solo():
-    """The solo-impact contract for the new axis: omitting it and passing
-    the explicit default produce the SAME BYTES as each other (and the
-    emitted config still carries the ALSA loopback sink)."""
     profile = SoundProfile(
         enabled=True, curve_id="harman", simple_eq=SimpleEq(bass_db=2.0)
     )
@@ -405,8 +364,8 @@ def test_playback_pipe_path_none_is_byte_identical_solo():
 
 
 def test_playback_pipe_path_requires_rate_adjust_off():
-    """A File sink has no output clock — rate_adjust has nothing to steer,
-    and the synced chain's ONE rate-tracker is snapclient."""
+    """A File sink has no output clock, and snapclient is the only rate tracker of
+    the synced chain."""
     import pytest
 
     with pytest.raises(ValueError, match="enable_rate_adjust=False"):
@@ -418,33 +377,26 @@ def test_playback_pipe_path_requires_rate_adjust_off():
 
 
 def test_playback_pipe_path_format_stays_pinned_regardless_of_playback_format():
-    """D4 (wide-output-path program): the pipe sink's format is
-    DEFAULT_PIPE_SINK_FORMAT, decoupled from playback_format."""
     yaml = emit_sound_config(
         SoundProfile(enabled=False),
         enable_rate_adjust=False,
         playback_pipe_path="/run/jasper-snapserver/snapfifo",
     )
-    # Scope the assertion to the playback BLOCK — the capture block legitimately
-    # emits format: S32_LE always (DEFAULT_CAPTURE_FORMAT, unrelated to this
-    # axis), so a whole-document substring check would false-pass here.
+    # Look only at the playback block: capture always has format S32_LE.
     playback_block = yaml.split("playback:", 1)[1]
     assert "type: File" in playback_block
     assert "format: S16_LE" in playback_block
 
 
 def test_playback_pipe_path_with_explicit_playback_format_raises_regardless_of_value():
-    """The ValueError case: playback_format is not applicable to a pipe sink
-    at all, so passing it EXPLICITLY — even a value that happens to equal
-    today's DEFAULT_PLAYBACK_FORMAT — is refused."""
+    """The guard looks at whether the argument is given, not at its value."""
     import pytest
 
     with pytest.raises(ValueError, match="different axes"):
         emit_sound_config(
             SoundProfile(enabled=False),
             enable_rate_adjust=False,
-            playback_format="S16_LE",  # == today's DEFAULT_PLAYBACK_FORMAT —
-            # still refused: the guard is presence-based, not value-based.
+            playback_format="S16_LE",
             playback_pipe_path="/run/jasper-snapserver/snapfifo",
         )
 
@@ -452,13 +404,8 @@ def test_playback_pipe_path_with_explicit_playback_format_raises_regardless_of_v
 def test_playback_pipe_path_omitted_never_raises_even_after_the_default_rebinds(
     monkeypatch,
 ):
-    """SF1 regression (PR-1 gate review): the bug this reproduces — a caller
-    that omits playback_format entirely (the ONLY calling convention every
-    production caller uses) must NEVER raise, even if DEFAULT_PLAYBACK_FORMAT
-    is rebound after this module was imported (the exact scenario a
-    ``!= DEFAULT_PLAYBACK_FORMAT`` body-level comparison gets wrong, because
-    it compares a LIVE global against playback_format's def-time-bound
-    default — two different bindings the moment they diverge)."""
+    """A `!= DEFAULT_PLAYBACK_FORMAT` check would compare the live global with the
+    default bound at definition time, and refuse callers that pass nothing."""
     import jasper.sound.camilla_yaml as camilla_yaml
 
     monkeypatch.setattr(camilla_yaml, "DEFAULT_PLAYBACK_FORMAT", "S32_LE")
@@ -466,15 +413,12 @@ def test_playback_pipe_path_omitted_never_raises_even_after_the_default_rebinds(
         SoundProfile(enabled=False),
         enable_rate_adjust=False,
         playback_pipe_path="/run/jasper-snapserver/snapfifo",
-        # playback_format deliberately omitted.
     )
     playback_block = yaml.split("playback:", 1)[1]
-    assert "format: S16_LE" in playback_block  # DEFAULT_PIPE_SINK_FORMAT, untouched
+    assert "format: S16_LE" in playback_block  # DEFAULT_PIPE_SINK_FORMAT
 
 
 def test_channel_delays_emit_delay_filters_only_on_distinct_room_chains():
-    """Time-of-arrival correction is a room/pair axis: it uses CamillaDSP
-    Delay filters, no gain, and requires explicit L/R chains."""
     yaml = emit_sound_config(
         SoundProfile(enabled=False),
         room_peqs=[],
@@ -541,20 +485,9 @@ def test_solo_default_uses_alsa_capture_without_resampler():
     assert "type: File" not in yaml
 
 
-# --- ring flat config emitter (shm_ring statefile seed, P2) -------------------
-
-
 def test_the_flat_startup_graph_names_both_ring_devices_s32le(monkeypatch):
-    # RENAMED from ..._s16le: jasper.route.ring_wire.resolve_ring_wire()'s
-    # default flipped WIDE in PR #2601, and the cutover emitter has no way
-    # to take an explicit wire — it always resolves through that function
-    # (unlike jasper.fanin.ring_conf.render_ring_conf_wire, which takes a RingWire
-    # parameter directly). The resolved wire is PINNED here via monkeypatch
-    # rather than left to the ambient default: resolve_ring_wire() reads
-    # /etc/jasper/jasper.env and /var/lib/jasper/fanin.env file-fresh, and a
-    # real one of either on the host running the suite (a Pi, or a dev laptop
-    # that ever ran the installer) would reach this test — the same hazard
-    # tests/test_fanin_coupling_reconcile.py's setup fixture documents.
+    # Without this patch, resolve_ring_wire() reads the host's own
+    # /etc/jasper/jasper.env and /var/lib/jasper/fanin.env.
     import jasper.fanin.coupling as fc
     import jasper.route.ring_wire as ring_wire
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
@@ -570,8 +503,6 @@ def test_the_flat_startup_graph_names_both_ring_devices_s32le(monkeypatch):
         ),
     )
     yaml = emit_flat_outputd_cutover_config()
-    # Capture = Ring A (jts_ring_capture), playback = Ring B (jts_ring_playback),
-    # both S32_LE ALSA devices — the end-to-end ring topology.
     capture = yaml.split("  capture:\n", 1)[1].split("\n  playback:\n", 1)[0]
     playback = yaml.split("\n  playback:\n", 1)[1].split("\nfilters:\n", 1)[0]
     assert 'device: "jts_ring_capture"' in capture
@@ -580,78 +511,28 @@ def test_the_flat_startup_graph_names_both_ring_devices_s32le(monkeypatch):
     assert 'device: "jts_ring_playback"' in playback
     assert "format: S32_LE" in playback
     assert "type: Alsa" in playback
-    # Ring graph geometry is the hardware-validated low-latency shape.
     assert "chunksize: 128" in yaml
     assert "queuelimit: 1" in yaml
     assert "target_level: 128" in yaml
     assert "enable_rate_adjust: false" in yaml
-    # It is the disabled (flat) profile — no preference EQ filters.
     assert "volume_limit: 0.0" in yaml
 
 
-def _mono_topology(output_index: int):
-    from jasper.output.topology import OutputTopology
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "mono",
-        "name": "Mono passive output",
-        "status": "verified",
-        "hardware": {
-            "device_id": "innomaker_hifi_amp_pro",
-            "device_label": "InnoMaker HiFi AMP Pro",
-            "card_id": "sndrpimerusamp",
-            "physical_output_count": 2,
-        },
-        "speaker_groups": [{
-            "id": "main",
-            "label": "Main speaker",
-            "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{
-                "role": "full_range",
-                "physical_output_index": output_index,
-                "identity_verified": True,
-            }],
-        }],
-        "routing": {"mono_group_id": "main"},
-    })
+def _mono_topology(output_index: int, hardware: dict | None = None):
+    return saved_topology(
+        saved_group("mono", first=output_index),
+        hardware=hardware or saved_hardware("innomaker_hifi_amp_pro", card_id="sndrpimerusamp"),
+    )
 
 
 def _stereo_topology():
-    from jasper.output.topology import OutputTopology
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "stereo",
-        "name": "Stereo passive output",
-        "status": "verified",
-        "hardware": {
-            "device_id": "innomaker_hifi_amp_pro",
-            "device_label": "InnoMaker HiFi AMP Pro",
-            "card_id": "sndrpimerusamp",
-            "physical_output_count": 2,
-        },
-        "speaker_groups": [
-            {
-                "id": "left", "label": "Left", "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            },
-            {
-                "id": "right", "label": "Right", "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 1}],
-            },
-        ],
-        "routing": {"main_left_group_id": "left", "main_right_group_id": "right"},
-    })
+    return saved_topology(
+        saved_group("left"), saved_group("right", first=1),
+        hardware=saved_hardware("innomaker_hifi_amp_pro", card_id="sndrpimerusamp"),
+    )
 
 
 def _room_prefix(yaml_text: str, channel: int = 0) -> list[str]:
-    """The chain's ROOM segment: everything before the preference frame."""
     names = _pipeline_names(yaml_text, channel)
     inner = names.split("[", 1)[1].rsplit("]", 1)[0]
     chain = [n.strip() for n in inner.split(",")]
@@ -659,7 +540,6 @@ def _room_prefix(yaml_text: str, channel: int = 0) -> list[str]:
 
 
 def _pipeline_names(yaml_text: str, channel: int) -> str:
-    """The ``names: [...]`` line of the Filter step targeting ``channel``."""
     lines = yaml_text.splitlines()
     for index, line in enumerate(lines):
         if line.strip() == f"channels: [{channel}]":
@@ -675,14 +555,12 @@ def test_mono_on_output_0_renders_channel_1_hard_muted():
     yaml = emit_flat_outputd_cutover_config(topology=_mono_topology(0))
 
     mute = output_commission_mute_name(1)
-    # The ALSA device stays at the hardware width — outputd negotiates 2ch on
-    # the InnoMaker; the silence lives in the graph, not the device.
+    # The device stays 2 channels wide; the graph makes the silence.
     assert "channels: 2" in yaml
     assert f"  {mute}:\n    type: Gain" in yaml
     assert f"gain: {STARTUP_MUTE_GAIN_DB:.4f}" in yaml
     assert "mute: true" in yaml
-    # Terminal: the mute is the LAST name in its channel's chain, and the
-    # claimed channel keeps its ordinary chain untouched.
+    # The mute must be the LAST name in its chain.
     assert _pipeline_names(yaml, 1).endswith(f"{mute}]")
     assert _room_prefix(yaml, 0) == []
     assert output_commission_mute_name(0) not in yaml
@@ -703,9 +581,8 @@ def test_mono_on_output_1_renders_channel_0_hard_muted():
 def test_stereo_and_unconfigured_topologies_render_byte_identical_flat_config():
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
-    # Rendering is intentionally topology-shape-only: a saved stereo topology
-    # and a fresh empty draft produce identical flat bytes. The runtime contract
-    # separately refuses to SELECT this artifact for an unconfigured speaker.
+    # The runtime contract refuses to SELECT this file for a speaker that is not
+    # configured.
     baseline = emit_flat_outputd_cutover_config(topology=new_topology_draft())
 
     assert emit_flat_outputd_cutover_config(topology=_stereo_topology()) == baseline
@@ -721,28 +598,7 @@ def _unconfigured_draft():
 
 
 def _mono_past_the_graph_topology():
-    """A mono cabinet on output 5 of a wide DAC: a claim no graph channel reaches."""
-    from jasper.output.topology import OutputTopology
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "far",
-        "name": "Mono on a high output",
-        "status": "verified",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": [{
-            "id": "main", "label": "Main speaker", "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 5}],
-        }],
-        "routing": {"mono_group_id": "main"},
-    })
+    return _mono_topology(5, saved_hardware(card_id="DAC8"))
 
 
 def _master_gain_mapping(doc) -> dict[int, list[dict]]:
@@ -771,7 +627,6 @@ def _channel_filter_names(doc, channel: int) -> list[str]:
 def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_output(
     make_topology, fold_output
 ):
-    """One full-range speaker on a 2-channel amp must hear the WHOLE program."""
     import yaml as yaml_lib
 
     from jasper.active_speaker.camilla_names import output_commission_mute_name
@@ -782,10 +637,8 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
         emit_flat_outputd_cutover_config(topology=make_topology())
     )
 
-    # Non-negotiable on every shape: the master fader can never boost.
+    # Hearing safety: the master fader can never boost.
     assert doc["devices"]["volume_limit"] == 0.0
-    # Capture and playback stay at the DAC's real stereo width. The fold lives
-    # in the graph; the device is never narrowed.
     assert doc["devices"]["capture"]["channels"] == 2
     assert doc["devices"]["playback"]["channels"] == 2
 
@@ -801,9 +654,7 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
         else:
             assert sources == [{"channel": dest, "gain": 0, "inverted": False}]
 
-    # The fold's other half: the unclaimed output stays terminally hard muted.
-    # Folding without it would sum the program onto the claimed output AND
-    # leave raw program on one the topology never declared.
+    # The output that nobody claims stays muted, or it would play raw program.
     for channel in (0, 1):
         names = _channel_filter_names(doc, channel)
         expect_muted = fold_output is not None and channel != fold_output
@@ -814,12 +665,10 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
 
 
 def test_mono_fold_is_refused_when_it_would_leave_an_output_live():
-    """The fold and the complement mute are two halves of one answer."""
-    # Fold with no mute at all: channel 1 stays live on an undeclared output.
     with pytest.raises(ValueError):
         emit_sound_config(SoundProfile(enabled=False), mono_fold_output=0)
-    # An out-of-width destination needs no guard of its own: it leaves an
-    # in-width channel unmuted and trips the same one.
+    # A destination outside the width needs no guard of its own: it leaves a
+    # channel unmuted.
     with pytest.raises(ValueError):
         emit_sound_config(
             SoundProfile(enabled=False),
@@ -851,26 +700,15 @@ def test_muted_outputs_none_and_empty_are_byte_identical_to_default():
 
 
 def test_muted_outputs_leaves_the_CLAIMED_channel_byte_identical():
-    """Muting one channel must not perturb the other's chain."""
     profile = SoundProfile(enabled=False)
     baseline = emit_sound_config(profile)
     width_matched = emit_sound_config(profile, muted_outputs=[1])
 
     assert _pipeline_names(width_matched, 0) == _pipeline_names(baseline, 0)
-    # Everything above the `filters:` block (devices, samplerate, volume_limit,
-    # capture/playback) is untouched, and so is the mixer.
     assert width_matched.split("filters:")[0] == baseline.split("filters:")[0]
     assert width_matched.split("mixers:")[1].split("pipeline:")[0] == (
         baseline.split("mixers:")[1].split("pipeline:")[0]
     )
-
-
-# --- the production call shape ------------------------------------------------
-#
-# deploy/install.sh calls emit_flat_outputd_cutover_config with out_path ONLY,
-# so `topology=None` -> flat_graph_channel_plan(None) ->
-# load_output_topology_strict(). That is the branch a real box executes; every
-# other test here injects a topology and skips it.
 
 
 def _write_topology_artifact(tmp_path, monkeypatch, payload) -> None:
@@ -891,8 +729,6 @@ def test_production_call_shape_reads_the_saved_topology_from_disk(
 
     yaml = emit_flat_outputd_cutover_config()
 
-    # Mono on output 0 means channel 1 is hard-muted, and the mute is TERMINAL
-    # — last in its chain, after the preference frame.
     assert _pipeline_names(yaml, 1).endswith(
         f"flat, {output_commission_mute_name(1)}]"
     )
@@ -902,7 +738,6 @@ def test_production_call_shape_reads_the_saved_topology_from_disk(
 def test_production_call_shape_missing_topology_renders_the_golden(
     tmp_path, monkeypatch
 ):
-    """A fresh box has no topology artifact — it must boot the golden graph."""
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     monkeypatch.setenv(
@@ -917,7 +752,6 @@ def test_production_call_shape_missing_topology_renders_the_golden(
 def test_production_call_shape_corrupt_topology_renders_the_golden_without_raising(
     tmp_path, monkeypatch
 ):
-    """A corrupt topology must not take the RENDER down."""
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     artifact = tmp_path / "output_topology.json"

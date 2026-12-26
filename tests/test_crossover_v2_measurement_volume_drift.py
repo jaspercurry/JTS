@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Driver and summed playback must prove the fader before emitting audio."""
+"""Driver and summed playback must prove the fader before any audio."""
 
 from __future__ import annotations
 
@@ -41,44 +41,33 @@ from tests._log_events import event_field_maps, event_fields, event_records
 
 LATCH_LOGGER = "jasper.active_speaker.fader_hold"
 
-#: The campaign's own numbers, so a reader can line the fixtures up with the
-#: banked evidence: the plan declared this, the fader sat at HOUSEHOLD_DB, and
-#: the gap is the 8.712 dB a per-octave fit of the banked curves recovered.
+#: From a real session: the plan declared one level and the fader sat 8.712 dB below it.
 DECLARED_DB = -12.5
 HOUSEHOLD_DB = -21.212124
-
-
-# --------------------------------------------------------------------------- #
-# the primitive: one agreement test, one hold
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize(
     ("observed", "agrees"),
     [
         (DECLARED_DB, True),
-        # The two live reads in the campaign's own evidence differ at µdB
-        # level between captures; the tolerance has to pass those and nothing
-        # a household could hear.
+        # Two live reads can differ at the microdB level.
         (DECLARED_DB + 1e-6, True),
         (DECLARED_DB - 0.8 * READBACK_TOLERANCE_DB, True),
         (DECLARED_DB - 2 * READBACK_TOLERANCE_DB, False),
         (HOUSEHOLD_DB, False),
         (None, False),
-        (True, False),  # a bool is not a fader reading
+        (True, False),  # a bool is not a reading
         ("-12.5", False),
         (float("nan"), False),
         (float("-inf"), False),
     ],
 )
 def test_fader_matches_is_the_one_agreement_test(observed, agrees):
-    """Fail-closed in every direction: only a real, finite, in-tolerance number
-    agrees. "Could not read" must never render as "matches"."""
+    """"Could not read" must never count as "matches"."""
     assert fader_matches(observed, DECLARED_DB) is agrees
 
 
 def _fader(*, value: Any, sticks: bool = True) -> Any:
-    """A fader stand-in: one live value, plus a setter that may not stick."""
     state: dict[str, Any] = {"value": value, "writes": [], "reads": 0}
 
     async def get_db() -> Any:
@@ -95,8 +84,6 @@ def _fader(*, value: Any, sticks: bool = True) -> Any:
 
 
 def test_an_undrifted_fader_costs_one_read_and_no_write():
-    """The happy path is the common path: read, agree, done. Nothing is
-    written, so the hold cannot itself become a source of volume churn."""
     fader = _fader(value=DECLARED_DB)
     proven = asyncio.run(hold_fader_at(DECLARED_DB, fader.get, context="check"))
     assert proven == DECLARED_DB
@@ -105,7 +92,6 @@ def test_an_undrifted_fader_costs_one_read_and_no_write():
 
 
 def test_a_drifted_fader_is_disclosed_and_then_refused_without_a_write(caplog):
-    """The T1-1 fix as wave 5 leaves it: prove, disclose, refuse."""
     fader = _fader(value=HOUSEHOLD_DB)
     with caplog.at_level(logging.WARNING, logger=LATCH_LOGGER):
         with pytest.raises(MeasurementFaderDrift):
@@ -113,9 +99,7 @@ def test_a_drifted_fader_is_disclosed_and_then_refused_without_a_write(caplog):
                 hold_fader_at(DECLARED_DB, fader.get, context="capture:check")
             )
     assert fader.state["writes"] == []
-    assert fader.state["value"] == HOUSEHOLD_DB  # untouched, not dragged down
-    # Both values named, not just the delta — a forensic reader needs to know
-    # WHICH of the two is the surprise.
+    assert fader.state["value"] == HOUSEHOLD_DB
     (fields,) = event_field_maps(
         caplog, "active_speaker.measurement_fader_drift", result="disagreed"
     )
@@ -126,17 +110,13 @@ def test_a_drifted_fader_is_disclosed_and_then_refused_without_a_write(caplog):
 @pytest.mark.parametrize(
     ("value", "why", "observed"),
     [
-        # Read fine, and not where the session declared it — something else is
-        # holding it, and JTS does not fight for the fader.
+        # Something else holds the fader, and JTS does not fight for it.
         (HOUSEHOLD_DB, "held elsewhere", HOUSEHOLD_DB),
-        # Unreadable is equally unprovable, and an unprovable level is not a
-        # measurement. (A fader that answers the independent re-read is a
-        # different case and is deliberately allowed through — see below.)
+        # An unreadable level is not proven either.
         (None, "unreadable", None),
     ],
 )
 def test_an_unprovable_fader_refuses_rather_than_returning(value, why, observed):
-    """...and reports the observation it ACTUALLY made in each case."""
     fader = _fader(value=value)
     with pytest.raises(MeasurementFaderDrift) as raised:
         asyncio.run(
@@ -146,7 +126,6 @@ def test_an_unprovable_fader_refuses_rather_than_returning(value, why, observed)
     assert raised.value.expected_db == DECLARED_DB
     assert raised.value.context == "capture:check"
     assert raised.value.observed_db == observed, why
-    # The message names both sides, never a bare slug.
     assert f"{DECLARED_DB:.6f}" in str(raised.value)
     if observed is None:
         assert "unreadable" in str(raised.value)
@@ -156,7 +135,6 @@ def test_an_unprovable_fader_refuses_rather_than_returning(value, why, observed)
 
 
 def _refusal_fields(caplog, fader) -> dict[str, str]:
-    """Drive one refusal and parse the journal line a support read would have."""
     caplog.clear()
     with caplog.at_level(logging.ERROR, logger=LATCH_LOGGER):
         with pytest.raises(MeasurementFaderDrift):
@@ -165,10 +143,6 @@ def _refusal_fields(caplog, fader) -> dict[str, str]:
 
 
 def test_an_empty_observed_db_means_unreadable_and_nothing_else(caplog):
-    """The one clean discriminator on the refusal line, asserted as a
-    biconditional rather than in one direction: a fader that could not be read
-    reports empty, and a fader that read and is simply not at the declared
-    level reports the value it read."""
     wrong = _refusal_fields(caplog, _fader(value=HOUSEHOLD_DB))
     unreadable = _refusal_fields(caplog, _fader(value=None))
 
@@ -177,7 +151,6 @@ def test_an_empty_observed_db_means_unreadable_and_nothing_else(caplog):
 
 
 def test_a_transiently_unreadable_fader_is_proven_by_the_re_read_not_refused():
-    """Disclose, never force."""
     answers: list[Any] = [None, DECLARED_DB]
 
     async def get_db() -> Any:
@@ -188,9 +161,7 @@ def test_a_transiently_unreadable_fader_is_proven_by_the_re_read_not_refused():
 
 
 def test_a_wedged_fader_read_refuses_instead_of_raising_its_own_error():
-    """``CamillaUnavailable`` reaches this seam as ``RuntimeError`` (the
-    caller's ``camilla_fader_reader`` wraps it). It must land as the refusal,
-    not as an unclassified error the catch-all arm calls ``internal_error``."""
+    """``camilla_fader_reader`` wraps ``CamillaUnavailable`` as ``RuntimeError``."""
 
     async def boom() -> float:
         raise RuntimeError("CamillaDSP is unavailable")
@@ -199,17 +170,8 @@ def test_a_wedged_fader_read_refuses_instead_of_raising_its_own_error():
         asyncio.run(hold_fader_at(DECLARED_DB, boom))
 
 
-# --------------------------------------------------------------------------- #
-# the refusal reaches the household as its own honest code
-# --------------------------------------------------------------------------- #
-
-
 def test_the_drift_refusal_is_classified_as_its_own_reason():
-    """Never ``program_unplayable``: that code's copy says JTS "could not play
-    the measurement signal within the speaker's safe limits", which is the
-    opposite of what happened — the program was admissible and the SPEAKER's
-    level was not the one it was admitted against (the #1820 rule that a
-    refusal needing a different action needs a different code)."""
+    """Not ``program_unplayable``: the program was fine, the speaker's level was not (#1820)."""
     from jasper.active_speaker.crossover_v2.refusal_copy import (
         REASON_PROGRAM_UNPLAYABLE,
     )
@@ -224,10 +186,7 @@ def test_the_drift_refusal_is_classified_as_its_own_reason():
 
 
 def test_the_drift_reason_is_terminal_and_not_retried_around():
-    """Campaign guardrail 2, verbatim: "a safety refusal is not something to
-    retry around." The level has already been read twice, independently, and
-    could not be proven, so another attempt at the same capture only re-reads
-    whatever is holding the fader."""
+    """The level was already read twice; another try only reads the same fader again."""
     from jasper.active_speaker.crossover_v2.refusal_copy import TEMPLATE_HARD_STOP
 
     spec = REASON_REGISTRY[REASON_MEASUREMENT_VOLUME_DRIFT]
@@ -237,19 +196,11 @@ def test_the_drift_reason_is_terminal_and_not_retried_around():
 
 
 def test_the_drift_copy_names_the_observation_and_never_a_cause():
-    """Two conditions reach this code — a fader that will not hold, and one
-    that cannot be read at all — so copy asserting that something CHANGED the
-    volume would be false for the second and would send that household after a
-    cause nobody measured."""
+    """An unreadable fader gets this copy too, so it must not say that the volume changed."""
     message = REASON_REGISTRY[REASON_MEASUREMENT_VOLUME_DRIFT].message
     assert "could not confirm" in message
     for cause in ("changed the volume", "moved while", "something else"):
         assert cause not in message, cause
-
-
-# --------------------------------------------------------------------------- #
-# T1-2: the record was printing the defect from round one
-# --------------------------------------------------------------------------- #
 
 
 def _provenance(main: Any, session: Any) -> CaptureProvenance:
@@ -259,28 +210,20 @@ def _provenance(main: Any, session: Any) -> CaptureProvenance:
 
 
 def test_the_campaign_s_own_two_fields_are_caught():
-    """The exact pair every measure capture carried on 2026-08-24, two fields
-    apart, for a whole night: −21.212124 live against −12.5 declared."""
     assert volume_fields_agree(_provenance(HOUSEHOLD_DB, DECLARED_DB)) is False
     assert volume_fields_agree(_provenance(DECLARED_DB, DECLARED_DB)) is True
 
 
 def test_a_record_that_declares_a_volume_it_could_not_read_disagrees():
-    """A ``null`` fader beside a declared volume is a record claiming a level it
-    cannot support — a contradiction, not an absence."""
     assert volume_fields_agree(_provenance(None, DECLARED_DB)) is False
 
 
 def test_no_declared_volume_is_not_a_disagreement():
-    """With no measurement volume open the record makes no claim these two
-    fields could contradict, so it is not flagged."""
     assert volume_fields_agree(_provenance(HOUSEHOLD_DB, None)) is True
 
 
 def test_the_tripwire_and_the_refusal_share_one_tolerance():
-    """One vocabulary per question. The record's disclosure and the play path's
-    refusal must never disagree about what "agree" means, so both read the same
-    constant — the one ``SessionVolumePlan.open`` confirmed the volume under."""
+    """The same constant that ``SessionVolumePlan.open`` confirms the volume under."""
     just_inside = DECLARED_DB + 0.8 * READBACK_TOLERANCE_DB
     just_outside = DECLARED_DB + 2 * READBACK_TOLERANCE_DB
     assert volume_fields_agree(_provenance(just_inside, DECLARED_DB)) is True
@@ -295,13 +238,7 @@ def test_the_tripwire_and_the_refusal_share_one_tolerance():
         asyncio.run(hold_fader_at(DECLARED_DB, outside.get))
 
 
-# --------------------------------------------------------------------------- #
-# the plan owns the stateful half — and serializes it against its own drains
-# --------------------------------------------------------------------------- #
-
-
 def _open_plan(tmp_path, *, at_db: float = DECLARED_DB):
-    """A real, opened ``SessionVolumePlan`` plus the fader it opened onto."""
     from jasper.active_speaker.session_volume_plan import (
         SessionVolumeOpenResult,
         SessionVolumePlan,
@@ -316,9 +253,6 @@ def _open_plan(tmp_path, *, at_db: float = DECLARED_DB):
 
 
 def test_the_plan_holds_its_own_declared_volume(tmp_path):
-    """The stateful seam: the plan proves against the volume IT opened, so the
-    capture path never has to carry a second copy of that number — and it
-    returns the reading it actually TOOK, not the target it checked against."""
     plan, fader = _open_plan(tmp_path)
     fader.state["value"] = DECLARED_DB + 0.8 * READBACK_TOLERANCE_DB
     assert asyncio.run(
@@ -328,12 +262,10 @@ def test_the_plan_holds_its_own_declared_volume(tmp_path):
 
 
 def test_a_drained_plan_still_reports_its_volume_and_must_not_hold_it(tmp_path):
-    """THE SAFETY GUARD ON THE FIX ITSELF."""
+    """Safety: the hold must not put a drained volume back on the fader."""
     plan, fader = _open_plan(tmp_path)
-    # A restore that cannot be confirmed: the setter reports success and
-    # nothing moves, at a level that is neither the exact original nor the
-    # emergency floor, so neither candidate confirms and the plan latches
-    # unresolved.
+    # The setter reports success but nothing moves. The level is not the original and not the
+    # emergency floor, so the plan latches unresolved.
     stuck = _fader(value=-5.0, sticks=False)
     asyncio.run(plan.close(owner_door(stuck.set, stuck.get)))
     assert plan.needs_recovery
@@ -347,8 +279,6 @@ def test_a_drained_plan_still_reports_its_volume_and_must_not_hold_it(tmp_path):
 
 
 def test_a_restored_plan_holds_nothing(tmp_path):
-    """After a clean close there is no volume to hold, so the household's own
-    level is left exactly where the restore put it."""
     plan, fader = _open_plan(tmp_path)
     asyncio.run(plan.close(owner_door(fader.set, fader.get)))
     fader.state["writes"].clear()
@@ -357,9 +287,8 @@ def test_a_restored_plan_holds_nothing(tmp_path):
 
 
 def test_a_stale_session_past_its_ceiling_holds_nothing(tmp_path):
-    """The wall-clock ceiling exists so a walked-away session cannot pin the
-    speaker at measurement volume. A hold that ignored staleness would pin it
-    right back — once per capture, indefinitely."""
+    """The ceiling is there so that an abandoned session cannot keep the speaker at measurement
+    volume; the hold must not defeat it."""
     from jasper.active_speaker.session_volume_plan import (
         SessionVolumeOpenResult,
         SessionVolumePlan,
@@ -387,14 +316,11 @@ def test_a_stale_session_past_its_ceiling_holds_nothing(tmp_path):
 def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
     tmp_path, caplog
 ):
-    """The third case in "either precedes the drain or sees the drained state"."""
     from jasper.active_speaker import session_volume_plan as plan_mod
 
     plan, fader = _open_plan(tmp_path)
 
-    # A restore that confirms the EMERGENCY floor: the exact original is
-    # unreachable (the fader sits somewhere else and will not take it), the
-    # floor is not.
+    # This fader takes only the emergency floor, never the original level.
     floor = plan_mod.EMERGENCY_MEASUREMENT_VOLUME_DB
     drain = _fader(value=-5.0)
 
@@ -410,18 +336,17 @@ def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
     with caplog.at_level(logging.CRITICAL, logger="jasper.active_speaker"
                          ".session_volume_plan"):
         monkey = plan._persist
-        plan._persist = boom  # the marker write fails AFTER the fader is set
+        plan._persist = boom  # the marker write fails after the fader is set
         try:
             result = asyncio.run(plan.close(owner_door(set_only_the_floor, drain.get)))
         finally:
             plan._persist = monkey
 
     assert result is plan_mod.SessionVolumeRestoreResult.EMERGENCY_ATTENUATED
-    assert drain.state["value"] == float(floor)  # speaker IS at the floor
+    assert drain.state["value"] == float(floor)
     assert event_records(caplog, "correction.session_volume_persist_failed")
 
-    # ...and the plan must now own nothing, so the next capture's hold cannot
-    # command the declared volume back onto it.
+    # The plan owns nothing now, so no hold can put the declared volume back.
     after = _fader(value=float(floor))
     assert asyncio.run(plan.hold_measurement_volume(after.get)) is None
     assert after.state["writes"] == []
@@ -431,19 +356,17 @@ def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
 
 
 def test_the_hold_serializes_against_a_concurrent_drain(tmp_path):
-    """The reason this lives on the plan and not at the capture seam."""
     plan, fader = _open_plan(tmp_path)
     fader.state["value"] = HOUSEHOLD_DB
 
     async def scenario() -> None:
-        # Take the lock exactly as a drain does, start the hold, then drain.
-        async with plan._restore_lock:  # modelling a live drain
+        async with plan._restore_lock:  # stands for a live drain
             held = asyncio.ensure_future(
                 plan.hold_measurement_volume(fader.get)
             )
             await asyncio.sleep(0)
             assert not held.done(), "the hold must wait on the drain's lock"
-            # What the drain does, minus its own re-entrant lock acquisition.
+            # What the drain does, without a second acquisition of the lock.
             plan._clear_resolved()
         assert await held is None
 
@@ -452,14 +375,7 @@ def test_the_hold_serializes_against_a_concurrent_drain(tmp_path):
     assert fader.state["value"] == HOUSEHOLD_DB
 
 
-# --------------------------------------------------------------------------- #
-# end to end: one seam, both capture paths, refuse before any audio
-# --------------------------------------------------------------------------- #
-
-
 class _StubCam:
-    """A CamillaDSP stand-in with one live fader, and a setter nothing calls."""
-
     def __init__(self, *, volume_db: float) -> None:
         self.volume_db = volume_db
         self.volume_writes: list[float] = []
@@ -498,8 +414,6 @@ class _Window:
 
 
 class _Plan:
-    """A session-volume plan stand-in for the SEAM tests."""
-
     def __init__(
         self,
         measurement_volume_db: float | None = DECLARED_DB,
@@ -555,7 +469,6 @@ def _drive(
     played: list[str] | None = None,
     on_emit: Any = None,
 ) -> list[str]:
-    """Use the shared composer and playback owner; replace hardware and admission."""
     from jasper.camilla import apply as dsp_apply
     from jasper.active_speaker import measurement_emit, program_admission, program_playback
     from jasper.active_speaker.crossover_v2 import door
@@ -622,7 +535,7 @@ def _drive(
 def test_the_two_capture_paths_share_one_fader_hold(
     monkeypatch, tmp_path, phase, caplog
 ):
-    """Both graph scopes prove the fader once while holding the writer lock."""
+    """The stubs assert that the writer lock is held."""
     cam = _StubCam(volume_db=DECLARED_DB)
     with caplog.at_level(logging.INFO, logger=LATCH_LOGGER):
         played = _drive(monkeypatch, tmp_path, phase=phase, cam=cam, plan=_Plan())
@@ -639,7 +552,6 @@ def test_the_two_capture_paths_share_one_fader_hold(
 def test_a_drifted_fader_refuses_the_capture_before_any_audio(
     monkeypatch, tmp_path, phase
 ):
-    """A fader that cannot be proven refuses the capture rather than banking it."""
     played: list[str] = []
     cam = _StubCam(volume_db=HOUSEHOLD_DB)
     with pytest.raises(MeasurementFaderDrift):
@@ -648,13 +560,12 @@ def test_a_drifted_fader_refuses_the_capture_before_any_audio(
             played=played,
         )
     assert played == [], "the refusal must land BEFORE any audio, not after it"
-    assert cam.volume_writes == []  # it refuses; it does not fight for the fader
+    assert cam.volume_writes == []
     assert cam.volume_db == HOUSEHOLD_DB
 
 
 @pytest.mark.parametrize("phase", [PHASE_CHECK, PHASE_VERIFY])
 def test_an_undrifted_capture_still_plays(monkeypatch, tmp_path, phase):
-    """The happy path is untouched: no write, no refusal, audio emitted."""
     seen_at_emit: list[float] = []
     cam = _StubCam(volume_db=DECLARED_DB)
     played = _drive(
@@ -685,10 +596,7 @@ def test_no_declared_volume_refuses_before_audio(
     assert cam.volume_writes == []
 
 
-#: The campaign drifted QUIET, so every fixture above walks that direction.
-#: This is the same walk reversed — a household sitting LOUDER than the
-#: measurement volume — which is the direction that matters for hearing safety
-#: and the one no banked evidence exercises.
+#: Louder than the measurement volume: the direction that matters for hearing safety.
 LOUD_HOUSEHOLD_DB = -8.0
 
 
@@ -696,7 +604,7 @@ LOUD_HOUSEHOLD_DB = -8.0
 def test_a_loud_fader_emits_no_audio_and_is_never_written_down(
     monkeypatch, tmp_path, phase
 ):
-    """THE LOUD DIRECTION, at the seam rather than at the primitive."""
+    """The direction that matters for hearing safety, at the capture seam."""
     seen_at_emit: list[float] = []
     played: list[str] = []
     cam = _StubCam(volume_db=LOUD_HOUSEHOLD_DB)
@@ -716,7 +624,6 @@ def test_a_loud_fader_emits_no_audio_and_is_never_written_down(
 def test_a_loud_fader_that_will_not_come_down_emits_nothing(
     monkeypatch, tmp_path, phase
 ):
-    """The other half of the loud direction: what happens to the FADER."""
     played: list[str] = []
     cam = _StubCam(volume_db=LOUD_HOUSEHOLD_DB)
 
@@ -727,12 +634,11 @@ def test_a_loud_fader_that_will_not_come_down_emits_nothing(
         )
 
     assert played == []
-    assert cam.volume_db == LOUD_HOUSEHOLD_DB  # untouched, and unheard
+    assert cam.volume_db == LOUD_HOUSEHOLD_DB
 
 
 @pytest.mark.parametrize("phase", [PHASE_CHECK, PHASE_VERIFY])
 def test_an_unready_plan_never_gets_its_fader_raised(monkeypatch, tmp_path, phase):
-    """A stale declared value cannot authorize either graph scope."""
     from jasper.active_speaker.session_volume_plan import SessionVolumePlanError
 
     cam = _StubCam(volume_db=HOUSEHOLD_DB)
@@ -747,9 +653,7 @@ def test_an_unready_plan_never_gets_its_fader_raised(monkeypatch, tmp_path, phas
     assert cam.volume_db == HOUSEHOLD_DB
 
 
-
 def test_the_in_tolerance_hold_leaves_a_positive_liveness_line(tmp_path, caplog):
-    """THE ACCEPTANCE CRITERION'S OTHER HALF (#2929 gate, safety SF3)."""
     plan, fader = _open_plan(tmp_path)
 
     with caplog.at_level(logging.INFO, logger=LATCH_LOGGER):
@@ -757,7 +661,7 @@ def test_the_in_tolerance_hold_leaves_a_positive_liveness_line(tmp_path, caplog)
             plan.hold_measurement_volume(fader.get, context="capture:check")
         ) == DECLARED_DB
 
-    assert fader.state["writes"] == []  # still zero writes
+    assert fader.state["writes"] == []
     (fields,) = event_field_maps(
         caplog, "active_speaker.measurement_fader_drift", result="held"
     )

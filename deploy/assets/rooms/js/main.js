@@ -22,19 +22,13 @@ const POLL_MS = 7000;
 const BALANCE_LIVE_COMMIT_MS = 150;
 const root = document.getElementById("app");
 
-// ---------------------------------------------------------------------------
-// Small helpers
-// ---------------------------------------------------------------------------
-
-// app.css's #icon-chevron sprite, sized via .ico.
 function chevron(cls) {
   return svg(`svg.ico${cls ? "." + cls : ""}`, { "aria-hidden": "true" },
     svg("use", { href: "#icon-chevron" }));
 }
 
-// Reject anything that isn't a plain http(s) URL before assigning it to an
-// href — defense-in-depth against a poisoned mDNS address smuggling a
-// javascript:/data: scheme. Returns "" (→ link is dropped) when unsafe.
+// Only a plain http(s) URL may become an href: a poisoned mDNS address could smuggle a
+// javascript:/data: scheme.
 function safeHttpUrl(value) {
   if (!value) return "";
   try {
@@ -49,15 +43,9 @@ function defRow(label, value) {
   return [h("dt", null, label), h("dd", null, value)];
 }
 
-// ---------------------------------------------------------------------------
-// Grouping status → a key/value list (or a single "off (solo)" line).
-// Shape from jasper.multiroom.state.read_grouping_state() + the airplay-fit
-// composer (jasper.multiroom.airplay_latency.with_airplay_latency_fit):
-//   {enabled, role, channel, bond_id, leader_addr, buffer_ms, codec, error,
-//    runtime?: {health, detail, units},   -- runtime present only when enabled
-//    airplay_latency_fit?: {applicable, tight?, residual_lag_sec?, …}}
-//      -- applicable:true only on an active bonded leader; null on read error
-// ---------------------------------------------------------------------------
+// `g` is jasper.multiroom.state.read_grouping_state() plus the AirPlay latency fit
+// (jasper.multiroom.airplay_latency.with_airplay_latency_fit); `runtime` is present only
+// when grouping is on.
 function groupingBody(g) {
   if (!g || typeof g !== "object") {
     return h("p.info-card__note", null, "Grouping status unavailable.");
@@ -89,34 +77,25 @@ function groupingBody(g) {
   }
   if (g.buffer_ms != null) rows.push(defRow("Buffer", g.buffer_ms + " ms"));
   if (g.codec) rows.push(defRow("Codec", g.codec));
-  // Bonded-leader AirPlay lip-sync (jasper.multiroom.airplay_latency): a row
-  // only when this speaker is an active bonded leader. The presentation
-  // DECISION is the pure airplayLipSyncRow (unit-tested); here we just build
-  // the DOM. Quiet "Synced" badge when the offset fits; amber "Lagging ~N ms"
-  // badge + a note (pushed below) when the sender's budget can't absorb the
-  // bonded round-trip. Solo/follower => null => no row at all.
+  // Bonded-leader AirPlay lip-sync: a row only on an active bonded leader. Amber when the
+  // sender's budget can't absorb the bonded round-trip.
   const fitRow = airplayLipSyncRow(g.airplay_latency_fit);
   if (fitRow) {
     const fitBadge = h("span.badge", null, fitRow.label);
     fitBadge.style.setProperty("--tone", fitRow.tone);
     rows.push([h("dt", null, "AirPlay lip-sync"), h("dd", null, fitBadge)]);
   }
-  // Snapcast provisioning (the grouping opt-in install): a row only while the
-  // reconciler installs the binaries on first enable, or on a failed install.
-  // The DECISION is the pure snapcastProvisionRow (unit-tested); the note is
-  // pushed below.
+  // Snapcast provisioning: a row only while the reconciler installs the binaries on first
+  // enable, or on a failed install.
   const provRow = snapcastProvisionRow(g);
   if (provRow) {
     const provBadge = h("span.badge", null, provRow.label);
     provBadge.style.setProperty("--tone", provRow.tone);
     rows.push([h("dt", null, "Snapcast"), h("dd", null, provBadge)]);
   }
-  // Runtime health (jasper.multiroom.state.derive_grouping_runtime):
-  //   {health: "ok"|"degraded"|…, detail}. Present when grouping is on.
-  // A degraded bond — a follower that can't reach its leader, or a leader with
-  // no FIFO — shows amber + the reason, not a
-  // green "Grouped" hiding silent breakage. The detail (which may contain a
-  // leader address) is rendered as a TEXT node, which h() escapes.
+  // A degraded bond (a follower that can't reach its leader, or a leader with no FIFO)
+  // shows amber + the reason, not a green "Grouped" hiding silent breakage. The detail may
+  // contain a leader address, so it is a TEXT node.
   const rt = g.runtime && typeof g.runtime === "object" ? g.runtime : null;
   const degraded = rt && rt.health === "degraded";
   const badge = h("span.badge", null, degraded ? "Degraded" : "Grouped");
@@ -139,14 +118,7 @@ function groupingBody(g) {
   return h("div", null, ...out);
 }
 
-// ---------------------------------------------------------------------------
-// "This speaker" card body.
-//
-// Room is shown here but EDITED in the identity home (/speaker/) — the small
-// link keeps a single source of truth and avoids reopening the two-homes
-// drift. The link is a static, trusted
-// same-origin path, not derived from any untrusted field.
-// ---------------------------------------------------------------------------
+// Room is shown here but EDITED in the identity home (/speaker/).
 function roomValue(room) {
   return h("span.room-self__room", null,
     room || "—",
@@ -171,9 +143,6 @@ function selfBody(self) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// One peer row: a click-through <a> to the peer's own /system/ page.
-// ---------------------------------------------------------------------------
 function peerRow(peer) {
   const p = peer || {};
   const label = p.room || p.name || "(unnamed)";
@@ -186,15 +155,12 @@ function peerRow(peer) {
   );
 
   if (href) {
-    // Real link — middle-click / open-in-new-tab work; no inline JS. The
-    // accessible name names the destination using the (escaped) label.
     return h("a.room-row", {
       href,
       "attr:aria-label": "Open " + label + " settings",
     }, main, chevron("room-row__go"));
   }
-  // No resolvable address → render the row without a click-through rather
-  // than a dead link.
+  // No resolvable address: no dead link.
   return h("div.room-row", null, main);
 }
 
@@ -207,23 +173,14 @@ function peersBody(peers) {
   return h("ul.room-list", null, list.map(peerRow));
 }
 
-// ---------------------------------------------------------------------------
-// Wake-response (peering) card — the ONE working write surface on this page.
-//
-// Built ONCE (it carries interactive state — an in-flight save and the
-// not-yet-saved control positions — that a per-poll rebuild would stomp).
-// The returned object exposes `el` (the card) plus `sync(p)`, which the poll
-// loop calls to reconcile the controls to /rooms.json's `peering` block when
-// no save is in flight. On a control change we optimistically flip, POST
-// /peering, and either confirm from the returned state or revert + surface
-// the error inline. No native confirm()/alert() — a toggle needs no confirm.
-// ---------------------------------------------------------------------------
+// Wake-response (peering) card. Built ONCE: a per-poll rebuild would stomp an in-flight
+// save and the not-yet-saved control positions.
 function makeWakeCard() {
   let saving = false;
 
   const enabledCb = h("input", {
     type: "checkbox",
-    "attr:aria-label": 'Only one speaker answers "Hey Jarvis"',
+    "attr:aria-label": "Only one speaker answers the wake word",
   });
   const enabledToggle = h("label.toggle", null, enabledCb, h("span.track"));
 
@@ -231,8 +188,6 @@ function makeWakeCard() {
     type: "checkbox",
     "attr:aria-label": "Prefer this speaker in ties",
   });
-  // The Primary row is only meaningful when arbitration is on; we show/hide it
-  // rather than disable so the card stays uncluttered on a single-speaker setup.
   const primaryRow = h("label.wake-row.wake-row--sub", null,
     primaryCb,
     h("span.wake-row__text", null,
@@ -251,7 +206,7 @@ function makeWakeCard() {
       enabledToggle,
       h("span.wake-row__text", null,
         h("span.wake-row__label", null,
-          'When multiple speakers hear "Hey Jarvis", only one answers')),
+          "When multiple speakers hear the wake word, only one answers")),
     ),
     primaryRow,
     status,
@@ -266,8 +221,8 @@ function makeWakeCard() {
     primaryRow.style.display = enabledCb.checked ? "" : "none";
   }
 
-  // Reconcile controls to the server state. Skipped while a save is pending so
-  // a mid-flight poll can't yank the toggle back under the user.
+  // Skipped while a save is pending, so a mid-flight poll can't yank the toggle back under
+  // the user.
   function sync(p) {
     if (saving) return;
     const peering = (p && typeof p === "object") ? p : {};
@@ -285,8 +240,6 @@ function makeWakeCard() {
     primaryCb.disabled = true;
     status.textContent = "Saving…";
     try {
-      // POST /peering returns {ok, peering:{enabled, primary}}; the card
-      // reflects the returned (authoritative) state.
       const data = await postJSON("peering", { enabled, primary });
       const ret = (data && data.peering) || {};
       enabledCb.checked = !!ret.enabled;
@@ -295,8 +248,7 @@ function makeWakeCard() {
       status.textContent = "Saved. Restarting (~5s)…";
     } catch (e) {
       console.error("rooms: wake-response save failed", e);
-      // Revert the optimistic flip to the last-known server truth on the
-      // next poll; show the error now.
+      // The next poll reverts the optimistic flip.
       status.textContent = "Couldn't save: " + e.message;
     } finally {
       saving = false;
@@ -311,24 +263,13 @@ function makeWakeCard() {
   return { el: card, sync };
 }
 
-// ---------------------------------------------------------------------------
-// Bond card — two faces, one card. When this speaker is NOT in a bond it is the
-// one-flow "create a stereo pair": the user picks one other discovered speaker
-// for the RIGHT channel (THIS speaker is the LEFT/leader); Save POSTs /bond,
-// which fans the config out to both speakers' control APIs. When this speaker
-// IS already in a bond (snap.self.grouping.enabled + bond_id set), the picker
-// hides and the card instead shows a one-line legible summary of the current
-// bond plus a DANGER "Dissolve pair" button (POST /unbond). Built ONCE (it
-// holds a pending-save state + a selection a per-poll rebuild would stomp);
-// sync() reconciles the two faces and refreshes the peer options only when no
-// save is in flight. Untrusted peer name/address and the grouping fields
-// (channel, leader_addr) reach the DOM through h() text nodes and the option
-// value — never innerHTML, never inline onclick.
-// ---------------------------------------------------------------------------
-// One legible line from a failed bond action. postJSON attaches the
-// server's parsed JSON verdict to err.body, so the per-member results,
-// precondition reasons, and the swap rollback outcome actually reach the
-// household instead of a bare "HTTP 502".
+// Bond card, two faces: create a stereo pair (THIS speaker is the LEFT/leader), or the
+// current bond with its Dissolve button. Built ONCE, because a per-poll rebuild would stomp
+// a pending save and the peer selection. Untrusted peer names, addresses and grouping
+// fields reach the DOM only as h() text nodes and option values.
+
+// postJSON attaches the server's JSON verdict to err.body: per-member results,
+// precondition reasons and the swap rollback outcome, instead of a bare "HTTP 502".
 function describeBondFailure(e) {
   const body = e && e.body;
   if (!body) return e && e.message ? e.message : "unknown error";
@@ -352,7 +293,6 @@ function makeBondCard() {
   let selfAddr = "";
   let lastBonded = null;
 
-  // --- Create face: pick one sibling; the backend owns the pair topology. ---
   const select = h("select.bond-select", {
     "attr:aria-label": "Speaker to pair with",
   });
@@ -370,15 +310,11 @@ function makeBondCard() {
     createBtn,
   );
 
-  // --- Dissolve face: a legible summary + the danger button ---------------
-  // The summary line is filled per-sync (it depends on role/channel); kept as
-  // a single element so sync() can rewrite its text children safely.
   const currentSummary = h("p.bond-current");
   const dissolveBtn = h("button.btn.btn--danger",
     { type: "button" }, "Dissolve group");
-  // Neutral "group" wording: this face also shows a main+subwoofer bond, not
-  // only a stereo pair (the leader can't tell the peer's role from its own
-  // grouping state, so the copy must read true for both).
+  // "Group", because this face also shows a main+subwoofer bond: the leader can't tell the
+  // peer's role from its own grouping state.
   const dissolveIntro = h("p.info-card__note", null,
     "This speaker is grouped with another. Dissolving sends both speakers " +
     "back to playing on their own.");
@@ -386,9 +322,7 @@ function makeBondCard() {
     { type: "button" }, "Swap left \u2194 right");
   const dissolveRow = h("div.bond-dissolve", null, swapBtn, dissolveBtn);
 
-  // Pair balance: one signed slider, rendered as absolute left/right trims.
-  // The server maps the value to the headroom-maximising attenuate-only pair:
-  // one side remains at 0 dB, the other side is <= 0 dB.
+  // The server maps the value to the headroom-maximising attenuate-only trims.
   const balanceRange = h("input.balance-slider", {
     type: "range",
     min: String(BALANCE_MIN_DB),
@@ -500,7 +434,6 @@ function makeBondCard() {
     setEnabled(false);
   }
 
-  // Show exactly one face (create vs. dissolve). Bonded → dissolve; else create.
   function showFace(bonded) {
     loadingNote.style.display = "none";
     createIntro.style.display = bonded ? "none" : "";
@@ -530,9 +463,7 @@ function makeBondCard() {
     }
   }
 
-  // One-line legible summary of the current bond. Untrusted channel/leader_addr
-  // are passed as h() text-node children (escaped). Raw IP leader handles are
-  // intentionally not shown as browser-facing hosts.
+  // Raw IP leader handles are intentionally not shown as browser-facing hosts.
   function summarize(g) {
     const channel = g.channel || "";
     if (g.role === "follower") {
@@ -563,8 +494,8 @@ function makeBondCard() {
     ];
   }
 
-  // Reconcile both faces from the latest snapshot. Skipped while saving so a
-  // mid-flight poll can't yank the selection / swap the face under the user.
+  // Skipped while saving, so a mid-flight poll can't yank the selection or swap the face
+  // under the user.
   function sync(snap) {
     if (saving) return;
     const self = (snap && snap.self) || {};
@@ -583,21 +514,17 @@ function makeBondCard() {
     lastBonded = bonded;
 
     if (bonded) {
-      // Dissolve face: rebuild the summary text from the current grouping.
       currentSummary.textContent = "";
       appendChildren(currentSummary, summarize(g));
       syncBalance(g);
       dissolveBtn.disabled = false;
-      // Swap is only well-defined for a left/right pair; the backend
-      // re-validates (exactly one same-bond peer) — this just avoids
-      // showing the button on a mono/multi-member bond.
+      // Swap is only well-defined for a left/right pair; the backend re-validates.
       swapBtn.style.display =
         (g.channel === "left" || g.channel === "right") ? "" : "none";
       swapBtn.disabled = false;
       return;
     }
 
-    // Create face: refresh the peer options (reusing `peers` from above).
     const reachable = peers.filter((p) => p && p.address);  // need an address to pair
     const prev = select.value;
     select.textContent = "";
@@ -650,8 +577,6 @@ function makeBondCard() {
     dissolveBtn.disabled = true;
     status.textContent = "Dissolving…";
     try {
-      // POST /unbond returns {ok, results?, error?}. On ok the speakers are
-      // already reconfiguring; otherwise surface a short reason.
       const data = await postJSON("unbond", {});
       if (data && data.ok) {
         status.textContent = "Pair dissolved.";
@@ -694,15 +619,11 @@ function makeBondCard() {
   createBtn.addEventListener("click", create);
   swapBtn.addEventListener("click", swap);
   dissolveBtn.addEventListener("click", dissolve);
-  // Default to a neutral loading face; the first /rooms.json decides whether
-  // create or paired controls are valid. This avoids initial layout/state lies.
+  // The first /rooms.json decides whether create or paired controls are valid.
   showLoading();
   return { el: card, sync };
 }
 
-// ---------------------------------------------------------------------------
-// Build the page shell once; the poll loop swaps card bodies in place.
-// ---------------------------------------------------------------------------
 function buildPage(mount) {
   mount.textContent = "";
 
@@ -714,8 +635,6 @@ function buildPage(mount) {
     selfCard,
   );
 
-  // The wake-response + bond cards are built ONCE (interactive state); the
-  // poll only reconciles their controls via .sync().
   const wakeCard = makeWakeCard();
   const bondCard = makeBondCard();
 
@@ -725,8 +644,6 @@ function buildPage(mount) {
     peersCard,
   );
 
-  // Honest note — configuration is automatic now; perfect sample-lock across a
-  // pair is the remaining on-hardware validation step.
   const note = h("section.section.room-note", null,
     h("div.info-card", null,
       h("p.info-card__hint", null,
@@ -753,8 +670,7 @@ function buildPage(mount) {
   return { staleness, selfCard, wakeCard, bondCard, peersCard };
 }
 
-// Per-section isolated render: a throw in one section is logged and contained
-// so it can't blank the whole page.
+// A throw in one section must not blank the whole page.
 function renderInto(container, label, builder) {
   try {
     const node = builder();
@@ -767,16 +683,12 @@ function renderInto(container, label, builder) {
 
 function update(refs, snap) {
   renderInto(refs.selfCard, "self", () => selfBody(snap.self));
-  // The wake card is persistent (interactive state); reconcile its controls
-  // rather than rebuild. sync() no-ops while a save is in flight and is itself
-  // guarded so a malformed `peering` block can't blank the page.
+  // Reconciled, not rebuilt; guarded so a malformed `peering` block can't blank the page.
   try {
     refs.wakeCard.sync((snap.self || {}).peering);
   } catch (e) {
     console.error("rooms: failed to sync wake card", e);
   }
-  // Bond card is persistent too (selection + pending save); reconcile its
-  // peer options from the full snapshot, guarded so a bad field can't blank.
   try {
     refs.bondCard.sync(snap);
   } catch (e) {
@@ -788,9 +700,6 @@ function update(refs, snap) {
     "Live · " + count + (count === 1 ? " other speaker" : " other speakers");
 }
 
-// ---------------------------------------------------------------------------
-// Poll loop.
-// ---------------------------------------------------------------------------
 const refs = buildPage(root);
 
 let refreshing = null;

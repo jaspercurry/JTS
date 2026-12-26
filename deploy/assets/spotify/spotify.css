@@ -1,25 +1,5 @@
-/* spotify.css — page-specific styles for the /spotify/ wizard.
- *
- * Only the visuals app.css does NOT cover live here (per the canonical
- * design-system rule: shared primitives stay in app.css, single-page
- * components stay in the page's own stylesheet). Everything else on this
- * page — .page, .info-card, .deflist, .badge, .field/.form-actions/
- * .form-hint, .banner, .btn--*, .section__title, .eyebrow, .copy-row,
- * .steps — comes from
- * /assets/app.css.
- *
- * The bespoke pieces:
- *   - the "advanced surface" disambiguation note (steers basic users to
- *     /sources/),
- *   - the bounce/manual OAuth mode picker (radio cards),
- *   - the per-account expand/collapse cards,
- *   - the inline "add playlist" row with live name preview,
- *   - the manual-mode pre-warn callout.
- * Status colour is one knob everywhere: a component sets --tone to a
- * status token and the rule reads it (mirrors app.css's .badge/.banner).
- */
+/* /spotify/ — page-specific styles. */
 
-/* Tighten the page rhythm: sections stack with comfortable gaps. */
 .page > * + * { margin-top: 18px; }
 .page h2 {
   font-family: var(--font-display);
@@ -36,12 +16,10 @@
 }
 .page p { margin: 0; line-height: 1.55; }
 
-/* The "this wizard is the advanced surface" note. Reuses .info-card's
-   accent treatment via --tone; sits at the top of every page. */
 .advanced-note { --tone: var(--status-ok); }
 .advanced-note a { color: var(--primary); font-weight: 600; }
 
-/* Bounce / manual OAuth mode picker: radio cards, picked one highlighted. */
+/* Bounce / manual OAuth mode picker. */
 .mode-picker { display: flex; flex-direction: column; gap: 10px; }
 .mode-picker label {
   display: block;
@@ -65,8 +43,7 @@
   line-height: 1.5;
 }
 
-/* Per-account expand/collapse card. Header row shows name + badges +
-   playlist count; opening reveals the actions + playlist editor. */
+/* Per-account card; opening it reveals the actions and the playlist editor. */
 .account {
   background: var(--card);
   border: 1px solid var(--border);
@@ -108,7 +85,6 @@
 .account-actions { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
 .account-actions form { margin: 0; }
 
-/* Re-link banner inside a revoked card. */
 .relink-notice {
   --tone: var(--status-danger);
   background: color-mix(in oklab, var(--tone) 10%, transparent);
@@ -119,7 +95,6 @@
 }
 .relink-notice p { margin: 0 0 10px; }
 
-/* Custom-playlist list inside an account. */
 .pl-list { list-style: none; padding: 0; margin: 4px 0 8px; }
 .pl-list li {
   display: flex;
@@ -141,8 +116,8 @@
 .pl-list li form { margin: 0; }
 .pl-empty { color: var(--muted); font-style: italic; margin: 4px 0 8px; }
 
-/* The inline "add playlist" reveal form. Hidden until the add button is
-   clicked; [hidden]+!important beats the display:flex below on first paint. */
+/* The "add playlist" form is hidden until the add button is clicked; [hidden]+!important
+   beats the display:flex below on first paint. */
 .pl-add { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .pl-add[hidden] { display: none !important; }
 .pl-add .pl-input {
@@ -190,7 +165,6 @@
   font-size: 13px;
 }
 
-/* Masked Client-ID chip in the post-credentials sub line. */
 .credchip {
   display: inline-block;
   padding: 1px 8px;

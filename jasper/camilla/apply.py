@@ -23,7 +23,6 @@ import logging
 import os
 import shutil
 import subprocess
-import tempfile
 import time
 import uuid
 from contextvars import ContextVar
@@ -46,7 +45,7 @@ from jasper.platform.json_fields import finite_float, sha256_file, utc_now_iso
 from jasper.platform.log_event import log_event
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, resolve_state_path
 
-logger = logging.getLogger("jasper.dsp_apply")
+logger = logging.getLogger(__name__)
 
 DEFAULT_DSP_APPLY_STATE_PATH = Path("/var/lib/jasper/dsp_apply_state.json")
 DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S = 10.0
@@ -483,29 +482,8 @@ async def _dsp_apply_lock(
         raise
 
 
-def dsp_apply_lock_path(config_dir: str | Path) -> Path:
-    return Path(config_dir) / ".dsp_apply.lock"
-
-
-def _production_or_pytest_lock_path(config_dir: str | Path) -> Path:
-    directory = Path(config_dir)
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        try:
-            directory.resolve().relative_to(Path(tempfile.gettempdir()).resolve())
-        except (OSError, ValueError):
-            pass
-        else:
-            return dsp_apply_lock_path(directory)
-    return CANONICAL_DSP_WRITER_LOCK_PATH
-
-
-def _default_apply_lock_path(candidate: Path) -> Path:
-    return _production_or_pytest_lock_path(candidate.parent)
-
-
 @contextlib.asynccontextmanager
 async def dsp_writer_lock(
-    config_dir: str | Path,
     *,
     source: str,
     timeout_s: float = DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S,
@@ -513,7 +491,7 @@ async def dsp_writer_lock(
     """Serialize JTS DSP writers with bounded, cancellation-safe admission."""
 
     async with _dsp_apply_lock(
-        _production_or_pytest_lock_path(config_dir),
+        CANONICAL_DSP_WRITER_LOCK_PATH,
         timeout_s=timeout_s,
         source=source,
     ):
@@ -524,7 +502,7 @@ async def dsp_writer_lock(
 async def camilla_graph_mutation(
     *,
     source: str,
-    lock_path: str | Path = CANONICAL_DSP_WRITER_LOCK_PATH,
+    lock_path: str | Path,
 ):
     """Admit one CamillaDSP graph mutation at the global writer boundary."""
 
@@ -638,7 +616,6 @@ async def apply_dsp_config(
     room_peq_count: int | None = None,
     sound_filter_count: int | None = None,
     state_path: str | Path | None = None,
-    lock_path: str | Path | None = None,
     lock_timeout_s: float = DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S,
     expected_candidate_sha256: str | None = None,
     validate: Callable[[str | Path], CamillaConfigValidationResult] = (
@@ -659,11 +636,6 @@ async def apply_dsp_config(
     """
 
     candidate = Path(candidate_path)
-    lock = (
-        Path(lock_path)
-        if lock_path is not None
-        else _default_apply_lock_path(candidate)
-    )
     state = DspApplyState(
         schema_version=1,
         op_id=uuid.uuid4().hex,
@@ -679,7 +651,7 @@ async def apply_dsp_config(
     )
 
     async with _dsp_apply_lock(
-        lock,
+        CANONICAL_DSP_WRITER_LOCK_PATH,
         timeout_s=lock_timeout_s,
         source=source,
     ):

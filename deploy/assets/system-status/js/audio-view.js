@@ -2,9 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// audio-view.js — build-once + poll-update orchestration for /system/audio/.
-// The normalized audio_health payload is the single source of truth; the view
-// only composes shared cards and keeps optional failures isolated.
+// Build-once + poll-update orchestration for /system/audio/, from the snapshot's audio_health.
 
 import { h } from "/assets/shared/js/dom.js";
 import { livePill, titledCard, collapsible, renderSection } from "./components.js";
@@ -80,8 +78,7 @@ export function buildAudioPanel(handlers) {
     _memo: {},
   };
   refs.panel = panel;
-  // Exactly one local clock for this build-once panel. It updates the handful
-  // of <time> nodes without another network request or DOM rebuild.
+  // One local clock for this panel: it updates the <time> nodes without a request.
   window.setInterval(() => {
     if (!panel.hidden) refreshRelativeTimes(panel);
   }, 1000);

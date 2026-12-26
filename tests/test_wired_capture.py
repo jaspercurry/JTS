@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The wired capture engine's promises (#2662 W2b)."""
+"""The wired capture engine's promises."""
 from __future__ import annotations
 
 import asyncio
@@ -71,11 +71,6 @@ def _Sensitivity() -> MicSensitivity:
     return MicSensitivity(sens_factor_db=-6.0)
 
 
-# --------------------------------------------------------------------------- #
-# device resolution
-# --------------------------------------------------------------------------- #
-
-
 def _make_card(root, index, *, usbid=None, card_id=None, capture=True):
     card = root / f"card{index}"
     card.mkdir(parents=True)
@@ -101,17 +96,14 @@ def test_resolves_a_umik2_by_registry_usb_id(tmp_path):
 
 
 def test_the_usb_id_match_is_case_insensitive(tmp_path):
-    # The kernel writes lowercase hex; a registry entry or a future kernel
-    # spelling difference must not break the match.
+    # The kernel writes lowercase hex; a registry entry may not.
     _make_card(tmp_path, 0, usbid=UMIK2_USB_ID.upper(), card_id="UMIK2")
     device = resolve_wired_mic(proc_asound=tmp_path)
     assert device is not None and device.model_key == "minidsp_umik2"
 
 
 def test_a_voice_array_never_resolves(tmp_path):
-    """The sharpest negative: the real XVF3800 is a USB CAPTURE card, and it
-    must never be mistaken for a measurement microphone. Anchored to the
-    mic module's own VID:PID constant, not a re-spelling."""
+    """The real XVF3800 is a USB CAPTURE card too."""
     _make_card(tmp_path, 0, usbid=XVF_USB_VID_PID, card_id="Array")
     assert resolve_wired_mic(proc_asound=tmp_path) is None
 
@@ -129,16 +121,12 @@ def test_no_cards_resolves_none(tmp_path):
 
 
 def test_non_usb_cards_are_skipped(tmp_path):
-    # An I2S DAC has no usbid file at all; the probe must skip it, not die.
+    # An I2S DAC has no usbid file.
     _make_card(tmp_path, 0, card_id="sndrpihifiberry")
     _make_card(tmp_path, 1, usbid=UMIK2_USB_ID, card_id="UMIK2")
     device = resolve_wired_mic(proc_asound=tmp_path)
     assert device is not None and device.card_index == 1
 
-
-# --------------------------------------------------------------------------- #
-# the recorder + counters (fake ALSA)
-# --------------------------------------------------------------------------- #
 
 RATE = 48_000
 CHANNELS = 2
@@ -203,12 +191,11 @@ def _paced_recorder(mic, **kwargs):
 def test_a_clean_capture_reports_no_loss():
     frames = [(i, -i) for i in range(1, 97)]
     recording = _record([(32, frames[:32]), (32, frames[32:64]), (32, frames[64:])])
-    # The reader's own accumulation is exact...
     assert recording.frames >= 96  # idle silence may extend it
     assert recording.gap_count == 0
     assert recording.gap_frames == 0
     assert recording.truncated is False
-    # ...and a clean take is reported as 0 lost, never as "not evaluated".
+    # A clean take is reported as 0 lost, never as "not evaluated".
     ledger = reconcile_capture_frames(build_capture_integrity_report(recording), received_frames=recording.frames)
     assert ledger.capture_gap_frames == 0
     assert ledger.lost_at == ()
@@ -223,7 +210,7 @@ def test_a_clean_capture_reports_no_loss():
     (2, [(_silence(480), 0.5), (-32, 0.0), (_silence(480), 0.25), (-32, 0.0)]),
 ])
 def test_an_overrun_books_the_audio_the_stall_lost(gaps, script):
-    # Each script loses 0.75 s: 36,000 frames at 48 kHz (#5632: a stall used to book 1).
+    # Each script loses 0.75 s: 36,000 frames at 48 kHz (#5632).
     mic = _PacedMic(script)
     recorder = _paced_recorder(mic)
     recorder.start(ready_timeout_s=5.0)
@@ -240,9 +227,7 @@ def test_an_overrun_books_the_audio_the_stall_lost(gaps, script):
 
 
 def test_gap_frames_floor_is_one_even_on_a_frozen_clock():
-    # A clock that does not advance across the overrun still books ≥1 frame:
-    # any nonzero fails identically, and a detected loss must never round to
-    # "nothing lost".
+    # A detected loss must never round to "nothing lost".
     class FrozenClock:
         def __call__(self):
             return 7_000_000
@@ -267,12 +252,8 @@ def test_persistent_read_failure_raises_loudly():
 
 
 def test_start_fails_loudly_when_no_audio_arrives():
-    # A dead-but-open device BLOCKS its reads (real blocking ALSA capture
-    # with no data), so nothing arrives and no read returns: start()'s own
-    # ready timeout is the guard that fires. (A device returning rapid
-    # empties fails through the consecutive-failures guard instead —
-    # test_persistent_read_failure_raises_loudly — either way loud, before
-    # any excitation plays.)
+    # A dead-but-open device BLOCKS its reads, so only start()'s own ready timeout
+    # can fire. Rapid empty reads trip the consecutive-failures guard instead.
     class DeadPcm:
         def read(self):
             import time as _time
@@ -295,9 +276,8 @@ def test_start_fails_loudly_when_no_audio_arrives():
 
 
 def test_start_confirms_audio_before_returning():
-    """The pre-roll guarantee: by the time start() returns, at least one real
-    chunk is already banked — playback beginning after start() cannot outrun
-    the recorder."""
+    """The pre-roll guarantee: playback that begins after start() cannot outrun the
+    recorder."""
     recorder = WiredRecorder(
         "fake:pcm",
         sample_rate_hz=RATE,
@@ -336,7 +316,7 @@ def _noise(rng, frames, loud=False):
 
 
 def _judged_alone(periods):
-    """The pre-batching watch: one observe per period, stopped by its first trip."""
+    """One observe per period, stopped by its first trip."""
     monitor = WiredSplMonitor(_Sensitivity(), 85.0, 0)
     for period in periods:
         if monitor.error is None:
@@ -353,7 +333,7 @@ def test_a_batch_judges_each_period_as_if_it_arrived_alone(sizes, loud):
         batched = WiredSplMonitor(_Sensitivity(), 85.0, 0)
         batched.observe([period.tobytes() for period in periods], CHANNELS, sample_rate_hz=RATE)
         alone = _judged_alone(periods)
-        # Bit-identical, not approximate: this is the value the commissioning stop compares.
+        # Bit-identical, not approximate: the commissioning stop compares this value.
         assert batched.max_window_db_spl == alone.max_window_db_spl
         assert batched.exceeded.is_set() == alone.exceeded.is_set() == bool(loud)
         if loud:
@@ -443,9 +423,8 @@ async def test_no_stimulus_plays_without_the_spl_stop(monkeypatch, tmp_path, pat
     (True, None, False), (False, None, True), (True, WiredSplCeilingExceeded(86.0, 85.0), False)])
 async def test_a_level_probe_ends_at_its_ramp_bound_and_the_spl_stop_still_stops_it(
         monkeypatch, tmp_path, probe, failure, played):
-    """A level probe's play ends, as a normal end, once its loudest period reaches
-    the ramp bound under the stop, and its take records where; a take plays on
-    past it, and the stop still stops a probe (ADR-0365)."""
+    """ADR-0365: a level probe ends, as a normal end, once its loudest period reaches
+    the ramp bound under the stop. A take plays on past that bound."""
     monitor = WiredSplMonitor(_Sensitivity(), 85.0, 0)
     recorder = SimpleNamespace(failure=None, start=lambda: None, finish=lambda **_: None, abort=lambda: None)
     monkeypatch.setattr(wired_stimulus, "mint_wired_answer", lambda *_, **__: WiredCaptureAnswer(wav=b"", wav_path="a.wav"))
@@ -475,10 +454,8 @@ async def test_a_level_probe_ends_at_its_ramp_bound_and_the_spl_stop_still_stops
 
 
 async def test_a_take_banks_how_the_playback_route_counters_moved(monkeypatch, tmp_path):
-    """A wired take banks the route counters' deltas across its capture, the
-    surfaces that answered both reads, and the playback faults among them: the
-    measurement lane's and outputd's, never an idle lane's catch-up or the USB
-    lane's resampler (#5684)."""
+    """The faults are the measurement lane's and outputd's, never an idle lane's
+    catch-up or the USB lane's resampler (#5684)."""
     lanes = [{"label": "airplay", "xrun_count": 0, "catchup_events": 9},
              {"label": "usbsink", "xrun_count": 0, "resampler": {"silence_frames": 0}},
              {"label": "correction", "xrun_count": 2, "catchup_events": 5}]
@@ -585,9 +562,8 @@ def test_reading_a_partial_level_does_not_bank_it_as_a_complete_window():
 
 
 def test_budget_stops_the_reader_and_a_truncated_take_fails_the_ladder():
-    """S4 (#2720 gate): truncation is graded, never a bare disclosure — a
-    truncated take is a splice by another name, so it books a discontinuity
-    and FAILS the same render-gap check an overrun fails."""
+    """A truncated take is a splice by another name, so it FAILS the same render-gap
+    check that an overrun fails."""
     recording = _record(
         [(4800, [(1, 1)] * 4800), (4800, [(1, 1)] * 4800)],
         max_capture_s=0.1,  # 4,800 frames at 48 kHz
@@ -600,7 +576,7 @@ def test_budget_stops_the_reader_and_a_truncated_take_fails_the_ladder():
     assert report["truncated"] is True
     ledger = reconcile_capture_frames(report, received_frames=recording.frames)
     assert ledger.capture_gap_evaluated
-    assert ledger.capture_gap_frames >= 1  # FAIL material — never clean
+    assert ledger.capture_gap_frames >= 1
     assert "capture_overrun" in ledger.lost_at
 
 
@@ -682,8 +658,7 @@ class _Umik2MixerHandle:
 
 @pytest.fixture
 def fake_alsaaudio(monkeypatch):
-    """pyalsaaudio as far as the capture path touches it, with a UMIK-2 at full scale on
-    the mixer."""
+    """pyalsaaudio as far as the capture path touches it, with a UMIK-2 at full scale."""
     alsaaudio = ModuleType("alsaaudio")
     alsaaudio.PCM_CAPTURE, alsaaudio.PCM_NORMAL, alsaaudio.PCM_FORMAT_S32_LE = "capture", "normal", "s32"
     alsaaudio.VOLUME_UNITS_RAW, alsaaudio.VOLUME_UNITS_DB = "raw", "db"
@@ -709,9 +684,9 @@ def _mic_read_back(value, switch):
     ({"reachable": False}, False, []),
 ], ids=["at_full_scale", "raised", "write_refused", "no_capture_volume", "no_mixer"])
 def test_a_capture_opens_at_full_scale_gain_or_the_spl_stop_refuses(fake_alsaaudio, found, verified, controls):
-    """The Sens Factor holds only at full-scale capture gain (#4865). Each open sets it, reads
-    it back and records it; a capture the SPL stop watches refuses by code when the read-back
-    falls short or finds nothing to verify, and an unwatched capture still records what it read."""
+    """The Sens Factor holds only at full-scale capture gain (#4865), so a capture that
+    the SPL stop watches refuses when the read-back falls short. An unwatched capture
+    records what it read."""
     card = _Umik2Mixer(**found)
     fake_alsaaudio.mixers, fake_alsaaudio.Mixer = card.mixers, card.Mixer
     opened = []
@@ -750,8 +725,8 @@ def test_the_capture_opens_a_deep_alsa_ring(fake_alsaaudio):
 
 
 def test_an_alsa_read_error_mid_take_fails_the_reader_for_the_watcher(fake_alsaaudio):
-    """An unplugged mic raises ``ALSAAudioError`` from ``read()``. Uncaught, it ended the reader
-    silently: no failure for the watcher, so playback ran on with no SPL watch."""
+    """An unplugged mic raises ``ALSAAudioError`` from ``read()``. If nothing catches it,
+    playback runs on with no SPL watch."""
     unplugged = fake_alsaaudio.ALSAAudioError("No such device [UMIK2]")
     fake_alsaaudio.PCM = lambda **_: FakePcm([(32, [(1, 1)] * 32), unplugged])
     recorder = make_wired_recorder(_umik2(), sample_rate_hz=RATE, max_capture_s=1.0)
@@ -763,11 +738,6 @@ def test_an_alsa_read_error_mid_take_fails_the_reader_for_the_watcher(fake_alsaa
         recorder.finish(tail_s=0)
     assert recorder.failure is caught.value
     assert caught.value.__cause__ is unplugged
-
-
-# --------------------------------------------------------------------------- #
-# channel selection
-# --------------------------------------------------------------------------- #
 
 
 def test_selects_the_channel_carrying_signal():
@@ -820,11 +790,6 @@ def _mono(values):
     return np.asarray(values, dtype="<i4")
 
 
-# --------------------------------------------------------------------------- #
-# WAV encode — byte-exact, format-preserving
-# --------------------------------------------------------------------------- #
-
-
 def test_encode_wav_s32_is_byte_exact():
     values = [0, 1, -1, 2**31 - 1, -(2**31), 48_000]
     wav = encode_wav_s32(_mono(values), sample_rate_hz=RATE)
@@ -836,11 +801,6 @@ def test_encode_wav_s32_is_byte_exact():
     assert payload == struct.pack(f"<{len(values)}i", *values)
 
 
-# --------------------------------------------------------------------------- #
-# the integrity report — the seam's wire spelling
-# --------------------------------------------------------------------------- #
-
-
 def test_report_counters_are_the_recorders_own_numbers():
     recording = _record([(32, [(1, 1)] * 32), "overrun", (32, [(1, 1)] * 32)])
     assert recording.gap_count == 1
@@ -850,14 +810,8 @@ def test_report_counters_are_the_recorders_own_numbers():
     }
 
 
-# --------------------------------------------------------------------------- #
-# post-roll (finish grants the tail)
-# --------------------------------------------------------------------------- #
-
-
 def test_finish_grants_the_post_roll_tail():
-    """finish(tail_s) keeps the reader alive for the tail window, so audio
-    still in flight after the play call returns lands in the capture."""
+    """Audio still in flight after the play call returns must land in the capture."""
     recorder = WiredRecorder(
         "fake:pcm",
         sample_rate_hz=RATE,
@@ -886,15 +840,9 @@ def test_abort_is_idempotent_and_closes_the_pcm():
     assert pcm.closed is True
 
 
-# --------------------------------------------------------------------------- #
-# the shared refusal, and the ONE answer mint
-# --------------------------------------------------------------------------- #
-
-
 def test_absence_is_disclosed_with_the_way_forward(tmp_path):
     """ADR-0188: wired is THE acoustic-measurement path, so no mic is a named
-    disclosure carrying its remedy — never a session measuring on something
-    nobody chose. Every door raises THIS, and maps it to its own exit code."""
+    disclosure that carries its remedy."""
     with pytest.raises(WiredMicMissing) as caught:
         require_wired_mic(proc_asound=tmp_path)
     assert caught.value.code == CODE_WIRED_MIC_MISSING
@@ -912,16 +860,12 @@ def _umik2() -> WiredMicDevice:
 
 
 def test_a_door_with_no_household_session_mints_an_uncalibrated_answer():
-    """The CLI doors state no ``setup`` rather than carrying a reference they
-    cannot resolve."""
+    """The CLI doors state no ``setup``: they cannot resolve a reference."""
     answer = mint_wired_answer(_record([(32, [(7, 3)] * 32)]), device=_umik2())
     assert answer.setup is None
 
 
 def test_mint_wired_answer_is_the_whole_answer():
-    """One recording in, all four seam fields out: the audio, the mic that
-    heard it, the calibration reference, and the counters the analyzer grades
-    the take by."""
     recording = _record([(32, [(7, 3)] * 32), "overrun", (32, [(7, 3)] * 32)])
     answer = mint_wired_answer(recording, device=_umik2())
 

@@ -45,6 +45,13 @@ def _stage_bundled_assets(monkeypatch, tmp_path: Path) -> None:
 CSRF = "x" * 43
 
 
+@pytest.fixture(autouse=True)
+def _wake_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        wake_setup.wake_models, "WAKE_MODEL_FILE", str(tmp_path / "wake_model.env"),
+    )
+
+
 def _render(state=None, *, status_msg=""):
     return wake_setup._index_html(
         state or {}, CSRF, status_msg=status_msg,
@@ -118,8 +125,7 @@ def _make_request(method, path, *, body=b"", headers=None, cookie=None):
     """Build a real Handler instance (skipping the socket-binding __init__)
     with a fake request I/O surface, so the real route dispatch runs.
     """
-    cfg = {"state_path": _make_request.state_path}
-    handler_cls = wake_setup._make_handler(cfg)
+    handler_cls = wake_setup._make_handler()
     h = handler_cls.__new__(handler_cls)  # bypass BaseHTTPRequestHandler.__init__
 
     hdrs = dict(headers or {})
@@ -160,8 +166,7 @@ def _make_request(method, path, *, body=b"", headers=None, cookie=None):
     return h, captured
 
 
-def test_get_root_renders_canonical_page(tmp_path):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
+def test_get_root_renders_canonical_page():
     h, cap = _make_request("GET", "/")
     h.do_GET()
     assert cap["status"] == 200
@@ -169,8 +174,7 @@ def test_get_root_renders_canonical_page(tmp_path):
     assert b"app-header" in cap["body"]
 
 
-def test_get_root_shows_the_flash_a_save_left(tmp_path):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
+def test_get_root_shows_the_flash_a_save_left():
     flash = "ok:Saved Hey Mycroft."
     h, cap = _make_request(
         "GET", "/", cookie=f"{_common.FLASH_COOKIE_NAME}={urllib.parse.quote(flash)}",
@@ -195,15 +199,13 @@ def test_commission_button_visibility_and_confirm_gate():
     assert result.returncode == 0, result.stderr
 
 
-def test_get_unknown_path_404(tmp_path):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
+def test_get_unknown_path_404():
     h, cap = _make_request("GET", "/nope")
     h.do_GET()
     assert cap["status"] == 404
 
 
-def test_post_unknown_path_404(tmp_path):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
+def test_post_unknown_path_404():
     h, cap = _make_request("POST", "/nope")
     h.do_POST()
     assert cap["status"] == 404
@@ -212,7 +214,6 @@ def test_post_unknown_path_404(tmp_path):
 def test_post_save_writes_env_and_restarts(tmp_path, monkeypatch):
     """Happy path: a valid (bundled) model selection writes wake_model.env
     and kicks the voice daemon, then redirects with a flash."""
-    _make_request.state_path = str(tmp_path / "wake_model.env")
     monkeypatch.setattr(_common, "guard_mutating_request", lambda *a, **k: True)
     _stage_bundled_assets(monkeypatch, tmp_path)
     restarted = {"n": 0}

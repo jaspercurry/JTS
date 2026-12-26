@@ -84,7 +84,6 @@ import {
     return out;
   }
 
-  // ---- profile helpers ------------------------------------------------
   function normalizeProfile(raw) {
     raw = raw || {};
     var simple = raw.simple_eq || {};
@@ -147,7 +146,6 @@ import {
     if (custom) return custom.id;
     return 'stock:' + (profile.curve_id || 'flat');
   }
-  // The profile the editor sources from (for the modified/dirty check).
   function sourceProfile() {
     if (eqEditor.editing.kind === 'new') return FLAT();
     var entry = entryById(eqEditor.editing.id);
@@ -162,7 +160,6 @@ import {
     profile.profile_name = name || '';
     return profile;
   }
-  // The profile currently driving the speaker per the active tab.
   function liveProfile() {
     if (eqEditor.view === 'off') return null;
     if (eqEditor.view === 'saved') {
@@ -182,7 +179,6 @@ import {
     return lead + eqEditor.editing.name + (draftModified() ? ' · edited' : '');
   }
 
-  // ---- response math --------------------------------------------------
   function previewFreqs() {
     var out = [];
     for (var i = 0; i <= 120; i += 1) {
@@ -210,10 +206,8 @@ import {
     return pointsFor(all, previewFreqs(), false);
   }
 
-  // ---- graph rendering ------------------------------------------------
-  // One dot per band, sitting on the summed curve. Only the expanded band
-  // adds a frequency guide line (+ width shading for Peaking) — no per-band
-  // marker lines or component curves clutter the default view.
+  // One dot per band, sitting on the summed curve. Only the expanded band adds a frequency
+  // guide line (+ width shading for Peaking).
   function drawBandMarkers(summed) {
     if (eqEditor.view !== 'draft' || eqEditor.mode !== 'peq') return '';
     var expandedBand = expandedPeqBandIndex();
@@ -260,8 +254,6 @@ import {
       html += '<text text-anchor="middle" x="' + gx(f).toFixed(1) + '" y="' + (H - 8) + '">' +
               (f >= 1000 ? (f / 1000) + 'k' : f) + '</text>';
     });
-    // One line only: the summed response. The selected band is marked by its
-    // on-curve dot + width shading (drawBandMarkers), not a second curve.
     if (enabled) {
       html += drawArea(points);
     }
@@ -279,7 +271,6 @@ import {
         : 'EQ bypassed. Flat response.';
     }
   }
-  // Render the graph for whatever is the live source right now.
   function renderLiveGraph() {
     var profile = liveProfile();
     if (!el('live-label')) return;
@@ -288,7 +279,6 @@ import {
     renderGraph(responsePoints(profile), profile.enabled !== false);
   }
 
-  // ---- view rendering -------------------------------------------------
   function renderTabs() {
     ['off', 'saved', 'draft'].forEach(function(v) {
       var btn = el('tab-' + v);
@@ -314,9 +304,8 @@ import {
     else renderDraft();
   }
 
-  // ./apply and ./live-draft refuse with the same typed body /state carries,
-  // so a refusal mid-session becomes the page's state too. Recorded whatever
-  // the request's sequence: it describes the loaded graph, not this request.
+  // Recorded whatever the request's sequence: a refusal describes the loaded graph, not this
+  // request.
   function noteCarrierRefusal(payload) {
     eqEditor.carrierBlock = {
       status: 'blocked',
@@ -325,9 +314,7 @@ import {
     };
   }
 
-  // The whole page when the loaded graph cannot host EQ: the editor would only
-  // offer edits every save refuses, so it is replaced by the reason and the
-  // one page that can change it.
+  // The whole page when the loaded graph cannot host EQ: every save would be refused.
   function renderEqCarrierBlocked() {
     el('view-body').innerHTML =
       '<div class="saved-stack"><section class="info-card" role="status">' +
@@ -428,9 +415,8 @@ import {
     var gainless = GAINLESS_TYPES.indexOf(type) >= 0;
     var body = '';
     if (open) {
-      // Gain hidden for cut/notch (no gain term); Width hidden for shelves
-      // (JTS draws and emits every shelf at the fixed Butterworth SHELF_Q, so
-      // the control would be inert — see eq-math.js).
+      // No gain term for cut/notch, and no Width for shelves: every shelf uses the fixed
+      // SHELF_Q (see eq-math.js).
       body = '<div class="band-row__body">' +
         '<div class="range-row"><span class="range-row__label">Type</span>' +
           '<div class="segmented" data-band="' + index + '">' +
@@ -544,7 +530,6 @@ import {
         '<button type="button" class="btn btn--ghost" data-act="reset-draft" data-dirty-action' + (dirty ? '' : ' disabled') + '>Reset draft</button></div>';
   }
 
-  // ---- backend integration -------------------------------------------
   function scheduleLiveDraft(immediate) {
     liveSeq += 1; livePending = true;
     window.clearTimeout(liveTimer);
@@ -559,8 +544,6 @@ import {
       var payload = await postJSON('./live-draft', {profile: draft, dsp_write_epoch: dspWriteEpoch});
       if (seq === liveSeq) {
         if (payload.status === 'blocked') {
-          // The loaded graph can't host EQ (e.g. an active crossover). Show
-          // the server's honest hint; do not touch the draft/epoch state.
           status(payload.message || EQ_BLOCKED_MESSAGE, true);
           noteCarrierRefusal(payload);
           render();
@@ -578,10 +561,7 @@ import {
       if (livePending && !applying) { window.clearTimeout(liveTimer); liveTimer = window.setTimeout(runLiveDraft, 0); }
     }
   }
-  // okMsg is shown only for explicit actions (save/overwrite). Tab-driven
-  // applies (Off, Saved-select) pass none and stay silent on success — the
-  // active tab + "Now playing" label already convey state. Errors always
-  // surface (no silent failure).
+  // Tab-driven applies pass no okMsg and stay silent on success. Errors always surface.
   function requestLiveSource(options) {
     liveSourceSeq += 1;
     liveSourcePending = true;
@@ -609,8 +589,7 @@ import {
     try {
       var payload = await postJSON('./apply', profile);
       if (payload.status === 'blocked') {
-        // Refused (e.g. EQ over an active crossover). Surface the honest hint
-        // and skip ingestState — a blocked body carries no profile state.
+        // Skip ingestState: a blocked body carries no profile state.
         if (sourceSeq === liveSourceSeq) status(payload.message || EQ_BLOCKED_MESSAGE, true);
         noteCarrierRefusal(payload);   // the `finally` below renders it
       } else {
@@ -645,20 +624,17 @@ import {
     if (payload.curves) { eqEditor.curvesById = {}; payload.curves.forEach(function(c) { eqEditor.curvesById[c.id] = c; }); }
     if (payload.profile_library) eqEditor.library = payload.profile_library;
     if (payload.dsp_write_epoch) dspWriteEpoch = payload.dsp_write_epoch;
-    // Every /state and every successful apply carries the field, so a fixed
-    // layout drops the block at the next render instead of needing a reload.
+    // Every /state and every successful apply carries the field, so a fixed layout drops the
+    // block without a reload.
     var carrier = payload.eq_carrier;
     if (carrier) eqEditor.carrierBlock = carrier.status === 'blocked' ? carrier : null;
     applied = normalizeProfile(payload.profile || {});
   }
 
-  // ---- tab + edit transitions ----------------------------------------
   function setView(v) {
     eqEditor.view = v;
     render();
-    // Off and Saved are durable: clicking Off applies a bypass; tapping a
-    // saved profile applies it (see selectSaved). Draft is a live, non-
-    // persistent preview until the footer Save commits it.
+    // Off and Saved are durable applies. Draft is a live preview until Save commits it.
     requestLiveSource({immediate: true});
   }
   function applySavedSelection(okMsg, sourceSeq) {
@@ -687,7 +663,6 @@ import {
     eqEditor.activeBand = 0; resetEqEditor(); eqEditor.view = 'draft';
     status('Editing ' + entry.name + '.'); render(); requestLiveSource({immediate: true});
   }
-  // Body re-render + graph + live audio.
   function onDraftChanged(immediate) { renderDraft(); renderLiveGraph(); requestLiveSource({immediate: immediate}); }
   function refreshDraftActionState() {
     var dirty = draftModified();
@@ -705,10 +680,8 @@ import {
       : draft.parametric_bands.filter(function(b) { return b.enabled !== false; }).length;
     e.textContent = n + ' active';
   }
-  // During a drag we patch the DOM in place (no full re-render, so the <input>
-  // keeps focus). The visible thumb/fill is a separate element positioned by
-  // inline style at render time, so move it here too — otherwise the handle
-  // stays put while only the readout changes.
+  // During a drag the DOM is patched in place, so the <input> keeps focus. The visible
+  // thumb/fill is a separate element, so move it here too.
   function positionThumb(input) {
     var min = parseFloat(input.min), max = parseFloat(input.max);
     if (!(max > min)) return;
@@ -719,7 +692,6 @@ import {
     else if ((hit = wrap.querySelector('.range__fill'))) hit.style.width = pct + '%';
   }
 
-  // ---- events ---------------------------------------------------------
   ['off', 'saved', 'draft'].forEach(function(v) {
     el('tab-' + v).addEventListener('click', function() { if (eqEditor.view !== v) setView(v); });
   });
@@ -747,7 +719,6 @@ import {
     else if (act === 'overwrite') { overwrite(); }
     else if (act === 'reset-draft') { resetDraft(); }
   });
-  // Mode + band-type segmented buttons (delegated).
   el('view-body').addEventListener('click', function(ev) {
     var modeBtn = ev.target.closest('[data-mode]');
     if (modeBtn) { switchMode(modeBtn.getAttribute('data-mode')); return; }
@@ -760,14 +731,10 @@ import {
         var b = draft.parametric_bands[bi];
         var prevType = b.type || 'Peaking';
         b.type = nextType;
-        // Cut/notch types carry no gain — zero it so a stale value can't
-        // linger in the draft (the backend pins it to 0 on save anyway).
+        // A stale gain must not linger on a type that carries none.
         if (GAINLESS_TYPES.indexOf(nextType) >= 0) b.gain_db = 0;
-        // Switching INTO a high/low-pass: snap to Butterworth Q so a band
-        // inheriting a high peaking-Q doesn't surprise the user with a large
-        // resonant boost at the corner (a q=8 HPF peaks ~+18 dB). The user can
-        // still widen/narrow it afterwards. Notch keeps its Q (it wants to be
-        // narrow); shelves ignore Q entirely.
+        // Snap to Butterworth Q: a band that inherits a high peaking Q would get a large
+        // resonant boost at the corner (a q=8 HPF peaks ~+18 dB).
         if ((nextType === 'Highpass' || nextType === 'Lowpass') &&
             prevType !== 'Highpass' && prevType !== 'Lowpass') {
           b.q = 0.707;
@@ -780,11 +747,8 @@ import {
   el('view-body').addEventListener('input', function(ev) {
     var field = ev.target.getAttribute('data-field');
     var range = ev.target.getAttribute('data-range');
-    // Continuous drag (this 'input' stream, one event per tick): update the
-    // draft and the local graph, but do not send a live
-    // draft — that would duck audio once per tick (#3309 rejected skipping
-    // the duck itself; this skips the redundant sends instead). The single
-    // live-draft send fires on 'change' (release/keyboard-step commit) below.
+    // Every tick updates the draft and the local graph only. The live draft goes out on
+    // 'change' (release or keyboard step): one per tick would duck audio per tick (#3309).
     if (field) {
       draft.simple_eq[field] = clamp(ev.target.value, -limits.simple_gain_db, limits.simple_gain_db);
       var readout = el('view-body').querySelector('[data-readout-field="' + field + '"]');
@@ -828,10 +792,6 @@ import {
       renderLiveGraph(); requestLiveSource({immediate: false});
       return;
     }
-    // Advanced EQ band sliders (data-range): the 'input' stream above already
-    // applied every tick to the draft and the local graph, sending no live
-    // audio. The drag has now ended (or a keyboard step committed) — send
-    // the one live-draft for it.
     if (range) {
       renderLiveGraph(); requestLiveSource({immediate: false});
     }
@@ -845,7 +805,7 @@ import {
   function switchMode(next) {
     if (next === eqEditor.mode) return;
     if (next === 'simple') {
-      // Snap to the simple template, copying nearest gain by log-frequency.
+      // Copies the nearest gain by log-frequency.
       var newSimple = zeroSimple();
       (eqEditor.simpleBands || []).forEach(function(slot) {
         var nearest = null, best = 1.2;
@@ -858,12 +818,11 @@ import {
       draft.simple_eq = newSimple;
       draft.parametric_bands = [];
     } else {
-      // Simple -> PEQ keeps the simple bands as gains; PEQ owns the bands going forward.
       draft.parametric_bands = (eqEditor.simpleBands || []).filter(function(s) {
         return Math.abs(draft.simple_eq[s.field] || 0) >= ACTIVE_GAIN_EPSILON_DB;
       }).map(function(s) {
-        // Simple EQ shelves ignore Q in the backend, but carrying a stable
-        // PEQ-side default keeps converted bands predictable if the type changes.
+        // Shelves ignore Q; a stable value keeps a converted band predictable if its type
+        // changes.
         return {enabled: true, type: s.type, freq_hz: s.freq_hz,
                 gain_db: draft.simple_eq[s.field], q: 1.0};
       });
@@ -955,10 +914,7 @@ import {
       var payload = await getJSON('./state');
       ingestState(payload);
       eqEditor.selectedId = findIdFor(applied);
-      // Open on Off when no EQ is effectively applied — bypassed (enabled
-      // false) OR flat (no active filters). Open on Saved with the applied
-      // profile marked active otherwise. filter_count is the backend's
-      // authoritative signal (len(build_sound_filters); 0 when disabled/flat).
+      // Off when nothing plays: filter_count is 0 for a disabled or flat profile.
       if (payload.filter_count > 0) {
         eqEditor.view = 'saved';
       } else {
@@ -970,20 +926,17 @@ import {
     }
   }
   window.addEventListener('pagehide', function() {
-    // A Draft is live in CamillaDSP but persisted nowhere, so leaving the page
-    // would keep it audible with no surface that shows it. Put the persisted
-    // profile back. Never gated on the page really going away: bfcache freezes
-    // a page instead of unloading it, and a frozen page must not keep a draft
-    // playing either.
+    // A Draft is live in CamillaDSP but persisted nowhere, so leaving the page would keep it
+    // audible with no surface that shows it. Never gated on the page really going away:
+    // bfcache freezes a page instead of unloading it.
     if (eqEditor.view === 'draft') {
       postJSON('./apply', normalizeProfile(applied), {keepalive: true})
         .catch(function() {});
     }
   });
-  // The bfcache other half: this page comes back still showing the Draft, but
-  // the pagehide above put the persisted profile back and the epoch this page
-  // holds is now stale. Re-run the live-draft path — the server answers
-  // `stale`, which adopts the fresh epoch and asks for a control move.
+  // Back from bfcache, still showing the Draft: the pagehide above put the persisted profile
+  // back, so this page's epoch is stale. The server answers `stale`, which adopts the fresh
+  // epoch and asks for a control move.
   window.addEventListener('pageshow', function(event) {
     if (event && event.persisted && eqEditor.view === 'draft') scheduleLiveDraft(true);
   });

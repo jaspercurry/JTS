@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hermetic subprocess tests for the composite USB gadget scripts."""
+"""The composite USB gadget scripts, run as subprocesses over a temp ConfigFS."""
 from __future__ import annotations
 
 import hashlib
@@ -27,17 +27,10 @@ INSTALL_FRAGMENT = ROOT / "deploy" / "lib" / "install" / "systemd-units.sh"
 NAME_PATCH = ROOT / "deploy" / "usbsink" / "jasper-usbsink-name-patch"
 SNAPSHOT = ROOT / "deploy" / "usbsink" / "jasper-usbgadget-snapshot"
 
-# `true` always succeeds (exit 0); `false` always fails (exit 1). The scripts
-# run the canonical guard command and branch on its exit status, so these are
-# the cleanest injectable probes.
+# The scripts branch on the exit status of the guard command.
 TRUE = "/usr/bin/true"
 FALSE = "/usr/bin/false"
 
-# jasper_usbgadget_refresh_consumers (jasper-usbgadget-compose.sh) wraps both
-# its try-restarts in the fixed path /usr/bin/timeout, so a test asserting a
-# real "ok" outcome from it needs that binary to exist -- present on the
-# Pi/Ubuntu-CI target, absent on a bare macOS dev machine with no GNU
-# coreutils.
 _HAS_USR_BIN_TIMEOUT = Path("/usr/bin/timeout").exists()
 _NO_USR_BIN_TIMEOUT_REASON = (
     "jasper_usbgadget_refresh_consumers shells out to the fixed path "
@@ -47,16 +40,12 @@ _NO_USR_BIN_TIMEOUT_REASON = (
 
 
 def _configfs(tmp_path: Path) -> Path:
-    """A temp ConfigFS root with the usb_gadget dir the scripts cd into."""
     root = tmp_path / "configfs"
     (root / "usb_gadget").mkdir(parents=True, exist_ok=True)
     return root
 
 
 def _udc_dir(tmp_path: Path, *, present: bool) -> Path:
-    """A fake /sys/class/udc dir. present=True seeds one controller entry.
-    Idempotent so a second _run over the same tmp_path (MAC-determinism /
-    idempotency / down tests) does not collide."""
     udc = tmp_path / "udc"
     udc.mkdir(exist_ok=True)
     if present:
@@ -104,17 +93,15 @@ def _run(
         "JASPER_USBGADGET_HARDWARE_ALLOWED_CMD": hardware_allowed,
         "JASPER_USB_MIC_INTENT_FILE": str(usb_mic_intent_file),
         "JASPER_CPUINFO_FILE": str(_cpuinfo(tmp_path, cpuinfo_serial)),
-        # Keep the speaker-name source deterministic + absent by default.
         "JASPER_SPEAKER_NAME_FILE": str(
             speaker_name_file or (tmp_path / "no-such-name.env")
         ),
-        # Absent by default, so the rows below exercise the resolver seam above
-        # rather than the reconciler's marker short circuit.
+        # Absent by default: the rows exercise the resolver seam above, not the
+        # reconciler's marker short circuit.
         "JASPER_USBGADGET_MANAGEMENT_TRANSPORT_MARKER": str(
             tmp_path / "no-such-management-transport.ok"
         ),
-        # Absent by default so a developer box that HAS /etc/jasper/jasper.env
-        # cannot leak its kill switch into these rows.
+        # Absent by default: a real /etc/jasper/jasper.env must not leak its kill switch.
         "JASPER_USBGADGET_ENV_FILE": str(
             env_file or (tmp_path / "no-such-jasper.env")
         ),
@@ -138,12 +125,7 @@ def _gadget_dir(configfs: Path) -> Path:
 
 
 def _linked(configfs: Path, fn: str) -> bool:
-    """True iff `fn` is symlinked into configs/c.1 (i.e. the function is
-    composed onto the gadget)."""
     return os.path.lexists(_gadget_dir(configfs) / "configs" / "c.1" / fn)
-
-
-# ---------- truth table via jasper-usbgadget-up -----------------------------
 
 
 @pytest.mark.parametrize(("inputs", "code", "event", "linked"), [
@@ -157,7 +139,7 @@ def _linked(configfs: Path, fn: str) -> bool:
     ({"network": "disabled", "audio_intent": TRUE}, 0,
      "compose network=0 audio=1 usb_mic=0 net_intent=disabled audio_reason=enabled",
      {"uac2.usb0"}),
-    # The ExecCondition skips these three; a hand start must not publish an
+    # The ExecCondition skips these three, but a hand start must not publish an
     # empty gadget either.
     ({"network": "disabled"}, 0, "skip reason=no_function_wanted", None),
     ({"hardware_allowed": FALSE}, 0, "skip reason=hardware_unavailable where=up", None),
@@ -197,9 +179,6 @@ def test_only_the_literal_disabled_drops_the_network(tmp_path, value, on, warns)
     assert ("WARN JASPER_USB_NETWORK=" in proc.stderr) is warns
 
 
-# ---------- deterministic serial-derived MACs -------------------------------
-
-
 def _read_mac(configfs: Path, which: str) -> str:
     return (_gadget_dir(configfs) / "functions" / "ncm.usb0" / which).read_text().strip()
 
@@ -209,12 +188,10 @@ def test_up_ncm_macs_are_locally_administered_and_distinct(tmp_path):
     assert proc.returncode == 0, proc.stderr
     host = _read_mac(cfg, "host_addr")
     dev = _read_mac(cfg, "dev_addr")
-    # 02: prefix = locally-administered unicast (LAA bit set, multicast clear).
+    # 02: is locally-administered unicast (LAA bit set, multicast clear).
     assert host.startswith("02:"), host
     assert dev.startswith("02:"), dev
-    # host and dev must differ so the two ends of the link never collide.
     assert host != dev
-    # Well-formed 6-octet MACs.
     for mac in (host, dev):
         octets = mac.split(":")
         assert len(octets) == 6
@@ -222,8 +199,7 @@ def test_up_ncm_macs_are_locally_administered_and_distinct(tmp_path):
 
 
 def test_up_ncm_macs_deterministic_for_same_serial(tmp_path):
-    """Same CPU serial -> same MACs every boot (load-bearing: otherwise the
-    host sees a brand-new adapter on every boot)."""
+    """Otherwise the host sees a brand-new adapter on every boot."""
     p1, c1 = _run(UP, tmp_path / "a", audio_intent=FALSE, cpuinfo_serial="deadbeef00112233")
     p2, c2 = _run(UP, tmp_path / "b", audio_intent=FALSE, cpuinfo_serial="deadbeef00112233")
     assert p1.returncode == 0 and p2.returncode == 0
@@ -232,40 +208,29 @@ def test_up_ncm_macs_deterministic_for_same_serial(tmp_path):
 
 
 def test_up_ncm_macs_differ_across_speakers(tmp_path):
-    """Two different serials (two speakers) derive different MACs."""
     p1, c1 = _run(UP, tmp_path / "a", audio_intent=FALSE, cpuinfo_serial="1111111111111111")
     p2, c2 = _run(UP, tmp_path / "b", audio_intent=FALSE, cpuinfo_serial="2222222222222222")
     assert p1.returncode == 0 and p2.returncode == 0
     assert _read_mac(c1, "host_addr") != _read_mac(c2, "host_addr")
 
 
-# ---------- bcdDevice + product string --------------------------------------
-
-
 def test_up_bumps_bcddevice_to_0200(tmp_path):
-    """bcdDevice bumped 0x0100 -> 0x0200 so hosts re-read the composite
-    function set."""
+    """macOS caches descriptors by VID:PID:bcdDevice."""
     proc, cfg = _run(UP, tmp_path, audio_intent=FALSE)
     assert proc.returncode == 0, proc.stderr
     assert (_gadget_dir(cfg) / "bcdDevice").read_text().strip() == "0x0200"
 
 
 def test_up_product_string_is_speaker_name_only(tmp_path):
-    """Product string is the speaker name WITHOUT 'USB Audio' (the gadget is no
-    longer audio-only; the NIC label shouldn't say USB Audio)."""
     proc, cfg = _run(UP, tmp_path, audio_intent=FALSE)
     assert proc.returncode == 0, proc.stderr
     product = (_gadget_dir(cfg) / "strings" / "0x409" / "product").read_text().strip()
-    assert product == "JTS"  # default speaker name, no " USB Audio" suffix
+    assert product == "JTS"
     assert "USB Audio" not in product
 
 
-# ---------- uac2 attribute block is byte-identical (protection list) --------
-
-
 def test_up_uac2_attribute_block_byte_identical(tmp_path):
-    """The uac2 function's attribute writes must be byte-identical to the
-    pre-composite gadget (low-latency contract). Assert the exact values."""
+    """The attribute values are the low-latency contract."""
     proc, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE)
     assert proc.returncode == 0, proc.stderr
     fn = _gadget_dir(cfg) / "functions" / "uac2.usb0"
@@ -275,10 +240,7 @@ def test_up_uac2_attribute_block_byte_identical(tmp_path):
     assert (fn / "c_volume_present").read_text().strip() == "1"
     assert (fn / "c_mute_present").read_text().strip() == "1"
     assert (fn / "p_chmask").read_text().strip() == "0"
-    # write_if_present attrs land because the temp dir has the files created by
-    # the mkdir -p (they don't exist until the kernel makes them). On a temp
-    # tree they are ABSENT, so write_if_present is a no-op — assert the script
-    # did not error and the always-written names are correct.
+    # write_if_present is a no-op here: the kernel makes those attributes.
     assert (fn / "function_name").read_text().strip() == "JTS Capture Endpoint"
 
 
@@ -336,9 +298,6 @@ def test_up_usb_microphone_never_creates_uac2_without_usb_audio_input(tmp_path):
     assert (_gadget_dir(cfg) / "bcdDevice").read_text().strip() == "0x0200"
 
 
-# ---------- idempotency + UDC binding ---------------------------------------
-
-
 def test_up_binds_to_udc(tmp_path):
     proc, cfg = _run(UP, tmp_path, audio_intent=FALSE)
     assert proc.returncode == 0, proc.stderr
@@ -346,22 +305,17 @@ def test_up_binds_to_udc(tmp_path):
 
 
 def test_up_idempotent_when_already_bound(tmp_path):
-    """A second run over an already-bound descriptor is a no-op exit 0."""
     proc1, cfg = _run(UP, tmp_path, audio_intent=FALSE)
     assert proc1.returncode == 0
-    # Re-run against the SAME configfs (already bound).
     proc2, _ = _run(UP, tmp_path, audio_intent=FALSE, configfs=cfg)
     assert proc2.returncode == 0, proc2.stderr
     assert "already_bound" in proc2.stderr
 
 
 def test_up_rebuilds_a_bound_descriptor_whose_composition_drifted(tmp_path):
-    """Bound is not converged. A bound descriptor carrying the WRONG function
-    set takes the teardown-and-rebuild branch, not the idempotent fast path."""
     proc1, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
     assert proc1.returncode == 0, proc1.stderr
     assert not _linked(cfg, "uac2.usb0")
-    # Same bound descriptor, but audio is now wanted.
     proc2, _ = _run(
         UP, tmp_path, network="enabled", audio_intent=TRUE,
         configfs=cfg,
@@ -372,13 +326,8 @@ def test_up_rebuilds_a_bound_descriptor_whose_composition_drifted(tmp_path):
         "live_network=1 live_audio=0 live_usb_mic=0 "
         "want_network=1 want_audio=1 want_usb_mic=0"
     ) in proc2.stderr
-    # The teardown half is observable: the old function set is gone and the
-    # descriptor is unbound.
     assert not _linked(cfg, "ncm.usb0")
     assert (_gadget_dir(cfg) / "UDC").read_text().strip() == ""
-
-
-# ---------- jasper-usbgadget-converge (the one caller-facing entry) ---------
 
 
 def _systemctl_shim(
@@ -387,8 +336,6 @@ def _systemctl_shim(
     restart_rc: int = 0,
     tears_down: Path | None = None,
 ) -> tuple[Path, Path]:
-    """A fake systemctl that logs its argv, injected through the converger's
-    documented JASPER_USBGADGET_SYSTEMCTL seam."""
     log = tmp_path / "systemctl.log"
     shim = tmp_path / "systemctl-shim"
     teardown = (
@@ -408,8 +355,7 @@ def _systemctl_shim(
 
 
 def _tree(configfs: Path) -> dict[str, str]:
-    """Every path under the gadget dir plus the bytes of each regular file, so
-    a test can prove ZERO ConfigFS writes rather than merely no unit job."""
+    """Every path plus file bytes, to prove ZERO ConfigFS writes, not merely no unit job."""
     root = _gadget_dir(configfs)
     if not root.exists():
         return {}
@@ -474,7 +420,6 @@ def test_converge_on_matching_composition_writes_nothing_and_runs_no_job(tmp_pat
 
 @pytest.mark.skipif(not _HAS_USR_BIN_TIMEOUT, reason=_NO_USR_BIN_TIMEOUT_REASON)
 def test_converge_on_changed_composition_rebuilds_then_refreshes_in_order(tmp_path):
-    """A real difference costs one rebuild and the ordered consumer refresh."""
     proc1, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
     assert proc1.returncode == 0, proc1.stderr
 
@@ -496,14 +441,12 @@ def test_converge_on_changed_composition_rebuilds_then_refreshes_in_order(tmp_pa
 def test_converge_reads_the_kill_switch_from_the_env_file_it_did_not_inherit(
     tmp_path,
 ):
-    """#3194 round 2 (B1): the kill switch reaches the gadget UNIT through its
-    EnvironmentFile=, but the converger runs from install.sh and from
-    jasper-usbmic-apply, neither of which loads it."""
+    """The kill switch reaches the gadget UNIT through its EnvironmentFile=, but
+    install.sh and jasper-usbmic-apply run the converger without it (#3194)."""
     env_file = _jasper_env(
         tmp_path / "env",
         "# JASPER_USB_NETWORK=enabled\nJASPER_USB_NETWORK=disabled\n",
     )
-    # The converged box: kill switch on, audio on -> uac2 only.
     up, cfg = _run(
         UP, tmp_path, network="disabled", audio_intent=TRUE,
     )
@@ -525,8 +468,7 @@ def test_converge_reads_the_kill_switch_from_the_env_file_it_did_not_inherit(
 
 
 def test_env_file_kill_switch_is_read_the_way_the_python_parser_reads_it(tmp_path):
-    """One key, parsed as jasper.platform.env_file.parse_env_mapping parses it: comments
-    skipped, quotes stripped, surrounding whitespace trimmed, last wins."""
+    """The same answers as jasper.platform.env_file.parse_env_mapping."""
     cases = [
         ("JASPER_USB_NETWORK=disabled\n", 0),
         ('JASPER_USB_NETWORK="disabled"\n', 0),
@@ -559,7 +501,6 @@ def test_env_file_kill_switch_is_read_the_way_the_python_parser_reads_it(tmp_pat
     assert proc.returncode == 0, proc.stderr
     assert "network=1 audio=1" in proc.stderr
 
-    # A missing file leaves the default-on network rather than dropping it.
     proc, _cfg = _run(
         UP, tmp_path / "absent",
         network=None, env_file=tmp_path / "nope.env",
@@ -570,8 +511,6 @@ def test_env_file_kill_switch_is_read_the_way_the_python_parser_reads_it(tmp_pat
 
 
 def test_converge_treats_the_microphone_as_part_of_the_composition(tmp_path):
-    """The usb_mic field is why a /wake toggle reaches the gadget at all — and
-    why re-applying the shape it already carries does not."""
     proc1, cfg = _run(
         UP, tmp_path, network="enabled", audio_intent=TRUE,
         usb_mic=True,
@@ -596,7 +535,6 @@ def test_converge_treats_the_microphone_as_part_of_the_composition(tmp_path):
 
 
 def test_converge_withdraws_a_descriptor_no_longer_wanted(tmp_path):
-    """Desired "no descriptor" against a bound one is still a difference."""
     proc1, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
     assert proc1.returncode == 0, proc1.stderr
 
@@ -622,8 +560,7 @@ def test_converge_is_a_noop_when_nothing_is_wanted_and_nothing_exists(tmp_path):
 
 
 def test_converge_clears_an_unbound_leftover_when_nothing_is_wanted(tmp_path):
-    """Presence, not just binding, is part of the comparison: a descriptor the
-    host cannot see is still not the desired "no descriptor" end state."""
+    """A descriptor that the host cannot see is still not "no descriptor"."""
     _up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
     down, _ = _run(DOWN, tmp_path, configfs=cfg)
     assert down.returncode == 0, down.stderr
@@ -641,8 +578,6 @@ def test_converge_clears_an_unbound_leftover_when_nothing_is_wanted(tmp_path):
 
 
 def test_converge_fails_closed_and_skips_the_refresh_when_the_rebuild_fails(tmp_path):
-    """Consumers are refreshed for a rebuild that happened, never a failed one,
-    and the caller must be able to stop on a composition it could not reach."""
     proc1, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
     assert proc1.returncode == 0, proc1.stderr
 
@@ -658,9 +593,8 @@ def test_converge_fails_closed_and_skips_the_refresh_when_the_rebuild_fails(tmp_
 
 
 def test_converge_fails_closed_when_a_withdrawal_leaves_the_descriptor_behind(tmp_path):
-    """A restart against an already-inactive unit runs only the start half, so a
-    leftover descriptor survives still advertised. Reporting that as `rebuilt`
-    would hand the caller a stale endpoint; the converge reports it and fails."""
+    """A restart of an already-inactive unit runs only the start half, so a
+    leftover descriptor stays advertised."""
     _up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
 
     proc, calls = _converge(tmp_path, cfg, network="disabled", audio_intent=FALSE)
@@ -673,9 +607,7 @@ def test_converge_fails_closed_when_a_withdrawal_leaves_the_descriptor_behind(tm
 
 
 def test_converge_fails_closed_when_a_rebuild_leaves_nothing_bound(tmp_path):
-    """The composing direction gets the same post-condition: a start half that
-    skipped or failed leaves no descriptor, and a `rebuilt` line asserting the
-    desired shape would be a claim the converge never checked."""
+    """A start half that skipped or failed leaves no descriptor."""
     _up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
 
     proc, calls = _converge(
@@ -693,8 +625,6 @@ def test_converge_fails_closed_when_a_rebuild_leaves_nothing_bound(tmp_path):
 def test_converge_reports_the_composition_it_read_back_not_the_one_it_wanted(
     tmp_path,
 ):
-    """A rebuild that landed on a different shape than the truth table computed
-    has to name itself, so the rebuilt line carries LIVE values."""
     _up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
 
     proc, _calls = _converge(
@@ -702,7 +632,6 @@ def test_converge_reports_the_composition_it_read_back_not_the_one_it_wanted(
     )
 
     assert proc.returncode == 0, proc.stderr
-    # want_audio=1 was asked for; the descriptor still carries audio=0.
     assert "want_audio=1" in proc.stderr
     assert "state=rebuilt" in proc.stderr
     assert "network=1 audio=0 usb_mic=0 order=fanin,usbmic" in proc.stderr
@@ -718,9 +647,6 @@ def test_converge_withdraws_the_gadget_when_hardware_is_unavailable(tmp_path):
     assert "state=rebuilding" in proc.stderr
     assert "want_bound=0" in proc.stderr
     assert calls[0] == "restart jasper-usbgadget.service"
-
-
-# ---------- jasper-usbgadget-wanted (ExecCondition) -------------------------
 
 
 @pytest.mark.parametrize(("inputs", "code", "event"), [
@@ -740,9 +666,7 @@ def test_wanted_proceeds_only_with_a_function_to_compose(tmp_path, inputs, code,
 
 
 def test_usb_audio_requires_canonical_authority_plus_readiness_mirror():
-    """Canonical authority is the ONE audio probe, defined once.
-    See ADR-0191.
-    """
+    """See ADR-0191."""
 
     audio_marker_path = marker_path(Source.USBSINK.value)
     direct_armed_probe = (
@@ -763,10 +687,7 @@ def test_usb_audio_requires_canonical_authority_plus_readiness_mirror():
         assert source_line in text, script.name
         assert audio_marker_path not in text, script.name
 
-    # Negative proof for the deleted #3198 machinery: the installer no longer
-    # carries its own copy of the direct-lane probe, nor the recompose gate and
-    # consumer refresh that copy existed to serve. The converge subsumes all
-    # three.
+    # The converge owns these (#3198): the installer keeps no copy.
     installer = INSTALL_FRAGMENT.read_text()
     assert direct_armed_probe not in installer
     assert "usbsink_direct_lane_armed" not in installer
@@ -803,8 +724,6 @@ def test_name_patch_treats_speaker_state_as_inert_data(tmp_path: Path) -> None:
 
 
 def test_root_name_readers_reject_malformed_and_unsafe_paths(tmp_path: Path) -> None:
-    """Both root scripts consume one bounded regular inode, never raw state."""
-
     states: list[Path] = []
     for index, raw in enumerate((
         'JASPER_SPEAKER_NAME="' + "A" * 40 + '"\n',
@@ -887,7 +806,6 @@ def _compose_fact(fact: str, env: dict[str, str]) -> subprocess.CompletedProcess
     'JASPER_SPEAKER_NAME="-Kitchen-"\n',
     'JASPER_SPEAKER_NAME="Café"\n',
     'JASPER_SPEAKER_ROOM="Kitchen"\n',
-    # Hand-edited shapes.
     "JASPER_SPEAKER_NAME=Kitchen # home\n",
     'JASPER_SPEAKER_NAME="Kitchen" # home\n',
     'JASPER_SPEAKER_NAME="Kitchen"\nJASPER_SPEAKER_NAME="Kitchen/Bath"\n',
@@ -896,8 +814,6 @@ def _compose_fact(fact: str, env: dict[str, str]) -> subprocess.CompletedProcess
     "",
 ])
 def test_shell_and_python_name_readers_cannot_disagree(tmp_path: Path, body: str):
-    """One answer from both readers: quoting, whitespace, length, character
-    policy and the JTS fallback."""
     from jasper.identity.speaker_name import read_state
 
     state = tmp_path / "speaker_name.env"
@@ -913,8 +829,8 @@ def test_shell_and_python_name_readers_cannot_disagree(tmp_path: Path, body: str
 
 
 # jasper.usbsink.usb_mic.read_intent's own cap, tighter than the identity reader's
-# 64 KiB. The rows either side of it are the shapes a byte count taken after
-# shell mangling (stripped trailing newlines, deleted NULs) would misjudge.
+# 64 KiB. The rows beside it are the shapes that a byte count taken after shell
+# mangling (stripped newlines, deleted NULs) would misjudge.
 _INTENT_CAP = 4096
 _INTENT_ON = b"JASPER_USB_MIC=enabled\n"
 
@@ -938,8 +854,7 @@ _INTENT_ON = b"JASPER_USB_MIC=enabled\n"
     b"",
 ])
 def test_shell_and_python_intent_readers_cannot_disagree(tmp_path: Path, body: bytes):
-    """Only an explicit, valid `enabled` composes p_chmask=1; every other
-    reading, the over-cap file included, is Off."""
+    """Only an explicit, valid `enabled` composes p_chmask=1."""
     from jasper.usbsink.usb_mic import usb_mic_enabled
 
     intent = tmp_path / "usb_mic.env"
@@ -954,9 +869,7 @@ def test_shell_and_python_intent_readers_cannot_disagree(tmp_path: Path, body: b
 
 @pytest.mark.parametrize("readable", [False, True])
 def test_readers_refuse_state_they_cannot_bound(tmp_path: Path, readable: bool):
-    """A symlink, a FIFO, or a file over the reader's cap is refused rather
-    than followed or truncated — the same rejection
-    jasper.platform.atomic_io.read_regular_bytes_nofollow makes."""
+    """The same refusals as jasper.platform.atomic_io.read_regular_bytes_nofollow."""
     target = tmp_path / "target.env"
     target.write_text('JASPER_SPEAKER_NAME="Forged"\n', encoding="utf-8")
     cases = [tmp_path / "link.env", tmp_path / "fifo.env", tmp_path / "big.env"]
@@ -964,8 +877,7 @@ def test_readers_refuse_state_they_cannot_bound(tmp_path: Path, readable: bool):
     os.mkfifo(cases[1])
     cases[2].write_bytes(b'JASPER_SPEAKER_NAME="Forged"\n' + b"#" * (64 * 1024))
     if readable:
-        # The same inode shapes, minus the one property under test, must still
-        # resolve — otherwise "refused" could be an unconditional JTS.
+        # Else "refused" could be an unconditional JTS.
         cases = [target]
 
     for state in cases:
@@ -980,8 +892,8 @@ def test_readers_refuse_state_they_cannot_bound(tmp_path: Path, readable: bool):
 def test_bring_up_stops_probing_the_resolver_once_the_reconciler_has_spoken(
     tmp_path: Path,
 ):
-    """jasper-usbgadget-wanted and jasper-usbgadget-up each answer the same
-    hardware question, once per bring-up."""
+    """jasper-usbgadget-wanted and jasper-usbgadget-up ask the same hardware
+    question, once each per bring-up."""
     calls = tmp_path / "probe.log"
     probe = tmp_path / "hardware-probe"
     _write_python_shim(
@@ -1010,10 +922,8 @@ def test_bring_up_stops_probing_the_resolver_once_the_reconciler_has_spoken(
     assert (spawned, _linked(cfg, "ncm.usb0")) == (0, True)
 
 
-# A minimal blob shaped like usb_f_uac2.ko's .rodata: the four AudioStreaming
-# alt-setting strings uac2_name_patch.py's real patcher rewrites, surrounded
-# by neighbour strings and alignment slack -- mirrors _fake_module() in
-# tests/test_uac2_name_patch.py.
+# Shaped like usb_f_uac2.ko's .rodata: the four AudioStreaming alt-setting strings
+# that uac2_name_patch.py rewrites, between neighbour strings and alignment slack.
 _FAKE_STOCK_MODULE = (
     b"\x7fELF\x00\x00\x00\x00"
     b"Topology Control\x00"
@@ -1097,12 +1007,7 @@ def _name_patch_env(
     _write_python_shim(
         bin_dir / "depmod",
         "import pathlib, sys, time\n"
-        # Sentinel written BEFORE the sleep: a detached background invocation
-        # (`depmod ... &`) returns control to the caller without waiting for
-        # this process to exit, so a check ordered the other way around could
-        # race a caller that already moved on. Writing first makes "the
-        # sentinel is absent" true immediately on invocation, independent of
-        # scheduling, backgrounding, or how long the sleep below takes.
+        # Written BEFORE the sleep, so that a detached `depmod ... &` is caught too.
         f"pathlib.Path({str(depmod_ran)!r}).write_text(sys.argv[1])\n"
         f"time.sleep({depmod_sleep!r})\n"
         f"sys.exit({depmod_rc!r})\n",
@@ -1116,7 +1021,7 @@ def _name_patch_env(
     _write_python_shim(bin_dir / "lsmod", "print('Module Size Used by')\n")
     _write_python_shim(
         bin_dir / "stat",
-        # Minimal GNU "stat -c%s FILE" shim -- BSD/macOS stat has no -c.
+        # BSD/macOS stat has no -c.
         "import pathlib, sys\n"
         "if len(sys.argv) >= 3 and sys.argv[1] == '-c%s':\n"
         "    size = pathlib.Path(sys.argv[2]).stat().st_size\n"
@@ -1141,12 +1046,8 @@ def _name_patch_env(
     }
 
 
-# #2176 depmod stand-in cost. The depmod shim in _name_patch_env writes its
-# sentinel file before this sleep runs, so nothing about the #2176 guard's
-# correctness depends on how long the stand-in takes -- this duration exists
-# only to make a regression that reintroduces depmod on the publish path
-# obvious in CI logs (the run visibly hangs), not to prove anything by
-# itself.
+# Proves nothing by itself: it only makes a depmod that returns to the publish path
+# visibly hang the run (#2176).
 _SLOW_DEPMOD_SEC = 4.0
 
 
@@ -1182,10 +1083,7 @@ def test_publish_phase_never_runs_depmod_on_the_gadget_start_path(
         env=shims["env"],
         capture_output=True,
         text=True,
-        # Hang guard only. If a regression reintroduces a synchronous depmod
-        # call, the sentinel assertion below fails the instant the stand-in
-        # returns; this generous bound only protects the suite from a
-        # genuinely wedged process, and is far too loose to itself flake.
+        # Hang guard only: the sentinel assertion below catches a synchronous depmod.
         timeout=60,
     )
 
@@ -1195,7 +1093,6 @@ def test_publish_phase_never_runs_depmod_on_the_gadget_start_path(
         f"the {case} path ran depmod inside jasper-usbgadget's 5s "
         "TimeoutStartSec -- #2176 regression"
     )
-    # The slow half must actually be handed off, not silently dropped.
     assert shims["systemctl_log"].exists(), (
         f"the {case} path never queued the index rebuild"
     )
@@ -1208,7 +1105,7 @@ def test_publish_phase_never_runs_depmod_on_the_gadget_start_path(
 def test_publish_withholds_the_marker_when_the_override_is_not_indexed(
     tmp_path: Path,
 ) -> None:
-    """Honesty guard. modprobe follows modules.dep, not the filesystem."""
+    """modprobe follows modules.dep, not the filesystem."""
     tree = _fake_modules_tree(tmp_path, indexed=False)
     shims = _name_patch_env(
         tmp_path, tree["modules_root"], depmod_sleep=_SLOW_DEPMOD_SEC
@@ -1232,9 +1129,8 @@ def test_publish_withholds_the_marker_when_the_override_is_not_indexed(
 def test_publish_arms_the_marker_when_the_override_is_already_indexed(
     tmp_path: Path, dep_style: str,
 ) -> None:
-    """The rename case: modules.dep already names updates/usb_f_uac2.ko, so
-    the gadget-up milliseconds after this ExecStartPre loads exactly the bytes
-    just published. Convergence is genuine, so the marker is armed."""
+    """The rename case: modules.dep already names updates/usb_f_uac2.ko, so the
+    gadget-up right after this ExecStartPre loads the bytes just published."""
     tree = _fake_modules_tree(tmp_path, indexed=True, dep_style=dep_style)
     shims = _name_patch_env(
         tmp_path, tree["modules_root"], depmod_sleep=_SLOW_DEPMOD_SEC
@@ -1252,17 +1148,13 @@ def test_publish_arms_the_marker_when_the_override_is_already_indexed(
     assert fields[1] == os.uname().release
     assert fields[2] == "JTS"                     # no name file -> default
     assert fields[3] == "JTS Mic"
-    # Not yet the real marker: only the index phase may promote it.
+    # Only the index phase may promote it.
     assert not tree["marker"].exists()
 
 
 def test_steady_state_publish_reads_the_name_and_then_does_nothing(
     tmp_path: Path,
 ) -> None:
-    """The unchanged boot: an override whose marker already describes the
-    desired kernel/name/stock triple costs no rebuild and no index kick, and
-    the name in that marker is read here, which pins that the shell reader is
-    what fills it in."""
     tree = _fake_modules_tree(tmp_path, indexed=True, preexisting_override=True)
     shims = _name_patch_env(tmp_path, tree["modules_root"])
     name_file = tmp_path / "speaker_name.env"
@@ -1293,9 +1185,8 @@ def test_steady_state_publish_reads_the_name_and_then_does_nothing(
 def test_index_phase_promotes_the_pending_marker_after_depmod_succeeds(
     tmp_path: Path,
 ) -> None:
-    """The deferred half converges on its own: depmod, then an atomic rename
-    of the armed marker. Splitting publish/index is what lets a boot that
-    starts a rebuild finish it instead of repeating it forever (#2176)."""
+    """The publish/index split lets a boot finish a rebuild instead of repeating it
+    forever (#2176)."""
     tree = _fake_modules_tree(tmp_path, indexed=True, preexisting_override=True)
     tree["pending"].write_text("3\tsome-kver\tKitchen\tKitchen Mic\tdeadbeef")
     shims = _name_patch_env(tmp_path, tree["modules_root"])
@@ -1316,9 +1207,8 @@ def test_index_phase_promotes_the_pending_marker_after_depmod_succeeds(
 
 
 def test_index_phase_withholds_the_marker_when_depmod_fails(tmp_path: Path) -> None:
-    """A failed depmod leaves the override unreachable by modprobe, so the
-    marker must stay absent: doctor keeps warning and the next gadget start
-    rebuilds. The pre-fix script swallowed depmod's exit status entirely."""
+    """modprobe cannot reach the override after a failed depmod, so the doctor must
+    keep warning and the next gadget start must rebuild."""
     tree = _fake_modules_tree(tmp_path, indexed=True, preexisting_override=True)
     tree["pending"].write_text("3\tsome-kver\tKitchen\tKitchen Mic\tdeadbeef")
     shims = _name_patch_env(tmp_path, tree["modules_root"], depmod_rc=1)
@@ -1340,9 +1230,8 @@ def test_index_phase_withholds_the_marker_when_depmod_fails(tmp_path: Path) -> N
 def test_failure_path_reindexes_a_dangling_index_with_no_override_left(
     tmp_path: Path,
 ) -> None:
-    """Self-heal: when modules.dep still names updates/usb_f_uac2.ko but a
-    previous pass already deleted that file, modprobe fails and gadget-up
-    (set -euo pipefail) takes the USB management network down with it."""
+    """When modules.dep names a deleted updates/usb_f_uac2.ko, modprobe fails, and
+    gadget-up (set -e) takes the USB management network down with it."""
     tree = _fake_modules_tree(
         tmp_path,
         stock_body=b"\x7fELF nothing patchable in here",
@@ -1365,45 +1254,29 @@ def test_failure_path_reindexes_a_dangling_index_with_no_override_left(
     )
 
 
-# ---------- jasper-usbgadget-down (teardown) --------------------------------
-
-
 def test_down_tears_down_both_functions(tmp_path):
-    """Compose both functions, then down unbinds + removes BOTH function
-    symlinks generically (uac2 + ncm)."""
     up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE)
     assert up.returncode == 0
     assert _linked(cfg, "ncm.usb0") and _linked(cfg, "uac2.usb0")
     proc, _ = _run(DOWN, tmp_path, configfs=cfg)
     assert proc.returncode == 0, proc.stderr
     assert "event=usb_gadget.down" in proc.stderr
-    # Both function symlinks removed (generic teardown of the composite set).
     assert not _linked(cfg, "ncm.usb0")
     assert not _linked(cfg, "uac2.usb0")
-    # UDC unbound (empty string written).
     assert (_gadget_dir(cfg) / "UDC").read_text().strip() == ""
 
 
 def test_down_noop_when_absent(tmp_path):
-    """down against a non-existent gadget is a clean no-op exit 0."""
     cfg = _configfs(tmp_path)
     proc, _ = _run(DOWN, tmp_path, configfs=cfg)
     assert proc.returncode == 0, proc.stderr
     assert "nothing to do" in proc.stdout
 
 
-# ---------- structured event lines land on stderr ---------------------------
-
-
 def test_events_land_on_stderr_not_stdout(tmp_path):
-    """`event=usb_gadget.*` lines go to stderr (journal grep) so `bash -x`
-    stdout consumers don't trip on them — mirrors the wifi-guardian idiom."""
     proc, _ = _run(UP, tmp_path, audio_intent=FALSE)
     assert "event=usb_gadget." in proc.stderr
     assert "event=usb_gadget." not in proc.stdout
-
-
-# ---------- jasper-usbgadget-snapshot --------------------------------------
 
 
 def _run_snapshot(

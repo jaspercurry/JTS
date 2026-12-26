@@ -742,7 +742,7 @@ def _read_design_draft(target: Path) -> dict[str, Any]:
     except FileNotFoundError:
         out.update(status="not_saved", next_step="Save a speaker design draft from /sound/.")
         return out
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         out["issues"] = [_issue(
             "blocker", "design_draft_unreadable",
             f"could not read active-speaker design draft: {type(exc).__name__}",

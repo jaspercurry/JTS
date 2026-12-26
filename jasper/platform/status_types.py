@@ -59,6 +59,12 @@ class FaninResampler(TypedDict):
     unlock_count: float
 
 
+class FaninLaneClock(TypedDict):
+    fill_frames: float
+    # The snd-aloop control value; null while the lane is not steered.
+    rate_shift: float | None
+
+
 class FaninInput(TypedDict):
     catchup_events: float
     catchup_resync_frames: float
@@ -66,6 +72,8 @@ class FaninInput(TypedDict):
     direct: NotRequired[FaninDirect]
     frames_read: float
     label: str
+    # Only on an snd-aloop lane (state.rs `input.source`).
+    lane_clock: NotRequired[FaninLaneClock]
     last_xrun_age_ms: float | None
     pcm: str
     # Only on a lane whose resampler is armed (state.rs `input.resampler`).

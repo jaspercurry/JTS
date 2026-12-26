@@ -23,21 +23,8 @@ _JSON_BODY_LIMIT = 100_000
 
 
 def _landing_html(csrf_token: str = "") -> bytes:
-    """Render the /wifi/ page on the canonical design system.
-
-    The page is live (fetch-driven): a 7 s ``./state`` poll, on-demand
-    ``./scan``, and inline Connect / Forget panels that POST to
-    ``./connect`` / ``./forget`` / ``./radio``. So this returns only the
-    static shell — the current-network slot, the scan list, the join-by-name
-    fields, and the saved-networks collapse — and the behaviour ships as the
-    ES module ``/assets/wifi/js/main.js`` (which reads the CSRF token from the
-    ``<meta name="jts-csrf">`` tag ``canonical_page()`` emits and attaches it
-    to every mutating POST via the shared ``jsonHeaders()``).
-
-    There is no server-rendered ``<form>`` here and no flash banner: status is
-    surfaced inline by the module, not via the PRG flash cookie. Page-specific
-    styling lives in ``/assets/wifi/wifi.css``; shared primitives come from
-    ``app.css``."""
+    """The static shell of the /wifi/ page; the ES module ``/assets/wifi/js/main.js`` does
+    the rest from ``./state``, ``./scan`` and the POST routes."""
     body = """  <p class="form-hint">Switch the speaker's Wi-Fi network or manage saved
   networks. Changes take effect immediately.</p>
 
@@ -184,7 +171,6 @@ def _run_action(handler: _Handler, route: RouteFn, path: str) -> JsonAnswer:
         return {"ok": False, "message": "Wi-Fi action failed"}, 502
 
 
-# The tables are module-level, since no per-server state is captured here.
 _GET_ROUTES = {"/": _get_index, "/state": _get_state}
 _POST_ROUTES = {
     "/scan": _post_scan,

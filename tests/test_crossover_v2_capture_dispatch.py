@@ -141,9 +141,9 @@ def test_integrity_verdict(phase, changes, code, next, charge):
         assert verdict.next_gain_db == -33.0
 
 
-#: One ``rear/pair`` take as jts3 round fd97a756ea51 take_0003 measured it, in
-#: program order: segment, branch, locate confidence, residual in ms at 48 kHz.
-#: The leading pilot pair sits on the front branch, so the rear is unanchored.
+# One ``rear/pair`` take as jts3 measured it, in program order: segment, branch, locate confidence,
+# residual in ms at 48 kHz. The leading pilot pair sits on the front branch, so the rear is
+# unanchored.
 TAKE_0003_SWEEPS = (
     ("sweep_w", "front", 0.6982, 0.58),
     ("sweep_t", "rear", 0.2376, 4.13),
@@ -264,9 +264,8 @@ def test_failed_schedule_routes_by_sweep_confidence_and_available_gain(
 
 @pytest.mark.parametrize("diagnostic", [None, {"responses": [{"role": "woofer:rear"}]}])
 def test_a_round_banks_the_branch_diagnostic_its_analysis_carried(diagnostic):
-    """``round_captures._capture_response`` refuses every non-``summed`` role
-    without it, and the take record is banked write-once after ``enrich``.
-    """
+    """``round_captures._capture_response`` refuses every non-``summed`` role without it, and the
+    take record is banked write-once after ``enrich``."""
     conductor = _conductor(FakeSeams(measure=lambda program: replace(
         _measure_analysis(program), branch_diagnostic=diagnostic)),
         index_phase_map={1: "measure"}, gain_plan_db=GAINS)
@@ -398,9 +397,8 @@ def test_alignment_only_retry_uses_driver_and_spl_headroom(
     residual,
     stop,
 ):
-    """A take whose magnitude passes asks only its alignment's raise, inside the driver's
-    ceiling and the SPL headroom its loudest window leaves.
-    See ADR-0433."""
+    """The raise stays inside the driver's ceiling and the SPL headroom that its loudest window
+    leaves. See ADR-0433."""
     band = snr_policy.band_snr_verdicts(
         decision_class="alignment", capture_bands=[{"band_id": "mid", "band_hz": [1000, 4000], "level_dbfs": -41}],
         noise_bands=[{"band_id": "mid", "level_dbfs": -70}], noise_floor_dbfs_scalar=None,
@@ -435,11 +433,8 @@ def test_alignment_only_retry_uses_driver_and_spl_headroom(
 ])
 async def test_round_retake_banks_played_levels_and_measured_shortfalls(
         takes, cap, peak, raise_db, noise_drop_db, capped_by, after):
-    """The last MEASURE take at the mark is retaken at a raise that can lift it
-    to its floor, and the retake's record banks its alignment levels with the
-    shortfall its stop's first attempt measured before it (ADR-0383 §4,
-    ADR-0395).
-    See ADR-0433."""
+    """The retake's record banks its alignment levels with the shortfall measured before it. See
+    ADR-0383 §4, ADR-0395, ADR-0433."""
     def measure(program):
         band = snr_policy.band_snr_verdicts(
             decision_class="alignment", capture_bands=[{"band_id": "mid", "band_hz": [1000, 4000],
@@ -541,8 +536,7 @@ def test_check_gates(changes, code):
     ({"locations": (_loc("sweep_w", clipped=True),)}, refusal_copy.REASON_CLIPPED, "retake_quieter"),
 ])
 def test_a_check_take_is_kept_only_when_the_run_accepts_it(changes, fault, next_step):
-    """A swapped channel map leaves a readable take, so the recording grades ok;
-    the run stops on it and keeps neither the take nor its gain plan."""
+    """A swapped channel map leaves a readable take, so the recording grades ok."""
     conductor = _conductor(FakeSeams(check=lambda _program: _analysis(**changes)))
 
     verdict = _run_phase(conductor, 1, 1)
@@ -578,12 +572,9 @@ _LOUDER = refusal_copy.TakeVerdict(False, fault="snr_floor", next="retake_louder
     (True, None, 75.0, 85.0, -40.0, "retake_louder", -36.0), (True, None, 75.0, 85.0, -35.0, "accept", None),
 ])
 def test_a_near_field_take_is_levelled_toward_its_target(heard, prior, reading, stop, asked, next_, gain):
-    """A heard near-field take lands 80 dB (±2), read from its located sweeps
-    and never held above the admission bound under its own stop: outside the
-    band it is retaken 1:1 at a peak aimed 1 dB under the target, raised at most
-    15 dB a step, unless its ceiling already held it under the peak it asked
-    for.
-    See ADR-0361, ADR-0364."""
+    """80 dB ± 2, never above the admission bound under its own stop. Outside the band the retake
+    aims 1 dB under the target, raised at most 15 dB a step, unless the ceiling already held the
+    take. See ADR-0361, ADR-0364."""
     program = build_measure_program({"woofer": -40.0}, (RoleBand("woofer", 0, FrequencyBand(20, 2000)),),
                                     repeat_count=1, sweep_durations={"woofer": 0.2})
     # sens_factor_db -12 reads dBFS + 106 as dB SPL; the floor sits 30 dB under.
@@ -601,8 +592,7 @@ def test_a_near_field_take_is_levelled_toward_its_target(heard, prior, reading, 
 
 
 def test_a_take_whose_ledger_names_lost_frames_is_never_levelled():
-    """A near-field take read 14 dB under its target, whose frame ledger names lost
-    frames, is retaken the same with that fault and no gain (ADR-0443)."""
+    """See ADR-0443."""
     program = build_measure_program({"woofer": -40.0}, (RoleBand("woofer", 0, FrequencyBand(20, 2000)),),
                                     repeat_count=1, sweep_durations={"woofer": 0.2})
     analysis = _analysis(stimulus_levels=(LevelReading(-40.0, 66.0 - 106.0, 36.0 - 106.0),),
@@ -623,8 +613,7 @@ def test_a_take_whose_ledger_names_lost_frames_is_never_levelled():
 ])
 def test_a_driver_poses_probe_solves_the_gain_its_take_plays_at(gains, heard, floor, stopped_at, next_, gain,
                                                                 shortfall):
-    """A probe is solved once, from its highest burst but the one its stop may have
-    cut, when that burst stands trusted over the room (ADR-0365, ADR-0411)."""
+    """See ADR-0365, ADR-0411."""
     program = build_level_probe_program(RoleBand("woofer", 0, FrequencyBand(20, 2000)), gains,
                                         sweep_band_hz=(20.0, 2000.0), gap_s=0.5, downstream_gain_db=0.0, channels=1)
     levels = tuple(LevelReading(g, spl - 106.0, floor - 106.0) for g, spl in zip(gains, heard))
@@ -632,7 +621,7 @@ def test_a_driver_poses_probe_solves_the_gain_its_take_plays_at(gains, heard, fl
     verdict = cd.assess(_analysis(stimulus_levels=levels), phase="measure", program=program, spl=spl, pose_level=SPOT_LEVEL)
     assert (verdict.next, verdict.next_gain_db) == (next_, gain)
     assert verdict.evidence.get("level_shortfall_db") == shortfall
-    # A probe that solved a gain is the take's own level step: no fault, and its next play is free.
+    # A probe that solved a gain is the take's own level step: its next play is free.
     assert (verdict.fault, verdict.charge) == (None, "replay")
 
 
@@ -646,9 +635,8 @@ def test_a_driver_poses_probe_solves_the_gain_its_take_plays_at(gains, heard, fl
 ])
 def test_a_probe_with_no_reading_it_trusts_stops_the_run_only_at_its_ceiling(stopped_at, heard, fault, next_,
                                                                               charge):
-    """A probe that reads nothing it trusts over a 65 dB room, or hears no burst
-    (``heard`` is None) however sharply its bursts locate, stops the run once it
-    played every burst up to its take's ceiling (ADR-0365, ADR-0422, ADR-0442)."""
+    """``heard`` is None when it hears no burst; the room is 65 dB. See ADR-0365, ADR-0422,
+    ADR-0442."""
     gains = (-52.0, -46.0, -40.0)
     program = build_level_probe_program(RoleBand("woofer", 0, FrequencyBand(20, 2000)), gains,
                                         sweep_band_hz=(20.0, 2000.0), gap_s=0.5, downstream_gain_db=0.0, channels=1)
@@ -662,8 +650,8 @@ def test_a_probe_with_no_reading_it_trusts_stops_the_run_only_at_its_ceiling(sto
         False, fault, next_, charge, None)
 
 
-# jts3's seat probe at one spot (#6113): each burst reads its gain + 113.2 dB SPL over a
-# 46.7 dB room. With no frame count, a stopped probe leaves out its last reading.
+# jts3's seat probe at one spot (#6113): each burst reads its gain + 113.2 dB SPL over a 46.7 dB
+# room. With no frame count, a stopped probe leaves out its last reading.
 _SEAT_PROBE = {-60.0: 53.2, -54.0: 59.2, -48.0: 65.2, -42.0: 71.2}
 _SEAT_PROBE_GAINS = (-60.0, -54.0, -48.0, -42.0, -36.0, -30.0, -25.21)
 
@@ -698,9 +686,7 @@ def _seat_probe_verdict(heard, stopped_in=None, at=0.25):
     ({**_SEAT_PROBE, -42.0: 50.0, -36.0: 77.2}, "fix_and_retake", None, None),
 ])
 def test_a_probe_solves_from_its_highest_step_never_a_step_over_its_loudest(heard, next_, gain, bound):
-    """A stopped probe solves from its highest step left, never more than one probe
-    step over what its loudest reading solves, and names that reading when it sets
-    the gain (ADR-0411)."""
+    """It names the loudest reading when that one sets the gain (ADR-0411)."""
     verdict = _seat_probe_verdict(heard)
     assert verdict.next == next_
     assert verdict.next_gain_db == (None if gain is None else pytest.approx(gain))
@@ -718,7 +704,7 @@ def test_a_probe_solves_from_its_highest_step_never_a_step_over_its_loudest(hear
     (_SEAT_PROBE, -42.0, 0.9, 65.2),
 ])
 def test_a_stopped_probe_leaves_out_only_the_burst_its_stop_cut(heard, stopped_in, at, read):
-    """Only the burst playing as the stop fired may have been cut short (ADR-0411)."""
+    """Only the burst that played as the stop fired may be short (ADR-0411)."""
     verdict = _seat_probe_verdict(heard, stopped_in, at)
     assert verdict.evidence["level_db_spl"] == pytest.approx(read)
     assert verdict.next_gain_db == pytest.approx(-40.2)

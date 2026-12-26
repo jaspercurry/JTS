@@ -44,7 +44,7 @@ async def load_composed_graph(
     directory = Path(config_dir) if config_dir is not None else baseline_config_path().parent
     target = sound_audition_config_path(directory) if audition else directory / baseline_config_path().name
     applied = dict(profile)
-    async with dsp_writer_lock(directory, source=source):
+    async with dsp_writer_lock(source=source):
         async def write_graph() -> dict[str, Any]:
             nonlocal target, applied
             rendered = await text() if callable(text) else text

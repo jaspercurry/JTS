@@ -4,28 +4,16 @@
 
 """Tool catalog wizard at /assistant/tools/.
 
-Browse + search the first-party voice tool packs and turn packs/tools on/off.
-A pack whose backend is not configured starts off; when the user turns it on,
-the detail page surfaces the setup wizard.
-
 This page READS the catalog jasper-voice wrote at /run/jasper/tools.json and
-writes tool UI state to /var/lib/jasper/tool_state.env plus prompt overrides to
-/var/lib/jasper/tool_prompt_overrides.json. The light
-jasper.tools.tool_catalog_view reader keeps the tool factories out of this
+writes tool_state.env and tool_prompt_overrides.json under /var/lib/jasper. The
+light jasper.tools.tool_catalog_view reader keeps the tool factories out of this
 socket-activated wizard.
 
-Toggle stages, Apply commits, two-step on purpose:
-  * POST /toggle only writes staged tool UI state and does NOT restart voice:
-    a restart drops any in-progress conversation and makes the speaker briefly
-    deaf, and an unthrottled per-toggle restart can spend jasper-voice's
-    restart burst. The page reads each tool's on/off back through the overlay
-    (catalog_view) so the UI converges without waiting on a restart.
-  * POST /apply restarts jasper-voice ONCE. It is rate-limited (and reports
-    honestly when a restart will not happen: no provider, bonded follower) so
-    a burst of Apply calls cannot park voice.
-
-tool_state.env is mode 0644 (a list of names, not a secret). Fail-safe: a
-missing/malformed file means nothing is disabled (every tool ON).
+Toggle stages, Apply commits, two-step on purpose: a restart drops any
+in-progress conversation and makes the speaker briefly deaf, and an unthrottled
+per-toggle restart can spend jasper-voice's restart burst. The page reads each
+tool's on/off back through the overlay (catalog_view), so it converges without
+waiting on a restart.
 """
 from __future__ import annotations
 from jasper.control.service_restart import restart_voice_daemon, voice_restart_skip_reason
@@ -67,42 +55,30 @@ logger = logging.getLogger(__name__)
 TOOLS_PAGE_CSS_HREF = "/assets/tools/tools.css"
 _JSON_BODY_LIMIT = 65536
 
-# Minimum seconds between /assistant/tools/-driven voice restarts: one start
-# limit window holds fewer Apply-driven restarts than jasper-voice's burst
-# (tests/test_web_tools_setup.py reads both from the unit), so neither a key-mashing
-# household member nor a scripted LAN client can park the assistant `failed`
-# by spamming Apply. The staged change is
-# already persisted, so a throttled Apply loses nothing — the in-flight (or a
-# later) restart picks it up.
+# Seconds between voice restarts from this page: one start limit window holds fewer
+# Apply-driven restarts than jasper-voice's burst, so nobody can park the assistant
+# `failed` by spamming Apply. The staged change is already persisted, so a
+# throttled Apply loses nothing.
 _APPLY_MIN_INTERVAL_SEC = 40.0
 
-# Upper bound on a single user-edited tool prompt override. The override text
-# ships verbatim to the realtime model, which has a hard instructions+tools
-# token ceiling (~16k on OpenAI Realtime), and tool descriptions already press
-# against it. 8000 chars (~2k tokens) sits well above the longest shipped
-# description (~3.8k chars) so a legitimate edit is never rejected, while a
-# pathological paste can't blow the model's budget.
+# The override ships verbatim to the realtime model, which has a hard
+# instructions+tools token ceiling (~16k on OpenAI Realtime) that tool descriptions
+# already press against. 8000 chars (~2k tokens) sits well above the longest
+# shipped description (~3.8k chars).
 MAX_PROMPT_OVERRIDE_CHARS = 8000
 
-# Serializes the read-modify-write of tool_state.env and the apply timestamp
-# across the ThreadingHTTPServer's request threads, so two concurrent toggles
-# can't lose an update (last-writer-wins on the unserialized RMW).
+# Serializes the read-modify-write of tool_state.env and the apply timestamp across
+# the server's request threads.
 _STATE_LOCK = threading.Lock()
 
-# In-memory fail-CLOSED floor for the Apply rate-limit. The persisted
-# timestamp is the cross-restart source of truth, but if it can't be written
-# (read-only rootfs after an unclean shutdown, disk full, bad perms) the file
-# read would return 0.0 and the throttle would collapse — letting an Apply
-# retry loop spend jasper-voice's restart burst. This module
-# global holds the last apply time within the (long-lived, socket-activated)
-# wizard process, so the throttle still bounds the rate across a burst even
-# when the file write fails.
+# In-memory floor for the Apply rate limit. The persisted timestamp covers a
+# process exit, but when it can't be written (read-only rootfs after an unclean
+# shutdown, disk full) the file reads as 0.0 and the throttle would collapse.
 _LAST_APPLY = [0.0]
 
 
 def _toggle_index(catalog_path: str, state_path: str) -> dict[str, dict[str, Any]]:
-    """name -> overlaid catalog entry, for toggle validation. Uses the same
-    overlay the page sees so 'is this toggleable?' matches the rendered UI."""
+    """name -> overlaid catalog entry, so 'is this toggleable?' matches the page."""
     view = catalog_view(catalog_path, state_path)
     return {
         t["name"]: t
@@ -112,7 +88,6 @@ def _toggle_index(catalog_path: str, state_path: str) -> dict[str, dict[str, Any
 
 
 def _pack_index(catalog_path: str, state_path: str) -> dict[str, dict[str, Any]]:
-    """pack id -> overlaid catalog pack, for pack-toggle validation."""
     view = catalog_view(catalog_path, state_path)
     return {
         p["id"]: p
@@ -122,11 +97,8 @@ def _pack_index(catalog_path: str, state_path: str) -> dict[str, dict[str, Any]]
 
 
 def _read_apply_ts(path: str) -> float:
-    """Last /apply restart time (epoch seconds). Missing/unreadable/non-finite
-    -> 0.0 (a missing file means 'no recent restart'; the in-memory floor in
-    _handle_apply guards the fail-open direction). Reject nan/inf explicitly:
-    float('nan') parses fine but breaks the `remaining > 0` comparison (nan
-    fails open, inf never fires)."""
+    """Last /apply restart time (epoch seconds), 0.0 when unreadable. nan/inf are
+    rejected: both parse as floats but break the `remaining > 0` comparison."""
     try:
         with open(path, encoding="utf-8") as fh:
             v = float(fh.read().strip() or "0")
@@ -138,16 +110,11 @@ def _read_apply_ts(path: str) -> float:
 def _write_apply_ts(path: str, ts: float) -> None:
     try:
         atomic_io.atomic_write_text(path, f"{ts:.3f}\n", mode=0o644)
-    except OSError as e:  # best-effort — the cap degrades open, never blocks
+    except OSError as e:
         logger.warning("could not write apply timestamp %s: %s", path, e)
 
 
 def _index_html(csrf_token: str = "") -> bytes:
-    # The page renders client-side from /assistant/tools/catalog.json, so the body is
-    # just a mount point plus the ES module entry. canonical_page emits the
-    # shared app.css link, the CSRF meta tag (read by main.js for the POST),
-    # and the icon sprite. The module graph is served static + revalidated
-    # from /assets/tools/js/ (the `location ~ \\.js$` block in nginx).
     guide_link = (
         '<a class="btn btn--ghost tools-guide-link" href="/assistant/tools/guide/" '
         'target="_blank" rel="noopener">Guide</a>'
@@ -172,7 +139,6 @@ def _index_html(csrf_token: str = "") -> bytes:
 
 
 def _pack_id_from_path(path: str) -> str | None:
-    """Return the URL-decoded pack id from /pack/<id>, if valid."""
     prefix = "/pack/"
     if not path.startswith(prefix):
         return None
@@ -208,12 +174,8 @@ def _get_detail(handler: BaseHTTPRequestHandler, pack_id: str) -> None:
     "/pack/sample": functools.partial(_get_detail, pack_id="sample"),
 })
 def _detail_route(path: str) -> Callable[[BaseHTTPRequestHandler], None] | None:
-    """Bind /pack/<id> to a route callable, so do_GET resolves before it
-    guards. None when `path` is not one.
-
-    Hand-rolled rather than `prefix_route`: the id is a path segment this
-    hook extracts and binds into the route, and a nested `/pack/a/b` is not
-    this family at all."""
+    """Bind /pack/<id> to a route callable; None when `path` is not one. Not
+    `prefix_route`: a nested `/pack/a/b` is not this family."""
     pack_id = _pack_id_from_path(path)
     if pack_id is None:
         return None
@@ -354,7 +316,6 @@ def _guide_html(csrf_token: str = "") -> bytes:
 
 
 def _pending(cfg: dict[str, Any]) -> bool:
-    """Whether staged changes await Apply, read back through the overlay."""
     return bool(
         catalog_view(
             cfg["catalog_path"], cfg["state_path"], cfg["prompt_overrides_path"],
@@ -363,7 +324,6 @@ def _pending(cfg: dict[str, Any]) -> bool:
 
 
 def _toggled(members: frozenset[str], key: str, member: bool) -> frozenset[str]:
-    """``members`` with ``key`` added (``member``) or removed."""
     return members | {key} if member else members - {key}
 
 
@@ -388,10 +348,8 @@ def _post_toggle(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> dic
     enabled = body.get("enabled")
     if not isinstance(name, str) or not isinstance(enabled, bool):
         raise Refused("name (str) and enabled (bool) required")
-    # Only configured tools (active/off in the overlaid catalog) are
-    # toggleable: reject unknown names (a crafted POST can't poison
-    # the disabled-set with garbage) AND needs_setup tools (no UI
-    # control — toggling one just writes a meaningless entry).
+    # Only configured tools are toggleable: a crafted POST can't put garbage in the
+    # disabled set, and an entry for an unconfigured tool means nothing.
     index = _toggle_index(cfg["catalog_path"], cfg["state_path"])
     entry = index.get(name)
     if entry is None:
@@ -412,8 +370,6 @@ def _post_toggle(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> dic
                 name=name, enabled=enabled,
                 client=handler.address_string(),
             )
-    # Staged only — no restart. The page re-reads the overlay so the
-    # UI converges immediately; `pending` tells it to offer Apply.
     return {"ok": True, "name": name, "enabled": enabled, "pending": _pending(cfg)}
 
 
@@ -480,11 +436,8 @@ def _post_prompt(cfg: dict[str, Any], handler: Any, body: dict[str, Any]) -> dic
     index = _toggle_index(cfg["catalog_path"], cfg["state_path"])
     if name not in index:
         raise Refused("unknown tool")
-    # Editing a prompt back to the exact code default is a reset, not a
-    # customization: storing it would leave prompt_customized() true
-    # forever (the "customized" badge would never clear without an
-    # explicit Reset). Treat an equal-to-default save as deleting the
-    # override. default_description rides the overlaid catalog entry.
+    # Saving the exact code default is a reset: storing it would keep the
+    # "customized" badge until an explicit Reset.
     default_text = (index[name].get("default_description") or "").strip()
     reset_to_default = prompt.strip() == default_text
     with _STATE_LOCK:
@@ -537,8 +490,6 @@ def _post_apply(cfg: dict[str, Any], handler: Any) -> dict[str, Any]:
         return {"restarted": False, "reason": reason, "message": message}
     now = time.time()
     with _STATE_LOCK:
-        # max(persisted, in-memory) so a failed ts write can't open
-        # the throttle within this process (fail-closed floor).
         last = max(_read_apply_ts(cfg["apply_ts_path"]), _LAST_APPLY[0])
         remaining = _APPLY_MIN_INTERVAL_SEC - (now - last)
         if remaining > 0:
@@ -553,8 +504,6 @@ def _post_apply(cfg: dict[str, Any], handler: Any) -> dict[str, Any]:
         _LAST_APPLY[0] = now
         _write_apply_ts(cfg["apply_ts_path"], now)
     log_event(logger, "tools.apply", client=handler.address_string())
-    # jasper-voice re-filters the registry against tool_state.env on
-    # restart (and re-writes the catalog JSON).
     outcome = restart_voice_daemon().outcome
     if outcome is not RestartOutcome.RAN:
         return {
@@ -581,10 +530,6 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         os.path.join(os.path.dirname(cfg["state_path"]), "tools_apply.ts"),
     )
 
-    # The tables stay local to this closure because they bind each route
-    # body to `cfg`. GET's detail route (/pack/<id>) carries a path parameter,
-    # so `_detail_route` binds it through the seam's `get_resolve` hook
-    # instead of a table key.
     _GET_ROUTES: RouteTable = {
         "/": _get_index,
         "/catalog.json": functools.partial(_get_catalog, cfg),
@@ -599,10 +544,9 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
     }
 
     class Handler(WizardHandler):
-        # Abort a connection whose client stalls mid-request (e.g. a lying
-        # Content-Length that never sends the body) instead of pinning a
-        # request thread indefinitely. Defense in depth — the wizard's idle
-        # watchdog already reaps stuck threads, but this fails the read fast.
+        # Abort a connection whose client stalls mid-request (e.g. a Content-Length
+        # that never sends the body) instead of pinning a request thread: a request
+        # in flight also holds off the idle exit.
         timeout = 30
         get_routes = _GET_ROUTES
         post_routes = _POST_ROUTES

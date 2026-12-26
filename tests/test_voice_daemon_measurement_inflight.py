@@ -59,7 +59,7 @@ _CUE_PCM = b"\x01\x00" * 5
 
 
 class _Abort(BaseException):
-    """A failure outside `Exception`, which no ordinary handler may absorb."""
+    """Outside `Exception`, so no ordinary handler may absorb it."""
 
 
 class _Hold:
@@ -74,8 +74,6 @@ class _Hold:
 
 
 class _SpyGate(AssistantOutputGate):
-    """The real gate, observable: drain entry, admission resumes, releases."""
-
     def __init__(self, *, hold_drain: bool = False) -> None:
         super().__init__()
         self._hold_drain = hold_drain
@@ -99,8 +97,7 @@ class _SpyGate(AssistantOutputGate):
 
 
 class _StuckGate:
-    """An episode that never ends, with no real sleep: the drain reports its
-    timeout at once, advancing `clock` (when given) by the bound it was given."""
+    """Never drains. No real sleep: it advances `clock` by the bound it was given."""
 
     is_active = True
     active_kind = "proactive"
@@ -161,8 +158,6 @@ class _Volume:
 
 
 class _Ducker:
-    """Duck double whose restore can be held open, or made to fail."""
-
     is_ducked = False
 
     def __init__(
@@ -233,8 +228,8 @@ class _RemoteDuck:
 
 
 def _playout(**kwargs) -> TtsPlayout:
-    """A real playout over a capturing stream. That stream is no outputd
-    transport, so the measurement meter pause (which demands one) is skipped."""
+    """A real playout over a capturing stream. That is no outputd transport, which
+    the measurement meter pause demands, so the pause is mocked."""
     tts, _ = playout_over_fake_stream(**kwargs)
     tts.pause_content_meter_for_measurement = AsyncMock()  # type: ignore[method-assign]
     return tts
@@ -292,8 +287,8 @@ async def _cancel_through_remote_duck(
     gate: _SpyGate,
     kind: str,
 ) -> None:
-    """Cancel `owner` while its PROGRAM_DUCK_ON is in flight, and again while
-    the OFF it then owes is: it keeps its episode until that OFF has landed."""
+    """Cancel `owner` while its PROGRAM_DUCK_ON is in flight, and again during the
+    OFF it then owes."""
     assert remote.commands == [True]
     assert gate.active_kind == kind
     owner.cancel()
@@ -323,17 +318,12 @@ async def _cancel_through_remote_duck(
     assert gate.end_calls == 1
 
 
-# --- the drain -------------------------------------------------------------
-
-
 @pytest.mark.parametrize("kind", ["admin", "proactive", "turn"])
 async def test_pause_reply_waits_inside_the_drain_for_the_inflight_episode(
     caplog, short_sock_path: str, kind: str,
 ) -> None:
-    """Ordering is load-bearing: admission, the measurement flag (read by
-    every #1786 entry point and the mic-frame gate) and the crash backstop
-    are all armed BEFORE the drain, so nothing new can start and a crash
-    mid-drain still self-heals."""
+    """Admission, the measurement flag and the crash backstop are armed BEFORE the
+    drain, so nothing new can start (#1786) and a crash mid-drain self-heals."""
     caplog.set_level(logging.INFO, logger="jasper.voice")
     gate = _SpyGate()
     cues = SpyCues()
@@ -372,8 +362,7 @@ async def test_drain_timeout_stays_ok_inside_one_setup_budget(
     meter_sec: float,
     drain_bound: float,
 ) -> None:
-    """Volume guard, meter and drain share one budget, and a drain that runs
-    out leaves the pause armed with `drained=false` until MEASURE_RESUME."""
+    """Volume guard, meter and drain share one budget."""
     clock = FakeClock()
     monkeypatch.setattr(measurement_hold_mod, "measurement_monotonic", clock.monotonic)
 
@@ -412,9 +401,7 @@ async def test_drain_timeout_stays_ok_inside_one_setup_budget(
 
 
 async def test_pause_drains_only_when_opening_over_playing_output() -> None:
-    """A busy session refuses, an idle opening has nothing to wait for, and a
-    lease renewal (re-sent every MEASUREMENT_LEASE_REFRESH_SEC) stays
-    latency-free even with output somehow playing."""
+    """A lease renewal must stay latency-free, even with output playing."""
     gate = _StuckGate()
     wl = wake_loop_for_tests(output_gate=gate)
     wl._turns.state = State.SESSION
@@ -433,9 +420,9 @@ async def test_pause_drains_only_when_opening_over_playing_output() -> None:
 
 
 async def test_only_the_opening_pause_refreshes_the_fanin_connection() -> None:
-    """Fan-in restarts on every layout save, and a dead TTS socket would fail
-    the first measurement's PAUSE (#6113), so the opening replaces it first. A
-    renewal does not: fan-in restarting mid-window must fail it closed."""
+    """Fan-in restarts on every layout save, and a dead TTS socket would fail the
+    first PAUSE (#6113). A renewal must not reconnect: a mid-window restart has to
+    fail it closed."""
     tts = FakeTts()
     wl = wake_loop_for_tests(tts=tts)
 
@@ -450,8 +437,7 @@ async def test_only_the_opening_pause_refreshes_the_fanin_connection() -> None:
 
 
 async def test_a_hung_fanin_refresh_times_out_inside_the_setup_deadline(monkeypatch) -> None:
-    """The refresh is a bounded pause step: a fan-in that never answers ends
-    the opening with a rollback before the meter pause, not a hang."""
+    """It ends in a rollback before the meter pause."""
     clock = FakeClock()
     monkeypatch.setattr(measurement_hold_mod, "measurement_monotonic", clock.monotonic)
 
@@ -473,17 +459,13 @@ async def test_a_hung_fanin_refresh_times_out_inside_the_setup_deadline(monkeypa
     assert not gate.admission_paused
 
 
-# --- setup failure, rollback and resume ------------------------------------
-
-
 @pytest.mark.parametrize("phase", ["volume_guard", "tts_connection", "content_meter"])
 @pytest.mark.parametrize("error_type", [RuntimeError, AssertionError, SystemExit])
 async def test_setup_failure_after_opening_rolls_back_once(
     phase: str, error_type: type[BaseException],
 ) -> None:
-    """Crash recovery is armed before the first external await, and
-    completion — not an exception allowlist — owns rollback: admission
-    reopens exactly once, and a meter that never paused is not resumed."""
+    """Rollback also covers errors outside `Exception`; a meter that never paused is
+    not resumed."""
     armed: list[tuple[bool, bool, bool]] = []
     safeties: list[asyncio.Task | None] = []
 
@@ -528,7 +510,7 @@ async def test_setup_failure_after_opening_rolls_back_once(
 async def test_uds_setup_expiry_rolls_back_inside_the_declared_total(
     monkeypatch, short_sock_path: str,
 ) -> None:
-    """The wire answers non-ok only after local rollback, inside the total."""
+    """The wire answers non-ok only after the local rollback."""
     clock = FakeClock()
     monkeypatch.setattr(measurement_hold_mod, "measurement_monotonic", clock.monotonic)
 
@@ -549,15 +531,14 @@ async def test_uds_setup_expiry_rolls_back_inside_the_declared_total(
         assert clock.now < MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC
         assert not wl._measurement_active.is_set()
         assert not wl._output_gate.admission_paused
-        # The measurement-specific meter pause, never the plain one.
         assert (tts.meter_pauses, tts.meter_resumes) == (0, 0)
 
 
 async def test_uds_poisoned_meter_fails_closed_then_reconnects_on_next_access(
     monkeypatch, short_sock_path: str,
 ) -> None:
-    """MEASURE_PAUSE never revives a stream poisoned for another reason (here
-    a plain close); a later ordinary control reconnects it once."""
+    """Only a later ordinary control reconnects a stream that was poisoned (here: a
+    plain close)."""
     parent, child = socket.socketpair()
     poisoned = client_mod.TtsStream(parent)
     poisoned.close()
@@ -635,9 +616,8 @@ async def test_failed_rollback_is_reported_when_its_caller_is_cancelled(caplog) 
 
 
 async def test_resume_reopens_admission_before_stuck_meter_recovers() -> None:
-    """Admission reopens before the mic ungates and before meter IPC, so a
-    stuck outputd socket cannot leave a wake heard but its chirp refused
-    (non-negotiable 6)."""
+    """A stuck outputd socket must not leave a wake heard but its chirp refused
+    (non-negotiable 6: no silent deafness)."""
     meter_resume = _Hold("meter resume")
     wl = wake_loop_for_tests(tts=FakeTts(on_meter_resume=meter_resume))
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
@@ -684,8 +664,6 @@ async def test_resume_restores_after_safety_join_timeout(monkeypatch, caplog) ->
 
 
 async def test_measurement_deadline_cleanup_preserves_cancelled_error() -> None:
-    """The shared capture boundary does not convert deadline cancellation."""
-
     cancellation = asyncio.CancelledError("measurement cleanup cancelled")
 
     async def cancelled_step() -> None:
@@ -700,9 +678,6 @@ async def test_measurement_deadline_cleanup_preserves_cancelled_error() -> None:
         )
 
     assert caught.value is cancellation
-
-
-# --- the lease and its timing contract -------------------------------------
 
 
 async def test_lease_refresh_joins_stale_auto_clear_before_return(monkeypatch) -> None:
@@ -754,7 +729,6 @@ async def test_lease_refresh_joins_stale_auto_clear_before_return(monkeypatch) -
 
 
 async def test_renewal_timeout_releases_lock_for_auto_clear(monkeypatch, caplog) -> None:
-    """An expiring setup cannot starve the generation-bound backstop."""
     clock = FakeClock()
     monkeypatch.setattr(measurement_hold_mod, "measurement_monotonic", clock.monotonic)
     safety_sleep = _Hold("renewed measurement lease expiry")
@@ -784,8 +758,7 @@ async def test_renewal_timeout_releases_lock_for_auto_clear(monkeypatch, caplog)
 
 
 def test_aggregate_pause_budget_fits_under_coordinator_read_timeout() -> None:
-    """The coordinator awaits the reply with VOICE_MEASURE_PAUSE_TIMEOUT_SEC
-    while the daemon may hold it through a drain."""
+    """The daemon may hold the reply through a drain."""
     assert MEASUREMENT_PAUSE_REPLY_MARGIN_SEC > 0
     assert (
         MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC
@@ -798,23 +771,19 @@ def test_aggregate_pause_budget_fits_under_coordinator_read_timeout() -> None:
         == MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC
     )
     assert MEASUREMENT_INFLIGHT_DRAIN_SEC <= MEASUREMENT_PAUSE_SETUP_DRAIN_TIMEOUT_SEC
-    # Fan-in can hold 1.2 s ahead, plus one 250 ms chunk and the 85 ms
-    # physical-tail allowance. Keep Pi scheduler headroom above that 1.535 s.
+    # Fan-in can hold 1.2 s ahead, plus one 250 ms chunk and the 85 ms physical-tail
+    # allowance: 1.535 s. Keep Pi scheduler headroom above that.
     assert MEASUREMENT_INFLIGHT_DRAIN_SEC >= 1.7
 
 
 def test_lease_refresh_fits_under_the_daemon_measurement_auto_clear() -> None:
-    """The coordinator keeps a long window alive by re-sending MEASURE_PAUSE
-    every MEASUREMENT_LEASE_REFRESH_SEC; the daemon's crash backstop clears a
-    window it has not heard about in MEASUREMENT_AUTOCLEAR_SEC."""
+    """A re-sent MEASURE_PAUSE must arrive before the daemon's crash backstop clears
+    the window."""
     assert 0 < MEASUREMENT_LEASE_REFRESH_SEC
     assert (
         MEASUREMENT_LEASE_REFRESH_SEC + VOICE_MEASURE_PAUSE_TIMEOUT_SEC
         < MEASUREMENT_AUTOCLEAR_SEC
     )
-
-
-# --- output episodes hold through their physical tail ----------------------
 
 
 async def test_pause_waits_for_physical_mute_click_tail() -> None:
@@ -846,7 +815,7 @@ async def test_partial_mute_write_keeps_gate_until_accepted_prefix_drains(
         assert seconds > 0
         await drain()
 
-    # Only the drain's sleep is intercepted; the rest is the real asyncio.
+    # Intercept only the drain's sleep.
     monkeypatch.setattr(tts_mod, "asyncio", SimpleNamespace(
         CancelledError=asyncio.CancelledError,
         Lock=asyncio.Lock,
@@ -922,10 +891,6 @@ async def test_cancelled_mute_write_waits_for_acceptance_and_physical_tail() -> 
 async def test_cancelled_cue_keeps_episode_and_duck_until_physical_tail(
     monkeypatch, tmp_path, path: str,
 ) -> None:
-    """Accepted cue PCM keeps its episode, and the duck over it, through
-    repeated cancellation: the duck restores only once the tail has drained,
-    the episode is released exactly once after that, and a PAUSE waits for
-    all of it."""
     monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     drain = _Hold("accepted cue tail")
     tts = _playout(drain_tail_sec=0.0)
@@ -995,9 +960,7 @@ async def test_duck_cleanup_restores_and_releases_once_whatever_fails(
     restore_error: BaseException | None,
     raised: str | None,
 ) -> None:
-    """Drain and restore Exceptions are both logged, never raised; a
-    BaseException propagates, the restore's taking precedence over the
-    drain's. Either way the restore runs and the episode is released once."""
+    """The restore's BaseException wins over the drain's."""
 
     async def drain() -> None:
         raise drain_error
@@ -1037,7 +1000,7 @@ async def test_duck_cleanup_restores_and_releases_once_whatever_fails(
 async def test_cancelled_fanin_duck_on_lands_then_cleanup_sends_off(
     path: str, on_outcome: str,
 ) -> None:
-    """Cancellation cannot orphan any possibly-delivered remote ON."""
+    """Cancellation cannot orphan a remote ON that may have been delivered."""
     remote = _RemoteDuck(on_outcome)
     ducker = FanInDucker(remote)  # type: ignore[arg-type]
     cues = SpyCues()
@@ -1076,14 +1039,10 @@ async def test_fanin_ambiguous_on_owns_off_without_changing_original_semantics(
     assert remote.commands == [True, False]
 
 
-# --- a failed or cancelled turn begin owns its cleanup ---------------------
-
-
 @pytest.mark.parametrize("on_outcome", ["true", "false", "error"])
 async def test_cancelled_begin_turn_owns_full_cleanup_through_fanin_off(
     monkeypatch, on_outcome: str,
 ) -> None:
-    """A cancelled real begin resets once after every ambiguous ON result."""
     remote = _RemoteDuck(on_outcome)
     ducker = FanInDucker(remote)  # type: ignore[arg-type]
     tts, content, volume, usage, gate = (
@@ -1121,7 +1080,7 @@ async def test_cancelled_begin_turn_owns_full_cleanup_through_fanin_off(
 async def test_begin_turn_preserves_base_exception_after_owned_cleanup(
     monkeypatch,
 ) -> None:
-    """Failed preparation releases its resources without cancelling old teardown."""
+    """A failed preparation must not cancel the prior turn's release."""
     failure = _Abort("begin aborted")
     content, gate = _Content(), _SpyGate()
     wl = wake_loop_for_tests(output_gate=gate, content_activity=content)
@@ -1209,7 +1168,6 @@ async def test_repeated_begin_cancellation_waits_for_provider_teardown(monkeypat
 async def test_cancelled_listening_feedback_prepare_owns_cleanup(
     monkeypatch, path: str, acquired: bool,
 ) -> None:
-    """Wake and manual prefixes retain their episode through repeated cancel."""
     prepare = _Hold("listening-feedback loudness preparation")
     acquire_started, acquire_finished = asyncio.Event(), asyncio.Event()
     turn = FakeLiveTurn()
@@ -1386,7 +1344,6 @@ async def test_failed_begin_cleanup_runs_every_phase_after_phase_failure(
     field: str,
     value: str,
 ) -> None:
-    """No ordinary or non-ordinary cleanup failure can wedge later phases."""
     begin_error = RuntimeError("original turn begin failure")
 
     async def failed_inner(**_kwargs) -> None:

@@ -37,7 +37,7 @@ def test_reference_enqueue_counts_and_debounces_full_queue(
     caplog,
 ):
     monkeypatch.setattr(bridge_reference.time, "monotonic", lambda: 10.0)
-    caplog.set_level(logging.WARNING, logger="jasper.aec_bridge")
+    caplog.set_level(logging.WARNING, logger="jasper.aec.bridge_telemetry")
     stats = BridgeStats(IDENTITY)
     frame = np.zeros(FRAME_SAMPLES, dtype=np.int16).tobytes()
     batch = ReferenceFrameBatch(
@@ -63,7 +63,7 @@ def test_reference_enqueue_counts_and_debounces_full_queue(
     )
     (record,) = caplog.records
     assert record.levelname == "WARNING"
-    assert record.name == "jasper.aec_bridge"
+    assert record.name == "jasper.aec.bridge_telemetry"
     assert record.getMessage() == "ref queue full, dropped 3 frames in last 1.0s"
 
 

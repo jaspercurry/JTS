@@ -19,7 +19,7 @@ from jasper.local_sources.music_sources import Source, VolumeMode, volume_mode
 from jasper.volume.volume_curve import guard_in_effect, main_mute_for_level, percent_to_db
 from jasper.camilla.volume_floor import RECONCILE_DRIFT_DB
 
-logger = logging.getLogger("jasper.volume_handoff")
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)

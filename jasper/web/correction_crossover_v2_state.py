@@ -42,11 +42,6 @@ class V2StateLockTimeout(TimeoutError):
     code = "crossover_v2_state_busy"
 
 
-# --------------------------------------------------------------------------- #
-# durable state
-# --------------------------------------------------------------------------- #
-
-
 def _state_path() -> Path:
     return _state_path_override or DEFAULT_V2_STATE_PATH
 
@@ -65,7 +60,7 @@ def load_v2_state() -> dict[str, Any] | None:
             raw = json.loads(_state_path().read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             log_event(
                 logger,
                 "correction.crossover_v2_state_unreadable",
@@ -82,13 +77,8 @@ def load_v2_state() -> dict[str, Any] | None:
 
 
 def save_v2_state(state: Mapping[str, Any], *, durable: bool = False) -> None:
-    """Write the durable v2 state. ``durable`` decides whether it is fsync'd.
-
-    Atomic is not durable. :func:`~jasper.platform.atomic_io.atomic_write_text` writes a
-    tempfile and renames, so a concurrent reader never sees a partial file —
-    but without ``durable=True`` nothing has told the kernel to put those bytes
-    on the platter, and a power cut can lose the whole write.
-    """
+    """Write the durable v2 state. The rename is atomic for a concurrent reader either
+    way; without ``durable=True`` (fsync) a power cut can lose the whole write."""
     payload = {
         "schema_version": STATE_SCHEMA_VERSION,
         "kind": STATE_KIND,
@@ -98,8 +88,8 @@ def save_v2_state(state: Mapping[str, Any], *, durable: bool = False) -> None:
         payload["updated_at"] = time.time()
         atomic_write_text(
             _state_path(),
-            # allow_nan=False: fail at the writer that produced the non-finite
-            # value, not at the evidence packet hours later (#2839).
+            # allow_nan=False: fail at the writer that produced the non-finite value,
+            # not at a reader hours later.
             json.dumps(payload, allow_nan=False, indent=2, sort_keys=True) + "\n",
             mode=0o640,
             durable=durable,

@@ -45,9 +45,8 @@ def test_check_camilla_service_ok_when_enabled_and_active(monkeypatch):
 @pytest.mark.parametrize(
     "enabled, active, reason, silent",
     [
-        # The clean-stop state (#2163): enabled, cleanly inactive, never
-        # `failed`, so neither check_service_runtime_state nor
-        # check_camilla_websocket names it.
+        # Enabled but cleanly inactive is never `failed`, so no other check names
+        # it (#2163).
         ("enabled", "inactive",
          audio_runtime_camilla.REASON_CAMILLA_INACTIVE, True),
         ("disabled", "inactive",
@@ -67,9 +66,7 @@ def test_check_camilla_service_failures(monkeypatch, enabled, active, reason, si
 
 
 def test_check_camilla_service_a_load_error_is_not_missing(monkeypatch):
-    """``load_state == "error"`` pins the pre-existing verdict: it lands on
-    the same ``inactive`` fail as a clean stop, never ``missing`` (#2163) —
-    only ``"not-found"`` is missing."""
+    """Only ``"not-found"`` is missing (#2163)."""
     evidence.seed("units", {
         "jasper-camilla.service": {
             "unit": "jasper-camilla.service",
@@ -86,22 +83,16 @@ def test_check_camilla_service_a_load_error_is_not_missing(monkeypatch):
     )
 
 
-# ------------------------------------------------ CamillaDSP config dir posture
-#
-# Pins the jts3 2026-07-06 incident: a deploy left /var/lib/camilladsp/configs
-# root-only (setgid kept, group-write stripped — mode 2755), so the non-root
-# jasper-web user could not atomically write the staged active-speaker config
-# and staging failed with PermissionError.
+# A deploy left /var/lib/camilladsp/configs without group-write (mode 2755), so the
+# non-root jasper-web user could not write the staged active-speaker config.
 
 
 @pytest.mark.parametrize(
     "mode, group, status, reason",
     [
         (0o2775, None, "ok", ""),
-        # the exact regression: group-write stripped
         (0o2755, None, "fail", audio_runtime_camilla.REASON_CAMILLA_CONFIG_DIR_NOT_WRITABLE),
-        # setgid lost (2775 -> 0775): a root-run process creating a NEW
-        # subdirectory later would land it group-root, not group-jasper.
+        # Without setgid, a NEW subdirectory made by root is group-root.
         (0o0775, None, "fail", audio_runtime_camilla.REASON_CAMILLA_CONFIG_DIR_NOT_WRITABLE),
         (
             0o2775, "jts-no-such-group-xyz", "fail",
@@ -132,17 +123,13 @@ def test_camilla_configs_writable_verdicts(monkeypatch, tmp_path, mode, group, s
 
 
 def test_camilla_configs_writable_targets_the_constant_dir(monkeypatch, tmp_path):
-    """The decorated check reads CAMILLA_CONFIGS_DIR, so the guard stays
-    pointed at the dir the deploy actually permissions."""
+    """The check reads CAMILLA_CONFIGS_DIR."""
     monkeypatch.setattr(audio_runtime_camilla, "CAMILLA_CONFIGS_DIR", tmp_path / "nope")
 
     res = audio_runtime_camilla.check_camilla_configs_writable()
 
     assert res.status == "warn"
     assert res.reason == audio_runtime_camilla.REASON_CAMILLA_CONFIG_DIR_MISSING
-
-
-# ------------------------------------------------------- CamillaDSP websocket
 
 
 def _camilla_controller(monkeypatch, *, volume, clipped):
@@ -177,10 +164,9 @@ def _camilla_controller(monkeypatch, *, volume, clipped):
             CamillaUnavailable("operation exceeded 5.0s"), 0, "fail",
             audio_runtime_camilla.REASON_CAMILLA_UNREACHABLE,
         ),
-        # clipped_samples is optional: an unavailable status command must not
-        # sink the probe.
+        # clipped_samples is optional: its failure must not sink the probe.
         (-18.0, CamillaUnavailable("status command unavailable"), "ok", ""),
-        # Non-negotiable #1's live half: a fader above the ceiling is a fail.
+        # Non-negotiable 1 (hearing): a fader above the ceiling is a fail.
         (6.0, 0, "fail", audio_runtime_camilla.REASON_CAMILLA_VOLUME_ABOVE_CEILING),
     ],
     ids=["healthy", "timeout", "clipped-optional", "above-ceiling"],
@@ -240,7 +226,7 @@ async def test_check_camilla_live_volume_limit_verdicts(monkeypatch, raw, status
     assert (result.status, result.reason) == (status, reason)
 
 
-# ------------------------------------------- CamillaDSP volume_limit (NN #1)
+# Non-negotiable 1 (hearing): CamillaDSP volume_limit.
 
 
 def _point_at_config(monkeypatch, tmp_path, text, *, name="v1.yml"):
@@ -275,9 +261,6 @@ def test_check_camilla_volume_limit_verdicts(monkeypatch, tmp_path, text, status
     assert (result.status, result.reason) == (status, reason)
 
 
-# --------------------------------------------------------- camilla ring chunk
-
-
 def _stage_ring_config(
     tmp_path,
     monkeypatch,
@@ -309,7 +292,7 @@ def _stage_ring_config(
 
 
 def test_check_camilla_ring_chunk_fails_over_capacity(monkeypatch, tmp_path):
-    """jts4's shape: a chunk the ring cannot open, so the box is silent."""
+    """The ring cannot open this chunk, so the box is silent."""
     from jasper.fanin.coupling import RING_CAPTURE_DEVICE, ring_capacity_frames
 
     _stage_ring_config(tmp_path, monkeypatch, ring_capacity_frames(RING_CAPTURE_DEVICE) * 4)
@@ -323,9 +306,8 @@ def test_check_camilla_ring_chunk_fails_over_capacity(monkeypatch, tmp_path):
 def test_check_camilla_ring_chunk_fails_when_it_fits_ring_a_but_not_ring_b(
     monkeypatch, tmp_path
 ):
-    """The blocker case (#4124): Ring A widened past Ring B, so a chunk that
-    fits Ring A's own capacity can still be above Ring B's — CamillaDSP still
-    cannot open Ring B at that chunk and will restart-loop."""
+    """CamillaDSP cannot open Ring B at a chunk above Ring B's capacity, and
+    restart-loops (#4124)."""
     from jasper.fanin.coupling import (
         RING_CAPTURE_DEVICE,
         RING_PLAYBACK_DEVICE,
@@ -351,8 +333,7 @@ def test_check_camilla_ring_chunk_fails_when_it_fits_ring_a_but_not_ring_b(
 def test_check_camilla_ring_chunk_ok_at_capacity(
     monkeypatch, tmp_path, device_attr, other_role
 ):
-    """Each named PCM is judged against ITS OWN capacity: a chunk that exactly
-    fills Ring A or Ring B (sized independently since #4124) is fine."""
+    """Ring A and Ring B have different capacities (#4124)."""
     from jasper.fanin import coupling as fanin_coupling
     from jasper.fanin.coupling import ring_capacity_frames
 
@@ -369,7 +350,7 @@ def test_check_camilla_ring_chunk_ok_at_capacity(
 def test_check_camilla_ring_chunk_fails_a_target_over_camillas_ceiling(
     monkeypatch, tmp_path
 ):
-    """The state jts4 actually landed in: chunk fits the ring, box still dead."""
+    """The chunk fits the ring, but the box is still dead."""
     _stage_ring_config(
         tmp_path, monkeypatch, 256, extra="  queuelimit: 4\n  target_level: 4096\n",
     )
@@ -383,7 +364,7 @@ def test_check_camilla_ring_chunk_fails_a_target_over_camillas_ceiling(
 def test_check_camilla_ring_chunk_warns_on_a_target_over_the_ring_capacity(
     monkeypatch, tmp_path
 ):
-    """A target the whole ring cannot hold is a fill the graph never reaches."""
+    """The graph can never reach a fill that the whole ring cannot hold."""
     from jasper.fanin.coupling import RING_PLAYBACK_DEVICE, ring_capacity_frames
 
     capacity = ring_capacity_frames(RING_PLAYBACK_DEVICE)
@@ -437,10 +418,8 @@ def test_status_consumers_classify_non_object_root_without_crashing(
     assert result.reason == expected_reason
 
 
-# Renderer → ring → fan-in → CamillaDSP → outputd → DAC is the only path out,
-# so a fail from any of these three means no source can be heard now. They
-# share one systemd ladder, `_shared.service_state_failure`; delete the
-# guards below when it is replaced.
+# Every source plays through these three, so a fail from any of them is silence. They
+# share `_shared.service_state_failure`; delete the guards below when it is replaced.
 _OUTPUT_CHAIN_CHECKS = (
     audio_runtime_fanin.check_fanin_service,
     audio_runtime_camilla.check_camilla_service,
@@ -460,8 +439,7 @@ _OUTPUT_CHAIN_IDS = [check.__name__ for check in _OUTPUT_CHAIN_CHECKS]
     ids=["check_fanin_service", "check_outputd_service"],
 )
 def test_a_stopped_output_chain_unit_reads_speaker_silent(check, reason):
-    """camilla's own ladder rows are pinned by
-    ``test_check_camilla_service_failures`` above."""
+    """camilla's rows are in ``test_check_camilla_service_failures``."""
     _seed_units(active="inactive")
 
     result = check()
@@ -473,7 +451,7 @@ def test_a_stopped_output_chain_unit_reads_speaker_silent(check, reason):
 
 @pytest.mark.parametrize("check", _OUTPUT_CHAIN_CHECKS, ids=_OUTPUT_CHAIN_IDS)
 def test_no_systemd_claims_nothing_about_the_speaker(check):
-    """Nothing was observed at all, so the row may assert no silence."""
+    """Nothing was observed, so the row may not assert silence."""
     evidence.seed("units", None)
 
     result = check()
@@ -484,7 +462,6 @@ def test_no_systemd_claims_nothing_about_the_speaker(check):
 
 
 def test_a_broken_output_chain_makes_the_whole_report_read_silent():
-    """The report-level consequence an operator sees at the top of a run."""
     _seed_units(active="inactive")
 
     assert summarize([check() for check in _OUTPUT_CHAIN_CHECKS]) == {
@@ -514,7 +491,6 @@ def test_audio_runtime_plan_doctor_warns_on_shadowed_knob(monkeypatch):
 def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
     monkeypatch, tmp_path
 ):
-    """The line carries BOTH numbers, and a difference is not a finding."""
     config = tmp_path / "sound_current.yml"
     config.write_text(
         "devices:\n"
@@ -544,7 +520,7 @@ def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
 
 
 def test_audio_runtime_plan_doctor_passes_a_ring_armed_bonded_box(monkeypatch):
-    """A bonded box on the one transport is not an unsupported route."""
+    """A bonded box on the ring is a supported route."""
     plan = route_plan.build_audio_runtime_plan(
         route_mode="active_leader",
     )
@@ -620,11 +596,10 @@ _ALSA_DEVICES = _RAWFILE_DEVICES.replace(
 @pytest.mark.parametrize(
     "text, expected",
     [
-        # A RawFile capture beside a File playback: the playback sink must not
-        # be misread as the capture type.
+        # The File playback must not be read as the capture type.
         (_RAWFILE_DEVICES, {"capture_type": "RawFile", "playback_type": "File"}),
         (_ALSA_DEVICES, {"capture_type": "Alsa", "playback_type": "File"}),
-        # No devices block at all is "nothing to compare", not a wrong answer.
+        # No devices block means nothing to compare.
         ("filters:\n  x: 1\n", {}),
     ],
     ids=["rawfile", "alsa", "no-devices-block"],
@@ -647,10 +622,8 @@ def test_loaded_device_fields_is_empty_for_a_config_that_is_not_there(tmp_path):
     assert audio_runtime_camilla.loaded_device_fields(None) == {}
 
 
-# --- D-list survey finding 1 / wide-output-path PR-1: playback format check --
-# Before this check, nothing read the CamillaDSP playback format back off a
-# live config — a half-flip (emitter regenerated against one
-# DEFAULT_PLAYBACK_FORMAT while the loaded file reflects another) was silent.
+# If the emitter's DEFAULT_PLAYBACK_FORMAT and the loaded file disagree, only this
+# check says so.
 
 _S16_PLAYBACK_CFG = """\
 devices:
@@ -695,8 +668,7 @@ def _run_format_check(monkeypatch, tmp_path, cfg_text):
 def test_playback_format_ok_when_alsa_lane_matches_the_wide_default(
     monkeypatch, tmp_path
 ):
-    # Green on a flipped box: the ALSA content lane carries
-    # DEFAULT_PLAYBACK_FORMAT, S32_LE since PR-6.
+    # The ALSA content lane carries DEFAULT_PLAYBACK_FORMAT (S32_LE).
     res = _run_format_check(monkeypatch, tmp_path, _S32_PLAYBACK_CFG)
     assert res.status == "ok"
     assert res.reason == ""
@@ -705,11 +677,8 @@ def test_playback_format_ok_when_alsa_lane_matches_the_wide_default(
 def test_playback_format_fails_on_a_half_flipped_narrow_alsa_lane(
     monkeypatch, tmp_path
 ):
-    # Prove the check CAN STILL FAIL in the post-flip world (mutation rule): an
-    # ALSA lane config left at S16_LE after the flip is a half-flipped box — a
-    # stale generated file, or an emitter that regenerated against a different
-    # constant — and on the raw active lane it is what makes outputd's open fail
-    # rather than convert. Red doctor line instead of silence.
+    # A stale S16_LE file on the raw active lane makes outputd's open fail: it does
+    # not convert.
     res = _run_format_check(monkeypatch, tmp_path, _S16_PLAYBACK_CFG)
     assert res.status == "fail"
     assert res.reason == audio_runtime_camilla.REASON_PLAYBACK_FORMAT_MISMATCH
@@ -728,7 +697,7 @@ def test_playback_format_skipped_when_config_has_no_format_field(monkeypatch, tm
     assert res.reason == audio_runtime_camilla.REASON_PLAYBACK_FORMAT_FIELD_ABSENT
 
 
-# --- NIT1 (PR-1 gate review): the check is lane-aware, keyed on playback type -
+# The check is lane-aware: it is keyed on the playback type.
 
 _S16_FILE_PLAYBACK_CFG = """\
 devices:
@@ -788,7 +757,6 @@ _S32_RING_PLAYBACK_CFG = _S16_RING_PLAYBACK_CFG.replace(
 def test_playback_format_ok_for_the_fixed_wide_ring(
     monkeypatch, tmp_path
 ):
-    """The armed ring uses its fixed S32 program format."""
     from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT, RING_PLAYBACK_DEVICE
     from jasper.route.ring_wire import resolve_ring_wire
 
@@ -802,7 +770,7 @@ def test_playback_format_ok_for_the_fixed_wide_ring(
 def test_playback_format_fails_on_a_ring_config_that_drifted_narrow(
     monkeypatch, tmp_path
 ):
-    """A stale narrow graph must not pass merely because its device is a ring."""
+    """A stale narrow graph must not pass because its device is a ring."""
     res = _run_format_check(monkeypatch, tmp_path, _S16_RING_PLAYBACK_CFG)
     assert res.status == "fail"
     assert res.reason == audio_runtime_camilla.REASON_PLAYBACK_FORMAT_MISMATCH
@@ -811,12 +779,8 @@ def test_playback_format_fails_on_a_ring_config_that_drifted_narrow(
 def test_playback_format_ok_for_file_sink_pinned_narrow_while_the_lane_is_wide(
     monkeypatch, tmp_path
 ):
-    # The bonded-leader pipe sink (and the active-speaker parked graph's
-    # /dev/null sink) are pinned to DEFAULT_PIPE_SINK_FORMAT independently of
-    # the general program lane (D4), so a File-type S16 config stays green while
-    # the ALSA lane is S32 — the two constants now genuinely differ, no
-    # monkeypatch needed. Without the lane split this would red-line every
-    # healthy pipe-sink leader and parked box.
+    # The pipe sink and the parked graph's /dev/null sink are pinned to
+    # DEFAULT_PIPE_SINK_FORMAT, independently of the ALSA lane.
     from jasper.camilla.config_contract import DEFAULT_PIPE_SINK_FORMAT
     from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 
@@ -829,17 +793,13 @@ def test_playback_format_ok_for_file_sink_pinned_narrow_while_the_lane_is_wide(
 def test_playback_format_fails_on_a_deliberately_wide_file_sink_config(
     monkeypatch, tmp_path
 ):
-    # The lane split must not become "any File type auto-passes": a File
-    # sink whose format has genuinely drifted off DEFAULT_PIPE_SINK_FORMAT
-    # (S32 here) still fails — even though S32 is what the ALSA lane wants,
-    # which is exactly the confusion the lane split has to get right.
+    # Not every File sink passes: S32 is what the ALSA lane wants, not this one.
     res = _run_format_check(monkeypatch, tmp_path, _S32_FILE_PLAYBACK_CFG)
     assert res.status == "fail"
     assert res.reason == audio_runtime_camilla.REASON_PLAYBACK_FORMAT_MISMATCH
 
 
 def test_expected_playback_format_names_one_owner_per_lane(monkeypatch, tmp_path):
-    """WHICH constant owns the width, lane by lane."""
     from jasper.camilla.config_contract import DEFAULT_PIPE_SINK_FORMAT
     from jasper.fanin.coupling import (
         DEFAULT_PLAYBACK_FORMAT,
@@ -865,9 +825,7 @@ def test_expected_playback_format_names_one_owner_per_lane(monkeypatch, tmp_path
 
 
 def test_no_doctor_remedy_names_a_coupling_the_cli_rejects():
-    """THE CLASS, not the three instances below.
-    See ADR-0100.
-    """
+    """See ADR-0100."""
     import re
     from pathlib import Path
 
@@ -877,8 +835,7 @@ def test_no_doctor_remedy_names_a_coupling_the_cli_rejects():
     modules = sorted(Path(doctor_pkg.__file__).parent.glob("*.py"))
     assert len(modules) > 1, "the doctor package glob found nothing to judge"
     source = "\n".join(m.read_text(encoding="utf-8") for m in modules)
-    # Same source line only: a remedy split across lines puts its verb on the
-    # next one, and a comment that merely names the command carries none at all.
+    # The same source line only: a split remedy or a comment has no verb here.
     named = {
         m.group(1)
         for m in re.finditer(

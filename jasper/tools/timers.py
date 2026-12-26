@@ -15,14 +15,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import sqlite3
 import time
 import uuid
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
-logger = logging.getLogger("jasper.timers")
+from jasper.platform.log_event import log_event
+from jasper.platform.sqlite_store import open_or_replace
+
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_DB_PATH = "/var/lib/jasper/timers.db"
@@ -68,13 +70,18 @@ class TimerStore:
     """Single-threaded: the asyncio scheduler is the only caller."""
 
     def __init__(self, db_path: str = DEFAULT_DB_PATH):
-        self._db_path = db_path
-        parent = os.path.dirname(db_path)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        # isolation_level=None is autocommit.
-        self._conn = sqlite3.connect(db_path, isolation_level=None)
-        self._conn.execute(
+        try:
+            self._conn = open_or_replace(db_path, self._setup)
+        except (OSError, sqlite3.Error) as e:
+            # Voice must start. New timers ring, but a restart loses them.
+            log_event(
+                logger, "timers.store_in_memory", level=logging.WARNING,
+                path=db_path, error=e,
+            )
+            self._conn = open_or_replace(":memory:", self._setup)
+
+    def _setup(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
             "CREATE TABLE IF NOT EXISTS timers ("
             "  id TEXT PRIMARY KEY,"
             "  label TEXT,"
@@ -83,9 +90,20 @@ class TimerStore:
             "  created_at REAL NOT NULL"
             ")"
         )
+        self._rows(conn)
+
+    def _write(self, sql: str, params: tuple) -> None:
+        """A disk that refuses the write must not stop a timer: it still rings,
+        and only a restart shows the old rows."""
+        try:
+            self._conn.execute(sql, params)
+        except sqlite3.Error as e:
+            log_event(
+                logger, "timers.store_write_failed", level=logging.WARNING, error=e,
+            )
 
     def add(self, timer: Timer) -> None:
-        self._conn.execute(
+        self._write(
             "INSERT INTO timers (id, label, fire_at, total_seconds, "
             "created_at) VALUES (?, ?, ?, ?, ?)",
             (
@@ -95,17 +113,21 @@ class TimerStore:
         )
 
     def remove(self, timer_id: str) -> None:
-        self._conn.execute("DELETE FROM timers WHERE id = ?", (timer_id,))
+        self._write("DELETE FROM timers WHERE id = ?", (timer_id,))
 
     def all(self) -> list[Timer]:
-        rows = self._conn.execute(
+        return self._rows(self._conn)
+
+    @staticmethod
+    def _rows(conn: sqlite3.Connection) -> list[Timer]:
+        rows = conn.execute(
             "SELECT id, label, fire_at, total_seconds, created_at "
             "FROM timers ORDER BY fire_at"
         ).fetchall()
         return [
             Timer(
-                id=r[0], label=r[1], fire_at=r[2],
-                total_seconds=r[3], created_at=r[4],
+                id=r[0], label=r[1], fire_at=float(r[2]),
+                total_seconds=int(r[3]), created_at=float(r[4]),
             )
             for r in rows
         ]
@@ -172,7 +194,7 @@ class TimerScheduler:
                 continue
             self._timers[t.id] = t
             self._tasks[t.id] = asyncio.create_task(
-                self._run(t), name=f"timer-{t.id}",
+                self._run(t, restored=True), name=f"timer-{t.id}",
             )
             self._kick_pre_render(t)
             logger.info(
@@ -298,12 +320,7 @@ class TimerScheduler:
         if task is not None:
             task.cancel()
         self._timers.pop(timer.id, None)
-        try:
-            self._store.remove(timer.id)
-        except sqlite3.Error as e:
-            logger.warning(
-                "timer: store.remove failed (id=%s): %s", timer.id, e,
-            )
+        self._store.remove(timer.id)
         logger.info(
             "timer: cancelled id=%s label=%r", timer.id, timer.label,
         )
@@ -330,8 +347,12 @@ class TimerScheduler:
         new_timer = self.add(new_seconds, label=old.label)
         return True, [old], new_timer
 
-    async def _run(self, timer: Timer) -> None:
+    async def _run(self, timer: Timer, *, restored: bool = False) -> None:
         try:
+            # The Pi has no battery clock: after a power cut the time sync can
+            # move the clock under a restored timer. A new timer is a duration.
+            while restored and timer.fire_at - time.time() > 30:
+                await asyncio.sleep(30)
             remaining = max(0.0, timer.fire_at - time.time())
             await asyncio.sleep(remaining)
         except asyncio.CancelledError:
@@ -340,14 +361,7 @@ class TimerScheduler:
         # against the in-flight announcement.
         self._timers.pop(timer.id, None)
         self._tasks.pop(timer.id, None)
-        try:
-            self._store.remove(timer.id)
-        except sqlite3.Error as e:
-            logger.warning(
-                "timer: store.remove on fire failed (id=%s): %s — "
-                "will replay if daemon restarts before announcement",
-                timer.id, e,
-            )
+        self._store.remove(timer.id)
         if self._on_fire is None:
             logger.warning(
                 "timer fired but no on_fire callback wired — silent "

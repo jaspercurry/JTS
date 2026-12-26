@@ -316,7 +316,6 @@ def phantom_window_s(meta: SweepMeta, order: int) -> tuple[float, float]:
     and on a provably linear synthetic path it left H2's pure artefact more than
     6 dB "clear" of its own floor. The lower gap over-estimates instead, so the
     reading errs toward refusing to claim distortion.
-
     """
     if order < 2:
         raise ValueError("a phantom floor is only defined for orders above 1")

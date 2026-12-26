@@ -308,7 +308,6 @@ class _WriterLockHold:
     async def _hold(self) -> None:
         try:
             async with dsp_writer_lock(
-                self._config_dir,
                 source="volume_floor_tone",
                 timeout_s=DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S,
             ):
@@ -365,7 +364,6 @@ async def _release_floor_level(
 
 
 def _payload(*, floor_db: float, status: str, active: bool) -> dict[str, Any]:
-    """The audition's one answer shape."""
     return {
         "ok": True,
         "active": active,
@@ -401,7 +399,6 @@ class VolumeFloorToneSession:
         self._generation = 0
 
     def _camilla_op(self) -> AbstractAsyncContextManager[None]:
-        """Serialize one audition step's CamillaDSP reads and writes."""
         return holding(self._camilla_op_lock)
 
     async def start_or_update(
@@ -523,9 +520,7 @@ class VolumeFloorToneSession:
                         self._starting = False
                         self._cancel_start = False
                     try:
-                        # The op lock was released with the block above, so
-                        # retake it: this restore is a CamillaDSP write like
-                        # any other.
+                        # A CamillaDSP write like any other: retake the op lock.
                         await self._restore_snapshot_locked(
                             camilla_factory=camilla_factory,
                             original_db=None if original is None else original[0],
@@ -728,11 +723,8 @@ class VolumeFloorToneSession:
         original_db: float,
         original_mute: bool,
     ) -> None:
-        # The ONE restore funnel: every path out of an audition reaches here,
-        # so releasing the claim here also covers the cancelled start, the
-        # failed runner and the outer error path. The release lands on the
-        # household level the start declared (``original_db``); the mute
-        # ordering around it stays this session's, not the owner's.
+        # The ONE restore funnel: the cancelled start, the failed runner and the
+        # outer error path release the claim here too.
         claim, self._claim = self._claim, None
         hold, self._writer_lock = self._writer_lock, None
         try:

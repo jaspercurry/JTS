@@ -2,35 +2,24 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// dialog.js — accessible, styled stand-ins for the browser's native
-// confirm()/alert() popups, shared across the canonical (app.css) pages.
+// Accessible stand-ins for the browser's native confirm()/alert().
 //
-// Why not window.confirm / window.alert: the browser can suppress them
-// outright ("prevent this page from creating more dialogs"). That silently
-// defeated the speaker's restart/reboot guards — a click did nothing and the
-// user had no idea why. A <dialog>.showModal() can't be suppressed, and gives
-// a real focus trap, ESC-to-cancel, an inert backdrop, and aria-modal for
-// free. Styling lives in app.css (.jts-dialog*); this module only builds
-// the markup and resolves a Promise with the user's choice:
+// The browser can suppress the native ones ("prevent this page from creating more dialogs"),
+// which silently defeats a restart or reboot guard, so there is no fallback to them. A
+// <dialog>.showModal() (Chrome 37, Firefox 98, Safari 15.4) can't be suppressed and gives a
+// focus trap, ESC-to-cancel, an inert backdrop and aria-modal for free.
 //
 //     if (await jtsConfirm("Reboot the speaker?", { danger: true })) { … }
 //     await jtsAlert("Enter the password first.");
 //
-// These are async and DO NOT block (unlike native confirm/alert): a non-awaited
-// call returns immediately while the modal is open, so await if later code must
-// run only after the user dismisses it.
-//
-// <dialog>.showModal() is assumed (every browser since 2022 has it — Chrome
-// 37, Firefox 98, Safari 15.4); no native-popup fallback, since reintroducing
-// window.confirm would bring back the suppression bug this module exists to
-// kill. Pages that need a dialog import this static shared module.
+// These DO NOT block: a non-awaited call returns while the modal is open.
 
 function openDialog({ message, title, buttons }) {
   const dlg = document.createElement("dialog");
   dlg.className = "jts-dialog";
 
-  // <form method="dialog">: clicking a submit button closes the dialog and
-  // sets dialog.returnValue to that button's value — no per-button wiring.
+  // <form method="dialog">: a submit button closes the dialog and sets dialog.returnValue to
+  // its value.
   const form = document.createElement("form");
   form.method = "dialog";
   form.className = "jts-dialog__form";
@@ -42,9 +31,8 @@ function openDialog({ message, title, buttons }) {
     form.appendChild(heading);
   }
 
-  // textContent, never innerHTML: messages interpolate untrusted strings
-  // (SSIDs, Bluetooth/device names, profile names). CSS `white-space: pre-line`
-  // renders the \n in multi-line messages as real breaks.
+  // textContent, never innerHTML: messages interpolate untrusted strings (SSIDs, device
+  // names, profile names).
   const body = document.createElement("p");
   body.className = "jts-dialog__body";
   body.textContent = message;
@@ -66,8 +54,7 @@ function openDialog({ message, title, buttons }) {
   document.body.appendChild(dlg);
 
   return new Promise((resolve) => {
-    // A button click sets returnValue to its value; ESC closes with an empty
-    // returnValue. Either way: resolve with it, then tear the element down.
+    // ESC closes with an empty returnValue.
     dlg.addEventListener("close", () => {
       const value = dlg.returnValue;
       dlg.remove();
@@ -77,10 +64,8 @@ function openDialog({ message, title, buttons }) {
   });
 }
 
-// Drop-in async replacement for window.confirm(). Resolves true/false.
-// `danger: true` (destructive actions — reboot, delete) styles the confirm
-// button red and autofocuses Cancel so a stray Enter can't fire it; ESC
-// always cancels.
+// Resolves true/false. `danger: true` styles the confirm button red and autofocuses Cancel, so
+// a stray Enter can't fire it.
 export function jtsConfirm(message, opts = {}) {
   const {
     title = "",
@@ -103,7 +88,7 @@ export function jtsConfirm(message, opts = {}) {
   }).then((value) => value === "confirm");
 }
 
-// Drop-in async replacement for window.alert(). Resolves when acknowledged.
+// Resolves when acknowledged.
 export function jtsAlert(message, opts = {}) {
   const { title = "", okLabel = "OK" } = opts;
   return openDialog({

@@ -2,9 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guard the jasper-doctor registry's ordering and output contracts.
-See ADR-0233.
-"""
+"""Guard the jasper-doctor registry's ordering and output contracts. See ADR-0233."""
 from __future__ import annotations
 
 import ast
@@ -41,9 +39,8 @@ def test_display_order_follows_the_module_roster():
 
 
 def test_the_roster_names_exactly_the_modules_that_register_checks():
-    """The roster is the source of truth for order, so it goes stale in both
-    directions: a new module with no entry has nowhere to display, and an entry
-    whose module registers nothing is a dead row."""
+    """The roster owns the display order. A module with no entry has nowhere to
+    display; an entry whose module registers nothing is a dead row."""
     assert len(MODULE_ROSTER) == len(set(MODULE_ROSTER)), (
         f"duplicate roster rows: {MODULE_ROSTER}"
     )
@@ -58,8 +55,7 @@ def test_core_modules_are_exactly_the_modules_holding_core_checks():
 
 
 def test_row_ids_are_unique_and_needs_name_an_earlier_row():
-    """A row id is its check's function name; a `needs=` that names no
-    earlier row is never waited on, so it is a typo. See ADR-0488."""
+    """A `needs=` that names no earlier row is never waited on. See ADR-0488."""
     checks = registered_checks()
     ids = [c.id for c in checks]
     assert len(ids) == len(set(ids))
@@ -71,9 +67,9 @@ def test_row_ids_are_unique_and_needs_name_an_earlier_row():
 
 
 def test_the_deploy_gate_runs_the_same_checks_and_their_probes():
-    """`--core` does not get cheaper (ADR-0488 decision 7): the hearing
-    ceiling, live and on disk (non-negotiable 1), the renderer device proof
-    (non-negotiable 5) and the household-secret gate run on every deploy."""
+    """The hearing ceiling, live and on disk (non-negotiable 1), the renderer device
+    proof (non-negotiable 5) and the household-secret gate run on every deploy.
+    See ADR-0488 decision 7."""
     core = registered_checks(core_only=True)
     assert {c.id for c in core} == {
         "check_household_secret_readable", "check_renderer_device_resolvable",
@@ -91,8 +87,7 @@ def test_the_deploy_gate_runs_the_same_checks_and_their_probes():
 
 
 def test_only_restricts_the_import_and_the_result(monkeypatch):
-    """`--only` exists to skip the work, not just narrow the display: the
-    import loop itself must not touch a module outside the requested one."""
+    """`--only` exists to skip the work: it must import no other module."""
     requested: list[str] = []
     real_import_module = importlib.import_module
 
@@ -109,9 +104,6 @@ def test_only_restricts_the_import_and_the_result(monkeypatch):
 
 
 def test_only_composes_with_core():
-    """The two filters intersect: a module outside `--core`'s subset yields
-    no rows even when named, and a `--core` module's `--only` result matches
-    its slice of the unrestricted `--core` run."""
     core_renderers = [
         c for c in registered_checks(core_only=True) if c.module == "renderers"
     ]
@@ -123,9 +115,8 @@ def test_only_composes_with_core():
 
 
 def test_streambox_omissions_cannot_go_stale():
-    """The two skip sets key off the roster and registered function names
-    respectively, so either can drift silently if a module or check is
-    renamed or removed without updating the set beside it."""
+    """The two skip sets hold module and function names, so a rename can drift from
+    them silently."""
     assert STREAMBOX_OMITTED_DOCTOR_MODULES <= set(MODULE_ROSTER)
     registered_names = {c.func.__name__ for c in registered_checks()}
     assert STREAMBOX_OMITTED_DOCTOR_CHECKS <= registered_names
@@ -155,9 +146,7 @@ def test_hardware_sensitive_checks_are_marked_exclusive():
 
 
 def test_a_check_from_an_unrostered_module_is_rejected():
-    """Roster membership is the structural guard: a module the roster does not
-    name has no display position, so registering from one must fail loudly at
-    import rather than land somewhere arbitrary."""
+    """A module that the roster does not name has no display position."""
     saved = list(_registry._REGISTRY)
     try:
         with pytest.raises(ValueError):
@@ -167,9 +156,7 @@ def test_a_check_from_an_unrostered_module_is_rejected():
 
 
 def test_a_core_check_may_not_take_the_config():
-    """`--core` builds no Config (`_cli.main`), so a `needs_cfg` core check
-    would be handed nothing to read — reject the pair at registration rather
-    than crash the one subset the deploy gate runs."""
+    """`--core` builds no Config (`_cli.main`), so such a check would crash it."""
     saved = list(_registry._REGISTRY)
     try:
         with pytest.raises(ValueError):
@@ -180,9 +167,7 @@ def test_a_core_check_may_not_take_the_config():
 
 @pytest.mark.parametrize("install_profile", ["full", "streambox"])
 def test_every_built_check_is_named_by_one_rule(install_profile, monkeypatch):
-    """`entry.label or _check_name(entry.func)` — on every profile and every
-    calling convention. A check named one thing on a full box and another on a
-    streambox makes two rows out of one check for anything reading the report."""
+    """A check named differently per profile makes two rows out of one in a report."""
     from types import SimpleNamespace
 
     monkeypatch.setattr(
@@ -198,9 +183,8 @@ def test_every_built_check_is_named_by_one_rule(install_profile, monkeypatch):
 
 @pytest.mark.parametrize("state", ["off", "unknown", "raise", "on"])
 def test_a_module_gate_shapes_the_built_rows(monkeypatch, state):
-    """ADR-0488 decision 8: off collapses the module to one skipped row plus its
-    ``runs_when_off`` checks; an unreadable state (or a raising gate) adds one
-    warn row and runs everything."""
+    """ADR-0488 decision 8: off leaves one skipped row plus the ``runs_when_off``
+    checks; an unreadable state adds one warn row and runs everything."""
     from types import SimpleNamespace
 
     ids = [e.id for e in registered_checks() if e.module == "grouping"]
@@ -248,8 +232,8 @@ def test_the_streambox_profile_skip_wins_over_a_module_gate(monkeypatch):
 
 _REASON_CODE_RE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
 
-# Infrastructure, not a subject: these build the harness rows whose vocabulary
-# is `jasper.platform.doctor_contract`, and they register no checks of their own.
+# These build the harness rows, whose vocabulary is
+# `jasper.platform.doctor_contract`, and register no checks.
 _NON_DOMAIN_MODULES = frozenset(
     {"__init__", "_cli", "_harness", "_registry", "_shared"}
 )
@@ -263,8 +247,7 @@ def _module_tree(module_name: str) -> ast.Module:
 
 
 def _doctor_check_modules() -> list[str]:
-    """Every doctor module that CONSTRUCTS a CheckResult — the subjects of the
-    reason contract."""
+    """Every doctor module that CONSTRUCTS a CheckResult."""
     names = []
     for path in sorted(_DOCTOR_PKG_DIR.glob("*.py")):
         if path.stem in _NON_DOMAIN_MODULES:
@@ -299,8 +282,7 @@ def _reason_arg(call: ast.Call) -> ast.expr | None:
 
 
 def _is_symbolic(node: ast.expr | None) -> bool:
-    """True for a reason expression built only out of names — the module's
-    REASON_* constants — with no inline string anywhere in it."""
+    """True for a reason built only from names, with no inline string in it."""
     if isinstance(node, (ast.Name, ast.Attribute)):
         return True
     if isinstance(node, ast.IfExp):
@@ -310,8 +292,7 @@ def _is_symbolic(node: ast.expr | None) -> bool:
 
 @functools.cache
 def _reason_names_imported_elsewhere() -> frozenset[str]:
-    """REASON_* names one doctor module imports from another.
-    See ADR-0233."""
+    """REASON_* names that one doctor module imports from another. See ADR-0233."""
     names: set[str] = set()
     for path in sorted(_DOCTOR_PKG_DIR.glob("*.py")):
         tree = _module_tree(f"jasper.cli.doctor.{path.stem}")
@@ -377,15 +358,14 @@ def _reason_contract_violations(tree: ast.Module) -> list[str]:
 
 @pytest.mark.parametrize("module_name", _doctor_check_modules())
 def test_reason_codes_are_a_closed_symbolic_vocabulary(module_name):
-    """ADR-0233 rule 3: every warn/fail row carries a machine-stable reason
-    drawn from the module's own REASON_* constants, and every declared
-    constant is a used, unique lower_snake_case code."""
+    """ADR-0233 rule 3: every warn/fail row carries a reason from the module's own
+    REASON_* constants, and each constant is a used, unique lower_snake_case code."""
     violations = _reason_contract_violations(_module_tree(module_name))
     assert not violations, "\n".join(violations)
 
 
 def _declared_reason_codes(tree: ast.Module) -> dict[str, str]:
-    """Module-level ``REASON_X = "code"`` assignments, code -> constant name."""
+    """``REASON_X = "code"`` assignments, code -> constant name."""
     codes: dict[str, str] = {}
     for node in tree.body:
         if not isinstance(node, ast.Assign) or len(node.targets) != 1:
@@ -400,9 +380,7 @@ def _declared_reason_codes(tree: ast.Module) -> dict[str, str]:
 
 
 def test_a_reason_code_is_declared_in_exactly_one_module():
-    """One code, one home. A code two domain modules each declare is a
-    vocabulary that has already forked: the next edit changes one copy, and
-    a consumer branching on the code sees two meanings behind one string."""
+    """A consumer branches on the code, so one string must not get two meanings."""
     homes: dict[str, list[str]] = collections.defaultdict(list)
     for module_name in _doctor_check_modules():
         for code, const in _declared_reason_codes(_module_tree(module_name)).items():
@@ -425,8 +403,7 @@ def test_a_reason_code_is_declared_in_exactly_one_module():
 
 
 def test_every_check_result_module_registers_a_check():
-    """A module that builds rows but registers nothing is a check that fell
-    out of the registry."""
+    """A module that builds rows but registers nothing fell out of the registry."""
     registered = {c.func.__module__ for c in registered_checks()}
     subjects = set(_doctor_check_modules())
     assert subjects <= registered, sorted(subjects - registered)
@@ -451,8 +428,7 @@ def test_a_check_that_overruns_its_timeout_becomes_a_reasoned_fail():
 
 
 def test_harness_rows_carry_a_harness_reason():
-    """Crash, timeout, profile-skip and the config-error payload are rows no
-    check produced."""
+    """Crash, timeout, profile-skip and config-error rows come from no check."""
     rows = [
         _harness._crashed_check_result("boom", RuntimeError("synthetic")),
         _timed_out_row(),
@@ -482,8 +458,7 @@ def test_a_status_outside_the_contract_is_rejected():
 def test_a_module_that_cannot_import_costs_only_its_own_rows(
     monkeypatch, capsys,
 ):
-    """One unimportable module becomes one failing row; the other modules
-    still run, and the --core verdict line the deploy reads says fail."""
+    """The other modules still run, and the --core verdict line the deploy reads says fail."""
     def ok(name):
         def check():
             return CheckResult(name, "ok")

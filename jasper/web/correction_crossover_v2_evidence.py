@@ -34,36 +34,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# --------------------------------------------------------------------------- #
-# production seam bindings (S1a/S1e)
-# --------------------------------------------------------------------------- #
-
-
 def _wav_bytes_to_samples(wav_bytes: bytes) -> tuple[Any, int]:
-    """This binding's decode, now owned beside its encoder.
-
-    Lifted to :func:`~jasper.audio_measurement.wired_capture.decode_wav_to_mono`
-    so the engine's offline ``analyze`` can decode a banked capture without
-    reaching into ``jasper.web`` — the dependency runs the other way, and this
-    was the one piece of the analyze-seam assembly the truth layer needed.
-    """
     from jasper.audio_measurement.wired_capture import decode_wav_to_mono
 
     return decode_wav_to_mono(wav_bytes)
 
 
 def resolve_setup_calibration(setup: Any, device: Any) -> Any:
-    """The production mic-calibration resolver for a v2 capture.
-
-    Consumes ``household_mic.resolve_setup_calibration`` — the ONE point the
-    capture's ``setup.calibration`` reference becomes a stored
-    ``CalibrationRecord``. Returns the record, or ``None`` when the capture
-    declared no calibration or its reference names a DIFFERENT mic than the
-    one this capture reports. ``device`` is this
-    capture's realized input device (``CaptureAnswer.device``) — threaded
-    through so that mismatch is caught where the calibration is resolved for
-    THIS capture, not applied blind to whichever mic actually recorded.
-    """
+    """The production mic-calibration resolver for a v2 capture: the stored
+    ``CalibrationRecord`` its ``setup.calibration`` names, or ``None`` when it
+    declared none or when its reference names a DIFFERENT mic than ``device``, the
+    input device this capture realized."""
     return resolve_household_setup_calibration(
         setup if isinstance(setup, Mapping) else None,
         device=device if isinstance(device, Mapping) else None,
@@ -75,8 +56,8 @@ def resolve_setup_calibration(setup: Any, device: Any) -> Any:
 def household_setup_reference() -> Mapping[str, Any] | None:
     """The ``setup`` a capture carries, from the household's remembered microphone.
 
-    A v2 session has no screen that picks a calibration, so this is the only
-    way a take is calibrated. Fail-soft: a miss leaves the take uncalibrated.
+    A v2 session has no screen that picks a calibration. Fail-soft: a miss leaves
+    the take uncalibrated.
     """
     try:
         return stored_setup_reference()
@@ -90,14 +71,10 @@ def household_setup_reference() -> Mapping[str, Any] | None:
 
 
 def _setup_calibration_observation(setup: Any) -> tuple[str, str]:
-    """What the capture's own setup reference held, redacted-safe (W6.13).
-
-    Returns ``(mode, calibration_id)`` for the uncalibrated-capture WARN so a
-    live journal line settles empirically whether the capture carried NO setup
-    at all (``mode="absent"``) or one whose calibration didn't resolve (e.g.
-    ``mode="none"``, or a stale ``calibration_id``). Only the mode and the
-    calibration_id (a stored-record id, not a secret) are ever extracted.
-    """
+    """``(mode, calibration_id)`` for the uncalibrated-capture WARN, so the journal
+    tells a capture with NO setup (``"absent"``) from one whose calibration didn't
+    resolve. Only these two are extracted; the id is a stored-record id, not a
+    secret."""
     if not isinstance(setup, Mapping):
         return "absent", ""
     calibration = setup.get("calibration")
@@ -114,24 +91,14 @@ def bind_production_analyze(
     resolve_calibration: Callable[[Any, Any], Any] | None = resolve_setup_calibration,
     meta: dict[str, Any] | None = None,
 ) -> "AnalyzeCapture":
-    """The real ``analyze`` seam: CaptureResult → ``analyze_program_capture``.
+    """The real ``analyze`` seam: a capture's answer → ``analyze_program_capture``.
 
-    The mic cal applies to every gated response, so this binding
-    resolves the calibration from the capture's own setup reference
-    and threads BOTH the resolved curve and the conductor's declared geometry
-    into ``analyze_program_capture``. When no calibration resolves, the
-    analysis still runs — relative timing/level stay valid per the design —
-    but the fact is never silent: a WARN ``event=`` fires and ``meta``
-    (persisted with the session's evidence refs) records the per-phase
-    ``{"applied": False}`` annotation.
+    Without a resolved calibration the analysis still runs, since relative timing and
+    level stay valid, but never silently: a WARN ``event=`` fires and ``meta``
+    records the per-phase ``{"applied": False}``.
 
-    ``phase`` (required, keyword-only) is the conductor's own flow phase —
-    ``correction_run_host.bind_plan_analysis`` always passes it, and
-    ``crossover_v2_flow.AnalyzeCapture`` declares it. It is NOT the same
-    value as ``program.phase``: a timing take plays VERIFY's summed sweep, so
-    ``program.phase == "verify"`` for it. It keys the per-phase calibration
-    annotation and labels this binding's log lines, so those name the capture
-    rather than the shared program object.
+    ``phase`` is the conductor's flow phase, NOT ``program.phase``: a timing take
+    plays VERIFY's summed sweep, so ``program.phase == "verify"`` for it.
     """
 
     def _analyze(
@@ -161,8 +128,7 @@ def bind_production_analyze(
                 record = None
         curve = getattr(record, "curve", None)
         if record is not None and curve is None:
-            # A bare CalibrationCurve (tests / future callers) is accepted too;
-            # anything else stays None (annotated uncalibrated, never a crash).
+            # A bare CalibrationCurve is accepted; anything else is uncalibrated.
             from jasper.audio_measurement.calibration import CalibrationCurve
 
             if isinstance(record, CalibrationCurve):
@@ -207,13 +173,9 @@ def bind_production_analyze(
 
 
 def open_v2_evidence_store(topology: Any) -> tuple[Any, str]:
-    """Open a fresh v2 commissioning bundle + its exact evidence store (§5.6).
-
-    Every v2 measurement session gets its own retention-bounded bundle under
-    ``sessions_dir()`` (the same SC-4 bundle machinery the legacy flow uses),
-    and every phase artifact is published through the store's write-once +
-    tamper-checked-reopen path. Returns ``(store, bundle_session_id)``.
-    """
+    """Open a fresh v2 commissioning bundle + its exact evidence store: its own
+    retention-bounded bundle under ``sessions_dir()``. Returns ``(store,
+    bundle_session_id)``."""
     from jasper.active_speaker.bundles import open_bundle
     from jasper.active_speaker.commissioning_evidence_store import (
         CommissioningEvidenceStore,
@@ -232,11 +194,9 @@ def open_v2_evidence_store(topology: Any) -> tuple[Any, str]:
 
 
 def _record_store(store: Any, capture_session_id: str) -> Any:
-    """THE durable-write seam for this session's evidence (ADR-0227 §12).
-
-    A frozen dataclass over the same bundle, so the binders that each build one
-    are one writer constructed several times and never several authorities.
-    """
+    """The durable-write seam for this session's evidence (ADR-0227 §12): a frozen
+    dataclass over the bundle, so building it several times makes one writer, not
+    several."""
     from jasper.active_speaker.crossover_v2.record_store import BankedRecordStore
 
     return BankedRecordStore(evidence=store, capture_session_id=capture_session_id)
@@ -244,13 +204,8 @@ def _record_store(store: Any, capture_session_id: str) -> Any:
 
 @dataclass(frozen=True)
 class _HeldSession:
-    """What one prepared capture hosting holds between ``open`` and the run.
-
-    A named pair rather than the untyped ``holder`` dict this replaces: the
-    engine's session and the source walk are two different lifetimes that
-    happen to be handed across the same closure boundary, and ``holder["run"]``
-    could not say which of them a reader was looking at.
-    """
+    """What one prepared capture hosting holds between ``open`` and the run: the
+    engine's session and the source walk, which have different lifetimes."""
 
     tuning: Any
     run: Any
@@ -274,7 +229,6 @@ def bind_production_play(
     safety_profile: Mapping[str, Any],
     role_targets: Mapping[str, str],
     protection_sections_by_role: Mapping[str, Sequence[Any]],
-    config_dir: str | None = None,
     provenance: CaptureProvenanceRecorder | None = None,
     program_for_spec: Callable[[Any, Any], Any],
     roles: Sequence[Any],
@@ -283,15 +237,13 @@ def bind_production_play(
     from jasper.active_speaker.crossover_v2.composition import bind_program_composer
     from jasper.active_speaker.crossover_v2.door import bind_measurement_graph
     from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, measurement_graph_evidence
-    from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 
-    resolved_config_dir = config_dir or str(CANONICAL_CAMILLA_CONFIG_DIR)
     session_graph = bind_measurement_graph(
         MeasurementGraphProfile(
             preset=preset, topology=topology, role_channels=role_channels,
             playback_device=playback_device,
             protection_sections_by_role=protection_sections_by_role,
-        ), camilla_factory=camilla_factory, config_dir=resolved_config_dir,
+        ), camilla_factory=camilla_factory,
     )
 
     async def _before_play(spec: Any, program: Any, artifact: Any, phase: str) -> None:
@@ -308,7 +260,7 @@ def bind_production_play(
     compose = bind_program_composer(
         program_for_spec=program_for_spec, store=evidence_store,
         capture_session_id=capture_session_id, cam_factory=camilla_factory,
-        config_dir=resolved_config_dir, topology=topology,
+        topology=topology,
         safety_profile=safety_profile, role_targets=role_targets,
         before_play=_before_play, graph_yaml=session_graph.installed_graph_yaml,
         level_reference_yaml=session_graph.level_reference_yaml,

@@ -396,8 +396,8 @@ def test_remove_deletes_the_account_and_its_token_cache(monkeypatch, tmp_path):
     assert [p.name for p in tmp_path.glob("*.cache.json")] == ["britt.cache.json"]
 
 
-@pytest.mark.parametrize("route", ["/reset-credentials", "/remove"])
-def test_a_clear_whose_delete_fails_flashes_a_failure(
+@pytest.mark.parametrize("route", ["/reset-credentials", "/remove", "/default"])
+def test_an_account_change_that_the_disk_refuses_flashes_a_failure(
     monkeypatch, tmp_path, caplog, route,
 ):
     token = "y" * 64
@@ -413,10 +413,11 @@ def test_a_clear_whose_delete_fails_flashes_a_failure(
     registry.add_or_update(spotify_setup.Account(name="housemate", cache_path=str(cache)))
     registry.save()
 
-    def unlink_fails(path, *_a, **_k):
+    def refused(path, *_a, **_k):
         raise PermissionError(13, "Permission denied", str(path))
 
-    monkeypatch.setattr(spotify_setup.os, "unlink", unlink_fails)
+    for call in ("unlink", "replace"):
+        monkeypatch.setattr(spotify_setup.os, call, refused)
     body = urllib.parse.urlencode({"csrf_token": token, "name": "housemate"}).encode()
     h = _Request(
         _handler_cls(registry_path=registry.path), route, body=body,

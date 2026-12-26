@@ -20,7 +20,7 @@ from .supervisor_runtime import (
     spawn_on_control_loop,
 )
 
-logger = logging.getLogger("jasper.control")
+logger = logging.getLogger(__name__)
 
 # The daemon runs as one coroutine on the shared control loop
 # (jasper/control/supervisor_runtime.py).

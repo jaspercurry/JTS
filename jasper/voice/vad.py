@@ -12,7 +12,7 @@ import numpy as np
 from jasper.voice.openwakeword_guard import ensure_openwakeword_import_safe
 from jasper.voice.wake_models import required_openwakeword_assets
 
-logger = logging.getLogger("jasper.vad")
+logger = logging.getLogger(__name__)
 
 
 class SpeechVADSetupError(RuntimeError):

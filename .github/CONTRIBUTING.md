@@ -71,7 +71,7 @@ The Ubuntu CI path also installs `portaudio19-dev`, then replays the
 committed lock with
 `uv sync --locked --extra full --group dev --group openwakeword-onnx`.
 The `openwakeword-onnx` group lock-covers the ONNX-only openWakeWord helper packages
-(`requests`, `tqdm`, `scikit-learn`). After the exact sync, CI installs
+(`requests`, `tqdm`). After the exact sync, CI installs
 only `openwakeword==0.6.0` itself with `--no-deps`, mirroring the Pi
 installer's ONNX-only setup.
 

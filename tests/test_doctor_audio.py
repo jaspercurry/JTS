@@ -2,9 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor audio domain.
-See ADR-0233.
-"""
+"""The jasper-doctor audio domain. See ADR-0233."""
 
 import os
 import shutil
@@ -47,8 +45,6 @@ def _lsusb_only(stdout: str):
 
 
 def test_apple_dongle_check_never_assumes_apple_without_a_record(monkeypatch):
-    """No record and no Apple chip on USB is not an Apple box — whatever the
-    env publication says (the doctor used to default to the Apple dongle)."""
     monkeypatch.setenv("JASPER_AUDIO_DAC_ID", "apple_usb_c_dongle")
     monkeypatch.setattr(
         audio, "run", _lsusb_only("Bus 001 Device 002: ID 1d6b:0002 hub\n")
@@ -63,8 +59,8 @@ def test_apple_dongle_check_never_assumes_apple_without_a_record(monkeypatch):
 def test_apple_dongle_check_warns_when_the_chip_is_on_usb_but_no_card_enumerated(
     monkeypatch,
 ):
-    """A dongle with nothing in its jack is a USB device and no audio card, so
-    the record names no DAC; the bus is the only place the dongle shows."""
+    """A dongle with nothing in its jack is a USB device and no audio card, so only the
+    bus shows it."""
     monkeypatch.setattr(
         audio, "run", _lsusb_only("Bus 001 Device 002: ID 05ac:110a Apple\n")
     )
@@ -138,9 +134,7 @@ def test_apple_dongle_check_reads_usb_id_from_active_profile(monkeypatch):
 
 
 def test_apple_dongle_check_ok_for_a_partial_record_naming_its_card(monkeypatch):
-    """This check reads observed hardware, not whether the reconciler drives
-    it: a partial record still names the card it saw, so a parked single
-    dongle with an analog load reports ok, not the 'no audio card' warn."""
+    """This check reads observed hardware, and a partial record still names its card."""
     record_active_dac("apple_usb_c_dongle", card_id="A", status="partial")
     monkeypatch.setattr(
         audio, "run", _lsusb_only("Bus 001 Device 002: ID 05ac:110a Apple\n")
@@ -155,8 +149,7 @@ def test_apple_dongle_check_ok_for_a_partial_record_naming_its_card(monkeypatch)
 def test_apple_dongle_check_defers_to_the_blocked_record_for_two_dongles(
     monkeypatch,
 ):
-    """Two dongles enumerate two cards, so the jack advice is the wrong cause:
-    the row points at the record's blocker instead."""
+    """Two dongles enumerate two cards, so the jack advice would name the wrong cause."""
     write_state(
         classify_output_cards([
             OutputCardFact(card_id="A", device_id="apple_usb_c_dongle"),
@@ -208,7 +201,6 @@ def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
     output = audio.check_output_hardware_state()
     active = audio.check_active_speaker_output_hardware_match()
 
-    # Basic output health stays green; only the saved-topology check fails.
     assert output.status == "ok"
     assert output.reason == ""
     assert active.status == "fail"
@@ -225,9 +217,7 @@ def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
 def test_a_dac8x_overlay_switch_keeps_the_saved_topology(
     monkeypatch, tmp_path, saved_id, observed_id
 ):
-    """Base and Studio are one silicon on two driver stacks (ADR-0448): moving
-    the board between the overlays blocks no active-speaker action, so the
-    saved topology and its fingerprint stand with no re-save."""
+    """Base and Studio are one silicon on two driver stacks (ADR-0448)."""
 
     topology = mono_output_topology(device_id=saved_id)
     topology_path = tmp_path / "output_topology.json"
@@ -295,8 +285,7 @@ def test_output_hardware_reconcile_not_degraded_carries_no_degraded_reason():
     ["no_dongle", "state_unavailable", "blocked_state", "active_apple_profile"],
 )
 def test_output_hardware_stray_apple_dongle_ok_cases(case):
-    # _I2S_STATE is defined later in this module; build states lazily so the
-    # decorator (evaluated at collection time) never forward-references it.
+    # Built here, not in the decorator: _I2S_STATE is defined later in this module.
     states = {
         "no_dongle": _I2S_STATE,
         "state_unavailable": None,
@@ -316,19 +305,13 @@ def test_output_hardware_stray_apple_dongle_ok_cases(case):
 
 
 def test_output_hardware_stray_apple_dongle_warns_beside_a_registered_dac():
-    """ADR-0235 D8: a HAT plus a stray Apple dongle classifies ``ready`` with
-    no issue (a product call, pinned by
-    test_classify_registered_single_dac_uses_profile_contract) — this check
-    surfaces the already-published ``apple_dac_count`` instead."""
+    """ADR-0235 D8: a HAT beside a stray Apple dongle classifies ``ready`` with no issue."""
     evidence.seed("output_hardware_state", replace(_I2S_STATE, apple_dac_count=1))
 
     result = audio.check_output_hardware_stray_apple_dongle()
 
     assert result.status == "warn"
     assert result.reason == audio.REASON_OUTPUT_HARDWARE_STRAY_APPLE_DONGLE
-
-
-# ------------------------------------------------ ALSA shorthand mic lookup
 
 
 def test_extract_card_name_returns_none_for_shorthand():
@@ -342,8 +325,6 @@ def test_extract_card_name_named_card_passthrough():
 
 
 def test_check_arecord_l_card_device_match():
-    """Mock arecord -l output for a 6-card system that includes the
-    LoopbackAEC bridge target (card 7, device 1)."""
     fake_output = (
         "card 0: dongle [USB Audio], device 0: USB Audio [USB Audio]\n"
         "card 1: Array [XVF3800 Voice Capture], device 0: USB Audio\n"
@@ -368,8 +349,7 @@ def test_check_arecord_l_card_device_match():
 
 
 def test_check_arecord_l_does_not_match_wrong_card():
-    """`device 1:` paired with card 6 must NOT satisfy a query for
-    card 7 device 1 — both numbers must come from the same line."""
+    """Both numbers must come from the same line."""
     fake_output = (
         "card 6: Loopback [Loopback], device 1: Loopback PCM\n"
         "card 7: LoopbackAEC [Loopback], device 0: Loopback PCM\n"
@@ -425,8 +405,7 @@ def test_check_mic_card_routes_shorthand_through_arecord_l(
 
 
 def test_check_mic_capture_falls_back_to_daemon_active(monkeypatch):
-    """When PortAudio refuses to open the mic AND jasper-voice is running, the
-    daemon owning the capture handle IS the evidence — not a spurious fail."""
+    """The daemon that holds the capture handle IS the evidence."""
     cfg = _fresh_cfg(
         monkeypatch,
         GEMINI_API_KEY="AIzaSyTest",
@@ -445,8 +424,6 @@ def test_check_mic_capture_falls_back_to_daemon_active(monkeypatch):
 
 
 def test_check_mic_capture_fails_hard_when_daemon_inactive(monkeypatch):
-    """If jasper-voice ISN'T running and the open still fails, the
-    fail is real — the device is missing or misconfigured."""
     cfg = _fresh_cfg(
         monkeypatch,
         GEMINI_API_KEY="AIzaSyTest",
@@ -464,11 +441,7 @@ def test_check_mic_capture_fails_hard_when_daemon_inactive(monkeypatch):
     assert r.reason == audio.REASON_MIC_CAPTURE_OPEN_FAILED
 
 
-# ---- check_dac_usb_sync_mode (clock-coherence advisory) ---------------------
-
-
 def _sync_mode_state(*syncs):
-    """An OutputHardwareState with one Apple playback child per sync tag."""
     return OutputHardwareState(
         profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter",
@@ -503,7 +476,7 @@ _I2S_STATE = OutputHardwareState(
 )
 
 def test_dac_sync_mode_skips_before_probing_when_no_xvf_mic(monkeypatch):
-    """Chip-AEC is moot without the mic, so the output probe must not run."""
+    """Chip-AEC is moot without the mic."""
     monkeypatch.setattr(audio.xvf3800, "is_present", lambda: False)
     monkeypatch.setattr(
         audio,
@@ -522,11 +495,9 @@ def test_dac_sync_mode_skips_before_probing_when_no_xvf_mic(monkeypatch):
     [
         (_sync_mode_state("SYNC"), "ok", ""),
         (_sync_mode_state("ADAPTIVE"), "ok", ""),
-        # Advisory only: the binding chip-AEC gate is fixed DAC qualification,
-        # so an async endpoint warns and never fails.
+        # Advisory only: the binding chip-AEC gate is fixed DAC qualification.
         (_sync_mode_state("ASYNC"), "warn", audio.REASON_DAC_SYNC_ASYNC),
-        # A HiFiBerry/I2S HAT is a known profile with no USB endpoint sync
-        # tag, so there is no USB sync mode to classify at all.
+        # An I2S HAT has no USB endpoint sync tag.
         (_I2S_STATE, "skipped", audio.REASON_DAC_SYNC_I2S),
         (None, "warn", audio.REASON_OUTPUT_HARDWARE_STATE_UNAVAILABLE),
     ],
@@ -544,13 +515,8 @@ def test_check_dac_usb_sync_mode_verdicts(monkeypatch, state, status, reason):
     assert result.reason == reason
 
 
-# ============================== microphone coherence ==========================
-#
-# A confirmed-absent microphone must yield exactly one yellow `microphone`
-# headline and zero red failures: the downstream `mic ALSA card` and
-# `mic capture` checks defer to jasper.voice.mic_presence instead of independently
-# re-probing ALSA and contradicting it. The reader itself is covered
-# hardware-free in tests/test_mic_presence.py.
+# An absent microphone gives one yellow `microphone` row and no red row: the card and
+# capture checks defer to jasper.voice.mic_presence and do not probe ALSA again.
 
 
 _CFG = types.SimpleNamespace(
@@ -571,7 +537,6 @@ def _present() -> MicPresence:
 
 
 def _present_non_xvf() -> MicPresence:
-    # A custom/non-XVF mic is up: present, but no XVF enrichment.
     return MicPresence(present=True)
 
 
@@ -587,8 +552,6 @@ def _local_mic_and_accessory() -> MicPresence:
 
 @pytest.fixture(autouse=True)
 def _not_bonded(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Keep the bonded-follower short-circuit out of the way — we're exercising
-    # the mic-absence path specifically.
     monkeypatch.setattr(audio, "parked_follower_result", lambda _label: None)
 
 
@@ -597,12 +560,10 @@ def _not_bonded(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         (_absent, "warn", audio.REASON_MIC_ABSENT),
         (_present, "ok", ""),
-        # B1 guard: a present non-XVF mic must read as present (it has no XVF
-        # enrichment, but it IS a microphone).
+        # No XVF enrichment, but it IS a microphone.
         (_present_non_xvf, "ok", ""),
-        # The headline reads the OR verdict, so an accessory-satisfied gate is
-        # `ok`; `mic ALSA card` / `mic capture` are what tell it from a local
-        # mic (issue #2205).
+        # The headline reads the OR verdict; `mic ALSA card` and `mic capture` tell a
+        # remote from a local mic (issue #2205).
         (_push_to_talk_only, "ok", ""),
         (_local_mic_and_accessory, "ok", ""),
     ],
@@ -622,8 +583,7 @@ def test_card_and_capture_defer_when_absent() -> None:
     evidence.seed("mic_presence", _absent())
     card = audio.check_mic_card_matches_config(_CFG)
     cap = audio.check_mic_capture(_CFG)
-    # Both defer to the headline, which owns the verdict: nothing was probed
-    # here, so neither may claim a green tick.
+    # Nothing was probed, so neither row may claim a green tick.
     assert card.status == "skipped"
     assert card.reason == audio.REASON_MIC_ABSENT_DEFERRED
     assert cap.status == "skipped"
@@ -631,7 +591,6 @@ def test_card_and_capture_defer_when_absent() -> None:
 
 
 def test_absent_mic_is_one_flag_zero_failures() -> None:
-    """The whole point of the cleanup: no mic == one warn, never a cascade."""
     evidence.seed("mic_presence", _absent())
     statuses = [
         r.status for r in (
@@ -642,9 +601,6 @@ def test_absent_mic_is_one_flag_zero_failures() -> None:
     ]
     assert statuses.count("fail") == 0
     assert statuses.count("warn") == 1
-
-
-# --- push-to-talk-only box (issue #2205) -------------------------------------
 
 
 def test_soften_never_upgrades_a_passing_or_warning_result() -> None:
@@ -658,8 +614,6 @@ def test_soften_never_upgrades_a_passing_or_warning_result() -> None:
 
 
 def test_soften_leaves_failures_alone_without_an_accessory() -> None:
-    """No accessory means a missing local mic really is the whole story — the
-    existing red failure must survive untouched."""
     original = audio.CheckResult(
         "mic capture", "fail", "Array: no such device",
         reason="mic_capture_missing",
@@ -670,8 +624,7 @@ def test_soften_leaves_failures_alone_without_an_accessory() -> None:
 def test_recorded_silence_stays_a_failure_even_with_an_accessory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Scope guard on the softening: a mic that OPENS but records silence is a
-    present-and-broken local mic, not an absent one."""
+    """A mic that OPENS but records silence is broken, not absent."""
     evidence.seed("mic_presence", _push_to_talk_only())
     rec = types.SimpleNamespace()
 
@@ -686,11 +639,8 @@ def test_recorded_silence_stays_a_failure_even_with_an_accessory(
             return types.SimpleNamespace(max=lambda: 0)
 
     stub_sounddevice(monkeypatch, _FakeSd)
-    # `check_mic_capture` imports `jasper.voice.mic_capture` unconditionally before the
-    # code this test targets; that import chain needs real `numpy.lib`. Force
-    # it to happen now, before the stub below replaces `sys.modules["numpy"]`
-    # — otherwise this test only passes when an earlier test in the file
-    # happened to import it first.
+    # Its import chain needs the real `numpy.lib`, so import it before the stub below
+    # replaces `sys.modules["numpy"]`.
     import jasper.voice.mic_capture  # noqa: F401
 
     monkeypatch.setitem(sys.modules, "numpy", _FakeNp)
@@ -699,18 +649,12 @@ def test_recorded_silence_stays_a_failure_even_with_an_accessory(
     assert result.reason == audio.REASON_MIC_CAPTURE_SILENT
 
 
-# --- every softening CALL SITE softens, not just the function ----------------
-#
-# Testing `_soften_for_push_to_talk` directly proves the function behaves; it
-# says nothing about whether each place that should call it does. Two of the
-# three sites went unguarded for exactly that reason. `check_mic_capture`'s is
-# the expensive one: on a push-to-talk box the `_jasper_voice_active()`
-# short-circuit above it does not fire (voice exits 66), so a silent revert
-# there flips jasper-doctor from exit 0 to exit 1 on a correct speaker.
+# The call sites of `_soften_for_push_to_talk`. The one in `check_mic_capture` matters most:
+# on a push-to-talk box voice exits 66, so the `_jasper_voice_active()` short-circuit above
+# it does not fire, and a lost softening makes jasper-doctor exit 1 on a correct speaker.
 
 
 def _drive_hw_shorthand_site(monkeypatch: pytest.MonkeyPatch):
-    """check_mic_card_matches_config, positional `hw:N,M` branch."""
     monkeypatch.setattr(audio, "_check_arecord_l_card_device", lambda *a: False)
     cfg = types.SimpleNamespace(
         mic_device="hw:7,1", mic_capture_rate=16000, mic_capture_channels=1,
@@ -719,7 +663,6 @@ def _drive_hw_shorthand_site(monkeypatch: pytest.MonkeyPatch):
 
 
 def _drive_card_name_site(monkeypatch: pytest.MonkeyPatch):
-    """check_mic_card_matches_config, named-card branch."""
     monkeypatch.setattr(
         audio, "check_alsa_card",
         lambda *a, **k: audio.CheckResult(
@@ -731,8 +674,6 @@ def _drive_card_name_site(monkeypatch: pytest.MonkeyPatch):
 
 
 def _drive_capture_open_failure_site(monkeypatch: pytest.MonkeyPatch):
-    """check_mic_capture, device-open-failure branch (the live one on a
-    push-to-talk box: voice is not holding the mic, it exited 66)."""
     monkeypatch.setattr(audio, "_jasper_voice_active", lambda: False)
 
     class _FakeSd:
@@ -741,10 +682,7 @@ def _drive_capture_open_failure_site(monkeypatch: pytest.MonkeyPatch):
             raise OSError("no such device")
 
     stub_sounddevice(monkeypatch, _FakeSd)
-    # See the matching comment in
-    # test_recorded_silence_stays_a_failure_even_with_an_accessory: prime the
-    # real `jasper.voice.mic_capture` import (needs `numpy.lib`) before the stub below
-    # replaces `sys.modules["numpy"]`, so this test doesn't depend on test order.
+    # Its import chain needs the real `numpy.lib`, which the stub below replaces.
     import jasper.voice.mic_capture  # noqa: F401
 
     monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace())
@@ -769,9 +707,6 @@ def test_every_soften_call_site_keeps_the_probe_reason(
 
     assert result.status == "warn"
     assert result.reason == probe_reason
-
-
-# ---------------------------------------------------- installed prerequisites
 
 
 @pytest.mark.parametrize(

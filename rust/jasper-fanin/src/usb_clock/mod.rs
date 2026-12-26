@@ -17,7 +17,7 @@ use crate::mixer::DirectObservability;
 
 use servo::{
     ppm_to_ctl_value, Action, AlsaPitchCtl, ControlStatus, HostClock, HostClockConfig, Ladder, Obs,
-    PitchCtl, TICK_INTERVAL_MS,
+    PitchCtl, PITCH_CONTROL, TICK_INTERVAL_MS,
 };
 
 /// The cross-thread signals the `fanin-host-clock` thread reads, taken once in `main`
@@ -288,7 +288,9 @@ pub fn run_host_clock_thread(
     shutdown: Arc<AtomicBool>,
 ) {
     let mut connection = UsbConnection::default();
-    let mut actuator = HostClockActuator::new(ctl_card, AlsaPitchCtl::open);
+    let mut actuator = HostClockActuator::new(ctl_card, |card: &str| {
+        AlsaPitchCtl::open(card, PITCH_CONTROL, 0, 0)
+    });
     let mut hc = HostClock::new(config);
     let start = Instant::now();
     let now_ms = |start: &Instant| start.elapsed().as_millis() as u64;

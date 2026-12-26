@@ -23,7 +23,7 @@ from typing import Any, Literal
 from jasper.platform.log_event import log_event
 
 # Fixed, not __name__: operators grep the journal by this name.
-logger = logging.getLogger("jasper.audio_measurement.playback")
+logger = logging.getLogger(__name__)
 
 
 class PlaybackFailureCode(str, Enum):

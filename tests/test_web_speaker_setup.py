@@ -12,7 +12,7 @@ import types
 
 import pytest
 
-from jasper.identity.speaker_name import DEFAULT_SPEAKER_NAME, SpeakerNameError
+from jasper.identity.speaker_name import SpeakerNameError
 from jasper.web import speaker_setup
 
 from ._log_events import event_fields, event_records
@@ -26,6 +26,7 @@ def _render(
     hostname: str = "jts.local",
 ) -> str:
     return speaker_setup._index_html(
+        saved_name=current_name,
         current_name=current_name,
         current_room=current_room,
         hostname=hostname,
@@ -74,11 +75,6 @@ def test_speaker_page_loads_es_module_not_inline_script():
     before_module = out.split('<script type="module"')[0]
     assert "jtsConfirm(" not in before_module
     assert "addEventListener" not in before_module
-
-
-def test_speaker_page_passes_default_via_data_attr_not_inline_js():
-    out = _render()
-    assert 'data-default="' + DEFAULT_SPEAKER_NAME + '"' in out
 
 
 def test_speaker_current_name_is_escaped_into_value():
@@ -247,7 +243,7 @@ def test_apply_name_orders_surfaces_and_composes_restart_list(
         lambda **_kwargs: events.append(("source-reconcile",)) or {"ok": True},
     )
 
-    assert speaker_setup._apply_name("Kitchen", name_changed=True) is True
+    assert speaker_setup._apply_name("Kitchen") is True
 
     # The gadget restart is never folded into the batched core-services
     # restart -- it always keeps its own blocking call, immediately followed
@@ -283,47 +279,6 @@ def test_apply_name_orders_surfaces_and_composes_restart_list(
     assert speaker_setup.RESTART_UNITS == original_units
 
 
-def test_apply_name_room_only_edit_skips_gadget_restart(monkeypatch):
-    """A room-only edit (name unchanged) must never pay for a gadget rebuild
-    plus a fan-in/usbmic bounce: the gadget descriptor carries only the NAME
-    (jasper/identity/speaker_name.py's CLI reader prints just `.name`, which is all
-    deploy/usbsink/jasper-usbsink-name-patch reads), so nothing about a room
-    edit needs the gadget touched -- even though the gadget IS active."""
-    events = []
-
-    async def set_alias(name):
-        return None
-
-    def unit_active(unit):
-        events.append(("probe", unit))
-        return True  # gadget IS active; name_changed=False must still skip it
-
-    def restart_units(units, *, verb="restart", no_block=True, timeout=5.0):
-        events.append((verb, tuple(units), no_block, timeout))
-        return True
-
-    monkeypatch.setattr(speaker_setup, "_unit_active", unit_active)
-    monkeypatch.setattr(speaker_setup, "_write_bluez_main_conf_name", lambda name: None)
-    monkeypatch.setattr("jasper.bluetooth.adapter.set_alias", set_alias)
-    monkeypatch.setattr(
-        "jasper.identity.control_advert.render_control_advert", lambda name: True
-    )
-    monkeypatch.setattr(speaker_setup, "_restart_units", restart_units)
-    monkeypatch.setattr(
-        speaker_setup, "kick_source_reconcile", lambda **_kwargs: {"ok": True}
-    )
-
-    assert speaker_setup._apply_name("Kitchen", name_changed=False) is True
-
-    # No probe, no gadget restart, no fan-in/usbmic try-restart at all -- the
-    # `not name_changed` short-circuit skips _unit_active entirely, it is
-    # never called just to be ignored.
-    assert ("probe", "jasper-usbgadget.service") not in events
-    assert not any(u and u[0] == "jasper-usbgadget.service" for _v, u, *_r in events)
-    assert not any(u and u[0] == "jasper-fanin.service" for _v, u, *_r in events)
-    assert not any(u and u[0] == "jasper-usbmic.service" for _v, u, *_r in events)
-
-
 def test_apply_name_skips_consumer_refresh_when_gadget_restart_fails(monkeypatch):
     """Fail-closed, mirroring jasper-usbgadget-converge: a rebuild that did not
     happen must not be followed by a fan-in/usbmic refresh -- there is nothing
@@ -350,7 +305,7 @@ def test_apply_name_skips_consumer_refresh_when_gadget_restart_fails(monkeypatch
 
     # A failed gadget rebuild now sinks the overall return -- source_result is
     # ok, but the gadget outcome must not be masked (F5).
-    assert speaker_setup._apply_name("Kitchen", name_changed=True) is False
+    assert speaker_setup._apply_name("Kitchen") is False
 
     assert ("restart", ("jasper-usbgadget.service",), False, 60.0) in events
     refreshed_units = {units[0] for _verb, units, *_rest in events}
@@ -409,7 +364,7 @@ def test_apply_name_continues_after_bluez_alias_and_advert_failures(
     )
 
     with caplog.at_level(logging.WARNING, logger=speaker_setup.__name__):
-        assert speaker_setup._apply_name("Kitchen", name_changed=True) is True
+        assert speaker_setup._apply_name("Kitchen") is True
 
     assert events == [
         ("bluez_returned", "Kitchen"),
@@ -459,6 +414,11 @@ def test_post_save_validation_error_rerenders_with_submitted_values(monkeypatch)
         raise SpeakerNameError("Name too long")
 
     monkeypatch.setattr(speaker_setup, "validate_name", boom)
+    monkeypatch.setattr(
+        speaker_setup,
+        "read_state",
+        lambda path: types.SimpleNamespace(name="OldName", room=""),
+    )
     # csrf_token is the form field (_common.CSRF_FORM_FIELD); jts_csrf is the
     # double-submit cookie. They must carry the same token to pass guard_mutating_request.
     body = ("csrf_token=" + token + "&name=waytoolong&room=Kitchen").encode()
@@ -468,6 +428,8 @@ def test_post_save_validation_error_rerenders_with_submitted_values(monkeypatch)
     assert h.header_values("Location") == []
     out = h.wfile.getvalue().decode()
     assert 'name="name" value="waytoolong"' in out
+    # The page asks before the restart only when the box differs from this name.
+    assert 'data-saved="OldName"' in out
     assert 'name="room" value="Kitchen"' in out
 
 
@@ -493,8 +455,7 @@ def test_post_save_applies_rename_and_restarts(monkeypatch):
     monkeypatch.setattr(
         speaker_setup,
         "_apply_name",
-        lambda name, *, name_changed: calls["apply"].append((name, name_changed))
-        or True,
+        lambda name: calls["apply"].append(name) or True,
     )
 
     # csrf_token = form field (CSRF_FORM_FIELD); jts_csrf = double-submit cookie.
@@ -504,18 +465,12 @@ def test_post_save_applies_rename_and_restarts(monkeypatch):
 
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
     assert calls["write"] == [("NewName", "Kitchen")]
-    # OldName -> NewName is a real rename, so name_changed must reach
-    # _apply_name as True (the gadget-rebuild gate, F2).
-    assert calls["apply"] == [("NewName", True)]
+    assert calls["apply"] == ["NewName"]
 
 
-def test_post_save_room_only_edit_marks_name_unchanged(monkeypatch):
-    """A room-only edit (name stays "OldName") must compute name_changed=False
-    at the do_POST call site -- this is the wiring _apply_name's gadget-rebuild
-    gate (F2) relies on; a bug here would silently reopen the room-only-edit
-    gadget rebuild the gate exists to prevent."""
+def test_post_save_room_only_edit_restarts_nothing(monkeypatch):
     token = "y" * 64
-    calls = {"apply": []}
+    calls = {"apply": [], "write": []}
 
     monkeypatch.setattr(speaker_setup, "validate_name", lambda n: n.strip())
     monkeypatch.setattr(speaker_setup, "validate_room", lambda r: r.strip())
@@ -528,13 +483,12 @@ def test_post_save_room_only_edit_marks_name_unchanged(monkeypatch):
     monkeypatch.setattr(
         speaker_setup,
         "write_state",
-        lambda name, room, path, mode=0o644: name,
+        lambda name, room, path, mode=0o644: calls["write"].append((name, room)) or name,
     )
     monkeypatch.setattr(
         speaker_setup,
         "_apply_name",
-        lambda name, *, name_changed: calls["apply"].append((name, name_changed))
-        or True,
+        lambda name: calls["apply"].append(name) or True,
     )
 
     body = ("csrf_token=" + token + "&name=OldName&room=Kitchen").encode()
@@ -542,7 +496,7 @@ def test_post_save_room_only_edit_marks_name_unchanged(monkeypatch):
     h.do_POST()
 
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
-    assert calls["apply"] == [("OldName", False)]
+    assert calls == {"apply": [], "write": [("OldName", "Kitchen")]}
 
 
 def test_post_save_surfaces_source_reconcile_failure(monkeypatch):

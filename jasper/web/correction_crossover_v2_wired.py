@@ -47,12 +47,7 @@ def resolve_v2_wired_mic(
     *,
     proc_asound: str | os.PathLike[str] = "/proc/asound",
 ) -> WiredMicDevice:
-    """The measurement mic this session records on, resolved at admission.
-
-    ``require_wired_mic`` owns the probe and the disclosure
-    (:class:`~jasper.audio_measurement.wired_capture.WiredMicMissing`); this
-    adds the flow's own selection event.
-    """
+    """The measurement mic this session records on, resolved at admission."""
     device = require_wired_mic(proc_asound=proc_asound)
     log_event(
         logger,
@@ -66,7 +61,7 @@ def resolve_v2_wired_mic(
 
 @dataclass(frozen=True)
 class WiredCaptureSession:
-    """One wired session: the ``session_id`` its provider mints and its microphone."""
+    """One wired session."""
 
     session_id: str
     device: WiredMicDevice

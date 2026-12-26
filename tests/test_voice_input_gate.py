@@ -61,31 +61,26 @@ def test_voice_service_has_mic_presence_condition() -> None:
         if line.strip().startswith("ConditionPathExists=")
     ]
     assert cond, "jasper-voice.service must gate on the mic-presence marker"
-    # Negated (fail-open): "run UNLESS the marker exists".
+    # Negated, so it fails open: run UNLESS the marker exists.
     assert any(c == f"ConditionPathExists=!{DEFAULT_VOICE_INPUT_ABSENT_MARKER}"
                for c in cond), cond
 
 
 def test_voice_service_starts_udp_mic_producer_softly() -> None:
-    """The default/reconciler-managed mic is udp:9876, produced by
-    jasper-aec-bridge. If voice starts while the bridge is inactive, the UDP
-    capture socket binds but receives no frames, and voice watchdog-restarts.
-    """
+    """The mic is udp:9876 from jasper-aec-bridge. If voice starts while the bridge is
+    inactive, the socket binds but gets no frames, and the watchdog restarts voice."""
     text = _unit_text()
     after = _directive_values(text, "After")
     wants = _directive_values(text, "Wants")
     assert "jasper-aec-bridge.service" in after, after
     assert "jasper-aec-bridge.service" not in wants, wants
     assert "Requires=jasper-aec-bridge.service" not in text
-    # The soft-dependency guarantee this test is named for still holds for the
-    # units that ARE unconditional.
+    # An unconditional unit stays a soft dependency.
     assert "jasper-fanin.service" in wants, wants
 
 
 def test_voice_service_parks_on_mic_unavailable_exit() -> None:
-    """The mic-unavailable code must park cleanly (never consume the reboot
-    budget) — checked against the live Python constant, not a hardcoded
-    literal."""
+    """The park must never consume the reboot budget."""
     text = _unit_text()
     success = _directive_values(text, "SuccessExitStatus")
     prevent = _directive_values(text, "RestartPreventExitStatus")
@@ -95,8 +90,7 @@ def test_voice_service_parks_on_mic_unavailable_exit() -> None:
 
 
 def test_marker_path_agreement() -> None:
-    """The unit's literal and the Python default each hold the marker path. A
-    mismatch silently disables the gate."""
+    """A mismatch silently disables the gate."""
     unit_text = _unit_text()
     unit_paths = [
         line.strip()[len("ConditionPathExists=!"):]
@@ -108,9 +102,7 @@ def test_marker_path_agreement() -> None:
 
 
 def test_accessory_mic_env_path_agreement() -> None:
-    """The accessory half of the gate is one file with one writer. Its path is
-    duplicated in the unit's EnvironmentFile= and env_load's list; pin both
-    against the owning module, the same treatment the marker path gets."""
+    """The unit and env_load each copy the path that the accessory module owns."""
     unit_text = _unit_text()
     assert (
         f"EnvironmentFile=-{DEFAULT_ACCESSORY_MIC_ENV_FILE}" in unit_text
@@ -142,25 +134,21 @@ def _config_with(monkeypatch, **env) -> object:
 def test_config_reads_the_published_local_mic_verdict(
     monkeypatch, published, expected,
 ) -> None:
-    """Tri-state, and the third state is load-bearing: `unknown` must NOT
-    collapse into `absent`, or a custom mic the reconciler declines to
+    """`unknown` must NOT read as `absent`: a custom mic that the reconciler does not
     resolve would silently lose its wake leg."""
     cfg = _config_with(monkeypatch, **{LOCAL_MIC_PRESENT_KEY: published})
     assert cfg.local_mic_present is expected
 
 
 def test_absent_key_reads_as_unresolved(monkeypatch) -> None:
-    """No reconcile has ever run (fresh box, first boot). Must read as
-    "unknown", never as "no mic" — the daemon's pre-#2205 behaviour."""
+    """A box that never reconciled has no verdict: "unknown", never "no mic"."""
     monkeypatch.delenv(LOCAL_MIC_PRESENT_KEY, raising=False)
     cfg = _config_with(monkeypatch)
     assert cfg.local_mic_present is None
 
 
 def test_published_verdict_reaches_the_leg_planner(monkeypatch) -> None:
-    """End to end across the key name: the value the reconciler publishes is
-    the value that drops the primary wake leg.
-    """
+    """The value that the reconciler publishes drops the primary wake leg."""
     from jasper.voice.wake_detect import configured_wake_legs
 
     cfg = _config_with(
@@ -172,9 +160,8 @@ def test_published_verdict_reaches_the_leg_planner(monkeypatch) -> None:
     )
     assert configured_wake_legs(cfg) == []
 
-    # Control: the SAME config with the local half resolved present keeps the
-    # primary leg, so the empty plan above is the published verdict's doing
-    # and not an artefact of the accessory source alone.
+    # Control: with the local mic present the primary leg stays, so the accessory source
+    # alone does not drop it.
     cfg_with_mic = _config_with(
         monkeypatch,
         **{
@@ -200,14 +187,10 @@ def test_input_device_unavailable_carries_device() -> None:
     cause = ValueError("No input device matching 'Array'")
     exc = InputDeviceUnavailable("Array", cause)
     assert exc.device == "Array"
-    # The original cause is preserved for the forensic log.
     assert type(cause).__name__ in str(exc) and str(cause) in str(exc)
 
 
 class _ParkCues:
-    """Cue-manager stand-in for the boot-park path: records what was asked
-    for, then returns a play() verdict or raises the failure under test."""
-
     def __init__(self, result: bool | BaseException = True) -> None:
         self._result = result
         self.played: list[str] = []
@@ -298,9 +281,8 @@ def test_boot_parks_keep_their_exit_code_and_cue_policy(
     "connect_error",
     [
         OSError("no output path"),
-        # TtsPlayout raises TimeoutError on its own 1.0 s connect bound, and
-        # `asyncio.TimeoutError is TimeoutError` on 3.11+ — so a connect that
-        # timed out must NOT be reported as the 12 s park-cue cap expiring.
+        # TtsPlayout's own 1.0 s connect bound raises TimeoutError too: it must NOT be
+        # reported as the 12 s park-cue cap.
         TimeoutError("TTS IPC connect timed out after 1.0s"),
     ],
     ids=("connect-refused", "connect-timed-out"),
@@ -308,9 +290,8 @@ def test_boot_parks_keep_their_exit_code_and_cue_policy(
 def test_a_park_cue_that_cannot_play_still_parks_with_the_same_code(
     connect_error: BaseException, monkeypatch, caplog,
 ) -> None:
-    """A dead output path must not take the park with it: the cue never
-    changes the exit code, and the failure is named on the wire so a support
-    read can tell "nobody heard it" from "nobody was there"."""
+    """The failure is named on the wire, so support can tell "nobody heard it" from
+    "nobody was there"."""
     daemon_main, spy = _parking_daemon(
         VoiceProviderNotConfigured("not configured"),
         monkeypatch,
@@ -329,10 +310,8 @@ def test_a_park_cue_that_cannot_play_still_parks_with_the_same_code(
 def test_a_park_cue_interrupted_still_parks_with_the_same_code(
     monkeypatch, caplog,
 ) -> None:
-    """Ctrl-C on a hand-run daemon lands inside the cue, which runs inside
-    main()'s except handler: a BaseException escaping there skips
-    `sys.exit(code)` and the process exits 1 — neither systemd's success
-    code nor its restart-prevent one."""
+    """A Ctrl-C inside the cue must not escape main()'s except handler: the process
+    would exit 1, neither systemd's success code nor its restart-prevent one."""
     daemon_main, spy = _parking_daemon(
         VoiceProviderNotConfigured("not configured"),
         monkeypatch,
@@ -351,10 +330,8 @@ def test_a_park_cue_interrupted_still_parks_with_the_same_code(
 def test_a_park_cue_with_no_cached_asset_is_named_play_failed(
     monkeypatch, caplog,
 ) -> None:
-    """A play() that returns False has five causes (unknown slug, no
-    playout, no cached file, an unreadable one, a write that failed), so the
-    event carries the shared `play_failed` vocabulary the wake loop uses —
-    not a label claiming the asset specifically was missing."""
+    """False from play() has five causes, so the event says `play_failed`, as the wake
+    loop does, and not that the asset is missing."""
     daemon_main, spy = _parking_daemon(
         VoiceProviderNotConfigured("not configured"),
         monkeypatch,
@@ -442,8 +419,7 @@ def test_check_mic_capture_reports_expected_idle_when_marked(
     marker.write_text(f"reason={MIC_ABSENT_NO_LOCAL_OR_ACCESSORY}\n")
     monkeypatch.setenv("JASPER_VOICE_INPUT_ABSENT_MARKER", str(marker))
 
-    # Marker present → early ok return, before any device access, so a
-    # bare stand-in cfg is enough.
+    # The marker returns early, before any device access.
     result = audio.check_mic_capture(SimpleNamespace())
     assert result.status == "skipped"
     assert result.reason == audio.REASON_MIC_ABSENT_DEFERRED

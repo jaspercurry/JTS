@@ -52,7 +52,7 @@ def test_chip_aec_refuses_to_start_without_a_chip_reference_producer(
     sd_mod = MagicMock()
     stub_sounddevice(monkeypatch, sd_mod)
 
-    with caplog.at_level(logging.ERROR, logger="jasper.aec_bridge"):
+    with caplog.at_level(logging.ERROR, logger="jasper.aec.bridge_telemetry"):
         assert aec_bridge.main() == os.EX_CONFIG
 
     fields = event_fields(caplog, "aec_bridge.park")

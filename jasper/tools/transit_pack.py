@@ -19,7 +19,7 @@ from .bus import make_bus_tools
 from .citibike import make_citibike_tools
 from .subway import make_subway_tools
 
-logger = logging.getLogger("jasper.transit")
+logger = logging.getLogger(__name__)
 
 # Transit provider id -> its voice-tool factory.
 TRANSIT_TOOL_FACTORIES: Mapping[str, Callable[[Any], list]] = {

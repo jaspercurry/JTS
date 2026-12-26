@@ -17,10 +17,9 @@ except ImportError:  # pragma: no cover
     AsyncOpenAI = None  # type: ignore[assignment]
 
 
-# OpenAI returns 24 kHz mono PCM; the harness sends 16 kHz mono.
+# The harness sends 16 kHz mono.
 TTS_MODEL = "gpt-4o-mini-tts"
 TTS_VOICE = "alloy"
-TTS_OUT_RATE_HZ = 24_000
 DAEMON_RATE_HZ = 16_000
 
 DEFAULT_CACHE_DIR = Path(__file__).resolve().parent / "audio_cache"

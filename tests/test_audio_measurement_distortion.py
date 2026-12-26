@@ -38,11 +38,7 @@ from jasper.audio_measurement.program import (
 )
 from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
 
-# The bands and gains the owner's 2-way speaker actually measured with, taken
-# from the banked series-2 rounds (`series2-state-r1b-preapply.json`'s
-# `gain_plan_db`, and the sweep bands whose stimulus_id reproduces that round's
-# banked id). Real numbers rather than round ones, so the fixtures exercise the
-# `L` values the corpus has.
+# From the owner's banked 2-way rounds, so the fixtures use `L` values that the corpus has.
 WOOFER_BAND_HZ = (150.0, 4000.0)
 TWEETER_BAND_HZ = (1600.0, 20000.0)
 GAIN_PLAN_DB = {"woofer": -6.484436, "tweeter": -33.498763}
@@ -61,7 +57,6 @@ def _program(repeat_count: int = 1):
 
 
 def _captured_through(program, *, a: float, b: float) -> np.ndarray:
-    """The program played through ``y = x + a·x² + b·x³`` and heard as mono."""
     pcm = np.asarray(render_program_pcm(program), dtype=np.float64)
     mono = pcm.sum(axis=1)
     distorted = mono + a * mono**2 + b * mono**3
@@ -79,7 +74,6 @@ def _expected_relative_db(order: int, *, amplitude: float, a: float, b: float) -
 
 @pytest.mark.parametrize("a,b", ((0.03, 0.01), (0.008, 0.004)))
 def test_recovers_the_analytic_harmonics_of_a_known_nonlinearity(a, b):
-    """End to end: real program → known nonlinearity → the shipped read."""
     program = _program()
     capture = _captured_through(program, a=a, b=b)
     segment = program.segment("sweep_w")
@@ -88,10 +82,8 @@ def test_recovers_the_analytic_harmonics_of_a_known_nonlinearity(a, b):
     )
     amplitude = 10.0 ** (segment.gain_db / 20.0)
 
-    # Graded away from the sweep edges, where the fade and the band limit make
-    # the deconvolution's own shoulders — not the nonlinearity — dominant. The
-    # top is 1200 Hz because H3 of the 4 kHz-topped woofer sweep leaves the
-    # deconvolution passband at f2/3 = 1333 Hz (see `order_band_hz`).
+    # Away from the sweep edges, where the fade and the band limit dominate. The top is 1200 Hz
+    # because H3 of a 4 kHz sweep leaves the deconvolution passband at f2/3 = 1333 Hz.
     interior = (reading.freqs_hz >= 300.0) & (reading.freqs_hz <= 1200.0)
     assert interior.sum() > 100
     for order in DEFAULT_HARMONIC_ORDERS:
@@ -102,13 +94,11 @@ def test_recovers_the_analytic_harmonics_of_a_known_nonlinearity(a, b):
             f"H{order}: worst {np.max(np.abs(got - want)):.2f} dB from the "
             f"analytic {want:.2f} dB"
         )
-        # The nonlinearity is well clear of the read's own floor, or the
-        # agreement above would be a coincidence of two noise estimates.
+        # Clear of the floor, or the agreement would be a coincidence of two noise estimates.
         assert not np.any(reading.floor_limited(order)[interior])
 
 
 def test_a_linear_path_reads_as_floor_not_as_distortion():
-    """The negative control the parametrized case needs."""
     program = _program()
     capture = _captured_through(program, a=0.0, b=0.0)
     for segment_id in ("sweep_w", "sweep_t"):
@@ -129,7 +119,6 @@ def test_a_linear_path_reads_as_floor_not_as_distortion():
 
 
 def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():
-    """The trap this module exists to step around, pinned as a relationship."""
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)
     segment = program.segment("sweep_w")
@@ -152,14 +141,12 @@ def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():
             deconv.extract_harmonic_ir(wrapped, rate, peak, meta, order)
     assert pre == round(DECONV_PRE_GUARD_S * rate)
 
-    # At the derived guard every window is reachable and the read succeeds.
     reading = read_segment_distortion(program, capture, "sweep_w", anchor)
     assert reading.pre_guard_s >= needed - 1.0 / rate
     assert set(reading.relative_db) == set(DEFAULT_HARMONIC_ORDERS)
 
 
 def test_the_pre_guard_covers_every_window_the_read_cuts():
-    """Images AND phantom floors, whichever reaches furthest back."""
     for segment_id in ("sweep_w", "sweep_t"):
         meta = segment_sweep_meta(_program().segment(segment_id))
         guard = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
@@ -175,7 +162,7 @@ def test_the_pre_guard_covers_every_window_the_read_cuts():
 
 
 def test_the_floor_window_sits_nearer_the_arrival_than_its_image():
-    """The placement that makes the floor conservative rather than optimistic."""
+    """This placement makes the floor conservative, not optimistic."""
     meta = segment_sweep_meta(_program().segment("sweep_w"))
     for order in DEFAULT_HARMONIC_ORDERS:
         centre, _half = phantom_window_s(meta, order)
@@ -184,7 +171,6 @@ def test_the_floor_window_sits_nearer_the_arrival_than_its_image():
 
 
 def test_every_shipped_measure_sweep_has_room_for_its_own_images():
-    """The schedule's gaps clear the windows this read cuts — for all six sweeps."""
     program = _program(repeat_count=3)
     for segment in program.stimulus_segments():
         if not segment.segment_id.startswith(("sweep_w", "sweep_t")):
@@ -195,14 +181,13 @@ def test_every_shipped_measure_sweep_has_room_for_its_own_images():
 
 
 def test_the_band_stops_at_the_deconvolution_passband_not_at_nyquist():
-    """Order ``N`` is real to ``f2/N``, because the inversion kills the rest."""
+    """Order ``N`` is real to ``f2/N``: the inversion kills the rest."""
     program = _program()
     trim = 2.0**BAND_EDGE_TRIM_OCTAVES
     woofer = segment_sweep_meta(program.segment("sweep_w"))
     assert order_band_hz(woofer, 2) == (pytest.approx(150.0 * trim), 2000.0)
     assert order_band_hz(woofer, 3)[1] == pytest.approx(4000.0 / 3.0)
     assert analysis_band_hz(woofer, (2, 3)) == order_band_hz(woofer, 3)
-    # Nyquist would have allowed far more; it is not the operative bound.
     assert order_band_hz(woofer, 3)[1] < woofer.sample_rate / 2.0 / 3.0
 
     tweeter = segment_sweep_meta(program.segment("sweep_t"))
@@ -211,20 +196,18 @@ def test_the_band_stops_at_the_deconvolution_passband_not_at_nyquist():
 
     with pytest.raises(ValueError, match="at least one harmonic order"):
         analysis_band_hz(woofer, ())
-    # A sweep narrower than the order's span has no honest band at all.
     with pytest.raises(ValueError, match="too narrow for order 13"):
         order_band_hz(tweeter, 13)
 
 
 def test_each_order_reaches_its_own_edge_and_no_further():
-    """H2 keeps the half-octave H3 has already lost, and the total keeps neither."""
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)
     segment = program.segment("sweep_w")
     reading = read_segment_distortion(
         program, capture, "sweep_w", LEAD_SAMPLES + segment.start_sample,
     )
-    # H2's edge is the top, because H2 is the lowest order requested.
+    # H2 is the lowest order here, so its edge is the top.
     assert reading.band_hz == (pytest.approx(150.0 * 2.0**BAND_EDGE_TRIM_OCTAVES), 2000.0)
 
     h3_edge, h2_edge = 4000.0 / 3.0, 2000.0
@@ -248,9 +231,8 @@ def test_calibration_is_applied_at_each_curve_s_own_acoustic_frequency():
     anchor = LEAD_SAMPLES + segment.start_sample
 
     flat = read_segment_distortion(program, capture, "sweep_w", anchor)
-    # A +6 dB step whose transition (700-750 Hz) is far from every probe below,
-    # and far outside the 1/12-octave smoothing kernel around them, so the
-    # assertions read the step and not the interpolation across it.
+    # The transition (700-750 Hz) is far outside the 1/12-octave smoothing kernel of each probe
+    # below.
     stepped = read_segment_distortion(
         program, capture, "sweep_w", anchor,
         calibration=CalibrationCurve(
@@ -258,11 +240,9 @@ def test_calibration_is_applied_at_each_curve_s_own_acoustic_frequency():
             correction_db=[0.0, 0.0, 6.0, 6.0],
         ),
     )
-    # f = 500 Hz: the fundamental (500) is below the step, H2 (1000) above it,
-    # so the ratio must rise by the full 6 dB.
+    # At 500 Hz only H2 (1000 Hz) is above the step.
     straddling = int(np.argmin(np.abs(flat.freqs_hz - 500.0)))
-    # f = 1000 Hz: fundamental (1000) and H2 (2000) are both above it, so the
-    # step cancels and the ratio must not move at all.
+    # At 1000 Hz the fundamental and H2 (2000 Hz) are both above it, so the step cancels.
     both_above = int(np.argmin(np.abs(flat.freqs_hz - 1000.0)))
     assert stepped.relative_db[2][straddling] - flat.relative_db[2][
         straddling
@@ -273,7 +253,7 @@ def test_calibration_is_applied_at_each_curve_s_own_acoustic_frequency():
 
 
 def test_a_capture_that_starts_too_close_to_the_sweep_is_refused():
-    """No lead means the images wrapped, and a wrapped read must not be returned."""
+    """Without a lead the images wrap."""
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)[LEAD_SAMPLES:]
     segment = program.segment("sweep_w")
@@ -309,8 +289,7 @@ def test_a_band_outside_the_real_one_is_refused_not_silently_widened():
     narrowed = read_segment_distortion(
         program, capture, "sweep_w", anchor, band_hz=(0.0, 1000.0),
     )
-    # Intersected, never widened: the caller's floor of 0 Hz cannot reach below
-    # the band-edge trim, and its ceiling of 1 kHz binds over H2's 2 kHz edge.
+    # The band-edge trim binds the floor; the caller's 1 kHz binds over H2's 2 kHz edge.
     assert narrowed.band_hz == (
         pytest.approx(150.0 * 2.0**BAND_EDGE_TRIM_OCTAVES), 1000.0,
     )
@@ -326,14 +305,11 @@ def test_drive_level_names_every_reference_it_reports():
     drive = reading.drive
     assert drive.stimulus_peak_dbfs == pytest.approx(segment.gain_db)
     assert drive.effective_peak_dbfs == pytest.approx(segment.effective_peak_dbfs)
-    # The mic-side pair describes the recording, so it must differ from the
-    # played-side pair and sit below full scale.
     assert drive.capture_rms_dbfs < drive.capture_peak_dbfs < 0.0
     assert reading.images_clean and reading.clearance_s > 0.0
 
 
 def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
-    """:func:`harmonic_reading_from_ir` alone, against the wrapper that cuts for it."""
     from jasper.audio_measurement.program_analysis import deconvolve_window
 
     program = _program()
@@ -368,13 +344,11 @@ def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
         )
     np.testing.assert_array_equal(direct.thd_percent, via_wrapper.thd_percent)
 
-    # Recorded verbatim; a stated clearance of +0.25 s reads clean.
     assert direct.pre_guard_s == needed
     assert direct.preceding_silence_s == needed + 0.25
     assert direct.images_clean and direct.clearance_s == pytest.approx(0.25)
 
-    # Unstated context defaults to NaN — and a reading that cannot state its
-    # window cleanliness must not claim it.
+    # A reading that cannot state its window cleanliness must not claim it.
     unstated = harmonic_reading_from_ir(
         full_ir, rate, peak, meta, segment_id="sweep_w", role=None, drive=drive,
     )
@@ -384,16 +358,14 @@ def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
 
 
 def _ir_layout(meta, rate: int = 48_000) -> tuple[np.ndarray, int]:
-    """An empty IR long enough for every window, with the peak placed for it.
-    0.5 s after the peak: the fundamental's window reaches 0.4·L·ln 2 ≈ 0.34 s past it.
-    """
+    """An empty IR, long enough for every window. The fundamental's window reaches
+    0.4·L·ln 2 ≈ 0.34 s past the peak, hence the 0.5 s."""
     needed = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
     n = int((needed + 1.0) * rate)
     return np.zeros(n), n - int(0.5 * rate)
 
 
 def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
-    """Planted-energy pin of the floor window's geometry, in both directions."""
     from jasper.audio_measurement.distortion import _phantom_floor_ir
 
     rate = 48_000
@@ -416,7 +388,6 @@ def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
             int(round(image_half_width_s(meta, order) * rate))
             / max(int(round(half_s * rate)), 1)
         )
-        # The safety shrink is the exact fraction of the exact clearance.
         clearance = min(
             advance
             - deconv.harmonic_time_advance_s(meta, order - 1)
@@ -428,14 +399,13 @@ def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
         assert half_s == pytest.approx(PHANTOM_WINDOW_SAFETY * clearance)
         assert 0.0 < PHANTOM_WINDOW_SAFETY < 1.0
 
-        # Positive control: the window is really AT its claimed pre-arrival
-        # centre — a spike there is captured at the taper's full weight.
+        # Positive control: a spike at the claimed centre gets the taper's full weight.
         probe = np.zeros_like(full_ir)
         probe[peak - int(round(advance * rate))] = 1.0
         captured, _ratio = _phantom_floor_ir(probe, rate, peak, meta, order)
         assert float(np.max(np.abs(captured))) == pytest.approx(1.0)
 
-    # Hann taper, not a boxcar: constant input comes back zero-edged.
+    # A Hann taper, not a boxcar.
     shaped, _ratio = _phantom_floor_ir(
         np.ones_like(full_ir), rate, peak, meta, 2
     )
@@ -444,7 +414,6 @@ def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
 
 
 def test_the_floor_correction_puts_noise_windows_on_the_image_scale():
-    """On pure noise, the corrected floor must EQUAL the image window's read."""
     rate = 48_000
     meta = segment_sweep_meta(_program().segment("sweep_w"))
     full_ir, peak = _ir_layout(meta, rate)
@@ -464,7 +433,6 @@ def test_the_floor_correction_puts_noise_windows_on_the_image_scale():
 
 
 def test_drive_level_measures_only_the_scheduled_window():
-    """The recorded-side pair describes the SWEEP window, not the whole file."""
     program = _program()
     segment = program.segment("sweep_w")
     anchor = 5_000

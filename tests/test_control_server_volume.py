@@ -58,13 +58,11 @@ def test_get_volume_uses_persistence_only_read_path(
     assert body["percent"] == 60
     assert body["muted"] is False
     assert body["restore_percent"] is None
-    # `db` is computed from percent for back-compat
     assert body["db"] == round(percent_to_db(60), 3)
     assert ("get", None) in fake.calls
 
 
 def test_volume_adjust_native_delta_percent(server_with_coordinator):
-    """Newer clients send delta_percent directly."""
     base, fake = server_with_coordinator
     status, body = _post(f"{base}/volume/adjust", {"delta_percent": 10})
     assert status == 200
@@ -92,7 +90,7 @@ def test_volume_set_legacy_db(server_with_coordinator):
     base, fake = server_with_coordinator
     status, body = _post(f"{base}/volume/set", {"db": -25.0})
     assert status == 200
-    # Under the default floor, -25 dB rounds to 50%.
+    # At the default floor.
     assert body["percent"] == 50
     assert ("set", 50) in fake.calls
 
@@ -200,9 +198,7 @@ def test_set_missing_field_400(server_with_coordinator):
 
 
 def test_volume_set_with_airplay_source_routes_to_observe(server_with_coordinator):
-    """/volume/set with `source: airplay` should go through
-    observe_source_volume so the coordinator's echo-prevention applies.
-    Without `source`, the request is authoritative (set path)."""
+    """The observe path keeps the coordinator's echo prevention."""
     base, fake = server_with_coordinator
     status, body = _post(
         f"{base}/volume/set",
@@ -211,7 +207,6 @@ def test_volume_set_with_airplay_source_routes_to_observe(server_with_coordinato
     assert status == 200
     assert body["percent"] == 42
     assert body["observation_applied"] is True
-    # observe call recorded, not set.
     assert ("observe", 42) in fake.calls
     assert all(c[0] != "set" for c in fake.calls), \
         f"unexpected set call in {fake.calls}"
@@ -250,16 +245,12 @@ def test_volume_set_rejects_non_boolean_initial_metadata(server_with_coordinator
 def test_volume_set_event_log_level_tracks_state_change(
     server_with_coordinator, caplog,
 ):
-    """event=volume.set stays INFO for anything that actually changes state
-    (an authoritative set, or an applied observation) and drops to DEBUG for
-    a declined observation: a no-op that a slider drag sends many of."""
+    """A declined observation is a no-op, and a slider drag sends many of them."""
     import logging
 
     base, fake = server_with_coordinator
 
-    # Applied observation -> INFO (state changed: the coordinator adopted
-    # the observed value).
-    with caplog.at_level(logging.DEBUG, logger="jasper.control"):
+    with caplog.at_level(logging.DEBUG, logger="jasper.control.handlers._base"):
         status, body = _post(
             f"{base}/volume/set", {"percent": 42, "source": "airplay"},
         )
@@ -270,14 +261,12 @@ def test_volume_set_event_log_level_tracks_state_change(
     assert records[0].levelno == logging.INFO
     caplog.clear()
 
-    # Declined observation -> DEBUG (no-op: the active-source gate — source
-    # inactive — or a recent cross-process write within the persistence echo
-    # window — nothing about the speaker's state changed).
+    # Declined: the source is not active, or a recent write is inside the echo window.
     async def _decline(source, percent, *, initial=False):
         return False
 
     fake.observe_source_volume = _decline
-    with caplog.at_level(logging.DEBUG, logger="jasper.control"):
+    with caplog.at_level(logging.DEBUG, logger="jasper.control.handlers._base"):
         status, body = _post(
             f"{base}/volume/set", {"percent": 43, "source": "airplay"},
         )
@@ -292,9 +281,7 @@ def test_volume_set_event_log_level_tracks_state_change(
     assert fields["observation_applied"] == "false"
     caplog.clear()
 
-    # Authoritative set (no `source`, observation_applied stays None) ->
-    # INFO — always a real state change.
-    with caplog.at_level(logging.DEBUG, logger="jasper.control"):
+    with caplog.at_level(logging.DEBUG, logger="jasper.control.handlers._base"):
         status, body = _post(f"{base}/volume/set", {"percent": 50})
     assert status == 200
     records = event_records(caplog, "volume.set")
@@ -303,9 +290,7 @@ def test_volume_set_event_log_level_tracks_state_change(
 
 
 def test_volume_set_with_unknown_source_falls_back_to_set(server_with_coordinator):
-    """Unknown source names go through the authoritative set path so a
-    future client that posts a fresh source name doesn't silently
-    no-op. (Defensive: avoid 400ing on a typo.)"""
+    """A future client's new source name must not be a silent no-op."""
     base, fake = server_with_coordinator
     status, body = _post(
         f"{base}/volume/set",
@@ -317,8 +302,6 @@ def test_volume_set_with_unknown_source_falls_back_to_set(server_with_coordinato
 
 
 def test_volume_set_without_source_is_authoritative(server_with_coordinator):
-    """Existing remote / voice clients post without `source`; they
-    continue to hit the authoritative set path."""
     base, fake = server_with_coordinator
     status, body = _post(f"{base}/volume/set", {"percent": 80})
     assert status == 200
@@ -327,8 +310,6 @@ def test_volume_set_without_source_is_authoritative(server_with_coordinator):
 
 
 def test_volume_mute_toggles_off_then_on(server_with_coordinator):
-    """First POST mutes (saves 60% pre-mute, returns 0). Second
-    POST unmutes (restores 60%)."""
     base, fake = server_with_coordinator
     status, body = _post(f"{base}/volume/mute", {})
     assert status == 200
@@ -337,9 +318,7 @@ def test_volume_mute_toggles_off_then_on(server_with_coordinator):
     assert body["restore_percent"] == 60
     assert ("mute", 60) in fake.calls
 
-    # A fresh read uses the same canonical projection as the mutating response.
-    # This is the remote-mute regression: it previously exposed the remembered
-    # 60% level and made the landing-page slider jump back up while still muted.
+    # A read that shows the remembered 60% makes the landing-page slider jump back up.
     status, body = _get(f"{base}/volume")
     assert status == 200
     assert body["percent"] == 0
@@ -355,9 +334,6 @@ def test_volume_mute_toggles_off_then_on(server_with_coordinator):
 
 
 def test_volume_mute_when_already_silent(server_with_coordinator):
-    """Edge: clicking mute on a 0% volume saves 0 as pre-mute, level
-    stays 0. Click again restores 0. Doesn't blow up — the knob is
-    safe to click when nothing's playing."""
     base, fake = server_with_coordinator
     fake._level = 0
     status, body = _post(f"{base}/volume/mute", {})
@@ -385,11 +361,8 @@ def _block_active_speaker_volume(monkeypatch):
 def test_volume_adjust_refused_when_active_speaker_not_safe(
     monkeypatch, server_with_coordinator,
 ):
-    # Pins the remote-path readiness gate (C3b-4): while the active speaker is
-    # unsafe for volume, /volume/adjust must refuse with 409 BEFORE dispatching
-    # any coordinator op — full-range gain on a not-yet-validated crossover is a
-    # tweeter-damage risk. Delete the `_active_speaker_volume_block()` guard in
-    # `_post_volume_adjust` and this 200s + records ("adjust", ...): the tripwire.
+    # Full-range gain on a crossover that is not validated can damage the tweeter, so
+    # the route must refuse BEFORE it reaches the coordinator.
     base, fake = server_with_coordinator
     _block_active_speaker_volume(monkeypatch)
 
@@ -398,16 +371,13 @@ def test_volume_adjust_refused_when_active_speaker_not_safe(
     assert status == 409
     assert "validate the combined crossover" in body["error"]
     assert body["active_speaker_setup"]["volume_allowed"] is False
-    assert fake.calls == []  # op never dispatched
+    assert fake.calls == []
 
 
 def test_volume_mute_refused_when_active_speaker_not_safe(
     monkeypatch, server_with_coordinator,
 ):
-    # Same readiness gate for the mute route (C3b-4): a blocked active speaker
-    # refuses /volume/mute with 409 before touching the coordinator. Removing the
-    # `_active_speaker_volume_block()` guard in `_post_volume_mute` lets the
-    # toggle run (200 + ("mute"|"unmute", ...) recorded): the tripwire.
+    # The same tweeter guard as on /volume/adjust.
     base, fake = server_with_coordinator
     _block_active_speaker_volume(monkeypatch)
 
@@ -416,17 +386,12 @@ def test_volume_mute_refused_when_active_speaker_not_safe(
     assert status == 409
     assert "validate the combined crossover" in body["error"]
     assert body["active_speaker_setup"]["volume_allowed"] is False
-    assert fake.calls == []  # op never dispatched
-
-
-# --- /transport/{toggle,next,previous} ---
+    assert fake.calls == []
 
 
 @pytest.fixture
 def server_with_transport_stub(monkeypatch):
-    """Mirror server_with_coordinator but stub `_dispatch_transport`
-    so we don't need a renderer/Spotify-router stack. Yields
-    (base_url, calls) where calls is the list of actions dispatched."""
+    """Yields (base_url, the dispatched actions)."""
     calls: list[str] = []
 
     async def fake_dispatch(action: str) -> dict:
@@ -466,9 +431,6 @@ def test_transport_dispatches_action(server_with_transport_stub, action):
 
 
 def test_transport_dispatcher_error_propagates_as_502(monkeypatch):
-    """If the renderer/router stack errors mid-dispatch the response is
-    502 with the error message in the body — same shape as the
-    refactored toggle path."""
     async def fake_dispatch(action: str) -> dict:  # noqa: ARG001
         raise RuntimeError("simulated MPRIS unavailable")
 
@@ -491,10 +453,7 @@ def test_transport_dispatcher_error_propagates_as_502(monkeypatch):
 
 
 def test_transport_dispatcher_error_field_propagates_as_502(monkeypatch):
-    """If the dispatcher returns {"error": ...} (e.g. "no playing
-    source"), the route surfaces it as 502 — same as the existing
-    toggle behaviour, so callers and the accessory bridge receive an
-    actionable non-2xx result."""
+    """The accessory bridge needs a non-2xx result to act on."""
     async def fake_dispatch(action: str) -> dict:  # noqa: ARG001
         return {"error": "no playing source"}
 
@@ -516,13 +475,8 @@ def test_transport_dispatcher_error_field_propagates_as_502(monkeypatch):
         thread.join(timeout=2)
 
 
-# --- /source/state + /source/select ---
-
-
 @pytest.fixture
 def server_with_mux_stub(monkeypatch):
-    """Stub jasper-mux's UDS command helper so source-selection route
-    tests don't require a live daemon socket."""
     calls: list[tuple[str, dict]] = []
     responses: list[dict | Exception] = []
 
@@ -712,9 +666,7 @@ def test_source_availability_probe_runs_outside_cache_lock(monkeypatch):
 async def test_control_builds_one_router_and_hides_an_empty_one(
     tmp_path, monkeypatch, state,
 ):
-    """One router per daemon, built through the shared owner: an authorized
-    one is returned and reused, an empty one reads as None and its retry is
-    left to `Router.refresh_if_empty`'s rate limit."""
+    """An empty router reads as None; `Router.refresh_if_empty` rate-limits its retry."""
     from unittest.mock import patch, MagicMock
     from jasper.control import volume_ops
     from jasper.local_sources.spotify_router import (
@@ -802,29 +754,25 @@ async def test_dispatch_transport_reuses_spotify_router_helper(monkeypatch):
 
 
 def test_volume_mute_explicit_set_is_idempotent(server_with_coordinator):
-    """{"muted": true} twice stays muted; {"muted": false} when already
-    unmuted returns the current level untouched — the explicit-set shape
-    voice's distinct mute/unmute intents need (a toggle would invert a
-    stale intent)."""
+    """Voice has separate mute and unmute intents, and a toggle would invert a stale one."""
     base, fake = server_with_coordinator
     status, body = _post(f"{base}/volume/mute", {"muted": True})
     assert status == 200 and body["percent"] == 0
     status, body = _post(f"{base}/volume/mute", {"muted": True})
-    assert status == 200 and body["percent"] == 0  # still muted, no unmute
+    assert status == 200 and body["percent"] == 0
     status, body = _post(f"{base}/volume/mute", {"muted": False})
-    assert status == 200 and body["percent"] == 60  # restored pre-mute level
+    assert status == 200 and body["percent"] == 60
     status, body = _post(f"{base}/volume/mute", {"muted": False})
-    assert status == 200 and body["percent"] == 60  # unchanged, no re-mute
+    assert status == 200 and body["percent"] == 60
 
 
 def test_volume_mute_empty_body_keeps_legacy_toggle(server_with_coordinator):
-    """HID accessory clicks post an empty body — the toggle contract is
-    load-bearing for them and must survive the explicit-set addition."""
+    """HID accessory clicks post an empty body and rely on the toggle."""
     base, fake = server_with_coordinator
     status, body = _post(f"{base}/volume/mute", {})
-    assert status == 200 and body["percent"] == 0      # toggled to muted
+    assert status == 200 and body["percent"] == 0
     status, body = _post(f"{base}/volume/mute", {})
-    assert status == 200 and body["percent"] == 60     # toggled back
+    assert status == 200 and body["percent"] == 60
 
 
 def test_volume_mute_non_bool_muted_is_400(server_with_coordinator):

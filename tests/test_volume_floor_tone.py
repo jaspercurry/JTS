@@ -10,7 +10,7 @@ import pytest
 
 from jasper.platform.atomic_io import flock_held
 from jasper.volume.volume_carrier import CamillaCarrier
-from jasper.camilla.apply import dsp_apply_lock_path
+from jasper.camilla import apply as dsp_apply
 from jasper.camilla.volume_owner import install_volume_owner
 from jasper.web import volume_floor_tone
 
@@ -91,7 +91,7 @@ async def test_a_start_whose_unmute_fails_fails_the_start(audition, caplog):
     ]
 
 
-async def test_an_update_that_fails_stops_the_tone(audition, tmp_path, caplog):
+async def test_an_update_that_fails_stops_the_tone(audition, caplog):
     session, camilla, owner = audition
     caplog.set_level(logging.INFO, logger="jasper")
     await _start(session, camilla)
@@ -106,7 +106,7 @@ async def test_an_update_that_fails_stops_the_tone(audition, tmp_path, caplog):
 
     assert owner.declared_level_db() == pytest.approx(HOUSEHOLD_DB)
     assert await camilla.get_volume_db() == pytest.approx(HOUSEHOLD_DB)
-    assert flock_held(dsp_apply_lock_path(tmp_path), missing=False) is False
+    assert flock_held(dsp_apply.CANONICAL_DSP_WRITER_LOCK_PATH, missing=False) is False
     assert event_field_maps(caplog, "sound.volume_floor_tone", action="stop") == [
         {"action": "stop", "reason": "update_failed", "status": "stopped"},
     ]

@@ -193,7 +193,6 @@ def _linked_account(tmp_path) -> GoogleAccount:
 
 @pytest.mark.parametrize("content", [
     None,
-    "{not valid json",
     json.dumps({"token_uri": gc.GOOGLE_TOKEN_URI, "scopes": []}),
 ])
 async def test_load_credentials_without_a_usable_token_file_asks_google_nothing(

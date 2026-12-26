@@ -135,7 +135,6 @@ def test_geometry_set_then_show_gives_the_numbers_with_units_and_the_owner_s_byt
 
 
 @pytest.mark.parametrize("flags", [
-    ["--mic-height-m", "0.84", "--distance-m", "1.0"],
     ["--speaker-height-m", "0.84", "--speaker-height-in", "33", "--mic-height-m", "0.84", "--distance-m", "1.0"],
     ["--speaker-height-m", "0.84", "--mic-height-m", "0.84", "--distance-m", "1.0",
      "--cabinet-back-wall-mm", "203.2", "--cabinet-back-wall-in", "8"],
@@ -153,7 +152,8 @@ def test_geometry_set_takes_exactly_one_unit_for_each_field(tmp_path, capsys, fl
     ({"speaker_height_m": 0.8, "mic_height_m": 0.9, "distance_m": 1.0, "cabinet_depth_m": 0.2, "side_wall_m": 1.4},
      ["--cabinet-depth-mm", "250"],
      {"speaker_height_m": 0.8, "mic_height_m": 0.9, "distance_m": 1.0, "cabinet_depth_m": 0.25, "side_wall_m": 1.4}),
-    # The speaker page stores a cabinet with no placement.
+    # A cabinet needs no placement (ADR-0509).
+    (None, ["--cabinet-depth-mm", "250"], {"cabinet_depth_m": 0.25}),
     ({"cabinet_width_m": 0.2}, ["--cabinet-depth-mm", "250"], {"cabinet_width_m": 0.2, "cabinet_depth_m": 0.25}),
     # An unreadable file is repaired by a whole new declaration (ADR-0388).
     ({"front_wall_m": 1.0, "side_wall_m": 1.4}, _GEOMETRY,
@@ -162,7 +162,8 @@ def test_geometry_set_takes_exactly_one_unit_for_each_field(tmp_path, capsys, fl
 ])
 def test_geometry_set_keeps_the_stored_fields_it_is_not_given(tmp_path, capsys, stored, flags, expected):
     path = tmp_path / "geometry.json"
-    path.write_text(json.dumps(stored))
+    if stored is not None:
+        path.write_text(json.dumps(stored))
     if expected is None:
         with pytest.raises(SystemExit) as usage:
             tune.main(["setup", "geometry", "set", *flags, "--path", str(path)])

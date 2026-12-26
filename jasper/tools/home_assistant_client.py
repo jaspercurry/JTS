@@ -53,7 +53,7 @@ if TYPE_CHECKING:
 
     import httpx
 
-logger = logging.getLogger("jasper.home_assistant")
+logger = logging.getLogger(__name__)
 
 
 ENV_URL = "JASPER_HA_URL"

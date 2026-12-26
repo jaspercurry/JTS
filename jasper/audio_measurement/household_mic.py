@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from jasper.audio_measurement.calibration import (
     DEFAULT_CALIBRATION_DIR, SUPPORTED_MODELS, configured_calibration_root, find_stored_calibration_by_content_hash,
-    load_calibration_record, model_label_aliases, resolve_mic_sensitivity,
+    load_calibration_record, model_label_aliases, parse_calibration_sensitivity,
 )
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.log_event import log_event
@@ -292,7 +292,13 @@ def resolved_household_mic() -> tuple[HouseholdMicRecord, Any] | None:
 
 
 def _record_sensitivity(calibration: Any) -> MicSensitivity | None:
-    return resolve_mic_sensitivity(calibration_file=calibration.raw_path)
+    """``None`` when no calibration can be read, and the caller refuses: a guessed sensitivity would silently mis-scale
+    every SPL decision."""
+    try:
+        text = Path(calibration.raw_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return parse_calibration_sensitivity(text)
 
 
 def household_sensitivity() -> MicSensitivity | None:
@@ -318,12 +324,9 @@ def _label_token(value: str) -> str:
 def _wrong_mic(record: Any, device: Mapping[str, Any] | None) -> str | None:
     """Why ``record``'s calibration is for a DIFFERENT mic than ``device``, or ``None``.
 
-    A wrong mic's curve corrupts the measurement (a Dayton iMM-6C capture once silently
-    carried a remembered UMIK-2 calibration).
-
-    Conservative, never a fuzzy guess: it trips only when the device's label matches a
-    DIFFERENT registered model's aliases than the record's own. An unrecognized model on
-    either side, or a label that matches nothing, is not a mismatch.
+    A wrong mic's curve corrupts the measurement. Never a fuzzy guess: it trips only when
+    the device's label matches a DIFFERENT registered model's aliases than the record's own.
+    An unrecognized model on either side, or a label that matches nothing, is not a mismatch.
     """
     model_key = str(getattr(record, "model", "") or "")
     if model_key not in SUPPORTED_MODELS:

@@ -2,23 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tool-dispatch tests for jasper.tools.home_assistant.
-
-Confirms:
-  - make_home_assistant_tools(None) returns [] (model doesn't see the
-    tools when HA is unconfigured)
-  - make_home_assistant_tools(<HAClient>) returns the home_assistant +
-    home_assistant_confirm pair, schemas match the provider-agnostic
-    registry contract
-  - home_assistant dispatches to HAClient.process() and shapes the
-    result for the model (unfenced — HA replies are not fenced; the
-    confused-deputy risk is handled by the consequential-action gate,
-    not by fencing HA's own text)
-  - Consequential actions (unlock / disarm / open garage) are NOT
-    executed on request — they stash + ask, and only
-    home_assistant_confirm runs them after the user says yes
-  - Schemas serialize for Gemini and OpenAI/Grok
-"""
 from __future__ import annotations
 
 import logging
@@ -38,13 +21,9 @@ from jasper.tools.home_assistant import classify_consequential, make_home_assist
 from tests._log_events import event_fields, event_records, leaked_lines
 
 
-# ---- Stub HAClient ----------------------------------------------------------
-
 @dataclass
 class _FakeHAClient:
-    """Minimal duck-typed substitute for HAClient — only `process()` is
-    called by the tools. We don't subclass HAClient to keep the stub
-    cheap and to verify the tools only touch the documented surface."""
+    """Not a subclass of HAClient, so a call outside the documented surface fails."""
     response: HAResponse
     calls: list = None
 
@@ -88,13 +67,9 @@ def _ha_tool(fake, **kw):
     return make_home_assistant_tools(fake, **kw)[0]
 
 
-# ---- Gating: empty list when not configured --------------------------------
-
 def test_returns_empty_when_ha_is_none():
     assert make_home_assistant_tools(None) == []
 
-
-# ---- Two tools registered when configured ----------------------------------
 
 def test_returns_home_assistant_and_confirm_tools():
     fake = _FakeHAClient(_ok_response())
@@ -105,8 +80,6 @@ def test_returns_home_assistant_and_confirm_tools():
 
 
 def test_tool_description_mentions_smart_home():
-    """Sanity check that the docstring -> description is non-empty and
-    covers the primary use case. This is what the model sees."""
     built = build_tool(_ha_tool(_FakeHAClient(_ok_response())))
     desc = built.description.lower()
     assert "home assistant" in desc
@@ -118,7 +91,6 @@ def test_tool_schema_has_query_string_param():
     assert built.parameters["type"] == "object"
     assert "query" in built.parameters["properties"]
     assert built.parameters["properties"]["query"]["type"] == "string"
-    # query has no default in the signature → required
     assert built.parameters.get("required") == ["query"]
 
 
@@ -130,8 +102,6 @@ def test_both_tools_redact_argument_and_payload_previews():
         assert built.log_payload is False
 
 
-# ---- Dispatch: tool forwards to HAClient.process() (unfenced) ---------------
-
 async def test_tool_dispatches_query_to_process_verbatim():
     fake = _FakeHAClient(_ok_response("Turned on the bedroom lights."))
     fn = _ha_tool(fake)
@@ -140,9 +110,7 @@ async def test_tool_dispatches_query_to_process_verbatim():
 
     assert fake.calls == ["turn on the bedroom lights"]
     assert result["success"] is True
-    # HA replies are NOT fenced — the confused-deputy risk is handled by
-    # the consequential-action gate (below), so HA's own text passes
-    # through verbatim for a clean spoken answer.
+    # HA replies are not fenced: the consequential-action gate handles the confused-deputy risk.
     assert result["spoken_response"] == "Turned on the bedroom lights."
     assert result["response_type"] == "action_done"
     assert result["error_code"] is None
@@ -155,7 +123,7 @@ async def test_dispatch_logs_redact_household_phrase(caplog):
     for fn in make_home_assistant_tools(fake):
         registry.register(fn)
 
-    with caplog.at_level(logging.INFO, logger="jasper.tools"):
+    with caplog.at_level(logging.INFO, logger="jasper.tools.registry"):
         result = await dispatch_tool(
             registry,
             "home_assistant",
@@ -186,10 +154,7 @@ async def test_tool_surfaces_error_detail_on_failure():
 
 
 async def test_tool_passes_household_specific_phrases_unchanged():
-    """The tool is a relay — household sentence-trigger phrases like
-    'bedroom medium' must go through verbatim so HA's NLU can match them.
-    (None of these match the consequential classifier, so they relay
-    straight through without a confirmation gate.)"""
+    """HA matches household sentence triggers such as 'bedroom medium' word for word."""
     fake = _FakeHAClient(_ok_response("OK."))
     fn = _ha_tool(fake)
 
@@ -199,8 +164,6 @@ async def test_tool_passes_household_specific_phrases_unchanged():
 
     assert fake.calls == ["bedroom medium", "I'm leaving", "kids are asleep"]
 
-
-# ---- Consequential-action classifier (pure) --------------------------------
 
 @pytest.mark.parametrize("query", [
     "unlock the front door",
@@ -237,8 +200,6 @@ def test_classify_consequential_ignores_safe_actions(query):
     assert classify_consequential(query) is None
 
 
-# ---- Consequential gate: stash + confirm, never execute on request ---------
-
 async def test_consequential_request_gates_without_calling_ha():
     fake = _FakeHAClient(_ok_response("Unlocked the front door."))
     ha_tool, _confirm = make_home_assistant_tools(fake)
@@ -246,9 +207,8 @@ async def test_consequential_request_gates_without_calling_ha():
     out = await ha_tool("unlock the front door")
 
     assert out["needs_confirmation"] is True
-    assert out["action"]                       # a non-empty label
-    assert "?" in out["spoken_response"]        # it's a yes/no question
-    # Structural gate: HA was NOT called on the request.
+    assert out["action"]
+    assert "?" in out["spoken_response"]
     assert fake.calls == []
 
 
@@ -259,10 +219,10 @@ async def test_confirm_executes_pending_and_relays_original_query():
     await ha_tool("unlock the front door")
     out = await confirm()
 
-    # The ORIGINAL query is what reaches HA (not re-derived from a label).
+    # The original query, not one derived from the label.
     assert fake.calls == ["unlock the front door"]
     assert out["success"] is True
-    assert out["spoken_response"] == "Unlocked the front door."   # unfenced
+    assert out["spoken_response"] == "Unlocked the front door."
 
 
 async def test_confirm_with_nothing_pending_does_not_call_ha():
@@ -281,10 +241,10 @@ async def test_confirm_is_single_use():
     ha_tool, confirm = make_home_assistant_tools(fake)
 
     await ha_tool("unlock the door")
-    first = await confirm()       # runs it
-    second = await confirm()      # nothing left to run
+    first = await confirm()
+    second = await confirm()
 
-    assert fake.calls == ["unlock the door"]      # executed exactly once
+    assert fake.calls == ["unlock the door"]
     assert first["success"] is True
     assert second["success"] is False
 
@@ -298,7 +258,7 @@ async def test_pending_expires_after_ttl():
     now["t"] += 1000.0            # well past the 90s TTL
     out = await confirm()
 
-    assert fake.calls == []        # expired → not executed
+    assert fake.calls == []
     assert out["success"] is False
 
 
@@ -307,29 +267,27 @@ async def test_latest_consequential_request_replaces_pending():
     ha_tool, confirm = make_home_assistant_tools(fake)
 
     await ha_tool("unlock the front door")
-    await ha_tool("disarm the alarm")     # replaces the unconfirmed unlock
+    await ha_tool("disarm the alarm")
     await confirm()
 
     assert fake.calls == ["disarm the alarm"]
 
 
 async def test_intervening_command_clears_stale_pending():
-    """S3: a consequential request is gated, then the user issues a DIFFERENT
-    (non-confirming) command — that supersedes the pending, so a later 'yes'
-    finds nothing and the abandoned action can't fire out of context. (The
-    tool has no turn context in production, so this + the TTL bound staleness.)"""
+    """A later "yes" must not fire the abandoned action. The tool has no turn context, so only this
+    rule and the TTL bound a stale request."""
     fake = _FakeHAClient(_ok_response("OK."))
     monitor = UntrustedContentMonitor()
     monitor.mark()
     ha_tool, confirm = make_home_assistant_tools(fake, monitor=monitor)
 
-    await ha_tool("unlock the front door")       # tainted + consequential → gated
-    await ha_tool("turn on the kitchen lights")  # different command → clears pending
-    out = await confirm()                        # nothing left to confirm
+    await ha_tool("unlock the front door")
+    await ha_tool("turn on the kitchen lights")
+    out = await confirm()
 
     assert out["success"] is False
     assert "nothing" in out["spoken_response"].lower()
-    assert fake.calls == ["turn on the kitchen lights"]   # the unlock never ran
+    assert fake.calls == ["turn on the kitchen lights"]
 
 
 async def test_non_consequential_uses_fast_path():
@@ -343,35 +301,27 @@ async def test_non_consequential_uses_fast_path():
     assert out["spoken_response"] == "Turned on the lights."
 
 
-# ---- Gate is conditional on recent untrusted content (taint window) --------
-
 async def test_clean_session_runs_consequential_without_confirmation(caplog):
-    """No untrusted content read → not tainted → a consequential voice
-    command runs directly, no nag. This is the point of the taint window:
-    the confirmation cost lands only in the post-email risk window, not on
-    every 'unlock the door'."""
+    """The taint window asks for a confirmation only after untrusted content was read."""
     fake = _FakeHAClient(_ok_response("Unlocked the front door."))
-    monitor = UntrustedContentMonitor()                      # never marked → clean
+    monitor = UntrustedContentMonitor()
     ha_tool, _confirm = make_home_assistant_tools(fake, monitor=monitor)
 
     with caplog.at_level(logging.DEBUG, logger="jasper.tools.home_assistant"):
         out = await ha_tool("unlock the front door")
 
     assert "needs_confirmation" not in out
-    assert fake.calls == ["unlock the front door"]           # executed directly
+    assert fake.calls == ["unlock the front door"]
     assert out["success"] is True
-    # DEBUG-only forensics line for "why did this run without a confirm?"
     assert event_fields(caplog, "ha.consequential_direct")["action"] == (
         "unlock the door"
     )
 
 
 async def test_tainted_session_confirms_consequential():
-    """After untrusted content was read (monitor marked), a consequential
-    action gates with needs_confirmation and does NOT run."""
     fake = _FakeHAClient(_ok_response("Unlocked."))
     monitor = UntrustedContentMonitor()
-    monitor.mark()                                           # "just read an email"
+    monitor.mark()
     ha_tool, _confirm = make_home_assistant_tools(fake, monitor=monitor)
 
     out = await ha_tool("unlock the front door")
@@ -381,8 +331,6 @@ async def test_tainted_session_confirms_consequential():
 
 
 async def test_taint_expires_then_runs_directly():
-    """Past the window the session is clean again → consequential runs
-    directly (no lingering nag)."""
     fake = _FakeHAClient(_ok_response("Unlocked."))
     now = {"t": 1000.0}
     monitor = UntrustedContentMonitor(window_sec=600.0, clock=lambda: now["t"])
@@ -399,10 +347,9 @@ async def test_taint_expires_then_runs_directly():
 
 
 async def test_no_monitor_is_failsafe_always_confirms():
-    """A wiring miss (monitor=None) errs toward caution: consequential
-    actions always confirm. Pins the fail-safe direction."""
+    """A wiring miss must fail to the cautious side."""
     fake = _FakeHAClient(_ok_response("Unlocked."))
-    ha_tool, _confirm = make_home_assistant_tools(fake)      # no monitor
+    ha_tool, _confirm = make_home_assistant_tools(fake)
 
     out = await ha_tool("unlock the front door")
 
@@ -411,8 +358,6 @@ async def test_no_monitor_is_failsafe_always_confirms():
 
 
 async def test_taint_only_gates_consequential_not_normal_commands():
-    """Even in a tainted session, a non-consequential command runs straight
-    through — the window guards unlock/disarm, not 'turn on the lights'."""
     fake = _FakeHAClient(_ok_response("Turned on the lights."))
     monitor = UntrustedContentMonitor()
     monitor.mark()
@@ -425,10 +370,7 @@ async def test_taint_only_gates_consequential_not_normal_commands():
 
 
 def test_system_instruction_teaches_needs_confirmation_flow():
-    """Pin the cross-tool rule that makes the gate work end-to-end: the
-    model must speak the question, wait, and only confirm on a yes. A
-    careless prompt trim can't silently drop it (AGENTS.md
-    'pin promises with tests')."""
+    """The model must speak the question, wait, and confirm only on a yes."""
     from jasper.voice.prompt import SYSTEM_INSTRUCTION as S
 
     assert "needs_confirmation" in S
@@ -448,14 +390,10 @@ async def test_gate_and_execute_emit_structured_logs_without_utterance(caplog):
 
     assert len(event_records(caplog, "ha.confirm_gate")) == 1
     assert len(event_records(caplog, "ha.confirm_execute")) == 1
-    # Structured logs carry the safe category label ("open the garage"),
-    # never the raw utterance — a distinctive word from the spoken request
-    # is absent.
+    # The log carries the category label, never the raw utterance.
     assert event_fields(caplog, "ha.confirm_gate")["action"] == "open the garage"
     assert not leaked_lines(caplog, "Reginald")
 
-
-# ---- Provider-agnostic schema serialization --------------------------------
 
 def _names(decls):
     return {d["name"] for d in decls}
@@ -485,8 +423,7 @@ def test_schema_serializes_for_openai():
 
 
 def test_schema_serializes_for_grok():
-    """Grok shares OpenAI's wire format per jasper/voice/grok_session.py;
-    the registry.openai_tools() shape applies to both."""
+    """Grok shares OpenAI's wire format."""
     fake = _FakeHAClient(_ok_response())
     registry = ToolRegistry()
     for fn in make_home_assistant_tools(fake):
@@ -497,17 +434,13 @@ def test_schema_serializes_for_grok():
 
 
 def test_tools_are_visible_to_all_providers():
-    """Neither tool has a provider restriction — HA control works the same
-    way regardless of which realtime backend the household runs."""
     fake = _FakeHAClient(_ok_response())
     for fn in make_home_assistant_tools(fake):
         assert build_tool(fn).providers is None
 
 
 def test_both_tools_declare_consequential_risk_flag():
-    """HA is the speaker's action SINK — both tools carry the declarative
-    `consequential` flag the tool store's policy layer will read (and
-    neither claims to return untrusted third-party text)."""
+    """The tool store's policy layer reads this flag."""
     fake = _FakeHAClient(_ok_response())
     for fn in make_home_assistant_tools(fake):
         built = build_tool(fn)
@@ -515,13 +448,9 @@ def test_both_tools_declare_consequential_risk_flag():
         assert built.untrusted_output is False
 
 
-# ---- Dispatch timeout outlives the HA client read timeout ------------------
-
 def test_both_tools_declare_timeout_longer_than_read_timeout():
-    """LLM-backed HA agents take 30-60s; HAClient's read timeout is 90s.
-    BOTH tools call ha.process(), so both must declare a dispatch budget
-    longer than the generic DEFAULT_TOOL_TIMEOUT_SEC and longer than the
-    client read timeout — otherwise a slow HA turn trips the 12s seam."""
+    """An LLM-backed HA agent takes 30-60 s and the client's read timeout is 90 s, so the default
+    12 s tool budget would cut off a slow turn."""
     fake = _FakeHAClient(_ok_response())
     for fn in make_home_assistant_tools(fake):
         built = build_tool(fn)

@@ -580,7 +580,9 @@ def _readable_nmcli_error(
     # Trim nmcli's "Error: " prefix and "Connection activation failed: (NN) " wrapper.
     err = re.sub(r"^Error:\s*", "", err)
     err = re.sub(r"^Connection activation failed:\s*\(\d+\)\s*", "", err)
-    return err.splitlines()[0] if err else "Connection failed"
+    if err.lower().startswith("secrets were required"):
+        return "Wrong or missing password."
+    return err.splitlines()[0].rstrip(".") + "." if err else "Connection failed."
 
 
 def _looks_like_ssid_lookup_failure(message: str) -> bool:
@@ -696,7 +698,6 @@ def connect_new(
     if isinstance(password, str) and any(c in password for c in "\r\n\0"):
         raise InvalidPassword("password must not contain line breaks or NUL")
     prev = _current_wifi()
-    prev_profile = prev["profileName"] if prev else None
     existed_before = _profile_exists(ssid)
     stdin_secret = password or None
 
@@ -738,16 +739,16 @@ def connect_new(
             timeout=_CONNECT_CLEANUP_TIMEOUT, log_argv=False,
         )
 
-    if prev_profile:
+    if prev:
         rb = _run_nmcli(
             ["nmcli", "--wait", str(_ROLLBACK_WAIT),
-             "connection", "up", prev_profile],
+             "connection", "up", prev["profileName"]],
             timeout=_ROLLBACK_TIMEOUT,
         )
         if rb.returncode == 0:
-            return False, f"{err}. Restored previous network ({prev_profile})."
+            return False, f"{err} Restored previous network ({prev['ssid']})."
         return False, (
-            f"{err}. Rollback to previous network ({prev_profile}) "
+            f"{err} Rollback to previous network ({prev['ssid']}) "
             "also failed; you may need to reconnect manually."
         )
 

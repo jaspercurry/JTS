@@ -90,10 +90,8 @@ _SECRET_KEY_ENVS = frozenset(p.key_env for p in PROVIDERS)
 
 
 def _load_merged(cfg: dict[str, Any]) -> dict[str, str]:
-    """Wizard's full view: the non-secret selectors in ``state_path``
-    UNIONED with the API keys in ``keys_path``. The
-    two files own disjoint keys, so order does not matter. Reads are
-    fail-soft (missing/unreadable → {})."""
+    """The selectors in ``state_path`` and the API keys in ``keys_path``, which own
+    disjoint keys. Reads are fail-soft (missing/unreadable → {})."""
     merged = read_env_file(cfg["state_path"])
     merged.update(read_env_file(cfg["keys_path"]))
     return merged
@@ -162,17 +160,10 @@ def _redact_provider_error(exc: Exception, state: dict[str, str]) -> str:
     return msg
 
 
-# ----------------------------------------------------------------------
-# Save logic — pure where possible, IO at the edges.
-# ----------------------------------------------------------------------
-
-
 def _validate_key(key: str) -> str | None:
-    """Return a complaint string if `key` is structurally bad, else
-    None. We refuse anything with whitespace or non-base64-URL-safe
-    characters — that catches the most common paste mistake (an
-    accidental copied newline or trailing space) without rejecting
-    keys we don't have a regex for."""
+    """Why `key` is structurally bad, else None. Whitespace and characters no API key
+    holds catch the usual paste mistakes without rejecting a key shape we do not
+    know."""
     if not key:
         return None
     if any(ch.isspace() for ch in key):
@@ -200,8 +191,6 @@ def _apply_save(form: dict[str, str], current: dict[str, str]) -> tuple[dict[str
         return current, f"Unknown provider {active!r}."
     new["JASPER_VOICE_PROVIDER"] = active
 
-    # Drop any blank values we accidentally produced (e.g. user picks
-    # "(custom)" placeholder — defensive against future UI changes).
     new = {k: v for k, v in new.items() if v}
     return new, None
 
@@ -215,11 +204,6 @@ def _apply_clear(form: dict[str, str], current: dict[str, str]) -> tuple[dict[st
     new = dict(current)
     new.pop(p.key_env, None)
     return new, None
-
-
-# ----------------------------------------------------------------------
-# HTTP handler.
-# ----------------------------------------------------------------------
 
 
 def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
@@ -498,10 +482,8 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         back = _costs_location(form)
         if models is None:
             raise Refused(err or "", to=back)
-        # MERGE into existing overrides (like the per-provider editor):
-        # pasted models overlay, models the paste omitted are preserved.
-        # Sparsify so the file stays minimal. A full-replace here would
-        # silently drop a hand-priced model the chatbot didn't return.
+        # MERGE into the existing overrides: a full replace would silently drop a
+        # hand-priced model the chatbot didn't return.
         existing = load_pricing_overrides(cfg["pricing_path"])
         merged = sparsify_overrides({**existing, **models})
         _write_pricing(

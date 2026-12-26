@@ -2,10 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor correction domain.
-See ADR-0233.
-"""
-
 import json
 import logging
 import os
@@ -26,7 +22,7 @@ from .doctor_test_support import (
 )
 
 
-# ---------- #1860: long-outstanding idle-exit holds
+# Idle-exit holds that stay outstanding (#1860).
 
 
 _DEFERRED_EVENT = "systemd.idle_exit_deferred"
@@ -41,11 +37,8 @@ def _render_deferred_exit_line(
     threshold_s: float = 600.0,
     active: int = 1,
 ) -> str:
-    """The exact text ``_log_deferred_exit`` renders for one deferred-exit
-    event — driven through the real tracker + ``log_event`` rather than
-    hand-typed, so a rendering change in either desyncs this fixture loudly
-    instead of silently drifting out of sync with production.
-    """
+    """The text ``_log_deferred_exit`` renders, from the real tracker and ``log_event``,
+    so this fixture cannot drift from production."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=threshold_s)
     log = logging.getLogger("jasper.platform.systemd")
     with tracker.hold(hold):
@@ -83,8 +76,7 @@ def _journal(stdout="", *, returncode=0, stderr=""):
 def test_check_correction_idle_exit_holds_flags_a_leaked_hold(
     monkeypatch, caplog: pytest.LogCaptureFixture,
 ):
-    """A hold outstanding past the leak bound must surface here, not only
-    buried in the journal (#1860)."""
+    """A hold past the leak bound must surface here, not only in the journal (#1860)."""
     line = _render_deferred_exit_line(
         caplog, busy_for_s=7530, idle_s=7530, hold="relay:level_ramp:room",
     )
@@ -99,8 +91,7 @@ def test_check_correction_idle_exit_holds_flags_a_leaked_hold(
 def test_latest_deferred_hold_keeps_the_newest_line(
     caplog: pytest.LogCaptureFixture,
 ):
-    """journalctl returns oldest-first; an older (possibly since-resolved)
-    line must not shadow the most recent evidence."""
+    """journalctl returns oldest first; an older line must not shadow the newest."""
     older = _render_deferred_exit_line(
         caplog, busy_for_s=7300, idle_s=7300, hold="relay:crossover_v2:session",
     )
@@ -117,23 +108,20 @@ def test_latest_deferred_hold_keeps_the_newest_line(
     assert correction._latest_deferred_hold("nothing to see\n") is None
 
 
-# ---------- state dirs
-#
-# os.access(W_OK) always reports root's own access, not the dropped jasper-web
-# writer's — a root:root 0700 dir read as "ok" while jasper-web was locked out.
+# os.access(W_OK) reports root's own access, not the jasper-web writer's, so a
+# root:root 0700 dir looks fine while jasper-web is locked out.
 
 
 @pytest.mark.parametrize(
     "mode, group, expect_flagged",
     [
         (0o2770, None, False),
-        (0o2750, None, True),  # the exact regression: group-write stripped
-        # setgid lost (2770 -> 0770): a root-run process creating a NEW
-        # subdirectory later (e.g. a session folder) would land it
-        # group-root, not group-jasper, locking the non-root arm out of it.
+        (0o2750, None, True),  # group-write stripped
+        # setgid lost: a new subdirectory made by a root process would be group-root, which
+        # locks out the non-root writer.
         (0o0770, None, True),
         (0o2770, "jts-no-such-group-xyz", True),
-        (0o0700, None, True),  # the fresh-install bug: no group bits at all
+        (0o0700, None, True),  # no group bits at all
     ],
     ids=[
         "group-writable", "group-readonly", "setgid-lost", "wrong-group",
@@ -156,9 +144,8 @@ def test_check_correction_state_dirs_flags_uploaded_calibrations_needing_review(
     monkeypatch,
     tmp_path,
 ):
-    """Vendor records are repaired automatically on deploy; an UPLOADED
-    record's convention is the household's own declaration, so the doctor
-    surfaces it for review instead of anyone flipping it silently."""
+    """A deploy repairs vendor records by itself. The convention of an UPLOADED record is
+    the household's own declaration, so the doctor only asks for a review."""
     from jasper.audio_measurement import calibration as cal
 
     _pretend_group_is_jasper(monkeypatch)
@@ -199,8 +186,7 @@ def test_check_correction_state_dirs_flags_uploaded_calibrations_needing_review(
     assert r.status == "ok"
     assert r.reason == correction.REASON_UPLOADED_CALIBRATION_SIGN_REVIEW
 
-    # An upload that already declares the response convention is clean, and
-    # the check never fails the doctor either way.
+    # An upload that already declares the response convention is clean.
     monkeypatch.setenv("JASPER_CORRECTION_CALIBRATION_DIR", str(tmp_path / "clean"))
     cal.store_calibration(
         text="20 -3\n1000 0\n20000 4\n",
@@ -217,8 +203,7 @@ def test_check_correction_state_dirs_flags_uploaded_calibrations_needing_review(
 
 
 def _sound_config_text(room_peqs=()):
-    """A real ``emit_sound_config`` graph, so the fixture cannot drift from
-    what the reader under test parses."""
+    """A real ``emit_sound_config`` graph, so the fixture cannot drift from the reader."""
 
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import SoundProfile
@@ -242,9 +227,8 @@ _ACTIVE_CONFIG = (
 
 
 def _round_tripped_active_config():
-    """An active-speaker graph as CamillaDSP hands it back: the YAML round-trip
-    drops every comment, so the `# Source:` marker is gone and only the split
-    mixer is left to prove the graph is JTS-generated."""
+    """CamillaDSP's YAML round-trip drops the `# Source:` marker, so only the split mixer
+    is left to prove that JTS generated the graph."""
 
     import yaml
 
@@ -257,8 +241,7 @@ def _round_tripped_active_config():
 
 
 def _hand_written_config_on_the_jts_ring():
-    """An operator config with no JTS provenance that plays out of the ring
-    JTS itself uses — naming the device is not provenance."""
+    """An operator config that plays out of the JTS ring: the device is not provenance."""
 
     from jasper.camilla.config_contract import DEFAULT_PLAYBACK_DEVICE
 
@@ -268,9 +251,6 @@ def _hand_written_config_on_the_jts_ring():
         f"    device: {DEFAULT_PLAYBACK_DEVICE}\n"
         "  volume_limit: 0.0\n"
     )
-
-
-# ---------- measurement hold + unresolved session volume
 
 
 def _patch_measurement(monkeypatch, hold=None, error=None):
@@ -302,7 +282,7 @@ def _hold(**overrides):
     [
         ({"active": False}, "ok", ""),
         (_hold(), "ok", correction.REASON_MEASUREMENT_HOLD_ACTIVE),
-        # The shape TTLs cannot catch: a live holder whose session never ends.
+        # TTLs cannot catch a live holder whose session never ends.
         (
             _hold(owner="correction-measurement", held_for_s="over-ceiling"),
             "warn", correction.REASON_MEASUREMENT_HOLD_STUCK,
@@ -353,8 +333,7 @@ def _write_session_volume(path, *, status, opened_at, ceiling_s=1800.0):
     "state, age_s, status, reason",
     [
         (None, 0.0, "ok", ""),
-        # Nothing in jasper/cli/doctor read needs_recovery before this check: a
-        # speaker could sit holding a measurement volume with every check green.
+        # A speaker could hold a measurement volume while every other check is green.
         (
             "unresolved", 0.0, "warn",
             correction.REASON_SESSION_VOLUME_UNRESOLVED,
@@ -386,13 +365,7 @@ def test_check_session_volume_unresolved_verdicts(
     assert r.reason == reason
 
 
-# ===========================================================================
-# check_correction_web_service / check_correction_idle_exit_holds /
-# check_correction_state_dirs / check_correction_current_config — one seed/patch setup per behavior, one
-# status+reason assertion tail (AGENTS.md: one altitude per behavior, prefer
-# one parametrized test over an example cluster). Test ids equal the old
-# per-behavior function names so `pytest -k` and CI history keep working.
-# ===========================================================================
+# Each case has its own setup; they share one status and reason assertion.
 
 
 def _corr_case_web_service_ok(monkeypatch, tmp_path):

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-LEADER CamillaDSP apply/restore arm."""
+"""The leader is its own receiver: camilla#1 bakes the program, camilla#2 is the crossover."""
 from __future__ import annotations
 
 from jasper.platform import atomic_io
@@ -39,10 +39,7 @@ from jasper.grouping.config import GroupingConfig
 from jasper.sound.profile import SoundProfile
 from tests.test_bass_extension_dynamic import _descriptor
 
-# Reuse the commissioning-evidence fixtures from the baseline-profile tests so
-# the leader's camilla#2 arm is exercised against the SAME evidence shape the
-# solo apply + the follower arm use (the leader is its own receiver — the
-# driver-domain build is identical, only the config/state paths differ).
+# The same evidence shape that the solo apply and the follower use.
 from tests.test_active_speaker_baseline_profile import (
     _draft,
     _dac8x_topology,
@@ -95,7 +92,6 @@ def _patch_evidence(monkeypatch, tmp_path, topology, draft, preview):
 
     monkeypatch.setattr("jasper.active_speaker.measurement_emit.load_tuning_declaration",
                         lambda topology: declared_graph_fixture(topology, draft)[0])
-    # The re-proof uses the STRICT loader (fail-closed); patch that.
     monkeypatch.setattr(
         output_topology_mod, "load_output_topology_strict", lambda *a, **k: topology
     )
@@ -103,8 +99,6 @@ def _patch_evidence(monkeypatch, tmp_path, topology, draft, preview):
     monkeypatch.setattr(
         crossover_preview_mod, "build_crossover_preview", lambda *a, **k: preview
     )
-    # Leader-specific config/state/stash paths so nothing clobbers the solo
-    # baseline OR the active-follower arm's files.
     monkeypatch.setattr(
         alc, "CROSSOVER_CONFIG_PATH", str(tmp_path / "grouping_active_leader_crossover.yml")
     )
@@ -113,8 +107,7 @@ def _patch_evidence(monkeypatch, tmp_path, topology, draft, preview):
         alc, "LEADER_BAKE_CONFIG_PATH", str(tmp_path / "grouping_active_leader_bake.yml")
     )
     monkeypatch.setattr(alc, "LEADER_BAKE_PRIOR_STASH", str(tmp_path / "stash.txt"))
-    # The camilla#1 program bake reads the saved sound profile + trim. Stub them
-    # hermetically (a flat profile → File/pipe bake the verifier exempts).
+    # A flat profile, whose File/pipe bake the verifier exempts.
     monkeypatch.setattr(
         sound_profile_mod, "load_profile", lambda *a, **k: SoundProfile(enabled=False)
     )
@@ -122,12 +115,8 @@ def _patch_evidence(monkeypatch, tmp_path, topology, draft, preview):
         sound_settings_mod, "load_sound_settings", lambda *a, **k: object()
     )
     monkeypatch.setattr(sound_settings_mod, "output_trim_db", lambda *a, **k: 0.0)
-    # Snapcast precondition: pretend the binaries are installed (a dev machine has
-    # no snapserver/snapclient, which would otherwise fail-close the precheck).
+    # A dev machine has no snapserver/snapclient, and the precheck fails closed without them.
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    # Nothing in the precheck reads a coupling token any more: ADR-0100 left one
-    # transport, so `capture_kwargs_for_coupling` answers the ring
-    # unconditionally.
 
 
 def _fake_apply_dsp_config():
@@ -139,13 +128,7 @@ def _fake_apply_dsp_config():
     return _apply
 
 
-# --- the fail-closed GATE: build + RE-PROVE both instances --------------------
-
-
 def test_precheck_emits_reproves_both_configs(monkeypatch, tmp_path) -> None:
-    """Happy path: precheck builds camilla#2's driver-domain graph AND camilla#1's
-    program bake, RE-PROVES BOTH with the real classifier, and returns both
-    paths."""
     from jasper.route.grouping_ring import (
         GROUPING_RING_FORMAT,
         GROUPING_RING_PCM,
@@ -164,18 +147,17 @@ def test_precheck_emits_reproves_both_configs(monkeypatch, tmp_path) -> None:
     assert bake_path == alc.LEADER_BAKE_CONFIG_PATH
     assert crossover_path == alc.CROSSOVER_CONFIG_PATH
 
-    # camilla#2 driver-domain: grouping-ring capture, channel pick, NO program domain.
+    # camilla#2, the driver domain.
     crossover_yaml = Path(crossover_path).read_text(encoding="utf-8")
     assert "emit_active_speaker_driver_domain_config" in crossover_yaml
     assert "# program_channel=left" in crossover_yaml
-    # BOTH capture halves — see the twin assertion in the follower's precheck
-    # test: a wrong format on the raw ring PCM fails negotiation at open.
+    # Both halves: a wrong format on the raw ring PCM fails when it opens.
     leader_capture = yaml.safe_load(crossover_yaml)["devices"]["capture"]
     assert leader_capture["device"] == GROUPING_RING_PCM
     assert leader_capture["format"] == GROUPING_RING_FORMAT
-    assert "active_baseline_headroom" not in crossover_yaml  # leader bakes B/C
+    assert "active_baseline_headroom" not in crossover_yaml  # the leader bakes B/C
 
-    # camilla#1 program bake: File sink writing the snapfifo, NO Layer A.
+    # camilla#1, the program bake: no Layer A.
     bake_doc = yaml.safe_load(Path(bake_path).read_text(encoding="utf-8"))
     assert bake_doc["devices"]["playback"]["type"] == "File"
     assert bake_doc["devices"]["playback"]["filename"] == SNAPFIFO
@@ -185,24 +167,11 @@ def test_precheck_emits_reproves_both_configs(monkeypatch, tmp_path) -> None:
     )
 
 
-# --------------------------------------------------------------------------
-# T-8 — B1: the leader's camilla#1 program bake captures the ring.
-#
-# The route gate ADMITS a ring-armed active leader (its dac_content lane is
-# cleared, so the ring strands nothing there). That is what makes the bake
-# reachable, and the bake used to default its capture to the snd-aloop fan-in tap
-# — a device fan-in stopped writing the moment the ring was armed. camilla#1 is
-# the producer of the whole bond's audio, so a bake that captured that tap was a
-# SILENT GROUP with every daemon healthy. Gate and bake are not separable; these
-# pin the bake half.
-# --------------------------------------------------------------------------
-
-
 def test_leader_bake_captures_ring_a_and_keeps_the_snapfifo_sink(
     monkeypatch, tmp_path
 ) -> None:
-    """The bake captures Ring A at the box's resolved wire format — and its sink
-    is STILL the snapfifo `File`, never Ring B."""
+    """camilla#1 makes the audio of the whole bond: with a wrong capture the group is silent
+    while every daemon is healthy."""
     from jasper.fanin.coupling import RING_CAPTURE_DEVICE
     from jasper.route.ring_wire import resolve_ring_wire
     from jasper.grouping.snapfifo import SNAPFIFO
@@ -219,17 +188,15 @@ def test_leader_bake_captures_ring_a_and_keeps_the_snapfifo_sink(
     )
     assert bake["devices"]["capture"]["device"] == RING_CAPTURE_DEVICE
     assert bake["devices"]["capture"]["format"] == resolve_ring_wire().sample_format
-    # The capture half ONLY: the sink stays the pipe snapserver reads. Taking the
-    # resolver's playback half would point camilla#1 at Ring B and strand the
-    # leader — the failure the coupling gate was written to prevent.
+    # The sink stays the pipe that snapserver reads. The resolver's playback half would point
+    # camilla#1 at Ring B and strand the leader.
     assert bake["devices"]["playback"]["type"] == "File"
     assert bake["devices"]["playback"]["filename"] == SNAPFIFO
     assert bake["devices"]["enable_rate_adjust"] is False
 
 
 def test_precheck_fails_closed_on_a_corrupt_topology(monkeypatch, tmp_path) -> None:
-    """An unreadable topology.json (the 2026-05-23 filesystem-loss class) refuses
-    the bond under its own reason and emits neither config."""
+    """An unreadable topology.json is what a filesystem loss leaves."""
 
     topology = _dac8x_topology()
     draft = _draft(topology)
@@ -250,10 +217,27 @@ def test_precheck_fails_closed_on_a_corrupt_topology(monkeypatch, tmp_path) -> N
     assert not Path(alc.CROSSOVER_CONFIG_PATH).exists()
 
 
+@pytest.mark.parametrize("record", [b"\xff\xfe\x80", b"{cut off"])
+def test_a_damaged_applied_record_does_not_pair_on_the_declared_tune(monkeypatch, tmp_path, record) -> None:
+    """The declared tune has none of the measured trims, so it can play a driver louder."""
+    topology = _dac8x_topology()
+    draft = _draft(topology)
+    _patch_evidence(monkeypatch, tmp_path, topology, draft, build_crossover_preview(draft))
+    (tmp_path / "baseline.json").write_bytes(record)
+    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(tmp_path / "baseline.json"))
+    Path(alc.CROSSOVER_CONFIG_PATH).write_text("the paired graph")
+
+    with pytest.raises(alc.ActiveLeaderError) as exc:
+        asyncio.run(alc.precheck_active_leader(_cfg("left"), validate=_valid_config))
+
+    assert (exc.value.reason, exc.value.issues) == ("baseline_not_ready", ("grouping_applied_record_unreadable",))
+    assert Path(alc.CROSSOVER_CONFIG_PATH).read_text() == "the paired graph"
+
+
 def test_precheck_threads_pair_trim_into_leader_crossover(
     monkeypatch, tmp_path,
 ) -> None:
-    """The leader plays through camilla#2, so pair trim belongs in that graph."""
+    """The leader plays through camilla#2, so the pair trim belongs there."""
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
@@ -357,8 +341,7 @@ def test_pair_preserves_applied_tune_without_old_measurements(
 
 
 def test_precheck_refuses_unprovable_crossover_graph(monkeypatch, tmp_path) -> None:
-    """If camilla#2's emitted driver-domain graph cannot be re-proven, refuse to
-    bond (no full-range emit) — the bake re-prove is never reached."""
+    """No bond without a proven crossover: a full-range graph must never reach the tweeter."""
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
@@ -385,19 +368,15 @@ def test_precheck_refuses_unprovable_crossover_graph(monkeypatch, tmp_path) -> N
 def test_precheck_emit_gate_refusal_surfaces_as_leader_error(
     monkeypatch, tmp_path
 ) -> None:
-    """L0 emit-gate seam: if camilla#2's driver-domain emit REFUSES an unprotected
-    tweeter, the gate's ActiveSpeakerConfigError (a ValueError) is converted to
-    ActiveLeaderError (a RuntimeError) so the reconciler's `except RuntimeError`
-    fail-safe-to-solo path catches it (test_main_active_leader_precheck_failure_
-    falls_back_to_solo) instead of the oneshot crashing."""
+    """The emit gate refuses an unprotected tweeter with a ValueError. The reconciler's
+    fail-safe to solo catches only RuntimeError, so the arm must convert it."""
     import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
 
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
-    # Provoke the L0 gate: strip the tweeter high-pass from the baseline chain the
-    # driver-domain emitter uses, so the emitted graph is an unprotected tweeter.
+    # Without its high-pass the tweeter is unprotected, which provokes the gate.
     original = camilla_yaml._driver_baseline_filter_chain
 
     def _hp_stripped(preset, role, *args):
@@ -409,12 +388,10 @@ def test_precheck_emit_gate_refusal_surfaces_as_leader_error(
     with pytest.raises(alc.ActiveLeaderError) as exc:
         asyncio.run(alc.precheck_active_leader(_cfg("left"), validate=_valid_config))
     assert exc.value.reason == "driver_domain_emit_refused"
-    # It is a RuntimeError subclass — the type the reconciler fail-safe catches.
     assert isinstance(exc.value, RuntimeError)
 
 
 def test_precheck_refuses_unprovable_bake_graph(monkeypatch, tmp_path) -> None:
-    """A refused program bake prevents the leader from bonding."""
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
@@ -440,9 +417,7 @@ def test_precheck_refuses_unprovable_bake_graph(monkeypatch, tmp_path) -> None:
 
 
 def test_precheck_fails_closed_on_unreadable_topology(monkeypatch, tmp_path) -> None:
-    """A corrupt/unreadable topology.json (the filesystem-loss class) must make
-    precheck REFUSE — not fall through to an empty draft where a flat full-range
-    graph would re-prove allowed and reach the tweeter."""
+    """An empty draft would let a flat full-range graph pass and reach the tweeter."""
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
@@ -459,9 +434,7 @@ def test_precheck_fails_closed_on_unreadable_topology(monkeypatch, tmp_path) -> 
 
 
 def test_precheck_bad_channel_fails_closed_as_leader_error(monkeypatch, tmp_path) -> None:
-    """A single active 2-way leader plays ONE inter-speaker channel; stereo/sub
-    fail closed. The shared program_channel_for raises a follower-flavoured error
-    that the leader arm re-raises as ActiveLeaderError (reason preserved)."""
+    """An active 2-way leader plays one inter-speaker channel."""
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
@@ -474,13 +447,11 @@ def test_precheck_bad_channel_fails_closed_as_leader_error(monkeypatch, tmp_path
 
 
 def test_precheck_fails_closed_when_snapcast_missing(monkeypatch, tmp_path) -> None:
-    """JTS5 incident (2026-06-23): an active leader hosts the wire (snapserver) +
-    plays its own channel (snapclient)."""
+    """The leader hosts the wire (snapserver) and plays its own channel (snapclient)."""
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
-    # snapserver absent (snapclient present) — either-absent must fail closed.
     monkeypatch.setattr(
         shutil, "which",
         lambda name: None if name == "snapserver" else f"/usr/bin/{name}",
@@ -491,12 +462,7 @@ def test_precheck_fails_closed_when_snapcast_missing(monkeypatch, tmp_path) -> N
     assert exc.value.reason == "snapcast_unavailable"
 
 
-# --- late applies -------------------------------------------------------------
-
-
 def test_apply_bake_loads_camilla1_and_stashes(monkeypatch, tmp_path) -> None:
-    """apply_active_leader_bake swaps camilla#1 to the (pre-built) program bake
-    and stashes the prior solo-active config for the unwind."""
     monkeypatch.setattr(
         alc, "LEADER_BAKE_CONFIG_PATH", str(tmp_path / "grouping_active_leader_bake.yml")
     )
@@ -557,11 +523,7 @@ def test_apply_bake_live_proof_failure_rolls_back_before_unlock(
         asyncio.run(alc.apply_active_leader_bake(camilla_factory=lambda: cam))
 
     assert exc.value.reason == "bake_graph_unprovable"
-    # The reason TOKEN alone is not enough: reconcile logs `error=e`, which
-    # renders str(e) and never walks __cause__. This is THE outage site — the
-    # 2026-08-06 bonded pair died here, at `active_leader_bake_apply`, and the
-    # journal line was information-free. The identical fix was made at three
-    # raise sites and originally only one was pinned; this closes that gap.
+    # Reconcile logs str(e) and never walks __cause__, so the reason token is not enough.
     assert "candidate proof refused" in str(exc.value)
     assert cam.loaded == [alc.LEADER_BAKE_CONFIG_PATH, prior]
     assert role_stash.read_stash(alc.LEADER_BAKE_PRIOR_STASH) is None
@@ -569,8 +531,7 @@ def test_apply_bake_live_proof_failure_rolls_back_before_unlock(
 
 
 def test_apply_bake_does_not_stash_itself(monkeypatch, tmp_path) -> None:
-    """A re-reconcile where camilla#1 is ALREADY on the bake must not stash the
-    bake path (which the unwind would then never escape)."""
+    """From a stash of the bake itself, the unwind would never escape."""
     monkeypatch.setattr(
         alc, "LEADER_BAKE_CONFIG_PATH", str(tmp_path / "grouping_active_leader_bake.yml")
     )
@@ -583,8 +544,7 @@ def test_apply_bake_does_not_stash_itself(monkeypatch, tmp_path) -> None:
 
 
 def test_seed_crossover_statefile_points_at_driver_domain(monkeypatch, tmp_path) -> None:
-    """The arm-time re-seed points camilla#2's statefile at the re-proven
-    driver-domain config — closing the B1 seam (the install seed is flat)."""
+    """The install seed is flat."""
     from jasper.active_speaker.environment import parse_camilla_statefile_config_path
 
     monkeypatch.setattr(
@@ -598,9 +558,6 @@ def test_seed_crossover_statefile_points_at_driver_domain(monkeypatch, tmp_path)
     assert written == str(statefile)
     text = statefile.read_text(encoding="utf-8")
     assert parse_camilla_statefile_config_path(text) == alc.CROSSOVER_CONFIG_PATH
-
-
-# --- unbond restore (re-proven active baseline, never passive) ----------------
 
 
 def _patch_restore_reproof(monkeypatch, *, allowed: bool):
@@ -626,8 +583,6 @@ def _patch_restore_reproof(monkeypatch, *, allowed: bool):
 
 
 def test_restore_prefers_leader_stash(monkeypatch, tmp_path) -> None:
-    """Unbond restores camilla#1 from the LEADER stash (the shared ladder, leader
-    paths) — re-proven, then loaded; the stash is cleared on success."""
     monkeypatch.setattr(
         alc, "LEADER_BAKE_CONFIG_PATH", str(tmp_path / "grouping_active_leader_bake.yml")
     )
@@ -656,9 +611,7 @@ def test_restore_prefers_leader_stash(monkeypatch, tmp_path) -> None:
 def test_restore_refuses_unprovable_candidate_never_loads_passive(
     monkeypatch, tmp_path,
 ) -> None:
-    """The 'never a passive graph' promise: if the stashed candidate cannot be
-    re-proven (corrupt / flat — the filesystem-loss class), restore REFUSES to
-    load it onto the active sink and leaves camilla#1 on its current safe graph."""
+    """Never a passive graph on the active sink: camilla#1 stays on its current safe graph."""
     monkeypatch.setattr(
         alc, "LEADER_BAKE_CONFIG_PATH", str(tmp_path / "grouping_active_leader_bake.yml")
     )
@@ -678,8 +631,7 @@ def test_restore_refuses_unprovable_candidate_never_loads_passive(
 
 
 def test_restore_noop_when_solo_box(monkeypatch, tmp_path) -> None:
-    """A solo-active box that was never an active leader (no leader stash, camilla
-    not on the bake config) must not churn camilla#1."""
+    """A box that never led a bond has no leader stash."""
     monkeypatch.setattr(
         alc, "LEADER_BAKE_CONFIG_PATH", str(tmp_path / "grouping_active_leader_bake.yml")
     )

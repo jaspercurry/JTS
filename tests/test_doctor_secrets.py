@@ -35,8 +35,7 @@ def _comp(directory: Path, *files: str, group: str = "jasper-secrets") -> sc.Sec
 
 
 def _group_name(st: os.stat_result) -> str:
-    """The real group name of a tmp path — used where a test needs the dir/file to
-    BE the compartment group (the host's tmp group stands in for jasper-secrets)."""
+    """The host's tmp group stands in for the compartment group."""
     return grp.getgrgid(st.st_gid).gr_name
 
 
@@ -53,25 +52,20 @@ def _mk_file(path: Path, mode: int) -> os.stat_result:
     return path.stat()
 
 
-# --------------------------------------------------------------------------- #
-# _file_over_exposed_to / _file_unreadable_by — the two sides
-# --------------------------------------------------------------------------- #
 def test_file_over_exposed_world_bit(tmp_path: Path):
     st = _mk_file(tmp_path / "voice_keys.env", 0o644)  # o+r
-    # No non-members at all, yet the world bit alone is over-exposure.
+    # No non-members, yet the world bit alone is over-exposure.
     assert sc._file_over_exposed_to(st, []) == ["world"]
 
 
 def test_file_over_exposed_to_nonmember_sharing_broad_group(tmp_path: Path):
-    """0640 but the file's group is one a NON-member holds (the 'regressed back to
-    group jasper' shape) → that non-member can read → exposed."""
+    """A secret back in a broad group such as jasper is readable by a non-member."""
     st = _mk_file(tmp_path / "voice_keys.env", 0o640)
     nonmember = _ident(999_999, {st.st_gid}, "jasper-input")  # shares the file group
     assert "jasper-input" in sc._file_over_exposed_to(st, [nonmember])
 
 
 def test_file_not_exposed_when_group_is_compartment_only(tmp_path: Path):
-    """0640 group the non-member does NOT hold, no o-bits → not exposed."""
     st = _mk_file(tmp_path / "voice_keys.env", 0o640)
     nonmember = _ident(999_999, {777_777}, "jasper-input")
     assert sc._file_over_exposed_to(st, [nonmember]) == []
@@ -89,9 +83,6 @@ def test_file_readable_by_member_on_0640(tmp_path: Path):
     assert sc._file_unreadable_by(st, [member]) == []
 
 
-# --------------------------------------------------------------------------- #
-# _classify_compartment — aggregate verdict
-# --------------------------------------------------------------------------- #
 def test_absent_dir_is_skipped_not_configured(tmp_path: Path):
     comp = _comp(tmp_path / "jasper-secrets", "voice_keys.env")
     result = sc._classify_compartment(
@@ -136,8 +127,7 @@ def test_world_readable_file_fails_over_exposure(tmp_path: Path):
 
 
 def test_broad_group_file_fails_over_exposure(tmp_path: Path):
-    """A secret whose group a NON-member holds (e.g. regressed to `jasper`) FAILs
-    even at 0640 — privsep's one-sided 'readable' check would PASS this."""
+    """Even at 0640: privsep's one-sided 'readable' check would PASS this."""
     d = tmp_path / "jasper-secrets"
     _mk_dir(d, 0o2770)
     f_st = _mk_file(d / "voice_keys.env", 0o640)
@@ -165,7 +155,6 @@ def test_unreadable_secret_warns_availability(tmp_path: Path):
 
 
 def test_fail_outranks_warn(tmp_path: Path):
-    """An over-exposed file + an unreadable file → FAIL, with the warning counted."""
     d = tmp_path / "jasper-secrets"
     _mk_dir(d, 0o2770)
     _mk_file(d / "voice_keys.env", 0o644)  # over-exposed
@@ -265,9 +254,6 @@ def test_reports_never_contain_the_secret_value(tmp_path: Path):
     assert "SECRET-VALUE-NEVER-IN-OUTPUT" not in result.detail
 
 
-# --------------------------------------------------------------------------- #
-# Decorated checks — total off the Pi (systemctl unavailable / absent dirs)
-# --------------------------------------------------------------------------- #
 def test_decorated_checks_skip_without_systemctl(monkeypatch):
     monkeypatch.setattr(sc.privsep, "unit_runtime_identity", lambda unit: None)
     for fn in (
@@ -280,8 +266,7 @@ def test_decorated_checks_skip_without_systemctl(monkeypatch):
 
 
 def test_decorated_checks_skip_absent_compartment(monkeypatch):
-    """systemctl 'available' but the real compartment dirs don't exist on the test
-    host → skipped 'not present' (the nothing-configured path), never a raise."""
+    """The real compartment dirs do not exist on the test host."""
     monkeypatch.setattr(sc, "_systemctl_available", lambda: True)
     monkeypatch.setattr(
         sc,
@@ -297,29 +282,19 @@ def test_decorated_checks_skip_absent_compartment(monkeypatch):
         assert result.reason == sc.REASON_COMPARTMENT_ABSENT
 
 
-# --------------------------------------------------------------------------- #
-# COMPARTMENTS manifest vs the committed systemd units
-#
-# COMPARTMENTS hardcodes which non-root daemons are MEMBERS of each Phase 4
-# compartment — the availability side of the two-sided contract. Non-members
-# are derived as the rest of privsep's Tier-A universe, so the confidentiality
-# side depends on that membership being right too. These pin the manifest
-# against the unit files so a unit edit cannot silently desync it.
-# --------------------------------------------------------------------------- #
+# COMPARTMENTS names the member daemons by hand, and every other Tier-A unit counts as a
+# non-member, so a unit edit must not desync it.
 ROOT = Path(__file__).resolve().parents[1]
 
-# The two Phase 4 compartments. Adding a third must be a conscious edit here.
+# A third compartment must be a conscious edit here.
 _EXPECTED_COMPARTMENT_GROUPS = frozenset({"jasper-secrets", "jasper-intsecrets"})
 
-# privsep already pins the five Tier-A non-root daemons (and their canonical
-# non-root unit files) against the units; reuse it as the universe so the two
-# checks can't disagree about which daemons exist.
+# privsep owns the list of Tier-A non-root daemons: one universe for both checks.
 _TIER_A_UNIT_FILE = {s.unit: s.unit_file for s in privsep.MANIFEST}
 
 
 def _supp_groups(unit_file: Path) -> set[str]:
-    """The union of every ``SupplementaryGroups=`` line in a unit file (systemd
-    unions them). Mirrors ``test_doctor_privsep._unit_identity``."""
+    """systemd unions the ``SupplementaryGroups=`` lines of a unit."""
     return set(values_for(unit_file.read_text(), "SupplementaryGroups"))
 
 
@@ -358,9 +333,6 @@ def test_compartment_groups_are_created_by_install():
 
 
 def test_members_mirror_the_units_supplementary_groups():
-    """Each compartment's members == the Tier-A units whose effective identity
-    carries that compartment group.
-    """
     for comp in COMPARTMENTS:
         from_units = {
             unit
@@ -383,9 +355,7 @@ def test_members_are_real_tier_a_units():
 
 
 def test_no_unit_joins_a_compartment_group_without_membership():
-    """Scan every deploy unit: any unit with effective access to a compartment
-    group MUST be a declared member.
-    """
+    """Every deploy unit counts, not only the Tier-A ones."""
     members_by_group = {c.group: set(c.member_units) for c in COMPARTMENTS}
     offenders: list[str] = []
     for unit_file in sorted(ROOT.glob("deploy/**/*.service")):
@@ -440,10 +410,9 @@ def test_secret_files_live_under_their_compartment_dir(monkeypatch):
 def test_audited_paths_follow_the_env_overrides(
     tmp_path, monkeypatch, group, overrides, shadowed_defaults, expected_globs,
 ):
-    """The Spotify and Google registry/cache paths are env-overridable, so the
-    audit must stat the files the box actually uses — a registry written under
-    an override lands outside the setgid compartment dir, exactly the exposure
-    this check exists to catch."""
+    """The audit must stat the files that the box uses: a registry written under an
+    override lands outside the setgid compartment dir, the exposure that this check
+    exists to catch."""
     overridden = {}
     for var, name in overrides.items():
         overridden[var] = str(tmp_path / name)
@@ -474,8 +443,8 @@ def test_audited_paths_follow_the_env_overrides(
 
 
 def test_member_units_are_non_root():
-    """A compartment member that runs as root would make the availability check
-    vacuous (root reads everything)."""
+    """Root reads everything, so a root member would make the availability check
+    vacuous."""
     for comp in COMPARTMENTS:
         for unit in comp.member_units:
             user = _user(ROOT / _TIER_A_UNIT_FILE[unit])

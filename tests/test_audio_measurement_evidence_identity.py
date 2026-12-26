@@ -9,7 +9,6 @@ import pytest
 from jasper.audio_measurement.evidence_identity import (
     ArtifactIdentity,
     EvidenceIdentityError,
-    NormalizedActiveRawIdentity,
     json_fingerprint,
 )
 
@@ -26,28 +25,6 @@ def _artifact(path: str, char: str) -> ArtifactIdentity:
         sha256=_hash(char),
         byte_size=2048,
     )
-
-
-def test_normalized_active_raw_is_a_typed_content_identity():
-    active_raw = {
-        "devices": {"volume_limit": -12.0},
-        "pipeline": [{"type": "Filter", "channels": [0]}],
-    }
-    normalized = NormalizedActiveRawIdentity(active_raw)
-
-    assert normalized.normalization_domain == "camilladsp_active_raw"
-    assert normalized.normalization_algorithm_version == "1"
-
-
-def test_graph_identity_rejects_wrong_domain_and_algorithm():
-    active_raw = {"devices": {"volume_limit": -12.0}}
-    with pytest.raises(EvidenceIdentityError, match="normalization domain"):
-        NormalizedActiveRawIdentity(active_raw, normalization_domain="yaml_file")
-    with pytest.raises(EvidenceIdentityError, match="normalization algorithm"):
-        NormalizedActiveRawIdentity(
-            active_raw,
-            normalization_algorithm_id="unspecified",
-        )
 
 
 @pytest.mark.parametrize(

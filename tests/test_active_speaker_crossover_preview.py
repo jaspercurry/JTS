@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -437,6 +438,17 @@ def test_a_corner_below_the_declared_low_limit_is_disclosed_here_and_refused_at_
     assert "crossover_below_declared_protection_floor" in codes
     assert crossover["proposed_frequency_hz"] == 1400
     assert crossover["declared_protection_floor_hz"] == 1600
+
+
+@pytest.mark.parametrize(("style", "named"), [("dome_tweeter", ["2500", "3000"]), (None, ["2500"])])
+def test_a_low_limit_is_compared_with_a_type_default_only_when_the_type_is_known(style, named) -> None:
+    raw = _topology().to_dict()
+    raw["speaker_groups"][0]["channels"][1]["driver_style"] = style
+
+    payload = build_crossover_preview(_draft(topology=OutputTopology.from_mapping(raw)))
+
+    issue, = [issue for issue in _crossover(payload)["issues"] if issue["code"] == "low_limit_below_style_default"]
+    assert re.findall(r"(\d+) Hz", issue["message"]) == named
 
 
 def test_an_undeclared_low_limit_neither_blocks_nor_invents_a_floor() -> None:

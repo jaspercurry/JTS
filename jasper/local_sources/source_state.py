@@ -30,7 +30,7 @@ from jasper.fanin.status import (
 if TYPE_CHECKING:
     from jasper.platform.status_types import FaninStatus
 
-logger = logging.getLogger("jasper.source_state")
+logger = logging.getLogger(__name__)
 
 
 MPRIS_DEST = "org.mpris.MediaPlayer2.ShairportSync"

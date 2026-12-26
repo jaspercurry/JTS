@@ -240,7 +240,7 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
     assert speaker["driver"]["bounds"]["passbands_hz"] == {role: list(band) for role, band in expected.items()}
     bounds = speaker["driver"]["bounds"]
     assert set(bounds["boost_headroom"]) == set(expected)
-    # The blend door publishes no boost ceiling: one bound, gain <= 0, in its bounds and its schema.
+    # The blend door only cuts: its one gain bound is 0 dB.
     section = speaker["blend"]
     assert set(section["bounds"]) == {"freq_hz", "q_range", "max_gain_db", "boost_route"}
     route = section["bounds"]["boost_route"]
@@ -261,8 +261,8 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
 
 
 def _floor_contract(recommended, bands, preset_floor, woofer_band=(40, 5000)) -> tuple[dict, ActiveSpeakerPreset]:
-    """The topology contract of a stereo 2-way whose tweeter targets declare ``recommended`` (one value, or one per
-    target) and these band edges, on a base whose gate carries ``preset_floor``."""
+    """``recommended`` and ``bands`` hold one value per tweeter target; a single
+    ``recommended`` goes to both."""
     box = _active_topology("stereo", "active_2_way")
     woofer = {"role": "woofer", **({"measurement_band_hz": list(woofer_band)} if woofer_band else {})}
     rows = bind_role_rows(box, [woofer, {"role": "tweeter"}])
@@ -305,9 +305,8 @@ def _door(contract: dict, fc_hz: float, order: int = 4) -> str | list[str]:
         "no-woofer-band"])
 def test_the_crossover_floor_is_the_gates_floor_else_the_tweeter_band(
         recommended, bands, preset_floor, floor, band_low, woofer_band):
-    """ADR-0471: ``schema`` prints the floor the door refuses below: the emit gate's (the hard limit) when one is
-    declared, else the tweeter band's low edge. Every tweeter target's band is required: without one the section is
-    unavailable and every corner is refused."""
+    """ADR-0471: the hard limit is the emit gate's floor, else the low edge of the tweeter band. Without the band
+    of every tweeter target there is no limit, so the section is unavailable."""
     contract, preset = _floor_contract(recommended, bands, preset_floor, woofer_band)
     assert (contract["status"], contract["bounds"]["fc_floor_hz"]) == ("available" if floor else "unavailable", floor)
     assert contract["advisory_thresholds"]["tweeter_band_low_hz"] == band_low
@@ -370,7 +369,7 @@ def test_the_floor_is_the_higher_typed_minimum_and_a_typed_minimum_is_never_advi
 
 
 def _topology_contract(slopes=(None, None), tops=(5000.0, 5000.0)) -> dict:
-    """The topology contract of a 2-way whose woofer and tweeter targets (one per side) declare these values."""
+    """Each tuple holds one value per side."""
     box = _active_topology("stereo" if len(slopes) == 2 else "mono", "active_2_way")
     rows = bind_role_rows(box, [{"role": "woofer"},
                                 {"role": "tweeter", "recommended_highpass_hz": 1500.0, "measurement_band_hz": [1500, 20000]}])
@@ -434,7 +433,7 @@ def test_a_corner_below_the_floor_is_refused_by_the_door_with_its_numbers(round_
 
 
 def test_a_refusal_of_a_document_naming_a_base_leads_to_that_base_s_contract(round_bank, tmp_path, monkeypatch, capsys):
-    """The ``schema`` lead names the base the document named, so it prints the limit the door refused on."""
+    """The lead must print the limit that the door refused on."""
     bank, _ = round_bank
     root = tmp_path / "tunes"
     raw = _two_way_preset()
@@ -457,7 +456,7 @@ def test_a_refusal_of_a_document_naming_a_base_leads_to_that_base_s_contract(rou
 
 
 def _mono_declaration(tweeter: float | None, woofer: float | None = None) -> dict:
-    """A mono 2-way declaration whose drivers declare these protection floors (None: none)."""
+    """The arguments are protection floors in Hz."""
     rows = [{"role": "woofer", "target_id": "mono:woofer", "measurement_band_hz": [40, 4000]},
             {"role": "tweeter", "target_id": "mono:tweeter", "measurement_band_hz": [1000, 20000]}]
     for row, floor in zip(rows, (woofer, tweeter)):
@@ -533,7 +532,6 @@ def test_a_floor_raised_after_the_bank_refuses_at_check_and_save(raised, round_b
 
 
 def measure_take(low_hz: float | None, high_hz: float | None, *, driver: str | None = None) -> dict:
-    """A kept MEASURE take whose gated curves bank one trusted band."""
     band = asdict(TrustedBand(low_hz=low_hz, high_hz=high_hz))
     return {"selected": True, "phase": "measure", "pose": {"driver": driver},
             "curves": [{"role": role, "window": "gated", "trusted_band": band} for role in ("woofer", "tweeter")]}
@@ -847,7 +845,7 @@ def test_speaker_contract_publishes_playback_cost_with_unreadable_measurements(r
 
 @pytest.mark.parametrize("rear", [False, True])
 def test_the_contract_spends_what_the_emitted_graph_attenuates(rear):
-    """#5909 D2: the base's spend is its emitted charge, rear stage included."""
+    """The base spends the charge of its emitted graph, rear stage included."""
     candidate = _candidate(
         preset=_rear_pair("mono")[0] if rear else None, rear_calibration=_rear_document() if rear else None,
         linearization={"woofer": {"filters": [{"biquad_type": "Peaking", "freq": 100.0, "q": 1.0, "gain": 4.0}]}},
@@ -861,8 +859,7 @@ def test_the_contract_spends_what_the_emitted_graph_attenuates(rear):
 
 @pytest.mark.parametrize("trim_db, charge_db", [(0.0, 5.0), (-2.0, 3.0), (-6.0, 0.0)])
 def test_a_one_way_trim_nets_the_boost_it_follows(trim_db, charge_db):
-    """#5909: a one-way +4 dB boost charges 5.0 / 3.0 / 0.0 dB at trims 0 / -2 / -6 dB in the
-    emitted graph, in the contract and in composition's judgment (ADR-0385)."""
+    """The emitted graph, the contract and the composer must agree on the charge (ADR-0385)."""
     candidate = _candidate(preset=_one_way_preset(), trims={"full_range": trim_db}, linearization={
         "full_range": {"filters": [{"biquad_type": "Peaking", "freq": 1000.0, "q": 1.0, "gain": 4.0}]}})
     graph = yaml.safe_load(compile_candidate_config(candidate, playback_device="null"))
@@ -872,7 +869,7 @@ def test_a_one_way_trim_nets_the_boost_it_follows(trim_db, charge_db):
 
 
 def test_an_exhausted_base_spends_the_charge_the_emitter_refused():
-    """#5909: past the ceiling, the contract and the fit read the charge the emitter refused."""
+    """Past the ceiling, the contract and the fit read the charge that the emitter refused."""
     candidate = _candidate(linearization={"woofer": {"filters": [
         {"biquad_type": "Peaking", "freq": 900.0, "q": 1.0, "gain": 45.0}]}})
     with pytest.raises(ProgramHeadroomExhausted) as refused:
@@ -887,8 +884,8 @@ def test_an_exhausted_base_spends_the_charge_the_emitter_refused():
 
 
 def test_a_round_without_a_candidate_charges_no_base_and_never_touches_the_bank(round_bank, monkeypatch):
-    """#5909: the packet is built from the round's banked inputs alone (ADR-0371), even when
-    the applied tune names a banked candidate."""
+    """The packet comes from the round's banked inputs alone (ADR-0371), even when the
+    applied tune names a banked candidate."""
     bank, session = round_bank
     (session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY/candidate.json").unlink()
     (bank / "applied-profile.json").write_text(json.dumps({
@@ -909,8 +906,7 @@ def test_a_round_without_a_candidate_charges_no_base_and_never_touches_the_bank(
 
 
 def test_a_base_the_emitter_refuses_names_its_code_and_the_packet_still_builds(round_bank):
-    """#5909: the contract publishes no charge for a base the emitter refuses, with the refusal's
-    code, and the round's packet builds; the fit refuses with that code."""
+    """The contract names the emitter's refusal code and no charge; the fit refuses with that code."""
     bank, session = round_bank
     boost = {"biquad_type": "Peaking", "freq": 1000.0, "q": 1.0, "gain": 1.0}
     candidate = replace(_candidate(), blend_correction=[boost])
@@ -1040,7 +1036,7 @@ def _gain(value):
 _NYQUIST_HZ = 24000.0
 _HIGHPASS = {"type": "Highpass", "q": 0.7}
 
-#: ``(edit, reader accepts)``: each bound's edge, inside and out.
+#: ``(edit, reader accepts)``.
 _EDGES = {
     "chain_gain_floor_inside": (_gain(rear_cal.MIN_CHAIN_GAIN_DB), True),
     "chain_gain_floor_outside": (_gain(rear_cal.MIN_CHAIN_GAIN_DB - 0.01), False),
@@ -1077,7 +1073,6 @@ _EDGES = {
 
 @pytest.mark.parametrize("name", sorted(_EDGES))
 def test_the_rear_contract_schema_and_the_reader_agree(name):
-    """The same documents, good and bad, through the reader and the published schema."""
     edit, accepted = _EDGES[name]
     document = rear_recipe_document()
     edit(document)
@@ -1102,8 +1097,7 @@ def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
 
 @pytest.mark.parametrize("declared", [True, False], ids=["declared", "undeclared"])
 def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(tmp_path, capsys, monkeypatch, declared):
-    """The contract's recipe is computed from the round's banked cabinet and the base's sides; the bank's stored
-    contract digest carries the recipe ``contract --round`` shows (ADR-0479)."""
+    """The recipe comes from the round's banked cabinet and the base's sides (ADR-0479)."""
     root = pair_round(tmp_path)
     geometry = DeclaredGeometry.load(root / "declared-geometry.json")
     if not declared:
@@ -1117,7 +1111,7 @@ def test_a_pair_rounds_packet_and_contract_carry_the_rear_recipe_of_its_cabinet(
     assert rear["recipe"] == rear_recipe(geometry, sides=1, sample_rate=DEFAULT_SAMPLE_RATE)
     assert packet[EVIDENCE_KEY]["contracts"]["rear"] == contract_digests({"rear": rear})["rear"]
     assert contract_currency(round_inputs(root))["contract_current"] is True
-    # The short answer starts the agent from the recipe, the one document the rear door reads as it is.
+    # The recipe is the one document that the rear door reads as it is.
     assert tune.main(["schema", "rear_calibration", "--round", str(root)]) == 0
     printed = capsys.readouterr().out
     short = json.loads(printed)

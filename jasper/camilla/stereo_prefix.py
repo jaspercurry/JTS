@@ -51,7 +51,7 @@ from jasper.camilla.emit import (
     fmt,
 )
 
-logger = logging.getLogger("jasper.camilla_stereo_prefix")
+logger = logging.getLogger(__name__)
 
 
 def emit_filter_spec(spec: FilterSpec) -> list[str]:

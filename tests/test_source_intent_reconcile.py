@@ -584,17 +584,14 @@ def test_production_status_reader_rejects_writable_parent(tmp_path, monkeypatch)
     assert result.detail == "completion status ownership is unsafe"
 
 
-def test_public_reader_fails_strictly_on_bad_or_unknown_keys(tmp_path):
-    bad_value = _write(tmp_path, f"{_key(Source.AIRPLAY)}=maybe\n")
-    with pytest.raises(RuntimeError):
-        source_intent.read_source_intents(bad_value)
-    assert _problem_events(bad_value) == [
-        ("source_intent.bad_value", Source.AIRPLAY),
-    ]
-    unknown = _write(tmp_path, "JASPER_SOURCE_INTENT_SSHD_SERVICE=enabled\n")
-    with pytest.raises(RuntimeError):
-        source_intent.read_source_intents(unknown)
-    assert _problem_events(unknown) == [("source_intent.rejected_unit", None)]
+def test_a_malformed_value_reads_as_off_for_its_source_only(tmp_path):
+    env = _write(
+        tmp_path,
+        f"{_key(Source.AIRPLAY)}=maybe\nJASPER_SOURCE_INTENT_SSHD_SERVICE=enabled\n",
+    )
+    intents = source_intent.read_source_intents(env)
+    assert intents[Source.AIRPLAY] is False
+    assert intents[Source.SPOTIFY] is True
 
 
 def test_per_source_reader_fails_only_the_affected_source(tmp_path):

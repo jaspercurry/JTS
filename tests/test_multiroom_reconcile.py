@@ -22,6 +22,7 @@ from jasper.route.ring_assets import (
 from jasper.grouping.config import local_sources_parked
 from tests._bonded_member import bonded_grouping_env
 from tests._log_events import event_field_maps, event_fields, event_records
+from tests.active_speaker_fixtures import _full_range_stereo
 from tests.multiroom_reconcile_fixtures import (
     _disabled,
     _follower,
@@ -30,6 +31,7 @@ from tests.multiroom_reconcile_fixtures import (
     _patch_active_leader,
     _patch_main_io,
 )
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 from jasper.platform import systemd_probe
 from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
@@ -66,8 +68,6 @@ from jasper.multiroom.reconcile_plan import (
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import save_output_topology
 
-
-# ---------- one row per bond shape: everything the pure planners derive ----------
 
 SERVER_KEY = "JASPER_SNAPSERVER_ARGS"
 CLIENT_KEY = "JASPER_SNAPCLIENT_ARGS"
@@ -146,8 +146,6 @@ def test_the_args_file_is_published_whole_or_not_at_all(tmp_path, monkeypatch):
     assert target.read_text().startswith(f"{SERVER_KEY}=--stream.source")
 
 
-# ---------- main(): one row per role and fault, whole pass compared ----------
-
 SOURCES = "start-owner:jasper-source-intent-reconcile.service"
 AEC_KICK = "restart:jasper-aec-reconcile.service:no_block"
 VOICE_KICK = "try-restart:jasper-voice.service:no_block"
@@ -169,8 +167,6 @@ def _note(order, entry, result=None):
 
 @dataclasses.dataclass
 class _Box:
-    """The seams one fault row may move, over one recorded pass."""
-
     mp: pytest.MonkeyPatch
     order: list[str]
 
@@ -194,7 +190,7 @@ class _Box:
 
 
 def _pass(monkeypatch, tmp_path, cfg, box=PASSIVE, fault=None):
-    """One main() pass: exit code, ordered effects, files, status record."""
+    """Exit code, ordered effects, files, status record."""
     _target, order = _patch_main_io(monkeypatch, tmp_path, cfg)
     monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: box)
     monkeypatch.setattr(
@@ -274,9 +270,8 @@ SOLO_FIRST = ["write", "camilla_restore_check", "apply", SOURCES]
     ],
 )
 def test_a_passive_box_pass(tmp_path, monkeypatch, cfg, fault, rc, order):
-    """The order is load-bearing: files, outputd, units, then CamillaDSP, whose
-    File sink needs snapserver as its reader. `apply` itself asserts that the
-    args file exists."""
+    """Files, outputd, units, then CamillaDSP: its File sink needs snapserver as its
+    reader."""
     got = _pass(monkeypatch, tmp_path, cfg, fault=fault)
     assert got[:2] == (rc, order)
     if not order:
@@ -341,7 +336,6 @@ LEADER_UNBOND = ["disable_camilla2", "write", "leader_restore", "apply", SOURCES
 
 
 def _arm(until, *then):
-    """The arm sequence up to and including ``until``, then ``then``."""
     return [*ARM[: ARM.index(until) + 1], *then]
 
 
@@ -363,7 +357,7 @@ UNPROVABLE = _refuse(
             alc_mod, "precheck_active_leader_sync",
             alc_mod.ActiveLeaderError("crossover_graph_unprovable", "nope")), 1,
          SOLO_FALLBACK, (False, False, "crossover_graph_unprovable", True)),
-        # JTS5 incident: camilla#1 stays on the DAC, so camilla#2 never arms.
+        # jts5 incident: camilla#1 stays on the DAC, so camilla#2 never arms.
         ("bake-fails", _leader(), ACTIVE, _refuse(
             alc_mod, "apply_active_leader_bake_sync", RuntimeError("x")), 1,
          _arm("ensure:jasper-camilla.service:active-leader-bake", "stream_binding", SOURCES),
@@ -373,7 +367,7 @@ UNPROVABLE = _refuse(
          _arm("seed", "stream_binding", SOURCES), (True, False, "", True)),
         ("camilla1-cannot-start", _leader(), ACTIVE, _answer("_ensure_unit_active", False), 1,
          _arm("disable_camilla2", "stream_binding", SOURCES), (True, False, "", True)),
-        # JTS5 incident: no snapserver means the bake's File sink has no reader.
+        # jts5 incident: without snapserver the bake's File sink has no reader.
         ("snapserver-down", _leader(), ACTIVE, _answer("_unit_is_active", False), 1,
          _arm("disable_camilla2", "stream_binding", SOURCES), (True, False, "", True)),
         # jts3 EBUSY incident: a baked camilla#1 may still hold the ACTIVE ring.
@@ -415,8 +409,8 @@ UNPROVABLE = _refuse(
 def test_an_active_box_pass(
     tmp_path, monkeypatch, caplog, cfg, box, fault, rc, order, status,
 ):
-    """The gate runs before the units; the CamillaDSP swap runs after them; an
-    unproven state leaves the running graph alone."""
+    """The gate runs before the units, the CamillaDSP swap after them; an unproven
+    state leaves the running graph alone."""
     got = _pass(monkeypatch, tmp_path, cfg, box, fault)
     record = got[3]
     assert got[:2] == (rc, order)
@@ -446,8 +440,6 @@ def test_a_grant_that_cannot_be_written_leaves_the_prior_deny(tmp_path, monkeypa
     assert (rc, status["local_sources_allowed"]) == (1, False)
 
 
-# ---------- decide_role: the pre-apply role/permission decision table ----------
-
 ROLE_FLAGS = (
     "active", "active_leader", "passive_leader", "active_speaker_leader", "active_follower",
     "active_endpoint", "box_is_active", "transitioning_from_parked_role",
@@ -476,21 +468,19 @@ def test_decide_role_decision_table(cfg, box, prior, true_flags):
 
 
 def test_outputd_grouping_env_active_endpoint_clears_dac_content():
-    """An ACTIVE follower disables outputd's dac_content ChannelPick — camilla
-    owns the channel-pick + split, so outputd runs its normal active sink."""
+    """camilla owns the channel pick and the split, so outputd runs its normal sink."""
     from jasper.fanin.tts_routing import OUTPUTD_TTS_SOCKET_ENV
 
     active = bonded_grouping_env(_follower(), active_endpoint=True)
-    assert DAC_CONTENT_LANE_ENV not in active  # cleared (no dac_content)
+    assert DAC_CONTENT_LANE_ENV not in active
     assert OUTPUTD_TTS_SOCKET_ENV not in active
     dumb = bonded_grouping_env(
         _follower(), active_endpoint=False, flat_output_allowed=True
     )
-    assert dac_content_lane_marker_armed(dumb)  # dumb member arms the lane
+    assert dac_content_lane_marker_armed(dumb)
 
 
 def test_topology_changes_revoke_dac_bypass_without_deleting_bond_intent():
-    """Reset and active-layout save both close a bonded passive DAC bypass."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
 
     bonded = _follower()
@@ -507,54 +497,18 @@ def test_topology_changes_revoke_dac_bypass_without_deleting_bond_intent():
     assert assemble_args(bonded, active_endpoint=True)[CLIENT_KEY]
 
 
-def _passive_channel(role: str, index: int, **extra) -> dict:
-    channel = {"role": role, "physical_output_index": index, "identity_verified": True}
-    channel.update(extra)
-    return channel
-
-
-def _mains(*, protected: bool = False) -> list[dict]:
-    left = _passive_channel(
-        "full_range",
-        0,
-        **(
-            {"protection_required": True,
-             }
-            if protected
-            else {}
-        ),
-    )
-    return [
-        {"id": "left", "label": "Left", "kind": "left",
-         "mode": "full_range_passive", "channels": [left]},
-        {"id": "right", "label": "Right", "kind": "right",
-         "mode": "full_range_passive", "channels": [_passive_channel("full_range", 1)]},
-    ]
-
-
-_MAIN_ROUTING = {"main_left_group_id": "left", "main_right_group_id": "right"}
-
-
 def _topology_passive_stereo():
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(_mains(), _MAIN_ROUTING)
+    return _full_range_stereo()
 
 
 def _topology_subwoofer_with_passive_mains():
-    from tests.active_speaker_fixtures import _topology
-
-    groups = _mains() + [
-        {"id": "sub", "label": "Sub", "kind": "subwoofer", "mode": "subwoofer",
-         "channels": [_passive_channel("subwoofer", 2)]},
-    ]
-    return _topology(groups, {**_MAIN_ROUTING, "subwoofer_group_ids": ["sub"]})
+    return saved_topology(saved_group("left"), saved_group("right", first=1), saved_group("subwoofer", first=2),
+                          hardware=saved_hardware(card_id="DAC8"))
 
 
 def _topology_protected_full_range():
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(_mains(protected=True), _MAIN_ROUTING)
+    return saved_topology(saved_group("left", protection_required=True), saved_group("right", first=1),
+                          hardware=saved_hardware(card_id="DAC8"))
 
 
 def _topology_active_2way():
@@ -576,10 +530,8 @@ def _topology_active_2way():
 def test_outputd_direct_dac_paths_follow_one_topology_predicate(
     monkeypatch, tmp_path, build_topology, direct_dac_paths_allowed,
 ):
-    """outputd's OWN paths to the DAC — the post-graph TTS mixer and the
-    dac-content ChannelPick lane — arm on ONE answer.
-    See ADR-0112.
-    """
+    """outputd's own paths to the DAC, the TTS mixer and the ChannelPick lane, arm on
+    ONE answer. See ADR-0112."""
     from jasper.multiroom.grouping_env import (
         output_topology_state,
         outputd_grouping_env,
@@ -606,9 +558,8 @@ def test_outputd_direct_dac_paths_follow_one_topology_predicate(
 
 
 def test_with_fallback_resets_roles_and_keeps_the_requested_facts():
-    """A fail-safe refusal clears every role flag, reads the park reason from
-    the untouched REQUESTED cfg (the disabled cfg would always look unparked),
-    and keeps the pre-mutation facts — on a second fallback too."""
+    """The park reason is read from the REQUESTED cfg: the disabled cfg would always
+    look unparked."""
     requested = _follower()
     d = decide_role(
         requested,
@@ -793,9 +744,8 @@ def test_failed_follower_to_solo_transition_stays_parked_across_retry(
     assert after_failure["local_sources_allowed"] is False
     assert "source-stays-parked" in order
 
-    # The first failed attempt already rewrote status with the *current*
-    # request fingerprint. The retry must still recognize the explicit deny as
-    # an unfinished transition, rather than publishing a grant before apply.
+    # The failed attempt already stored the current request's fingerprint. The retry
+    # must still read the deny as an unfinished transition.
     assert main([]) == 0
     final = json.loads(status_path.read_text())
     assert final["local_sources_allowed"] is True
@@ -818,9 +768,6 @@ def test_dropping_a_blank_key_is_a_change_only_where_blank_is_not_unset(
 
     assert result == (changed, True)
     assert not path.exists()
-
-
-# ---------- dumb-follower profile: park + restore + absent-unit no-ops ----
 
 
 @pytest.mark.parametrize(
@@ -883,9 +830,7 @@ def test_plan_changes_units_reflects_live_state(
     active_states,
     expect_changed,
 ):
-    """A `stop` intent against an already-inactive unit is not a change; a
-    live/unproven unit is. This gates whether main() can skip the post-role
-    source barrier."""
+    """This decides if main() can skip the post-role source barrier."""
     import subprocess as sp
     from jasper.multiroom.reconcile import _plan_changes_units
 
@@ -904,8 +849,7 @@ def test_plan_changes_units_reflects_live_state(
 
 
 def _apply_with_fake_systemctl(monkeypatch, intents, *, enabled=(), absent=()):
-    """Run _apply with subprocess.run faked. Returns (rc, calls) where
-    calls is the list of argv lists systemctl saw."""
+    """Returns (rc, the argv lists that systemctl saw)."""
     import subprocess as sp
     from jasper.multiroom.reconcile import _apply
 
@@ -934,9 +878,7 @@ def _apply_with_fake_systemctl(monkeypatch, intents, *, enabled=(), absent=()):
 
 
 def test_apply_absent_unit_is_a_clean_noop(monkeypatch):
-    """A streambox box never installs some full-speaker units — stop
-    intents against absent units must not flip the exit code (absent
-    units are no-ops)."""
+    """A streambox never installs some full-speaker units."""
 
     rc, calls = _apply_with_fake_systemctl(
         monkeypatch,
@@ -951,7 +893,6 @@ def test_apply_absent_unit_is_a_clean_noop(monkeypatch):
 
 
 def test_apply_real_failure_still_flips_rc(monkeypatch):
-    """Absent-unit tolerance must not swallow REAL failures."""
     import subprocess as sp
     from jasper.multiroom.reconcile import _apply
 
@@ -966,7 +907,6 @@ def test_apply_real_failure_still_flips_rc(monkeypatch):
 
 
 def test_apply_timeout_is_bounded_and_does_not_skip_later_intents(monkeypatch):
-    """A wedged local unit job fails this intent without hanging direct CLI."""
     import subprocess as sp
     from jasper.multiroom.reconcile import _apply
 
@@ -1001,12 +941,7 @@ def test_apply_timeout_is_bounded_and_does_not_skip_later_intents(monkeypatch):
     ]
 
 
-# ---------- active-follower endpoint status writer ----------
-
-
 def test_write_follower_status_round_trips(tmp_path):
-    """The reconciler writes a fresh JSON status the /state reader consumes."""
-
     from jasper.multiroom.reconcile import _write_follower_status
 
     p = str(tmp_path / "grouping-follower-status.json")
@@ -1024,7 +959,6 @@ def test_write_follower_status_round_trips(tmp_path):
         "blocked_reason": "",
         "boot_id": boot_id,
     }
-    # An active LEADER runs camilla#2 as the bond leader.
     _write_follower_status(
         active_follower=False,
         active_leader=True,
@@ -1038,7 +972,6 @@ def test_write_follower_status_round_trips(tmp_path):
         "blocked_reason": "",
         "boot_id": boot_id,
     }
-    # Rewritten every reconcile — a later blocked state replaces the prior one.
     _write_follower_status(
         active_follower=False,
         blocked_reason="graph_unprovable",
@@ -1071,21 +1004,18 @@ def test_write_follower_status_refuses_unbound_persistent_grant(tmp_path):
     assert status["local_sources_allowed"] is False
 
 
-#: The real bounded wait, captured before any test monkeypatches the module
-#: attribute, so the end-to-end caller test can restore it.
+#: Captured before any test patches the module attribute.
 _REAL_WAIT_FOR_RELEASE = reconcile_mod._wait_for_active_content_pcm_release
 
 
 def _lock_file(tmp_path):
-    """A stand-in for `<ring>.writer.lock` next to a ring file."""
     lock = tmp_path / "active-content.ring.writer.lock"
     lock.write_bytes(b"")
     return lock
 
 
 def test_active_content_release_probe_reports_released_when_lock_is_free(tmp_path):
-    """No writer holds the ACTIVE ring's writer lock -> `released`, and
-    camilla#2 may arm."""
+    """A free lock lets camilla#2 arm."""
     result = reconcile_mod._wait_for_active_content_pcm_release(
         lock_path=str(_lock_file(tmp_path)),
         timeout_sec=0,
@@ -1109,7 +1039,7 @@ def test_active_content_release_probe_is_a_barrier_not_a_handoff(tmp_path):
     )
 
     assert first.released and second.released
-    # And the lock is genuinely claimable afterwards by a would-be camilla#2.
+    # A would-be camilla#2 can claim the lock afterwards.
     fd = os.open(str(lock), os.O_RDWR)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1119,8 +1049,7 @@ def test_active_content_release_probe_is_a_barrier_not_a_handoff(tmp_path):
 
 
 def test_active_content_release_probe_reports_busy_while_a_writer_holds(tmp_path):
-    """A live writer holding flock(LOCK_EX) -> `busy`, and the bounded wait
-    times out busy so the active-leader arm fails closed."""
+    """The bounded wait ends busy, so the active-leader arm fails closed."""
     lock = _lock_file(tmp_path)
     holder = os.open(str(lock), os.O_RDWR)
     fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1136,14 +1065,12 @@ def test_active_content_release_probe_reports_busy_while_a_writer_holds(tmp_path
     assert once.busy and once.reason == "writer_lock_held"
     assert waited.busy
     assert waited.reason == "timeout"
-    # The timeout detail names the last busy reason, so an operator reading only
-    # the blocked log line still learns WHY it stayed busy.
+    # The blocked log line must still say WHY it stayed busy.
     assert "writer_lock_held" in waited.detail
 
 
 def test_active_content_release_probe_unknown_when_lock_file_absent(tmp_path):
-    """An absent writer lock means no writer has ever attached this ring, so
-    the probe cannot prove release: `unknown`, which fails closed."""
+    """No writer ever attached this ring, so release cannot be proved: fail closed."""
     result = reconcile_mod._wait_for_active_content_pcm_release(
         lock_path=str(tmp_path / "never-attached.ring.writer.lock"),
         timeout_sec=0,
@@ -1154,7 +1081,7 @@ def test_active_content_release_probe_unknown_when_lock_file_absent(tmp_path):
 
 
 def test_active_content_release_probe_never_creates_the_lock_file(tmp_path):
-    """RULED: the probe must NOT pass O_CREAT."""
+    """The probe must NOT pass O_CREAT."""
     absent = tmp_path / "never-attached.ring.writer.lock"
 
     result = reconcile_mod._probe_active_content_pcm_once(lock_path=str(absent))
@@ -1168,8 +1095,7 @@ def test_active_content_release_probe_never_creates_the_lock_file(tmp_path):
     os.geteuid() == 0, reason="root bypasses the mode bits this asserts"
 )
 def test_active_content_release_probe_unknown_when_lock_is_unopenable(tmp_path):
-    """EACCES is `unknown`, never `released`: 'we could not ask' must not be
-    reported as 'nobody is holding it'."""
+    """EACCES means "we could not ask", which is not "nobody holds it"."""
     lock = _lock_file(tmp_path)
     lock.chmod(0o000)
     try:
@@ -1184,8 +1110,7 @@ def test_active_content_release_probe_unknown_when_lock_is_unopenable(tmp_path):
 
 
 def test_active_content_writer_lock_path_is_derived_not_spelled():
-    """The reconciler contends on exactly the path the C ioplug's writer holds
-    — the ACTIVE ring file plus the shared suffix — with no second literal."""
+    """The same path that the C ioplug's writer holds."""
     assert reconcile_mod.ACTIVE_CONTENT_WRITER_LOCK_PATH == ring_writer_lock_path(
         RING_ACTIVE_CONTENT_FILE
     )
@@ -1198,9 +1123,7 @@ def test_main_active_leader_fails_closed_through_the_real_writer_lock_probe(
     tmp_path,
     monkeypatch,
 ):
-    """End-to-end with the REAL probe, no probe mock: the caller must actually
-    consult ACTIVE_CONTENT_WRITER_LOCK_PATH. A busy lock (a live writer still
-    owns the ACTIVE ring) blocks the arm and restores solo-active."""
+    """With the REAL probe: the caller must consult ACTIVE_CONTENT_WRITER_LOCK_PATH."""
 
     lock = tmp_path / "active-content.ring.writer.lock"
     lock.write_bytes(b"")
@@ -1212,7 +1135,7 @@ def test_main_active_leader_fails_closed_through_the_real_writer_lock_probe(
     target, order = _patch_main_io(monkeypatch, tmp_path, _leader())
     monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
     _patch_active_leader(monkeypatch, order)
-    # Undo the helper's probe mock so the REAL flock probe runs.
+    # The real flock probe, not the helper's mock.
     monkeypatch.setattr(
         reconcile_mod,
         "_wait_for_active_content_pcm_release",
@@ -1241,8 +1164,6 @@ def test_main_active_leader_fails_closed_through_the_real_writer_lock_probe(
 
 
 def test_crossover_teardown_contains_spawn_oserror(monkeypatch, caplog):
-    """A systemctl spawn failure becomes a blocked teardown, not an escape."""
-
     def fake_run(_argv, **kw):
         assert kw["timeout"] == reconcile_mod._SYSTEMCTL_BLOCKING_TIMEOUT_SEC
         raise OSError("cannot spawn systemctl")
@@ -1258,9 +1179,7 @@ def test_crossover_teardown_contains_spawn_oserror(monkeypatch, caplog):
 
 
 def test_unit_state_queries_share_exact_systemctl_contract(monkeypatch):
-    """`_systemctl_unit_state` is a thin wrapper: the spawn + classification
-    it delegates to is jasper.platform.systemd_probe.unit_query (shared with
-    jasper.local_sources.source_intent's `_query_unit_state`)."""
+    """Spawn and classification live in jasper.platform.systemd_probe.unit_query."""
     import subprocess as sp
 
     calls: list[list[str]] = []
@@ -1297,7 +1216,7 @@ def test_active_speaker_topology_error_is_raw_unknown_but_legacy_false(
     monkeypatch,
     caplog,
 ):
-    """Safety callers retain corrupt-topology uncertainty; old readers do not."""
+    """Safety callers must see "unknown"; the older readers get False."""
 
     def fail_load():
         raise OutputTopologyError("corrupt topology")
@@ -1314,7 +1233,7 @@ def test_active_speaker_topology_error_is_raw_unknown_but_legacy_false(
 
 
 def test_unit_state_vocabulary_has_explicit_jts_intent_semantics(monkeypatch):
-    """Every documented systemctl state is deliberately true/false/unknown."""
+    """Every documented systemctl state is true, false or unknown on purpose."""
     import subprocess as sp
 
     current = [""]
@@ -1378,7 +1297,7 @@ def test_unit_state_vocabulary_has_explicit_jts_intent_semantics(monkeypatch):
 
 
 def test_unit_state_completed_manager_error_is_unknown(monkeypatch, caplog):
-    """A completed systemctl error cannot be interpreted as disabled."""
+    """A systemctl error does not mean disabled."""
     import subprocess as sp
 
     monkeypatch.setattr(
@@ -1408,7 +1327,7 @@ def test_unit_state_query_oserror_is_safe_false_and_observable(
     monkeypatch,
     caplog,
 ):
-    """A spawn failure must not escape or masquerade as silent inactivity."""
+    """A spawn failure must not escape, and must not look like silent inactivity."""
 
     def fake_run(_argv, **_kw):
         raise OSError("cannot allocate process")
@@ -1434,7 +1353,6 @@ def test_unit_state_query_oserror_is_safe_false_and_observable(
 
 
 def test_unit_state_query_timeout_is_unknown_and_observable(monkeypatch, caplog):
-    """A stuck manager probe is finite and cannot masquerade as inactive."""
     import subprocess as sp
 
     def fake_run(argv, **kw):
@@ -1461,7 +1379,7 @@ def test_unit_state_query_missing_systemctl_is_silent_false(
     monkeypatch,
     caplog,
 ):
-    """The historical no-systemctl install-tier case remains a quiet miss."""
+    """A host with no systemctl is a quiet miss."""
 
     def fake_run(_argv, **_kw):
         raise FileNotFoundError("systemctl")
@@ -1485,7 +1403,7 @@ def test_ensure_unit_active_continues_after_probe_and_reset_oserrors(
     monkeypatch,
     caplog,
 ):
-    """Probe/reset are fail-soft; the idempotent start is load-bearing."""
+    """Probe and reset are fail-soft; the idempotent start must still run."""
     import subprocess as sp
 
     calls: list[list[str]] = []
@@ -1517,7 +1435,6 @@ def test_ensure_unit_active_continues_after_probe_and_reset_oserrors(
 
 
 def test_ensure_unit_active_contains_start_oserror(monkeypatch, caplog):
-    """A failed recovery start returns False with one actionable event."""
     import subprocess as sp
 
     def fake_run(argv, **_kw):
@@ -1545,7 +1462,7 @@ def test_ensure_unit_active_contains_start_oserror(monkeypatch, caplog):
 
 
 def test_ensure_unit_active_contains_bounded_start_timeout(monkeypatch, caplog):
-    """Direct/install recovery cannot hang forever behind a systemd job."""
+    """Recovery must not hang behind a systemd job."""
     import subprocess as sp
 
     def fake_run(argv, **kw):
@@ -1575,8 +1492,6 @@ def test_ensure_unit_active_contains_bounded_start_timeout(monkeypatch, caplog):
 
 
 def _refuse_follower_bond(monkeypatch):
-    """Make main() take a LIVE fail-safe refusal on a follower."""
-
     monkeypatch.setattr(reconcile_mod, "output_topology_state", lambda: (True, False))
 
     def _boom(_cfg):
@@ -1590,7 +1505,6 @@ def _refuse_follower_bond(monkeypatch):
 def test_the_merged_env_outputd_starts_with_carries_the_marker(
     tmp_path, monkeypatch, armed,
 ):
-    """THE SHAPE OUTPUTD ACTUALLY BOOTS ON, through both env layers."""
     from jasper.platform.env_load import outputd_reconciled_env
     from jasper.fanin.coupling import dac_content_lane_marker_armed
 

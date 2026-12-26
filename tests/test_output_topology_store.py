@@ -32,10 +32,11 @@ from jasper.output.topology_store import (
 )
 from tests._log_events import event_fields, event_records
 from tests.output_topology_fixtures import (
-    _base_hardware,
     _fingerprint_topology,
-    _passive_main,
     _topology,
+    saved_group,
+    saved_hardware,
+    saved_layout,
 )
 
 
@@ -44,13 +45,7 @@ from tests.output_topology_fixtures import (
     "not_required", "unknown",
 ])
 def test_stored_tweeter_protection_status_loads_and_is_dropped(tmp_path, stored):
-    raw = _topology(groups=[{
-        "id": "mono", "label": "Mono", "kind": "mono", "mode": "active_2_way",
-        "channels": [
-            {"role": "woofer", "physical_output_index": 0},
-            {"role": "tweeter", "physical_output_index": 1},
-        ],
-    }]).to_dict()
+    raw = _topology(groups=[saved_group("mono", "active_2_way")]).to_dict()
     raw["speaker_groups"][0]["channels"][1]["protection_status"] = stored
     path = tmp_path / "topology.json"
     path.write_text(json.dumps(raw))
@@ -68,15 +63,7 @@ def test_stored_tweeter_protection_status_loads_and_is_dropped(tmp_path, stored)
 
 def test_save_and_load_output_topology_round_trips(tmp_path: Path) -> None:
     path = tmp_path / "output_topology.json"
-    topology = _topology(groups=[
-        {
-            "id": "mono",
-            "label": "Mono speaker",
-            "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 2}],
-        }
-    ])
+    topology = _topology(groups=[saved_group("mono", first=2)])
 
     save_output_topology(topology, path)
     loaded = load_output_topology(path)
@@ -95,15 +82,7 @@ def test_save_output_topology_cleans_temp_file_on_replace_failure(
     monkeypatch,
 ) -> None:
     path = tmp_path / "output_topology.json"
-    topology = _topology(groups=[
-        {
-            "id": "mono",
-            "label": "Mono speaker",
-            "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 2}],
-        }
-    ])
+    topology = _topology(groups=[saved_group("mono", first=2)])
 
     def fail_replace(src, dst):
         raise OSError("simulated replace failure")
@@ -123,15 +102,7 @@ def test_save_output_topology_publishes_group_readable_0640(
     # /var/lib/jasper is group jasper but not setgid, so the non-root
     # jasper-group management daemons read this file by its group bits.
     path = tmp_path / "output_topology.json"
-    topology = _topology(groups=[
-        {
-            "id": "mono",
-            "label": "Mono speaker",
-            "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 2}],
-        }
-    ])
+    topology = _topology(groups=[saved_group("mono", first=2)])
 
     save_output_topology(topology, path)
 
@@ -168,7 +139,7 @@ def test_load_output_topology_warns_once_for_a_repeated_failure(
     path = tmp_path / "output_topology.json"
     path.write_text("{not json", encoding="utf-8")
 
-    with caplog.at_level(logging.WARNING, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.WARNING, logger="jasper.output.topology_store"):
         for _ in range(5):
             assert load_output_topology(path).status == "draft"
 
@@ -182,7 +153,7 @@ def test_load_output_topology_rewarns_when_the_failure_changes(
     path = tmp_path / "output_topology.json"
     path.write_text("{not json", encoding="utf-8")
 
-    with caplog.at_level(logging.WARNING, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.WARNING, logger="jasper.output.topology_store"):
         load_output_topology(path)
         load_output_topology(path)
         # A different corruption is a different failure: it must not inherit
@@ -201,7 +172,7 @@ def test_load_output_topology_rewarns_after_the_reminder_window(
     clock = [1_000.0]
     monkeypatch.setattr(output_topology_mod, "_now", lambda: clock[0])
 
-    with caplog.at_level(logging.WARNING, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.WARNING, logger="jasper.output.topology_store"):
         load_output_topology(path)
         clock[0] += output_topology_mod.LOAD_FAILURE_REMINDER_SEC - 1.0
         load_output_topology(path)
@@ -218,7 +189,7 @@ def test_load_output_topology_logs_recovery_once_after_a_logged_failure(
     path = tmp_path / "output_topology.json"
     path.write_text("{not json", encoding="utf-8")
 
-    with caplog.at_level(logging.INFO, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.INFO, logger="jasper.output.topology_store"):
         load_output_topology(path)
         save_output_topology(new_topology_draft(), path)
         load_output_topology(path)
@@ -233,7 +204,7 @@ def test_load_output_topology_is_silent_when_it_never_failed(
     path = tmp_path / "output_topology.json"
     save_output_topology(new_topology_draft(), path)
 
-    with caplog.at_level(logging.INFO, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.INFO, logger="jasper.output.topology_store"):
         load_output_topology(path)
         load_output_topology(path)
 
@@ -295,16 +266,7 @@ def test_load_output_topology_strict_rejects_a_non_string_device_id(
 ) -> None:
     path = tmp_path / "output_topology.json"
     path.write_text(
-        json.dumps({
-            "artifact_schema_version": 1,
-            "kind": OUTPUT_TOPOLOGY_KIND,
-            "topology_id": "living_room",
-            "name": "Living room",
-            "status": "draft",
-            "hardware": {**_base_hardware(), "device_id": device_id},
-            "speaker_groups": [],
-            "routing": {},
-        }),
+        json.dumps(saved_layout(hardware={**saved_hardware(), "device_id": device_id})),
         encoding="utf-8",
     )
 
@@ -363,7 +325,7 @@ def test_mutation_save_returns_revision_without_post_write_read(
 def test_stored_topology_drops_legacy_channel_identity(
     tmp_path: Path, legacy_verified: bool,
 ) -> None:
-    raw = _topology(groups=[_passive_main("mono", "mono", 0)]).to_dict()
+    raw = _topology(groups=[saved_group("mono")]).to_dict()
     raw["speaker_groups"][0]["channels"][0]["identity_verified"] = legacy_verified
     path = tmp_path / "output_topology.json"
     path.write_text(json.dumps(raw), encoding="utf-8")
@@ -448,7 +410,7 @@ def test_topology_draft_reads_the_reconciler_record_never_the_env(monkeypatch) -
 
 
 def test_empty_topology_draft_is_honest_and_no_audio_allowed() -> None:
-    topology = new_topology_draft(hardware=OutputHardware.from_mapping(_base_hardware()))
+    topology = new_topology_draft(hardware=OutputHardware.from_mapping(saved_hardware()))
     payload = topology.to_dict(include_evaluation=True)
 
     assert payload["status"] == "draft"

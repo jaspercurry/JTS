@@ -11,713 +11,246 @@ from pathlib import Path
 import pytest
 
 from jasper.output import dac
-from jasper.output.hat_eeprom import HatEeprom, read_hat_eeprom
 from jasper.output.dac import (
     APPLE_DONGLE_USB_ID,
     APPLE_USB_C_DONGLE,
-    APPLE_USB_C_DONGLE_ID,
     GENERIC_USB_STEREO,
     HIFIBERRY_DAC8X,
-    HIFIBERRY_DAC8X_ID,
     HIFIBERRY_DAC8X_STUDIO,
-    HIFIBERRY_DAC8X_STUDIO_ID,
-    INNOMAKER_HIFI_AMP_PRO,
-    INNOMAKER_HIFI_AMP_PRO_ID,
     DacProfile,
     LatencyFloor,
 )
+from jasper.output.hat_eeprom import HatEeprom, read_hat_eeprom
+from jasper.route.settings import outputd_dac_buffer_pair_error
 
 from ._hat_eeprom import write_hat_eeprom
 
 ROOT = Path(__file__).resolve().parents[1]
+UNKNOWN = "unknown_usb_dac"
 
-
-def test_registry_contains_current_output_profiles_in_stable_order() -> None:
-    assert dac.all_profiles() == (
-        APPLE_USB_C_DONGLE,
-        HIFIBERRY_DAC8X,
-        HIFIBERRY_DAC8X_STUDIO,
-        INNOMAKER_HIFI_AMP_PRO,
-        GENERIC_USB_STEREO,
-    )
-
-
-def test_generic_usb_stereo_writes_no_mixer_and_arms_no_active_lane() -> None:
-    assert GENERIC_USB_STEREO.mixer_controls == ()
-    assert GENERIC_USB_STEREO.supports_active_outputd_lane is False
-    assert dac.active_outputd_lane_channels_for(GENERIC_USB_STEREO.id) is None
-    assert GENERIC_USB_STEREO.usb_ids == ()
-    assert GENERIC_USB_STEREO.latency_floor is None
-    assert GENERIC_USB_STEREO.final_edge_format == "S16_LE"
-    assert dac.profile_for_card_label("Some USB Audio DAC") is None
-
-
-def test_lookup_helpers_are_pure_and_unknown_safe() -> None:
-    assert dac.by_id(APPLE_USB_C_DONGLE_ID) is APPLE_USB_C_DONGLE
-    assert dac.by_id("unknown_usb_dac") is None
-    assert dac.is_known_profile_id(HIFIBERRY_DAC8X_ID) is True
-    assert dac.is_known_profile_id("unknown_usb_dac") is False
-    assert dac.physical_output_count_for(HIFIBERRY_DAC8X_ID) == 8
-    assert dac.physical_output_count_for("unknown_usb_dac") is None
-    assert dac.active_outputd_lane_channels_for(APPLE_USB_C_DONGLE_ID) == 2
-    assert dac.active_outputd_lane_channels_for(HIFIBERRY_DAC8X_ID) == 8
-    assert dac.active_outputd_lane_channels_for(HIFIBERRY_DAC8X_STUDIO_ID) == 8
-    assert dac.active_outputd_lane_channels_for(INNOMAKER_HIFI_AMP_PRO_ID) == 2
-    assert dac.active_outputd_lane_channels_for("unknown_usb_dac") is None
-
-
-def test_apple_usb_c_dongle_profile_captures_current_mixer_policy() -> None:
-    assert APPLE_USB_C_DONGLE.physical_output_count == 2
-    assert APPLE_USB_C_DONGLE.coherent_clock_domain is True
-    assert APPLE_USB_C_DONGLE.clock_domain_label == (
-        "Single Apple USB audio device clock"
-    )
-    assert APPLE_USB_C_DONGLE.supports_active_outputd_lane is True
-    assert APPLE_USB_C_DONGLE.active_outputd_lane_channels == 2
-    assert APPLE_USB_C_DONGLE.usb_ids == (APPLE_DONGLE_USB_ID,)
-    assert APPLE_USB_C_DONGLE.connection == "usb"
-    assert APPLE_USB_C_DONGLE.supported_card_matches == ("usb-c to 3.5mm",)
-    assert APPLE_USB_C_DONGLE.mixer_controls[0].name == "Headphone"
-    assert APPLE_USB_C_DONGLE.mixer_controls[0].target_percent == 100
-    assert APPLE_USB_C_DONGLE.mixer_controls[0].unmute is True
-
-
-def test_hifiberry_dac8x_base_and_studio_share_one_set_of_values() -> None:
-    assert HIFIBERRY_DAC8X.id == "hifiberry_dac8x"
-    assert HIFIBERRY_DAC8X.label == "HiFiBerry DAC8x"
-    assert HIFIBERRY_DAC8X.physical_output_count == 8
-    assert HIFIBERRY_DAC8X.coherent_clock_domain is True
-    assert HIFIBERRY_DAC8X.clock_domain_label == (
-        "Single HiFiBerry DAC8x device clock"
-    )
-    assert HIFIBERRY_DAC8X.connection == "i2s"
-    # Stage 2: the DAC-agnostic transport carries a coherent 8-channel single
-    # DAC, so the DAC8x declares the active outputd lane at its full width.
-    assert HIFIBERRY_DAC8X.supports_active_outputd_lane is True
-    assert HIFIBERRY_DAC8X.active_outputd_lane_channels == 8
-    # Exactly the literal `rpi-simple-soundcard.c` emits as this board's
-    # `.card_name`, and nothing fuzzier — the family patterns it replaced
-    # matched labels no driver produces while swallowing Studio silicon
-    # (#2250).
-    assert HIFIBERRY_DAC8X.supported_card_matches == (
-        r"\bsnd_rpi_hifiberry_dac8x\b",
-    )
-    assert HIFIBERRY_DAC8X.dtoverlay == "hifiberry-dac8x"
-    # One silicon on two driver stacks: the Studio row takes every measured
-    # value from the base row (ADR-0448) and owns only how it is recognized,
-    # its overlay, its mixer pins and its family pointer.
-    own = {
-        "id", "label", "supported_card_matches", "eeprom_gated_card_matches",
-        "hat_products", "dtoverlay", "mixer_controls", "family_id",
-    }
-    for field in fields(DacProfile):
-        if field.name not in own:
-            assert getattr(HIFIBERRY_DAC8X_STUDIO, field.name) == getattr(
-                HIFIBERRY_DAC8X, field.name
-            ), field.name
-    # The Studio's own overlay, not the base board's. `configured_i2s_overlays()`
-    # intersects config.txt against these declarations, so the previous
-    # `hifiberry-dac8x` here made a correctly-configured Studio box read as
-    # having no I2S HAT at all.
-    assert HIFIBERRY_DAC8X_STUDIO.dtoverlay == "hifiberry-studio-dac8x"
-
-
-def test_hifiberry_studio_match_hints_do_not_overlap_base_dac8x() -> None:
-    """A real Studio board must never be classified as the base DAC8x (#2250)."""
-    base_labels = (
-        "snd_rpi_hifiberry_dac8x",
-        " 2 [sndrpihifiberry]: RPi-simple - snd_rpi_hifiberry_dac8x"
-        " snd_rpi_hifiberry_dac8x",
-    )
-    studio_labels = (
-        # Kernel card names, both capitalizations the driver ships.
-        "HiFiBerry Studio DAC8x",
-        "Hifiberry Studio DAC8x",
-        # The realistic driver-derived proc description — the case the
-        # pre-#2250 version of this test explicitly declined to cover.
-        " 2 [HiFiBerryStudio]: HifiberryStudio - HiFiBerry Studio DAC8x"
-        " HiFiBerry Studio DAC8x",
-        # HiFiBerry's own product-naming order, and both run-together slug
-        # forms an alphanumeric-stripped ALSA card id can present.
-        "HiFiBerry DAC8x Studio, USB Audio",
-        "StudioDAC8x",
-        "DAC8XStudio",
-    )
-
-    for label in base_labels:
-        assert dac.profile_for_card_label(label) is HIFIBERRY_DAC8X, label
-        assert not any(
-            re.search(pattern, label, re.IGNORECASE)
-            for pattern in HIFIBERRY_DAC8X_STUDIO.supported_card_matches
-        ), label
-    for label in studio_labels:
-        assert dac.profile_for_card_label(label) is HIFIBERRY_DAC8X_STUDIO, label
-        assert not any(
-            re.search(pattern, label, re.IGNORECASE)
-            for pattern in HIFIBERRY_DAC8X.supported_card_matches
-        ), label
-
-    assert dac.profile_for_card_label("Mystery USB DAC") is None
-
-
-def test_studio_dac8x_pro_parks_rather_than_borrowing_the_studio_profile() -> None:
-    """The PRO is a different board and must not inherit this row (#2250)."""
-    for label in (
-        "HiFiBerry Studio DAC8x Pro",
-        " 3 [HiFiBerryStudio]: HifiberryStudio - HiFiBerry Studio DAC8x Pro"
-        " HiFiBerry Studio DAC8x Pro",
-        "StudioDAC8xPro",
-        "DAC8XStudioPro",
-    ):
-        assert dac.profile_for_card_label(label) is None, label
-
-
-_DAC8X_STUDIO_HAT = HatEeprom(
-    vendor="HiFiBerry",
-    product="StudioDAC8x",
-    uuid="be3b8164-dd7b-48fc-ab27-79dd7c641980",
-)
-
-# I2S HATs have no USB product; audio_hardware.output_probe.probe_system_cards
-# uses the joined /proc/asound/cards description or the bare kernel card name.
-_UNIFIED_STUDIO_PROC_LABEL = (
-    " 2 [HiFiBerryStudio]: HifiberryStudio - Hifiberry Studio Soundcard"
-    " Hifiberry Studio Soundcard"
-)
-
-
-@pytest.mark.parametrize(
-    ("label", "hat_product", "expected_id"),
-    [
-        # The base driver stack keeps its own row even on Studio silicon:
-        # a profile keys the DRIVER STACK, and the EEPROM only ever
-        # disambiguates a label more than one stack emits. jts3 is exactly
-        # this case — Studio silicon on the base `hifiberry-dac8x` overlay.
-        ("snd_rpi_hifiberry_dac8x", None, HIFIBERRY_DAC8X_ID),
-        ("snd_rpi_hifiberry_dac8x", "StudioDAC8x", HIFIBERRY_DAC8X_ID),
-        # An unambiguous Studio label needs no EEPROM and is not overridden.
-        ("HiFiBerry Studio DAC8x", None, HIFIBERRY_DAC8X_STUDIO_ID),
-        ("HiFiBerry Studio DAC8x", "StudioDAC8x", HIFIBERRY_DAC8X_STUDIO_ID),
-        # rpi-6.18.y's `hifiberry_studio.c` names the 8-channel Studio DAC8x
-        # and the 2-channel Studio Digi/AES alike — no product token, no
-        # width — so on the label alone this name parks rather than risking a
-        # Digi being driven as an 8-channel board (#2258).
-        ("Hifiberry Studio Soundcard", None, None),
-        (_UNIFIED_STUDIO_PROC_LABEL, None, None),
-        ("Hifiberry Studio Soundcard", "StudioDAC8x", HIFIBERRY_DAC8X_STUDIO_ID),
-        (_UNIFIED_STUDIO_PROC_LABEL, "StudioDAC8x", HIFIBERRY_DAC8X_STUDIO_ID),
-        # Whole-string comparison, not a substring test: the Pro is a
-        # different board with the opposite I2S clock role.
-        ("Hifiberry Studio Soundcard", "StudioDAC8xPro", None),
-        ("HiFiBerry Studio DAC8x Pro", "StudioDAC8x", None),
-        # A HAT node that publishes no product routes nothing, so a partial
-        # read is never mistaken for evidence.
-        ("Hifiberry Studio Soundcard", "", None),
-        # An EEPROM never invents a route for a label no row claims, and the
-        # dangerous sibling parks with or without one.
-        ("Hifiberry Studio Digi", None, None),
-        ("Hifiberry Studio Digi", "StudioDAC8x", None),
-        ("Mystery USB DAC", "StudioDAC8x", None),
-    ],
-)
-def test_card_label_routing_matrix_over_hat_eeprom_evidence(
-    label: str,
-    hat_product: str | None,
-    expected_id: str | None,
-) -> None:
-    hat = (
-        None
-        if hat_product is None
-        else HatEeprom(vendor="HiFiBerry", product=hat_product, uuid="uuid")
-    )
-    profile = dac.profile_for_card_label(label, hat=hat)
-    assert (profile.id if profile is not None else None) == expected_id
-
-
-@pytest.mark.parametrize(
-    ("product", "expected_id"),
-    [
-        (HIFIBERRY_DAC8X_STUDIO.hat_products[0], HIFIBERRY_DAC8X_STUDIO_ID),
-        # Whole-string, case-insensitive match (dac._declares_hat_product).
-        (HIFIBERRY_DAC8X_STUDIO.hat_products[0].lower(), HIFIBERRY_DAC8X_STUDIO_ID),
-        # A different board — must not inherit this row (#2250).
-        ("StudioDAC8xPro", None),
-        # A HAT node that publishes no product routes nothing, and neither
-        # does the absence of a HAT (None, as in the label matrix above).
-        ("", None),
-        ("unregistered_hat_product", None),
-        (None, None),
-    ],
-)
-def test_profile_for_hat_matches_the_registrys_declared_hat_products(
-    product: str | None, expected_id: str | None
-) -> None:
-    hat = (
-        None
-        if product is None
-        else HatEeprom(vendor="HiFiBerry", product=product, uuid="uuid")
-    )
-    profile = dac.profile_for_hat(hat)
-    assert (profile.id if profile is not None else None) == expected_id
-
-
-def test_hat_eeprom_reader_reports_none_when_no_hat_node_exists(
-    tmp_path: Path,
-) -> None:
-    assert read_hat_eeprom(tmp_path / "absent") is None
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    assert read_hat_eeprom(empty) is None
-
-
-def test_hat_eeprom_reader_strips_devicetree_nul_terminators(
-    tmp_path: Path,
-) -> None:
-    write_hat_eeprom(tmp_path, product="StudioDAC8x")
-
-    assert read_hat_eeprom(tmp_path) == _DAC8X_STUDIO_HAT
-
-
-def test_hat_eeprom_reader_keeps_a_partially_published_node(
-    tmp_path: Path,
-) -> None:
-    """A blank field is an answer, not a failure — it just matches no row."""
-
-    write_hat_eeprom(tmp_path, uuid=None)
-    partial = read_hat_eeprom(tmp_path)
-
-    assert partial == HatEeprom(vendor="HiFiBerry", product="", uuid="")
-    assert dac.profile_for_card_label(
-        "Hifiberry Studio Soundcard", hat=partial
-    ) is None
-
-
-# One or more realistic ALSA labels per single-kind profile. The walking guard
-# below asserts this covers the registry exactly, so a new single profile fails
-# here until its labels are declared and shown not to collide with any other
-# profile's patterns.
-_PROFILE_LABEL_SAMPLES: dict[str, tuple[str, ...]] = {
-    "apple_usb_c_dongle": ("Apple USB-C to 3.5mm Headphone Jack, USB Audio",),
-    "hifiberry_dac8x": (
-        "snd_rpi_hifiberry_dac8x",
-        " 2 [sndrpihifiberry]: RPi-simple - snd_rpi_hifiberry_dac8x"
-        " snd_rpi_hifiberry_dac8x",
-    ),
-    "hifiberry_dac8x_studio": (
-        "HiFiBerry Studio DAC8x",
-        "HiFiBerry DAC8x Studio, USB Audio",
-        "StudioDAC8x",
-        # Gated on the HAT EEPROM at lookup time, but still exclusive here:
-        # no other row may claim the shared 6.18 Studio name either.
-        "Hifiberry Studio Soundcard",
-    ),
-    "innomaker_hifi_amp_pro": (
-        "snd_rpi_merus_amp",
-        "Merus Audio AMP ma120x0p-amp-0",
-    ),
+# What each board was measured to do: the ALSA format its silicon opens and the
+# smallest outputd buffer that ran without an xrun.
+BOARDS = {
+    "apple_usb_c_dongle": dict(
+        label="Apple USB-C audio adapter", physical_output_count=2, active_outputd_lane_channels=2, connection="usb",
+        usb_ids=(APPLE_DONGLE_USB_ID,), dtoverlay=None, final_edge_format="S24_3LE", latency_floor=LatencyFloor(256),
+        clock_domain_label="Single Apple USB audio device clock"),
+    "hifiberry_dac8x": dict(
+        label="HiFiBerry DAC8x", physical_output_count=8, active_outputd_lane_channels=8, connection="i2s",
+        usb_ids=(), dtoverlay="hifiberry-dac8x", final_edge_format="S32_LE", latency_floor=LatencyFloor(256),
+        clock_domain_label="Single HiFiBerry DAC8x device clock"),
+    "hifiberry_dac8x_studio": dict(
+        label="HiFiBerry DAC8x Studio", physical_output_count=8, active_outputd_lane_channels=8, connection="i2s",
+        usb_ids=(), dtoverlay="hifiberry-studio-dac8x", final_edge_format="S32_LE", latency_floor=LatencyFloor(256),
+        clock_domain_label="Single HiFiBerry DAC8x device clock"),
+    "innomaker_hifi_amp_pro": dict(
+        label="InnoMaker HiFi AMP Pro", physical_output_count=2, active_outputd_lane_channels=2, connection="i2s",
+        usb_ids=(), dtoverlay="merus-amp", final_edge_format="S32_LE", latency_floor=LatencyFloor(512),
+        clock_domain_label="Single InnoMaker HiFi AMP Pro device clock"),
+    # Unmeasured, so it claims nothing: no lane, no floor, no mixer write.
+    "generic_usb_stereo": dict(
+        label="Generic USB stereo DAC", physical_output_count=2, active_outputd_lane_channels=None, connection="usb",
+        usb_ids=(), dtoverlay=None, final_edge_format="S16_LE", latency_floor=None, mixer_controls=(),
+        clock_domain_label="Single USB audio device clock"),
 }
 
 
-def test_every_single_profile_label_matches_exactly_one_profile() -> None:
-    """No ALSA label may be claimed by two single-kind profiles."""
-    single_ids = {
-        profile.id
-        for profile in dac.all_profiles()
-        if profile.id != GENERIC_USB_STEREO.id
-    }
-    assert set(_PROFILE_LABEL_SAMPLES) == single_ids, (
-        "every single-kind profile needs label samples; missing "
-        f"{sorted(single_ids - set(_PROFILE_LABEL_SAMPLES))}, unknown "
-        f"{sorted(set(_PROFILE_LABEL_SAMPLES) - single_ids)}"
-    )
-
-    checked = 0
-    for owner_id, labels in _PROFILE_LABEL_SAMPLES.items():
-        # Per-profile non-vacuity: the global `checked >= len(single_ids)`
-        # check below is satisfied even if ONE profile's tuple is emptied,
-        # as long as every other profile still contributes >=2 labels — it
-        # cannot catch a single profile silently losing its coverage.
-        assert labels, f"{owner_id} needs at least one sample label"
-        for label in labels:
-            matching = [
-                profile.id
-                for profile in dac.all_profiles()
-                if any(
-                    re.search(pattern, label, re.IGNORECASE)
-                    for pattern in (
-                        profile.supported_card_matches
-                        + profile.eeprom_gated_card_matches
-                    )
-                )
-            ]
-            assert matching == [owner_id], (
-                f"{label!r} should match only {owner_id!r}, matched {matching}"
-            )
-            checked += 1
-    # Non-vacuity: an empty sample map would satisfy every assertion above by
-    # never running one.
-    assert checked >= len(single_ids), f"expected >= {len(single_ids)}, saw {checked}"
+def test_the_registry_holds_these_boards_in_this_order() -> None:
+    assert [profile.id for profile in dac.all_profiles()] == list(BOARDS)
 
 
-def test_innomaker_hifi_amp_pro_declares_the_width_two_active_i2s_shape() -> None:
-    profile = INNOMAKER_HIFI_AMP_PRO
-
-    assert profile.physical_output_count == 2
-    assert profile.connection == "i2s"
-    assert profile.dtoverlay == "merus-amp"
-    assert profile.usb_ids == ()
-    # THE FLIP: this board carries the active-output lane at width 2 — the
-    # same shape the single Apple USB-C dongle already runs (one coherent
-    # ALSA device, one mono active 2-way).
-    assert profile.supports_active_outputd_lane is True
-    assert profile.active_outputd_lane_channels == 2
+@pytest.mark.parametrize("profile_id", BOARDS)
+def test_a_board_declares_what_was_measured_on_it(profile_id) -> None:
+    profile, board = dac.by_id(profile_id), BOARDS[profile_id]
+    assert {name: getattr(profile, name) for name in board} == board
     assert profile.coherent_clock_domain is True
-    # The lane can never ask for more than the board physically has.
-    assert profile.active_outputd_lane_channels <= profile.physical_output_count
-    # The declared format the raw `hw:` open lands on. Unchanged by the flip,
-    # and load-bearing: outputd requests it and parks at exit 78 if the device
-    # installs something else.
-    assert profile.final_edge_format == "S32_LE"
-    assert (
-        dac.profile_for_card_label(
-            "snd_rpi_merus_amp, Merus Audio Amp ma120x0p-amp-0"
-        )
-        is profile
-    )
+    assert dac.is_known_profile_id(profile_id)
+    assert dac.is_boot_managed_i2s_profile(profile) is (board["connection"] == "i2s")
+    assert profile.supports_active_outputd_lane is (board["active_outputd_lane_channels"] is not None)
+    # The reconciler asks by id; it writes the format as it is, and outputd parks on one it cannot parse.
+    assert (dac.label_for(profile_id), dac.physical_output_count_for(profile_id), dac.latency_floor_for(profile_id),
+            dac.final_edge_format_for(profile_id), dac.active_outputd_lane_channels_for(profile_id),
+            dac.clock_domain_label_for(profile_id), dac.mixer_controls_for(profile_id)) == (
+        board["label"], board["physical_output_count"], board["latency_floor"], board["final_edge_format"],
+        board["active_outputd_lane_channels"], board["clock_domain_label"], profile.mixer_controls)
+    if floor := board["latency_floor"]:
+        assert outputd_dac_buffer_pair_error(dac_buffer_frames=floor.outputd_dac_buffer_frames) is None
 
 
-def test_profile_validation_rejects_bad_static_shapes() -> None:
-    with pytest.raises(ValueError, match="unsupported DAC connection"):
-        DacProfile(
-            id="bad_connection",
-            label="Bad",
-            physical_output_count=2,
-            coherent_clock_domain=True,
-            clock_domain_label="Bad clock",
-            supported_card_matches=("bad",),
-            connection="spi",  # type: ignore[arg-type]
-        )
-
-    with pytest.raises(ValueError, match="unsupported DAC profile id"):
-        DacProfile(
-            id="../bad",
-            label="Bad",
-            physical_output_count=2,
-            coherent_clock_domain=True,
-            clock_domain_label="Bad clock",
-            supported_card_matches=("bad",),
-        )
-
-    with pytest.raises(ValueError, match="mixer target_percent"):
-        dac.MixerControl("Headphone", target_percent=101)
-
-    with pytest.raises(ValueError, match="active_outputd_lane_channels is required"):
-        DacProfile(
-            id="bad_active_missing_width",
-            label="Bad active",
-            physical_output_count=2,
-            coherent_clock_domain=True,
-            clock_domain_label="Bad clock",
-            supported_card_matches=("bad",),
-            supports_active_outputd_lane=True,
-        )
+def test_an_unknown_board_has_no_facts() -> None:
+    assert dac.by_id(UNKNOWN) is None
+    assert dac.is_known_profile_id(UNKNOWN) is False
+    for ask in (dac.label_for, dac.physical_output_count_for, dac.latency_floor_for, dac.final_edge_format_for,
+                dac.active_outputd_lane_channels_for, dac.clock_domain_label_for):
+        assert ask(UNKNOWN) is None
+    assert dac.mixer_controls_for(UNKNOWN) == ()
+    assert dac.output_identity_id(UNKNOWN) == UNKNOWN
 
 
-def test_active_lane_width_stays_within_physical_outputs() -> None:
-    with pytest.raises(ValueError, match="cannot exceed physical_output_count"):
-        DacProfile(
-            id="bad_active_too_wide",
-            label="Bad active",
-            physical_output_count=2,
-            coherent_clock_domain=True,
-            clock_domain_label="Bad clock",
-            supported_card_matches=("bad",),
-            supports_active_outputd_lane=True,
-            active_outputd_lane_channels=4,
-        )
-
-    with pytest.raises(ValueError, match="requires supports_active_outputd_lane"):
-        DacProfile(
-            id="bad_inactive_width",
-            label="Bad active",
-            physical_output_count=2,
-            coherent_clock_domain=True,
-            clock_domain_label="Bad clock",
-            supported_card_matches=("bad",),
-            active_outputd_lane_channels=2,
-        )
+def test_the_dongle_is_pinned_at_full_level() -> None:
+    (control,) = APPLE_USB_C_DONGLE.mixer_controls
+    assert (control.name, control.target_percent, control.unmute) == ("Headphone", 100, True)
 
 
-# --- #27 per-DAC latency floor ------------------------------------------------
+def test_the_studio_is_the_base_dac8x_on_another_driver_stack() -> None:
+    """One silicon: every measured value comes from the base row (ADR-0448)."""
+    own = {"id", "label", "supported_card_matches", "eeprom_gated_card_matches", "hat_products", "dtoverlay",
+           "mixer_controls", "family_id"}
+    assert {field.name for field in fields(DacProfile)
+            if getattr(HIFIBERRY_DAC8X_STUDIO, field.name) != getattr(HIFIBERRY_DAC8X, field.name)} == own
+    family = (HIFIBERRY_DAC8X, HIFIBERRY_DAC8X_STUDIO)
+    for member in family:
+        assert dac.output_identity_id(member.id) == HIFIBERRY_DAC8X.id
+        assert dac.family_profiles(member.id) == family
 
 
-def test_latency_floor_rejects_a_nonpositive_dac_buffer() -> None:
+STUDIO_618 = "Hifiberry Studio Soundcard"
+STUDIO_618_PROC = f" 2 [HiFiBerryStudio]: HifiberryStudio - {STUDIO_618} {STUDIO_618}"
+
+# Real card names: the kernel's, the joined /proc/asound/cards description, and
+# the run-together forms that a stripped ALSA card id can have.
+LABELS = {
+    "apple_usb_c_dongle": ("Apple USB-C to 3.5mm Headphone Jack, USB Audio",),
+    "hifiberry_dac8x": (
+        "snd_rpi_hifiberry_dac8x",
+        " 2 [sndrpihifiberry]: RPi-simple - snd_rpi_hifiberry_dac8x snd_rpi_hifiberry_dac8x"),
+    "hifiberry_dac8x_studio": (
+        "HiFiBerry Studio DAC8x", "Hifiberry Studio DAC8x",
+        " 2 [HiFiBerryStudio]: HifiberryStudio - HiFiBerry Studio DAC8x HiFiBerry Studio DAC8x",
+        "HiFiBerry DAC8x Studio, USB Audio", "StudioDAC8x", "DAC8XStudio"),
+    "innomaker_hifi_amp_pro": (
+        "snd_rpi_merus_amp", "Merus Audio AMP ma120x0p-amp-0", "snd_rpi_merus_amp, Merus Audio Amp ma120x0p-amp-0"),
+    "generic_usb_stereo": (),
+}
+
+
+def _claims(label: str) -> list[str]:
+    return [profile.id for profile in dac.all_profiles() if any(
+        re.search(pattern, label, re.IGNORECASE)
+        for pattern in profile.supported_card_matches + profile.eeprom_gated_card_matches)]
+
+
+def test_every_card_label_belongs_to_one_board() -> None:
+    assert list(LABELS) == list(BOARDS)
+    assert [profile_id for profile_id, labels in LABELS.items() if not labels] == [GENERIC_USB_STEREO.id]
+    for owner, labels in LABELS.items():
+        for label in labels:
+            assert _claims(label) == [owner], label
+            for hat in (None, _hat("StudioDAC8x")):
+                assert dac.profile_for_card_label(label, hat=hat) is dac.by_id(owner), label
+    assert _claims(STUDIO_618) == [HIFIBERRY_DAC8X_STUDIO.id]
+
+
+def _hat(product: str | None) -> HatEeprom | None:
+    return None if product is None else HatEeprom(vendor="HiFiBerry", product=product, uuid="uuid")
+
+
+@pytest.mark.parametrize(("label", "product", "expected"), [
+    # Linux 6.18 gives the 8-channel DAC8x and the 2-channel Digi one name, so
+    # the name alone routes nothing.
+    *((label, product, expected) for label in (STUDIO_618, STUDIO_618_PROC) for product, expected in (
+        (None, None), ("StudioDAC8x", HIFIBERRY_DAC8X_STUDIO), ("studiodac8x", HIFIBERRY_DAC8X_STUDIO), ("", None),
+        # Another board, with the opposite I2S clock role.
+        ("StudioDAC8xPro", None))),
+    # An EEPROM never makes a route for a name that no board claims.
+    *((label, product, None) for product in (None, "StudioDAC8x") for label in (
+        "Hifiberry Studio Digi", "Mystery USB DAC", "Some USB Audio DAC", "", "HiFiBerry Studio DAC8x Pro",
+        " 3 [HiFiBerryStudio]: HifiberryStudio - HiFiBerry Studio DAC8x Pro HiFiBerry Studio DAC8x Pro",
+        "StudioDAC8xPro", "DAC8XStudioPro")),
+])
+def test_an_eeprom_only_settles_a_name_that_two_boards_share(label, product, expected) -> None:
+    assert dac.profile_for_card_label(label, hat=_hat(product)) is expected
+
+
+@pytest.mark.parametrize(("product", "expected"), [
+    ("StudioDAC8x", HIFIBERRY_DAC8X_STUDIO), ("studiodac8x", HIFIBERRY_DAC8X_STUDIO),
+    ("StudioDAC8xPro", None), ("unregistered_hat_product", None), ("", None), (None, None)])
+def test_a_fitted_hat_names_its_board_before_a_driver_binds(product, expected) -> None:
+    assert dac.profile_for_hat(_hat(product)) is expected
+
+
+def test_the_eeprom_reader_answers_what_the_node_publishes(tmp_path: Path) -> None:
+    assert read_hat_eeprom(tmp_path / "absent") is None
+    assert read_hat_eeprom(tmp_path) is None
+    # The firmware ends each value with a NUL.
+    write_hat_eeprom(tmp_path, product="StudioDAC8x")
+    assert read_hat_eeprom(tmp_path) == HatEeprom(
+        vendor="HiFiBerry", product="StudioDAC8x", uuid="be3b8164-dd7b-48fc-ab27-79dd7c641980")
+    write_hat_eeprom(tmp_path / "partial", uuid=None)
+    assert read_hat_eeprom(tmp_path / "partial") == HatEeprom(vendor="HiFiBerry", product="", uuid="")
+
+
+def _profile(**overrides) -> DacProfile:
+    return DacProfile(**{
+        "id": "a_board", "label": "A board", "physical_output_count": 2, "coherent_clock_domain": True,
+        "clock_domain_label": "Its clock", "supported_card_matches": ("a board",), **overrides})
+
+
+@pytest.mark.parametrize("overrides", [
+    {"id": "../bad"}, {"label": " "}, {"clock_domain_label": " "}, {"physical_output_count": -1},
+    {"connection": "spi"}, {"dtoverlay": "an-overlay"}, {"connection": "i2s"},
+    {"connection": "i2s", "dtoverlay": "an-overlay", "usb_ids": ("1:2",)},
+    {"supported_card_matches": ()}, {"supported_card_matches": ("(",)}, {"eeprom_gated_card_matches": ("a board",)},
+    {"supports_active_outputd_lane": True}, {"active_outputd_lane_channels": 2},
+    {"supports_active_outputd_lane": True, "active_outputd_lane_channels": 0},
+    {"supports_active_outputd_lane": True, "active_outputd_lane_channels": 4},
+], ids=str)
+def test_a_board_with_a_bad_shape_cannot_be_declared(overrides) -> None:
+    assert _profile(supports_active_outputd_lane=True, active_outputd_lane_channels=2)
+    with pytest.raises((ValueError, re.error)):
+        _profile(**overrides)
+
+
+@pytest.mark.parametrize("target", [
+    {}, {"target_percent": 101}, {"target_percent": -1}, {"target_percent": 50, "target_db": 0.0},
+    {"target_db": 0.0, "unmute": True}])
+def test_a_mixer_control_has_one_target_in_its_range(target) -> None:
+    assert dac.MixerControl("Headphone", target_percent=0)
     with pytest.raises(ValueError):
-        LatencyFloor(outputd_dac_buffer_frames=0)
+        dac.MixerControl("Headphone", **target)
+    with pytest.raises(ValueError):
+        dac.MixerControl(" ", target_percent=100)
 
 
-@pytest.mark.parametrize(
-    "profile",
-    [p for p in dac.all_profiles() if p.latency_floor is not None],
-    ids=lambda p: p.id,
-)
-def test_every_declared_floor_passes_outputd_buffer_rule(profile) -> None:
-    from jasper.route.settings import (
-        outputd_dac_buffer_pair_error,
-    )
-
-    assert (
-        outputd_dac_buffer_pair_error(
-            dac_buffer_frames=profile.latency_floor.outputd_dac_buffer_frames
-        )
-        is None
-    )
+@pytest.mark.parametrize("frames", [0, -1])
+def test_latency_floor_rejects_a_nonpositive_dac_buffer(frames) -> None:
+    assert LatencyFloor(outputd_dac_buffer_frames=1)
+    with pytest.raises(ValueError):
+        LatencyFloor(outputd_dac_buffer_frames=frames)
 
 
-def test_apple_dongle_declares_the_measured_floors() -> None:
-    # The codified floor must match the measured Apple-dongle floor; outputd
-    # 64/128 was too tight on jts.local.
-    assert APPLE_USB_C_DONGLE.latency_floor == LatencyFloor(
-        outputd_dac_buffer_frames=256,
-    )
-
-
-def test_floor_accessors_round_trip_by_profile_id() -> None:
-    floor = dac.latency_floor_for(APPLE_USB_C_DONGLE_ID)
-    assert floor is not None
-    assert floor.outputd_dac_buffer_frames == 256
-
-
-def test_floor_accessor_is_none_for_an_unknown_dac() -> None:
-    # None is the signal the reconciler and the emitters read as "use default".
-    assert dac.latency_floor_for("no_such_dac") is None
-
-
-def test_innomaker_declares_the_jts4_outputd_floor() -> None:
-    # jts4 (Pi Zero 2 W + InnoMaker HiFi AMP Pro): dac_buffer 256 — what both
-    # other declaring profiles use — took 1 DAC xrun in 5 minutes here, and 512
-    # took zero in 5 minutes plus zero in a 3-minute run through the armed ring.
-    assert INNOMAKER_HIFI_AMP_PRO.latency_floor == LatencyFloor(
-        outputd_dac_buffer_frames=512,
-    )
-
-
-def test_dac8x_declares_the_soak_validated_floors() -> None:
-    # The R7a jts3 soak validated the Apple dongle's four values on I2S
-    # silicon: three 30-min windows, zero DAC xruns, DAC presentation latency
-    # 63.833 -> 5.167 ms. Same numbers as the dongle, independently measured —
-    # this pins the DECLARATION, not the transfer.
-    assert HIFIBERRY_DAC8X.latency_floor == LatencyFloor(
-        outputd_dac_buffer_frames=256,
-    )
-
-
-# --- final-edge format (PR-1, final-edge format program) ---------------------
-
-
-def test_final_edge_format_is_declared_and_within_allowed_set() -> None:
-    for profile in dac.all_profiles():
-        assert profile.final_edge_format in dac.FINAL_EDGE_FORMATS, (
-            f"{profile.id}: {profile.final_edge_format!r}"
-        )
-
-
-def _rust_env_match_literals(anchor: str, env_name: str) -> list[str]:
-    """The string literals of one outputd ``match env_str(...)`` arm block."""
-    config_rs = (ROOT / "rust" / "jasper-outputd" / "src" / "config.rs").read_text(
-        encoding="utf-8"
-    )
-    assert anchor in config_rs, (
-        f"could not locate outputd's {env_name} parse in "
-        "rust/jasper-outputd/src/config.rs — if the match was reshaped, update "
-        "this parser; do not delete the contract it feeds"
-    )
-    # Everything between the match's `{` and its catch-all `other =>` arm: the
-    # value arms and nothing else.
-    block = config_rs.split(anchor, 1)[1].split("other =>", 1)[0]
-    return re.findall(r'"([^"]*)"', block)
-
-
-def _rust_dac_format_arms() -> set[str]:
-    """The values outputd's own parse accepts for ``JASPER_OUTPUTD_DAC_FORMAT``."""
-    literals = _rust_env_match_literals(
-        'let declared_dac_format = match env_str("JASPER_OUTPUTD_DAC_FORMAT", "").trim() {',
-        "JASPER_OUTPUTD_DAC_FORMAT",
-    )
-    assert "" in literals, (
-        "outputd's DAC-format parse no longer has an unset/blank arm; this parser "
-        "is probably reading the wrong block"
-    )
-    arms = {literal for literal in literals if literal}
-    assert arms, (
-        "the JASPER_OUTPUTD_DAC_FORMAT arm block parsed to an EMPTY set — the "
-        "regex found nothing, which would make the contract below vacuously true"
-    )
-    return arms
-
-
-def _registry_final_edge_formats() -> set[str]:
-    """The values ``DacProfile.__post_init__`` accepts."""
-    return set(dac.FINAL_EDGE_FORMATS)
+def _rust_env_match_literals(anchor: str) -> list[str]:
+    """The string literals of one ``match env_str(...)`` block of outputd, up to
+    its catch-all arm."""
+    config_rs = (ROOT / "rust" / "jasper-outputd" / "src" / "config.rs").read_text(encoding="utf-8")
+    _, found, after = config_rs.partition(anchor)
+    assert found, "outputd's parse moved: point this parser at it, do not delete the contract"
+    return re.findall(r'"([^"]*)"', after.split("other =>", 1)[0])
 
 
 def test_the_accepted_final_edge_format_set_is_exactly_what_outputd_parses() -> None:
-    """The accepted SET itself, not just "every profile is inside it" — and it is
-    compared against outputd's ACTUAL parse, not against prose claiming parity.
-    """
-    rust_arms = _rust_dac_format_arms()
-    registry_values = _registry_final_edge_formats()
-
-    accepted = ("S16_LE", "S24_3LE", "S32_LE")
-    # The literal is the non-vacuity proof that both parsers above found real
-    # blocks rather than nothing.
-    assert rust_arms == set(accepted), (
-        "outputd's JASPER_OUTPUTD_DAC_FORMAT parse arms changed — update "
-        "DacProfile.__post_init__'s tuple in jasper/output/dac.py AND "
-        "this literal set. Both edit sites, every time: the registry emitting a "
-        "value outputd rejects parks jasper-outputd at exit 78 and silences the "
-        f"speaker. Parsed from config.rs: {sorted(rust_arms)}"
-    )
-    assert registry_values == rust_arms, (
-        "the DAC edge-format vocabulary drifted between its two owners. "
-        f"jasper/output/dac.py accepts {sorted(registry_values)}; "
-        f"rust/jasper-outputd/src/config.rs parses {sorted(rust_arms)}. "
-        f"Registry-only (emitted but unparseable -> parked final-output owner at "
-        f"exit 78): {sorted(registry_values - rust_arms)}. "
-        f"Rust-only (unreachable dead vocabulary): {sorted(rust_arms - registry_values)}"
-    )
-
+    """outputd parks at exit 78, silent, on a format that it cannot parse."""
+    accepted = {"S16_LE", "S24_3LE", "S32_LE"}
+    assert set(_rust_env_match_literals(
+        'let declared_dac_format = match env_str("JASPER_OUTPUTD_DAC_FORMAT", "").trim() {')) == {"", *accepted}
+    assert set(dac.FINAL_EDGE_FORMATS) == accepted
     for value in accepted:
-        # Constructed, not asserted about: __post_init__ is the gate.
-        profile = DacProfile(
-            id="accepted_final_edge_format",
-            label="Accepted",
-            physical_output_count=2,
-            coherent_clock_domain=True,
-            clock_domain_label="Accepted clock",
-            supported_card_matches=("accepted",),
-            final_edge_format=value,
-        )
-        assert profile.final_edge_format == value
-
-    # And nothing adjacent sneaks in. `S24_LE` is the sharp one: same 24 bits in a
-    # FOUR-byte word, one character from the accepted packed spelling, and a
-    # stride outputd's packed staging is not built at.
-    for rejected in ("S24_LE", "S24_3BE", "s24_3le", "S32_BE", "FLOAT_LE"):
-        assert rejected not in accepted
-        with pytest.raises(ValueError, match="unsupported final_edge_format"):
-            DacProfile(
-                id="rejected_final_edge_format",
-                label="Rejected",
-                physical_output_count=2,
-                coherent_clock_domain=True,
-                clock_domain_label="Rejected clock",
-                supported_card_matches=("rejected",),
-                final_edge_format=rejected,
-            )
-
-
-def test_final_edge_format_matches_known_hardware() -> None:
-    # wide-output-path PR-8 b3: the Apple dongle's USB descriptor advertises
-    # exactly S16_LE and S24_3LE at 48 kHz / 2ch, and a live
-    # `aplay -D hw:A -f S24_3LE` open succeeded on jts.local (2026-08-08).
-    # S24_3LE is the widest edge this silicon has — the dongle exposes no 32-bit
-    # width at all.
-    assert APPLE_USB_C_DONGLE.final_edge_format == "S24_3LE"
-    # wide-output-path PR-7: HiFiBerry DAC8x is a measured S32 edge (jts3
-    # `aplay --dump-hw-params` open test, 2026-08-07) — declaring it moves
-    # outputd's i32 program spine straight through with zero narrowing.
-    assert HIFIBERRY_DAC8X.final_edge_format == "S32_LE"
-    assert INNOMAKER_HIFI_AMP_PRO.final_edge_format == "S32_LE"
-
-
-def test_final_edge_format_rejects_unsupported_value() -> None:
-    # The sentinel is `FLOAT_LE`, not the `S24_LE` this used to use. With the
-    # packed `S24_3LE` now accepted, a 24-bit sentinel here reads as though the
-    # accepted 24-bit width were being rejected — confusing at a glance and easy to
-    # "fix" wrongly. `FLOAT_LE` is unambiguously outside the vocabulary (outputd's
-    # is integer-only). `S24_LE` is still covered, in
-    # test_the_accepted_final_edge_format_set_is_exactly_what_outputd_parses, where
-    # the contrast with `S24_3LE` is the explicit subject.
-    with pytest.raises(ValueError, match="unsupported final_edge_format"):
-        DacProfile(
-            id="bad_final_edge_format",
-            label="Bad",
-            physical_output_count=2,
-            coherent_clock_domain=True,
-            clock_domain_label="Bad clock",
-            supported_card_matches=("bad",),
-            final_edge_format="FLOAT_LE",
-        )
-
-
-def test_final_edge_format_for_round_trips_for_bash() -> None:
-    assert dac.final_edge_format_for(INNOMAKER_HIFI_AMP_PRO_ID) == "S32_LE"
-    assert dac.final_edge_format_for(APPLE_USB_C_DONGLE_ID) == "S24_3LE"
-    assert dac.final_edge_format_for("no_such_dac") is None
-    # `jasper-audio-hardware-reconcile` writes the answer verbatim into
-    # JASPER_OUTPUTD_DAC_FORMAT; an unparseable value parks outputd at exit 78.
-    for profile in dac.all_profiles():
-        assert dac.final_edge_format_for(profile.id) in dac.FINAL_EDGE_FORMATS
-
-
-def _all_attr_matches(text: str, attr: str, key: str) -> list[str]:
-    """Every `ATTR{key}=="value"` (or `ATTRS{key}=="value"`) match in text, in
-    order -- so a caller can assert EVERY occurrence carries the same value,
-    not just that some occurrence somewhere does.
-    """
-    return re.findall(rf'{attr}\{{{key}\}}=="([^"]*)"', text)
+        assert _profile(final_edge_format=value).final_edge_format == value
+    # S24_LE holds the same 24 bits in four bytes; the packed form has three.
+    for value in ("S24_LE", "S24_3BE", "s24_3le", "S32_BE", "FLOAT_LE", ""):
+        with pytest.raises(ValueError):
+            _profile(final_edge_format=value)
 
 
 def test_apple_dongle_usb_id_matches_udev_rules_and_installer() -> None:
-    """dac.py's Apple dongle usb id has bash/udev mirrors that cannot import
-    a Python constant (see the comment beside APPLE_DONGLE_USB_ID) — pin all
-    of them against it so a corrected id (e.g. a new dongle revision)
-    cannot land in only one place.
-    """
+    """The udev rules and the installer hold copies that cannot import it."""
     vendor, product = APPLE_DONGLE_USB_ID.split(":")
-
-    mixer_rule = (
-        ROOT / "deploy/udev/99-jasper-apple-dongle.rules"
-    ).read_text(encoding="utf-8")
-    for attr, key, expected in (
-        ("ATTRS", "idVendor", vendor),
-        ("ATTRS", "idProduct", product),
-        ("ATTR", "idVendor", vendor),
-        ("ATTR", "idProduct", product),
-    ):
-        found = _all_attr_matches(mixer_rule, attr, key)
-        assert found, (
-            f"no {attr}{{{key}}} match found in 99-jasper-apple-dongle.rules "
-            "-- the regex found nothing, which would make the contract "
-            "below vacuously true"
-        )
-        assert set(found) == {expected}, (
-            f"{attr}{{{key}}} values drifted across the file's own rule "
-            f"lines: {sorted(set(found))} (expected only {expected!r})"
-        )
-
-    # The remove-path rule matches the kernel PRODUCT uevent, which drops
-    # the vendor's leading zero (that file's own comment explains why a
-    # padded "05ac" match is silently a no-op there).
-    reconcile_rule = (
-        ROOT / "deploy/udev/99-jasper-audio-hardware-reconcile.rules"
-    ).read_text(encoding="utf-8")
-    product_env = re.findall(r'ENV\{PRODUCT\}=="([^"]*)"', reconcile_rule)
-    assert product_env, (
-        "no ENV{PRODUCT} match found in "
-        "99-jasper-audio-hardware-reconcile.rules -- the regex found "
-        "nothing, which would make the contract below vacuously true"
-    )
-    expected_product_env = f'{vendor.lstrip("0")}/{product}/*'
-    assert set(product_env) == {expected_product_env}, (
-        f"ENV{{PRODUCT}} values drifted: {sorted(set(product_env))} "
-        f"(expected only {expected_product_env!r})"
-    )
-
-    installer = (
-        ROOT / "deploy/lib/install/systemd-units.sh"
-    ).read_text(encoding="utf-8")
-    assert (
-        f'"${{vendor}}" == "{vendor}" && "${{product}}" == "{product}"'
-    ) in installer
+    mixer_rule = (ROOT / "deploy/udev/99-jasper-apple-dongle.rules").read_text(encoding="utf-8")
+    for attr in ("ATTRS", "ATTR"):
+        for key, expected in (("idVendor", vendor), ("idProduct", product)):
+            assert set(re.findall(rf'{attr}\{{{key}\}}=="([^"]*)"', mixer_rule)) == {expected}, (attr, key)
+    # The kernel's PRODUCT drops the leading zero of the vendor.
+    hotplug_rule = (ROOT / "deploy/udev/99-jasper-audio-hardware-reconcile.rules").read_text(encoding="utf-8")
+    assert set(re.findall(r'ENV\{PRODUCT\}=="([^"]*)"', hotplug_rule)) == {f"{vendor.lstrip('0')}/{product}/*"}
+    installer = (ROOT / "deploy/lib/install/systemd-units.sh").read_text(encoding="utf-8")
+    assert f'"${{vendor}}" == "{vendor}" && "${{product}}" == "{product}"' in installer

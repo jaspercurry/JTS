@@ -64,12 +64,9 @@ I2S_HAT_RECONCILE_UNIT = "jasper-audio-hardware-reconcile.service"
 
 
 class OutputTopologyCapabilityBlocked(ValueError):
-    """Raised when a posted layout needs hardware this DAC does not have.
-
-    A ValueError so the POST dispatcher's validation branch returns it as
-    ``{"error": ...}`` with 400 — the shape the page renders as a layout error
-    while keeping the operator's unsaved draft on screen.
-    """
+    """A posted layout needs hardware this DAC does not have. A ValueError so the POST
+    dispatcher answers 400 ``{"error": ...}``, which the page renders as a layout
+    error while keeping the unsaved draft on screen."""
 
     def __init__(self, code: str, message: str) -> None:
         self.code = code
@@ -77,15 +74,9 @@ class OutputTopologyCapabilityBlocked(ValueError):
 
 
 def _output_hardware_dict() -> dict[str, Any] | None:
-    """Serializable form of the live output-hardware state, or ``None``.
-
-    These payloads are emitted with plain ``json.dumps``, which cannot encode
-    the frozen ``OutputHardwareState``; ``to_dict`` is the single conversion
-    boundary. The page keeps this envelope key separate from the topology's own
-    ``hardware`` block: topology hardware is the saved speaker contract, this is
-    the currently observed attachment state (also mirrored by ``/state`` as
-    ``audio.output_hardware``).
-    """
+    """The live output-hardware state as JSON-ready data, or ``None``: the attachment
+    observed now, apart from the topology's own ``hardware`` block, which is the saved
+    speaker contract."""
     hardware = load_output_hardware_state()
     return hardware.to_dict() if hardware is not None else None
 
@@ -294,8 +285,8 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
     if not runtime.convergence.ok:
         save = needs_attention_save
     elif reconcile.get("converging"):
-        # The reconciler is still running past trigger_reconcile's own wait
-        # budget (#3094) -- not a failure, so it must not read as one.
+        # The reconciler is still running past trigger_reconcile's own wait budget
+        # (#3094): not a failure.
         save = {
             "status": "converging",
             "message": (
@@ -326,13 +317,7 @@ _RESET_MESSAGES = {
 
 
 def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Clear speaker setup to a silent unconfigured topology.
-
-    One operation serves both the contextual detected-hardware action (hidden
-    until the reconciler can name usable hardware) and the lower recovery
-    control (may still clear stale setup with nothing usable attached).
-    Neither path loads a flat graph.
-    """
+    """Clear speaker setup to a silent unconfigured topology. No flat graph loads."""
 
     from jasper.audio_hardware.output_topology_runtime import reset_to_unconfigured
 

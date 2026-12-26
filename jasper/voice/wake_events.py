@@ -22,8 +22,9 @@ from uuid import uuid4
 
 from jasper.platform.atomic_io import atomic_write_bytes
 from jasper.platform.log_event import log_event
+from jasper.platform.sqlite_store import open_or_replace
 
-logger = logging.getLogger("jasper.wake_events")
+logger = logging.getLogger(__name__)
 
 
 # Mic capture emits 16 kHz mono int16. One six-second clip retains 192 KB.
@@ -172,6 +173,13 @@ def _retained_bytes(value: Any) -> int:
     )
 
 
+def _set_up(conn: sqlite3.Connection) -> None:
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.executescript(_SCHEMA_SQL)
+
+
 class WakeEventStore:
     """One storage worker; pending limits include the active operation.
     Writes acknowledge admission. Reads await completion. Producers never wait
@@ -210,16 +218,8 @@ class WakeEventStore:
 
     def _open_database(self) -> None:
         self._base_dir.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(
-            str(self._db_path),
-            timeout=0.1,  # Bound contention when draining the 64-operation queue at shutdown.
-            isolation_level=None,  # autocommit; we use WAL durability
-        )
-        self._conn = conn
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.executescript(_SCHEMA_SQL)
+        # The timeout bounds contention when a shutdown drains the 64-operation queue.
+        conn = self._conn = open_or_replace(str(self._db_path), _set_up, timeout=0.1)
         # ts_utc is _now_iso() text, so string order is time order. The prune
         # is the only write at open: a locked or full database skips it rather
         # than costing the run its telemetry.

@@ -2,24 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// main.js — /assistant/tools/ catalog wizard behaviour.
+// /assistant/tools/ catalog behaviour.
 //
-// Fetches /assistant/tools/catalog.json (voice's catalog metadata with the fresh
-// disabled-set overlaid + a `pending` flag), renders the pack-first tool
-// library view, and wires search + delegated toggle handlers + explicit Apply.
-//
-// Two-step on purpose (see tools_setup.py): a toggle only STAGES (writes the
-// disabled-set, no restart), so ticking boxes is instant and never nukes an
-// in-progress conversation. The overlay makes the list converge immediately —
-// no waiting on, or being raced by, a restart. Apply restarts jasper-voice
-// once to make staged changes live; during that ~10s window catalog.json
-// briefly reads "unavailable" (the daemon wipes+rewrites /run/jasper), so we
-// keep the last-known list on screen and poll until it reflects the change.
-//
-// All mutating POSTs go through postJSON (X-CSRF-Token via jsonHeaders), all
-// tool text is escaped by render.js before innerHTML, and the toggle key rides
-// in a data-tool attribute read by a delegated listener — no inline handlers,
-// no native dialogs.
+// A toggle only STAGES (tools_setup.py says why); Apply restarts jasper-voice once. During that
+// ~10s window catalog.json briefly reads "unavailable" (the daemon wipes and rewrites
+// /run/jasper), so the last-known list stays on screen and the page polls until it reflects
+// the change.
 
 import { getJSON, postJSON } from "/assets/shared/js/http.js";
 import { jtsAlert } from "/assets/shared/js/dialog.js";
@@ -32,13 +20,12 @@ const statusEl = document.getElementById("status");
 const applyBar = document.getElementById("tools-apply");
 const applyBtn = document.getElementById("tools-apply-btn");
 
-// Last GOOD catalog (tools + pending). Kept so a transient "unavailable"
-// read during an Apply restart doesn't blank the list out from under the user.
+// Last GOOD catalog (tools + pending).
 let catalog = { tools: [], packs: [], pending: false, unavailable: true };
 
 function toolsOf(c) {
-  // Defend against a valid-JSON-but-wrong-shape payload ({}, {tools:null},
-  // {tools:"..."}): never let .filter / .map throw and freeze the page.
+  // Valid JSON of the wrong shape ({}, {tools:null}, {tools:"..."}) must not throw and freeze
+  // the page.
   return Array.isArray(c.tools) ? c.tools : [];
 }
 
@@ -76,15 +63,13 @@ function onCardKeydown(e) {
   window.location.href = card.dataset.packHref;
 }
 
-// Fetch the catalog. On a usable payload, replace `catalog`. On an
-// unavailable/failed read, KEEP the last-known tools (so the list doesn't
-// blank) but surface the unavailable flag so the empty-state shows only when
-// we never had anything. Returns the freshly-read view (or null on failure).
+// An unavailable or failed read KEEPS the last-known tools but surfaces the unavailable flag,
+// so the empty state shows only when we never had anything. Returns the freshly-read view (or
+// null on failure).
 async function load({ keepStale = false } = {}) {
   try {
     const next = await getJSON("/assistant/tools/catalog.json");
     if (next && next.unavailable && keepStale && toolsOf(catalog).length) {
-      // Mid-restart: hold the existing list, just reflect that it's settling.
       catalog = { ...catalog, pending: !!next.pending };
     } else {
       catalog = {

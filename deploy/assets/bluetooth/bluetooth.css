@@ -1,20 +1,11 @@
-/* bluetooth.css — page-specific styling for /bluetooth/.
- *
- * Shared chrome (.app-header, .page, .section, .info-card, .eyebrow, .btn--*,
- * .toggle, .banner, the icon sprite) lives in app.css; this file holds only
- * the bits app.css doesn't cover: the live device list, the streaming pair
- * card, the adapter-toggle rows, RSSI/battery metrics, and the unicode device
- * glyphs. Everything is themed off the canonical design tokens so it sits with
- * the rest of the redesigned UI. */
+/* /bluetooth/ — page-specific styles. */
 
-/* The shared spinner keeps this page's lighter track. The button track retains
-   the original oklch mix while its active edge follows the button text. */
+/* The shared spinner keeps this page's lighter track. */
 .page {
   --spinner-track-color: var(--border);
   --button-spinner-track-color: color-mix(in oklch, currentColor 35%, transparent);
 }
 
-/* Intro blurb + trailing note. */
 .bt-intro {
   color: var(--muted);
   margin: 0 0 1.25rem;
@@ -27,7 +18,6 @@
   margin-top: 2.5rem;
 }
 
-/* Adapter on/off + discoverable toggles, grouped in one card. */
 .toggle-row {
   display: flex;
   align-items: center;
@@ -50,13 +40,12 @@
   line-height: 1.4;
 }
 
-/* The Scan button keeps a stable width across the "Scan" ⇄ "Scanning"
-   label flip so the header doesn't jitter. */
+/* A stable width across the "Scan" ⇄ "Scanning" label flip, so the header doesn't
+   jitter. */
 #scan-btn {
   min-width: 8em;
 }
 
-/* The section header that carries the inline Scan button. */
 .bt-section-head {
   display: flex;
   align-items: center;
@@ -64,7 +53,6 @@
   gap: 1rem;
 }
 
-/* Live device list. Each row is a flex line inside a bordered card. */
 .device-list {
   background: var(--card);
   border: 1px solid var(--border);
@@ -114,8 +102,7 @@
   flex-shrink: 0;
 }
 
-/* RSSI + battery readouts, right-aligned so the actions column lines up
-   across rows whether or not a row has any metrics. */
+/* Right-aligned, so the actions column lines up whether or not a row has metrics. */
 .device .metrics {
   display: flex;
   gap: 0.9rem;
@@ -145,16 +132,18 @@
   letter-spacing: 0.04em;
 }
 
-/* Streaming pair card — appears inline under a device while it's pairing.
-   Defaults to a warn-toned surface; flips to ok / danger on the terminal
-   stage via the modifier classes. */
+/* Pair progress, on its own line under the device: a phone leaves the name
+   column too narrow to read a sentence in. */
+.device:has(.pair-card) {
+  flex-wrap: wrap;
+}
 .pair-card {
   --tone: var(--status-warn);
+  flex: 0 0 100%;
   background: color-mix(in oklch, var(--tone) 12%, var(--card));
   border: 1px solid color-mix(in oklch, var(--tone) 45%, var(--border));
   padding: 0.8rem 1.2rem;
   border-radius: var(--radius-lg);
-  margin: 0.8rem 0;
 }
 .pair-card--ok    { --tone: var(--status-ok); }
 .pair-card--error { --tone: var(--status-danger); }
@@ -182,8 +171,8 @@
   margin-bottom: 0.4rem;
 }
 
-/* Device-class glyphs (unicode; no icon font). Slugs come from bluez's
-   `icon` property, sanitised server/client-side to [a-z0-9_-]. */
+/* Device-class glyphs (unicode; no icon font), by bluez's `icon` property sanitised to
+   [a-z0-9_-]. */
 .icon-phone::before            { content: "\1F4F1"; }
 .icon-computer::before         { content: "\1F4BB"; }
 .icon-audio-headphones::before { content: "\1F3A7"; }

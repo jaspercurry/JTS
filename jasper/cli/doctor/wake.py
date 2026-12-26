@@ -37,8 +37,6 @@ REASON_WAKE_RECENCY_UNKNOWN = "wake_recency_unknown"
 @doctor_check(label="openWakeWord models", needs_cfg=True, probe=True)
 def check_openwakeword_model(cfg: Config) -> CheckResult:
     # Must precede the openwakeword import; see jasper/voice/openwakeword_guard.py.
-    # jasper-doctor never imports jasper.voice.wake, so without this the check pays
-    # the full scikit-learn cost on every run.
     ensure_openwakeword_import_safe()
     try:
         import openwakeword

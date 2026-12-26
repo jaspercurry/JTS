@@ -170,7 +170,7 @@ def _read_diagnostics_snapshot(
         stat = os.stat(result_path)
         with open(result_path, encoding="utf-8") as f:
             body = json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         return None, str(e)
     if not isinstance(body, dict):
         return None, "diagnostics result was not a JSON object"

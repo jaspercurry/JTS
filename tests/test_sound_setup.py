@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Integration and contract tests for the household sound setup surface."""
-
 from __future__ import annotations
 
 from jasper.output import topology_store as topology_mod
@@ -33,13 +31,14 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, programs_for_topology
-from jasper.active_speaker import commission_wiring, playback_route
+from jasper.active_speaker import baseline_profile, commission_wiring, playback_route
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
 from jasper.active_speaker.design_draft import declared_driver_spacing_m, load_design_draft
 from jasper.active_speaker.design_inputs import resolve_design_inputs
+from jasper.active_speaker.layout import build_speaker_layout, layout_choices
 from jasper.active_speaker.tuning_handoff import build_tuning_handoff
 from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
@@ -58,7 +57,7 @@ from jasper.camilla.apply import (
     DspApplyError,
     DspApplyState,
     ValidationStatus,
-    camilla_graph_mutation,
+    dsp_writer_lock,
     dsp_write_epoch,
     last_dsp_apply_state,
     record_dsp_apply_state,
@@ -120,7 +119,6 @@ from ._web_test_helpers import (
     make_csrf_session,
 )
 from jasper.output.topology import (
-    OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
     OutputTopologyError,
 )
@@ -139,6 +137,12 @@ from .volume_coordinator_fixtures import (
     _real_controller,
 )
 from .test_active_speaker_runtime_contract import _active_baseline_yaml, _program_bake_yaml
+from tests.output_topology_fixtures import (
+    saved_group,
+    saved_hardware,
+    saved_layout,
+    saved_topology,
+)
 
 
 class _RuntimeStep:
@@ -177,7 +181,6 @@ def _commit_topology_runtime(_topology, commit, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def _no_privileged_unit_actions(monkeypatch, tmp_path: Path):
-    """Keep the suite from asking systemd to start units."""
     def fake_manage_units(*units, **_kwargs):
         if units == ("jasper-outputd.service",):
             return {"ok": True}
@@ -198,8 +201,6 @@ def _no_privileged_unit_actions(monkeypatch, tmp_path: Path):
 
 
 def _event_record(caplog, event: str):
-    """The single event record and its fields."""
-
     (record,) = event_records(caplog, event)
     parsed = parse_event(record.getMessage())
     assert parsed is not None
@@ -207,7 +208,6 @@ def _event_record(caplog, event: str):
 
 
 def _follower_post_status(base: str, path: str, session: dict) -> int:
-    """POST an empty JSON body to ``path`` and return the HTTP status code."""
     req = urllib.request.Request(
         base + path,
         data=b"{}",
@@ -227,7 +227,6 @@ def _follower_post_status(base: str, path: str, session: dict) -> int:
 
 
 def _follower_get_status(base: str, path: str, session: dict) -> int:
-    """GET ``path`` (no follower gate exists for GETs) and return the status."""
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(session["jar"]),
     )
@@ -245,8 +244,6 @@ def _room_config(peqs: list[PeqFilter] | None = None) -> str:
 
 
 def _preamp_gain(config_text: str) -> float:
-    """The broadband output-trim filter's gain, out of the emitted graph."""
-
     import yaml
 
     return yaml.safe_load(config_text)["filters"]["sound_preamp"]["parameters"]["gain"]
@@ -255,34 +252,9 @@ def _preamp_gain(config_text: str) -> float:
 def _configure_passive_layout_for_eq(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """Give EQ tests a safe, explicit nonzero speaker layout."""
-
     topology_path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
-    save_output_topology(OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "eq_passive",
-        "name": "EQ passive speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-        },
-        "speaker_groups": [{
-            "id": "main",
-            "label": "Main speaker",
-            "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{
-                "role": "full_range",
-                "physical_output_index": 0,
-                "identity_verified": True,
-            }],
-        }],
-        "routing": {"mono_group_id": "main"},
-    }), path=topology_path)
+    save_output_topology(saved_topology(saved_group("mono")), path=topology_path)
 
 
 def _record_dsp_epoch(path: Path, op_id: str) -> None:
@@ -310,9 +282,7 @@ def _eq_box(
     peqs: tuple[PeqFilter, ...] = _ROOM_PEQ, layout: bool = True,
     epoch: str | None = None, fail_set: bool = False,
 ) -> tuple[Path, FakeCamilla]:
-    """CamillaDSP running ``configs/<name>``, a room config carrying ``peqs``,
-    with DSP-apply and sound-settings state under ``tmp_path``.
-    """
+    """CamillaDSP running ``configs/<name>``, a room config; its state is under ``tmp_path``."""
     if layout:
         _configure_passive_layout_for_eq(monkeypatch, tmp_path)
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
@@ -341,9 +311,7 @@ class FakeCamillaWithoutLiveRaw:
 
 
 def _owned(camilla):
-    """``camilla`` under the process fader owner, bound as `jasper.web` binds
-    the real one (``volume_process``).
-    """
+    """``camilla`` bound as `jasper.web` binds the real one (``volume_process``)."""
     install_volume_owner(CamillaCarrier(camilla=camilla).volume_owner)
     return camilla
 
@@ -372,8 +340,6 @@ class FakeVolumeFloorToneRunner:
 
 @pytest.fixture
 def floor_tone(tmp_path: Path, monkeypatch) -> volume_floor_tone.VolumeFloorToneSession:
-    """A session holding the lock `_real_controller(..., tmp_path)` probes:
-    dsp_apply's writer lock resolves to one inside a temp dir under pytest."""
     monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setenv("JASPER_VOLUME_FLOOR_TONE_DIR", str(tmp_path / "tones"))
     FakeVolumeFloorToneRunner.instances.clear()
@@ -396,16 +362,12 @@ async def _stop(session, camilla, reason: str = "stop") -> dict:
     return await session.stop(camilla_factory=lambda: camilla, reason=reason)
 
 
-def _writer_lock_held(tmp_path: Path) -> Callable[[], bool | None]:
+def _writer_lock_held() -> Callable[[], bool | None]:
     """The reconciler's own probe of that lock (ADR-0213)."""
-    return _real_controller(
-        _MinimalCamillaClient(db=0.0), tmp_path,
-    ).graph_mutation_in_progress
+    return _real_controller(_MinimalCamillaClient(db=0.0)).graph_mutation_in_progress
 
 
 class _WitnessCamilla(_FakeCamilla):
-    """Notes, at every fader and mute write, whether the writer lock is held."""
-
     def __init__(
         self, held: Callable[[], bool | None], *, breaks: str = "",
     ) -> None:
@@ -442,9 +404,7 @@ class _WitnessCamilla(_FakeCamilla):
 def _household_fader(
     tmp_path: Path, monkeypatch,
 ) -> tuple[_MinimalCamillaClient, CamillaController, measurement_hold.MeasurementHold]:
-    """A camilla-master fader at the persisted 70%, behind a real controller
-    probing tmp_path's writer lock, with a real jasper-control hold served
-    where `read_measurement_hold` asks for it."""
+    """A fader at the persisted 70%, on the DSP writer lock and a real jasper-control hold."""
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     monkeypatch.setattr(
         "jasper.local_sources.renderer.RendererClient", lambda **_: _FakeBackend(selected="idle"),
@@ -457,7 +417,7 @@ def _household_fader(
         70, mark_user_change=True,
     )
     client = _MinimalCamillaClient(db=percent_to_db(70))
-    return client, _real_controller(client, tmp_path), hold
+    return client, _real_controller(client), hold
 
 
 _SOUND_MODULE = (
@@ -471,9 +431,6 @@ _NODE = shutil.which("node")
 
 @contextmanager
 def sound_server(tmp_path: Path, *, mount: str = "/sound/"):
-    """Serve the real sound handler on loopback as the page at ``mount``; yield
-    its base URL."""
-
     handler_cls = sound_setup._make_handler(
         profile_path=tmp_path / "sound_profile.json",
         library_path=tmp_path / "sound_profiles.json",
@@ -511,8 +468,6 @@ def _drive_raw_sound_post(
     idle_hold=sound_setup.no_hold,
     camilla_factory=lambda: None,
 ) -> tuple[bytes, list[int]]:
-    """Drive the real sound Handler with an otherwise-valid raw POST."""
-
     handler_cls = sound_setup._make_handler(
         profile_path=tmp_path / "sound_profile.json",
         library_path=tmp_path / "sound_profiles.json",
@@ -542,7 +497,6 @@ def _drive_raw_sound_post(
 
 
 def _get_json(tmp_path: Path, path: str) -> dict:
-    """GET ``path`` from the real sound Handler; its 200 JSON answer."""
     handler_cls = sound_setup._make_handler(
         profile_path=tmp_path / "sound_profile.json",
         library_path=tmp_path / "sound_profiles.json",
@@ -576,7 +530,6 @@ def _get_json(tmp_path: Path, path: str) -> dict:
 def test_sound_route_builder_failure_answers_502_and_logs_one_error_event(
     tmp_path, monkeypatch, caplog, route, builder, event,
 ):
-    """A failed route answers 502 and records its exception exactly once."""
     error = OSError("payload builder failed")
 
     def fail(*_args, **_kwargs):
@@ -691,13 +644,11 @@ def test_sound_post_csrf_rejection_precedes_body_read(tmp_path, monkeypatch):
     assert read_calls == [len(body)]
 
 
-# The EQ chrome the hardware pages must not render: the Off/Saved/Draft
-# tablist and the now-playing plot are content-DSP surfaces.
+# Content-DSP parts that the hardware pages must not render.
 _EQ_ONLY_CHROME = ('id="tab-off"', 'id="tab-saved"', 'id="tab-draft"', 'id="plot"')
 
 
 def _crossover_child_row() -> tuple[str, str]:
-    """The nav row /sound/speaker/ links itself, as (relative href, label)."""
     row = nav.entry("/sound/speaker/crossover/")
     return row.path.removeprefix(row.parent), row.label
 
@@ -707,28 +658,21 @@ def _crossover_child_row() -> tuple[str, str]:
     [("eq", "EQ"), ("speaker", "Speaker setup"), ("output", "Output")],
 )
 def test_index_html_renders_the_page_shell_for_its_mode(page_mode, title):
-    """All three modes share the design system and each loads its own static
-    module; only the EQ mode renders the Off/Saved/Draft chrome, and none
-    inlines logic."""
     html = sound_setup._index_html("csrf-token", page_mode=page_mode).decode()
 
-    # The token rides in the meta tag; the static module reads it and sends
-    # X-CSRF-Token on every mutating POST.
+    # The static module reads the token here and sends it as X-CSRF-Token.
     assert 'meta name="jts-csrf" content="csrf-token"' in html
     assert "/assets/app.css" in html
-    assert "/assets/sound-profile/sound.css?v=" in html  # linked, not inlined
+    assert "/assets/sound-profile/sound.css?v=" in html
     assert "<style>" not in html
     assert f'class="app-header__title">{title}' in html
-    # The editor is a static ES module (served + revalidated by nginx), the
-    # same delivery model as /system/, with no inline logic left in the page.
     module = {"eq": "main", "speaker": "speaker", "output": "output"}[page_mode]
     assert f'<script type="module" src="/assets/sound-profile/js/{module}.js">' in html
     assert "<script>" not in html
 
     if page_mode == "eq":
         assert all(marker in html for marker in _EQ_ONLY_CHROME[:3])
-        # The id the editor hides sits on the header's tabs WRAPPER: hiding an
-        # inner div would leave the wrapper's bottom border behind.
+        # The editor hides this wrapper: with an inner div, its bottom border would stay.
         assert '<div class="app-header__tabs" id="eq-tabs">' in html
     else:
         assert 'id="view-body"' in html
@@ -746,7 +690,6 @@ def test_index_html_renders_the_page_shell_for_its_mode(page_mode, title):
     ],
 )
 def test_the_public_path_picks_the_page(tmp_path: Path, mount, title):
-    """One handler answers four public paths."""
     with sound_server(tmp_path, mount=mount) as base:
         html = urllib.request.urlopen(base + "/", timeout=5).read().decode()
 
@@ -783,8 +726,7 @@ def test_design_draft_save_carries_field_refusals(monkeypatch, tmp_path, manual,
 
 @pytest.mark.parametrize("page_mode", ["eq", "speaker", "output"])
 def test_a_bonded_follower_page_delegates_to_its_leader(monkeypatch, page_mode):
-    """Content EQ, room correction and volume shaping (the PROGRAM domain) are
-    the leader's while paired."""
+    """Content EQ, room correction and volume shaping belong to the leader while paired."""
     monkeypatch.setattr(sound_setup, "bonded_follower_active", lambda: True)
     leader_paths = []
     monkeypatch.setattr(
@@ -804,20 +746,15 @@ def test_a_bonded_follower_page_delegates_to_its_leader(monkeypatch, page_mode):
         f"/assets/sound-profile/js/{module}.js" in html for module in ("main", "output")
     )
     assert ('href="/sound/speaker/">Open local speaker setup</a>' in html) is not local
-    # The content-EQ editor chrome (Off/Saved/Draft tabs, the segmented
-    # tablist, the now-playing plot) is the leader's on every page.
     assert not any(
         marker in html
         for marker in (*_EQ_ONLY_CHROME, 'class="now-playing"', 'role="tablist"')
     )
-    # No delegation page renders the crossover row.
     assert _crossover_child_row()[1] + "</a>" not in html
 
 
 def test_follower_block_set_is_content_dsp_only():
-    """Invariant 6 (static): the follower POST gate covers only content-DSP
-    endpoints. The active-speaker commissioning/crossover endpoints are local
-    driver work and must never be in the block set."""
+    """Crossover and commissioning endpoints are local driver work: never in the block set."""
     blocked = sound_setup._FOLLOWER_BLOCKED_CONTENT_DSP_POSTS
     assert blocked == frozenset({
         "/apply",
@@ -834,15 +771,11 @@ def test_follower_block_set_is_content_dsp_only():
 
 
 def test_bonded_follower_allows_active_speaker_endpoints(monkeypatch, tmp_path: Path):
-    """Invariant 6 (live): on a follower a speaker-setup read returns 200 and a
-    speaker-setup POST reaches its handler (never 404/409), while a
-    content-DSP POST still 409s. Local driver work stays with the DAC owner."""
+    """Local driver work stays with the DAC owner; only content-DSP POSTs go to the leader."""
     monkeypatch.setattr(sound_setup, "bonded_follower_active", lambda: True)
     with sound_server(tmp_path) as base:
         session = make_csrf_session(base, "/")
-        # A content-DSP mutation is delegated to the leader.
         assert _follower_post_status(base, "/settings", session) == 409
-        # A speaker-setup read is served (200) — the GET path has no follower gate.
         assert _follower_get_status(base, "/setup", session) == 200
         active_status = _follower_post_status(base, "/setup/layout", session)
         assert active_status not in (404, 409), active_status
@@ -951,71 +884,13 @@ def test_i2s_hat_save_reuses_start_only_reconcile_broker(monkeypatch):
     assert failed == {"ok": False, "error": "broker unavailable"}
 
 
-def _active_speaker_mono_topology_payload(
-    *,
-    card_id: str | None = "DAC8",
-    identity_verified: bool = False,
-) -> dict:
-    woofer: dict = {"role": "woofer", "physical_output_index": 0}
-    tweeter: dict = {
-        "role": "tweeter",
-        "physical_output_index": 1,
-        "startup_muted": True,
-        "protection_required": True,
-    }
-    if identity_verified:
-        woofer["identity_verified"] = True
-        tweeter["identity_verified"] = True
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench_mono",
-        "name": "Bench mono",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": card_id,
-        },
-        "speaker_groups": [
-            {
-                "id": "mono",
-                "label": "Mono cabinet",
-                "kind": "mono",
-                "mode": "active_2_way",
-                "channels": [woofer, tweeter],
-            }
-        ],
-        "routing": {"mono_group_id": "mono"},
-    }
+def _active_speaker_mono_topology_payload() -> dict:
+    return saved_layout(
+        saved_group("mono", "active_2_way"), hardware=saved_hardware(card_id="DAC8"))
 
 
 def _passive_left_topology_payload() -> dict:
-    """One unverified passive full-range lane on DAC output 1."""
-
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "living_room",
-        "name": "Living room",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-        },
-        "speaker_groups": [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            }
-        ],
-        "routing": {"main_left_group_id": "left"},
-    }
+    return saved_layout(saved_group("left"))
 
 
 _ACTIVE_SPEAKER_STATE_FILENAMES = {
@@ -1032,8 +907,6 @@ def _set_active_speaker_state_paths(
     tmp_path: Path,
     *extra_env_names: str,
 ) -> dict[str, Path]:
-    """Point one test at isolated topology/draft/preview state plus extras."""
-
     env_names = (
         "JASPER_OUTPUT_TOPOLOGY_PATH",
         "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE",
@@ -1052,68 +925,11 @@ def _passive_stereo_with_sub_topology_payload(
     *,
     crossover_fc_hz: float | None = None,
 ) -> dict:
-    """Passive stereo mains + one local subwoofer on the next contiguous output."""
-
-    sub_channel: dict = {
-        "role": "subwoofer",
-        "physical_output_index": 2,
-        "identity_verified": True,
-    }
-    if crossover_fc_hz is not None:
-        sub_channel["crossover_fc_hz"] = crossover_fc_hz
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench_stereo_sub",
-        "name": "Bench stereo + sub",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": [
-            {
-                "id": "left",
-                "label": "Left",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "right",
-                "label": "Right",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [sub_channel],
-            },
-        ],
-        "routing": {
-            "main_left_group_id": "left",
-            "main_right_group_id": "right",
-            "subwoofer_group_ids": ["sub"],
-        },
-    }
+    corner = {} if crossover_fc_hz is None else {"crossover_fc_hz": crossover_fc_hz}
+    return saved_layout(
+        saved_group("left"), saved_group("right", first=1), saved_group("subwoofer", first=2, **corner),
+        hardware=saved_hardware(card_id="DAC8"),
+    )
 
 
 def _sub_channel_from_saved(saved: dict) -> dict:
@@ -1124,138 +940,33 @@ def _sub_channel_from_saved(saved: dict) -> dict:
 
 
 INNOMAKER_DEVICE_ID = "innomaker_hifi_amp_pro"
-INNOMAKER_DEVICE_LABEL = "InnoMaker HiFi AMP Pro"
 
 
-def _innomaker_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
-    """A save posted against the two-output InnoMaker HiFi AMP Pro."""
-
+def _innomaker_topology_payload(
+    *, active: bool, subwoofer: bool = False, hardware: dict | None = None,
+) -> dict:
     if subwoofer:
-        groups = [
-            {
-                "id": "mono",
-                "label": "Mono cabinet",
-                "kind": "mono",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [
-                    {
-                        "role": "subwoofer",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-        ]
-        routing = {"mono_group_id": "mono", "subwoofer_group_ids": ["sub"]}
+        groups = [saved_group("mono"), saved_group("subwoofer", first=1)]
     elif active:
-        groups = [
-            {
-                "id": "main",
-                "label": "Main active speaker",
-                "kind": "mono",
-                "mode": "active_2_way",
-                "channels": [
-                    {
-                        "role": "woofer",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    },
-                    {
-                        "role": "tweeter",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                        "startup_muted": True,
-                        "protection_required": True,
-                    },
-                ],
-            }
-        ]
-        routing = {"mono_group_id": "main"}
+        groups = [saved_group("mono", "active_2_way")]
     else:
-        groups = [
-            {
-                "id": "left",
-                "label": "Left",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "right",
-                "label": "Right",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-        ]
-        routing = {"main_left_group_id": "left", "main_right_group_id": "right"}
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "default",
-        "name": "Bench InnoMaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": INNOMAKER_DEVICE_ID,
-            "device_label": INNOMAKER_DEVICE_LABEL,
-            "physical_output_count": 2,
-            "card_id": "sndrpimerusamp",
-        },
-        "speaker_groups": groups,
-        "routing": routing,
-    }
+        groups = [saved_group("left"), saved_group("right", first=1)]
+    return saved_layout(
+        *groups, hardware=hardware or saved_hardware(INNOMAKER_DEVICE_ID, card_id="sndrpimerusamp"))
 
 
 def _no_lane_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
-    """The same roleful shapes, posted against a DAC that declares NO lane."""
-
-    payload = _innomaker_topology_payload(active=active, subwoofer=subwoofer)
-    payload["name"] = PASSIVE_ONLY_DAC_LABEL
-    payload["hardware"] = {
-        "device_id": PASSIVE_ONLY_DAC_ID,
-        "device_label": PASSIVE_ONLY_DAC_LABEL,
-        "physical_output_count": 2,
-        "card_id": "benchpassive",
-    }
-    return payload
+    return _innomaker_topology_payload(active=active, subwoofer=subwoofer, hardware=saved_hardware(
+        PASSIVE_ONLY_DAC_ID, device_label=PASSIVE_ONLY_DAC_LABEL,
+        physical_output_count=2, card_id="benchpassive",
+    ))
 
 
 @pytest.mark.parametrize("output_index", [0, None])
 def test_duplicate_dac_outputs_are_refused_and_unassigned_ones_save(tmp_path, output_index):
     topo_path = tmp_path / "output_topology.json"
     payload = _passive_left_topology_payload()
-    payload["speaker_groups"].append({
-        "id": "right",
-        "label": "Right speaker",
-        "kind": "right",
-        "mode": "full_range_passive",
-        "channels": [{"role": "full_range", "physical_output_index": output_index}],
-    })
+    payload["speaker_groups"].append(saved_group("right", physical_output_index=output_index))
     payload["routing"]["main_right_group_id"] = "right"
 
     if output_index is None:
@@ -1274,17 +985,14 @@ def test_duplicate_dac_outputs_are_refused_and_unassigned_ones_save(tmp_path, ou
     "shape",
     [
         pytest.param({"active": True}, id="active_2_way"),
-        # The subwoofer branch is roleful too, and the wizard offers it as a
-        # one-tap add-on.
+        # A local subwoofer needs the active lane too.
         pytest.param({"active": False, "subwoofer": True}, id="local_sub"),
     ],
 )
 def test_a_roleful_layout_on_a_dac_without_an_active_lane_is_refused(
     monkeypatch, tmp_path: Path, caplog, shape,
 ):
-    """Save-time capability guard: the wizard must not accept a layout this
-    box can never drive. Before this guard the save landed with blockers=0 and
-    the speaker went silent with every daemon reporting healthy."""
+    """Such a save looks clean, and then the speaker is silent with every daemon healthy."""
     register_passive_only_dac(monkeypatch)
 
     with pytest.raises(sound_active_speaker.OutputTopologyCapabilityBlocked) as refused:
@@ -1295,7 +1003,6 @@ def test_a_roleful_layout_on_a_dac_without_an_active_lane_is_refused(
     assert fields["result"] == "blocked"
     assert fields["reason"] == "dac_no_active_lane"
     assert fields["device_id"] == PASSIVE_ONLY_DAC_ID
-    # Refused means refused: nothing was written.
     assert not (tmp_path / "output_topology.json").exists()
 
 
@@ -1305,15 +1012,11 @@ def test_layout_save_refuses_active_route_over_capacity(monkeypatch, tmp_path, c
     payload = _active_speaker_mono_topology_payload()
     payload["hardware"]["device_id"] = "hifiberry_dac8x"
     payload["hardware"]["physical_output_count"] = 8
-    payload["speaker_groups"] = [{
-        "id": side, "label": side, "kind": side, "mode": "active_3_way",
-        "channels": [{"role": role, "physical_output_index": index + offset}
-                     for index, role in enumerate(("woofer", "mid", "tweeter"))],
-    } for side, offset in (("left", 0), ("right", 3))]
+    payload["speaker_groups"] = [
+        saved_group("left", "active_3_way"), saved_group("right", "active_3_way", 3)]
     payload["routing"] = {"main_left_group_id": "left", "main_right_group_id": "right"}
     if not assigned:
-        # A half-assigned layout is a supported stored state (#2145); it still
-        # needs a lane per channel.
+        # A half-assigned layout can be stored (#2145), but it still needs a lane per channel.
         for channel in payload["speaker_groups"][1]["channels"]:
             channel["physical_output_index"] = None
     if not subwoofer_supported:
@@ -1335,8 +1038,6 @@ def test_layout_save_refuses_active_route_over_capacity(monkeypatch, tmp_path, c
 
 
 def test_passive_layout_on_a_no_lane_dac_still_saves(monkeypatch, tmp_path: Path):
-    """The guard keys strictly on rolefulness, so the ordinary passive stereo
-    layout a lane-less board DOES support is untouched."""
     register_passive_only_dac(monkeypatch)
     topo_path = tmp_path / "output_topology.json"
 
@@ -1358,9 +1059,6 @@ def test_passive_layout_on_a_no_lane_dac_still_saves(monkeypatch, tmp_path: Path
 def test_a_roleful_layout_on_the_innomaker_is_accepted_with_a_drivable_route(
     tmp_path: Path, shape,
 ):
-    """THE FLIP, at the surface the owner hit: /sound/speaker/ refused these
-    layouts on the InnoMaker, and now accepts them.
-    """
     topo_path = tmp_path / "output_topology.json"
 
     saved = sound_active_speaker._save_output_topology_payload(
@@ -1377,7 +1075,7 @@ def test_topology_save_kicks_hardware_and_grouping_reconcile(
     monkeypatch,
     tmp_path: Path,
 ):
-    """A save converges hardware and revokes any stale grouping DAC bypass."""
+    """A save also revokes a stale grouping DAC bypass."""
     calls: list[dict] = []
     sentinel = {"ok": True, "action": "start"}
     grouping_env = tmp_path / "grouping-outputd.env"
@@ -1415,16 +1113,13 @@ def test_topology_save_kicks_hardware_and_grouping_reconcile(
     assert calls[1]["reason"] == "output_topology_save"
     assert calls[2]["units"] == ("jasper-audio-hardware-reconcile.service",)
     assert calls[2]["verb"] == "start"
-    # A topology replacement first parks audio, then waits for the root
-    # reconciler to make outputd agree with the final saved topology.
+    # The save waits for the root reconciler, so that outputd agrees with the new topology.
     assert calls[1]["no_block"] is False
     assert grouping_env.read_text() == "JASPER_OUTPUTD_DAC_CONTENT_LANE=\n"
     assert saved["reconcile"] is sentinel
 
 
-# The two reconcile outcomes every topology-mutating endpoint has to tell
-# apart (#3094): a reconcile past its own wait budget is still working, and
-# saying "needs attention" for it sends a household to Status for nothing.
+# A reconcile past its wait budget still works, so "needs attention" would be false (#3094).
 RECONCILE_STILL_CONVERGING = {"ok": False, "converging": True}
 RECONCILE_FAILED = {"ok": False, "error": "private backend detail"}
 
@@ -1497,8 +1192,7 @@ def test_topology_save_parks_before_replacing_saved_layout(
 
 @pytest.mark.parametrize("applied", [False, True])
 def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog, applied):
-    raw = _active_speaker_mono_topology_payload(
-    )
+    raw = _active_speaker_mono_topology_payload()
     save_output_topology(OutputTopology.from_mapping(raw))
     prior_path = str(tmp_path / "baseline.yml")
     Path(prior_path).write_text(_active_baseline_yaml("mono", 2))
@@ -1600,18 +1294,11 @@ def test_topology_save_refuses_invalid_input_before_parking(monkeypatch):
     [
         (110, None),
         (None, None),
-        # An out-of-range corner is a fail-loud topology blocker (never a silent
-        # clamp), so the saved topology surfaces the issue rather than emitting
-        # a non-band-limiting crossover.
+        # Out of range is a blocker, never a silent clamp.
         (999, "subwoofer_crossover_out_of_range"),
     ],
 )
 def test_subwoofer_crossover_fc_round_trips_through_topology_save(posted_fc_hz, blocker):
-    """A bass-management corner posted on the sub channel persists verbatim and
-    echoes back through ``_save_output_topology_payload`` — the contract the
-    ``/sound/`` subwoofer-card Fc control relies on.
-    """
-
     saved = sound_active_speaker._save_output_topology_payload(
         _passive_stereo_with_sub_topology_payload(crossover_fc_hz=posted_fc_hz)
     )
@@ -1625,8 +1312,7 @@ def test_subwoofer_crossover_fc_round_trips_through_topology_save(posted_fc_hz, 
     assert ("crossover_fc_hz" in channel) is (posted_fc_hz is not None)
     assert (blocker in codes) if blocker else "subwoofer_crossover_out_of_range" not in codes
 
-    # Re-load from disk to prove the value survives serialization, not just the
-    # in-memory echo.
+    # From disk, not the in-memory echo.
     sub_group = next(
         group
         for group in load_output_topology().speaker_groups
@@ -1636,7 +1322,6 @@ def test_subwoofer_crossover_fc_round_trips_through_topology_save(posted_fc_hz, 
 
 
 def _record_dac8x() -> None:
-    """The reconciler's record for a ready DAC8x, at the path conftest isolates."""
     write_output_hardware_state(
         OutputHardwareState(
             profile_id="hifiberry_dac8x",
@@ -1676,7 +1361,7 @@ def test_output_topology_payload_serializes_with_populated_hardware_state():
 
     envelope = sound_setup._output_topology_payload()
 
-    # The exact serialization _send_json performs — this raised the 502.
+    # The same serialization as ``_send_json``.
     json.dumps(envelope)
     hardware = envelope["output_hardware"]
     assert isinstance(hardware, dict)
@@ -1731,7 +1416,6 @@ def _declared_candidate_box(
     slope_db_per_octave: int | None = 24,
     operator_inputs: dict | None = None,
 ) -> list[int]:
-    """Save one declared woofer/tweeter candidate at 5500 Hz, revision 1."""
     from tests.test_active_speaker_driver_safety import _manual_settings
 
     topology = mono_output_topology(card_id=None)
@@ -1757,7 +1441,7 @@ def _declared_candidate_box(
         "manual_settings": manual,
         "operator_inputs": operator_inputs or {},
     })
-    assert fsync_calls == []  # ordinary wizard save: no fsync
+    assert fsync_calls == []  # no fsync in an ordinary wizard save
     assert saved["driver_safety_profile"]["issues"] == []
     return fsync_calls
 
@@ -1787,9 +1471,7 @@ def test_measured_fc_saves_the_declaration_and_leaves_the_loop_open(
 
     assert saved["revision"] == 2
     assert saved["operator_inputs"]["notes"] == "keep this"
-    # The whole point: the machine's own write does not lock the loop it is
-    # part of. Also asserted on the RELOADED artifact, since the gates read from
-    # disk rather than from this return value.
+    # The machine's own write must not lock the loop. The gates read from disk, so reload too.
     profile = saved["driver_safety_profile"]
     assert saved["driver_safety_profile"]["issues"] == []
     reloaded = load_design_draft(topology=sound_active_speaker.load_output_topology())
@@ -1800,9 +1482,7 @@ def test_measured_fc_saves_the_declaration_and_leaves_the_loop_open(
     ("selected_fc_hz", "selected_slope"),
     [
         pytest.param(5750, 24, id="frequency_only"),
-        # The declaration is three fields, not one: a candidate re-measured at
-        # the SAME corner but a different slope must still write. "The frequency
-        # didn't move" is not license to treat the accept as a no-op.
+        # Same corner, other slope: still a write.
         pytest.param(5500, 48, id="slope_only"),
         pytest.param(6000, 48, id="frequency_and_slope"),
     ],
@@ -1810,8 +1490,6 @@ def test_measured_fc_saves_the_declaration_and_leaves_the_loop_open(
 def test_apply_measured_crossover_geometry_writes_the_measured_declaration(
     monkeypatch, tmp_path: Path, selected_fc_hz, selected_slope,
 ) -> None:
-    """The crossover-accept seam lands every moved field and fsyncs its
-    design-draft write, file and directory (#2292)."""
     fsync_calls = _declared_candidate_box(monkeypatch, tmp_path)
 
     saved = sound_design_draft.apply_measured_crossover_geometry(
@@ -1823,20 +1501,15 @@ def test_apply_measured_crossover_geometry_writes_the_measured_declaration(
     candidate = saved["manual_settings"]["crossover_candidates"][0]
     assert candidate["frequency_hz"] == selected_fc_hz
     assert candidate["slope_db_per_octave"] == selected_slope
-    assert len(fsync_calls) == 2  # crossover-accept seam: file fsync + dir fsync
+    assert len(fsync_calls) == 2  # file + directory (#2292)
 
 
 @pytest.mark.parametrize(
     "declared_slope",
     [
-        # The live slope no longer matches what ``configured`` claims, even
-        # though the corner itself still lines up: the CAS binds on all three
-        # declared fields, not just ``frequency_hz``.
+        # All three declared fields must match, not only ``frequency_hz``.
         pytest.param(24, id="declared_slope_moved"),
-        # A declared candidate carrying no slope at all cannot be reconciled
-        # into a CrossoverGeometry, so the writer refuses rather than completing
-        # the missing field with the caller's own guess — the same refusal as a
-        # genuine mismatch, not a silent fill-in.
+        # No slope: the writer refuses, it does not fill in the caller's guess.
         pytest.param(None, id="declared_slope_absent"),
     ],
 )
@@ -1899,7 +1572,7 @@ def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
 
 @pytest.mark.parametrize("path", ["/setup/save-layout", "/setup/reset"])
 def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch, tmp_path: Path, path):
-    """The page says why no layout shows. Audio always stops first: nothing says what the old layout plays."""
+    """Audio always stops first: nothing says what the old layout plays."""
     from jasper.web import correction_crossover_v2_state as v2state
 
     layout = _passive_left_topology_payload()
@@ -1970,8 +1643,7 @@ def _stale_setup_state(
 
 
 def test_reset_stops_audio_before_it_unlinks_setup_state(monkeypatch, tmp_path: Path):
-    """Unlinking first would leave the speaker playing a graph whose own record
-    is already gone, with nothing left to say what it is playing."""
+    """The other order would leave a graph playing with no record of what it is."""
     paths, events = _stale_setup_state(monkeypatch, tmp_path, outputd_ok=True)
 
     payload = sound_active_speaker._reset_output_topology_payload({})
@@ -2015,8 +1687,6 @@ BASELINE_CONFIG_PATH = "/var/lib/camilladsp/configs/active_speaker_baseline.yml"
 
 
 def _stub_baseline_apply(monkeypatch, *, applied_profile: bool = True):
-    """Stub the graph apply and collect its calls and source restoration."""
-
     apply_calls: list[dict] = []
     mux_commands: list[str] = []
 
@@ -2120,8 +1790,6 @@ async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch,
 
 @pytest.fixture(scope="module")
 def sound_harness_out() -> dict:
-    """Run the /sound/ JS harness once and hand every scenario its verdict."""
-
     if _NODE is None:
         pytest.skip("node not on PATH")
     proc = subprocess.run(
@@ -2167,20 +1835,15 @@ def test_state_payload_contains_stock_curves_and_profiles(tmp_path: Path):
     assert payload["profile"]["curve_id"] == "harman"
     assert "components" not in payload  # single-line graph: no per-band overlay data
     assert payload["limits"]["max_parametric_bands"] == 8
-    # Cut-filter Q ceiling is exposed so the UI's Width slider can bound HP/LP.
+    # The page's Width slider bounds HP/LP with this.
     assert payload["limits"]["cut_max_q"] == 1.4
-    # Volume-floor SSOT: the reset/default floor is forwarded from the one
-    # backend owner (volume_curve.DEFAULT_VOLUME_FLOOR_DB, re-exported via
-    # sound.settings) so the /sound/ editor stops hardcoding -50. If this drifts,
-    # the page's reset button + default would silently disagree with the server.
+    # The page's reset button reads this, so it must come from the one backend owner.
     assert payload["limits"]["volume_floor_default_db"] == DEFAULT_VOLUME_FLOOR_DB
     assert payload["headroom_db"] > 0
 
 
 def test_state_filter_count_signals_effective_eq_for_initial_view():
-    # filter_count drives the page's initial Off-vs-Saved tab: 0 means no
-    # effective EQ (bypassed OR flat) -> open Off; >0 -> open Saved with the
-    # applied profile marked active.
+    # 0 opens the page on Off, more than 0 opens it on Saved.
     assert sound_setup._state_payload(SoundProfile())["filter_count"] == 0
     assert sound_setup._state_payload(
         SoundProfile(enabled=False, curve_id="harman")
@@ -2191,8 +1854,7 @@ def test_state_filter_count_signals_effective_eq_for_initial_view():
     assert sound_setup._state_payload(
         SoundProfile(simple_eq=SimpleEq(bass_db=3.0))
     )["filter_count"] > 0
-    # A cuts-only EQ has zero headroom but is still an effective EQ -- this is
-    # why the signal is filter_count, not headroom_db.
+    # Cuts alone have no headroom, which is why the signal is filter_count.
     cuts_only = sound_setup._state_payload(SoundProfile(simple_eq=SimpleEq(mid_db=-3.0)))
     assert cuts_only["headroom_db"] == 0
     assert cuts_only["filter_count"] > 0
@@ -2213,8 +1875,7 @@ def test_state_filter_count_signals_effective_eq_for_initial_view():
 def test_state_reports_whether_the_loaded_graph_can_host_eq(
     tmp_path: Path, monkeypatch, config_name: str, layout: bool, expected: dict,
 ):
-    """/sound/eq/ opens on the refusal instead of discovering it at save time,
-    so /state says whether the LOADED graph can carry preference EQ."""
+    """The EQ page shows the refusal when it opens, not at save time."""
     config_dir, fake = _eq_box(
         monkeypatch, tmp_path, config_name, peqs=(), layout=layout,
     )
@@ -2237,8 +1898,7 @@ def test_state_reports_whether_the_loaded_graph_can_host_eq(
 def test_state_falls_open_when_camilla_cannot_be_read(
     tmp_path: Path, monkeypatch, failure: str,
 ):
-    """The POST refusal is the fail-closed gate; an unreachable CamillaDSP must
-    not blank the editor."""
+    """The POST is the fail-closed gate; an unreachable CamillaDSP must not blank the editor."""
 
     class _Unreachable:
         async def get_config_file_path(self, *, best_effort: bool = False):
@@ -2260,10 +1920,8 @@ def test_state_falls_open_when_camilla_cannot_be_read(
 def test_state_skips_the_carrier_probe_off_the_eq_page(
     tmp_path: Path, monkeypatch, mount,
 ):
-    """The probe is a dry-run recompose of the loaded graph. Only /sound/eq/
-    renders the editor, so no other page pays for it."""
-    # A reachable controller with a real loaded config, so nothing but the page
-    # mode can be what stops the probe.
+    """The probe recomposes the loaded graph; only the EQ page pays for it."""
+    # A reachable controller and a loaded config: only the page can stop the probe.
     _, fake = _eq_box(monkeypatch, tmp_path, peqs=())
     monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: fake)
 
@@ -2375,9 +2033,7 @@ async def test_reconcile_current_dsp_skips_active_audition_without_promoting(
     assert payload["status"] == "skipped"
     assert payload["reason"] == "active_audition"
     assert fake.loaded_path is None
-    # The audition file is untouched by the skip: its preference frame is
-    # present either way, so "not promoted" is proved by nothing being loaded
-    # and the file's bytes not moving.
+    # The preference frame is in the file either way; the proof is that nothing was loaded.
     assert "sound_simple_bass:" in audition.read_text()
     assert not (config_dir / "sound_current.yml").exists()
     assert not (tmp_path / "dsp.json").exists()
@@ -2386,13 +2042,8 @@ async def test_reconcile_current_dsp_skips_active_audition_without_promoting(
 async def test_reconcile_current_dsp_logs_unchanged_config(
     tmp_path: Path, monkeypatch, caplog,
 ):
-    # Realistic apply-then-redeploy: the wizard save stamps sound_current.yml
-    # with a wall-clock ``time.time_ns()`` id, NOT the reconcile id, and a
-    # redeploy's dry-run re-emits the SAME profile under RECONCILE_PROFILE_ID —
-    # so the two files differ ONLY in the cosmetic ``(id=...)`` header, which
-    # must still read as unchanged. The timestamp id below is load-bearing: a
-    # pre-stamped reconcile id would make the raw byte comparison match by
-    # accident, and the production no-op path never sees that id.
+    # A wizard save stamps sound_current.yml with a ``time.time_ns()`` id, not the reconcile id.
+    # With a reconcile id in the file, the raw bytes would match by accident.
     config_dir, fake = _eq_box(monkeypatch, tmp_path, peqs=())
     profile = SoundProfile(simple_eq=SimpleEq(bass_db=2.0))
     current = config_dir / "sound_current.yml"
@@ -2425,8 +2076,7 @@ async def test_reconcile_current_dsp_logs_unchanged_config(
 
     assert payload["status"] == "unchanged"
     assert fake.loaded_path is None
-    # The on-disk file is left untouched — its original (timestamp) id survives,
-    # proving reconcile took the no-op path rather than re-emitting.
+    # The old id is still there: reconcile did not write the file again.
     assert "id=1717000000000000001" in current.read_text()
     assert _event_record(caplog, "sound.reconcile_current_dsp")[1]["result"] == (
         "unchanged"
@@ -2434,11 +2084,8 @@ async def test_reconcile_current_dsp_logs_unchanged_config(
 
 
 def test_config_id_header_strip_only_touches_the_header_line():
-    # The unchanged-detection normalizer must collapse ONLY the cosmetic
-    # ``# Auto-generated JTS DSP config (id=...).`` header line. A ``(id=...)``
-    # span anywhere else in the YAML (e.g. inside a device name) must survive,
-    # so a genuine change to such a value still compares as different and can
-    # never be masked as "unchanged". Guards against an unanchored global sub.
+    # Only the header id is cosmetic. An ``(id=...)`` anywhere else, such as in a device
+    # name, is a real change and must never read as "unchanged".
     header_ts = (
         "---\n"
         "# Auto-generated JTS DSP config (id=1717000000000000001).\n"
@@ -2449,18 +2096,13 @@ def test_config_id_header_strip_only_touches_the_header_line():
         "# Auto-generated JTS DSP config (id=reconcile-current-dsp).\n"
         'devices:\n  device: "hw:CARD=x (id=realA)"\n'
     )
-    # Differing header ids collapse to the same normalized text...
     assert _config_without_id_header(header_ts) == _config_without_id_header(
         header_reconcile
     )
-    # ...and the header line loses only its marker.
     assert "# Auto-generated JTS DSP config.\n" in _config_without_id_header(header_ts)
 
-    # A ``(id=...)`` substring OUTSIDE the header is preserved verbatim.
     assert '(id=realA)' in _config_without_id_header(header_ts)
 
-    # Same header id, but a different device-name ``(id=...)`` span: the configs
-    # must stay DIFFERENT after normalization (no masking of a real change).
     device_a = header_reconcile
     device_b = header_reconcile.replace("(id=realA)", "(id=realB)")
     assert _config_without_id_header(device_a) != _config_without_id_header(device_b)
@@ -2470,9 +2112,7 @@ def test_config_id_header_strip_only_touches_the_header_line():
 async def test_apply_profile_trims_the_output_only_when_match_loudness_is_on(
     tmp_path: Path, monkeypatch, match_loudness,
 ):
-    """By default boosts boost. The preamp filter is DEFINED either way — its
-    presence must never depend on a value — and inert at 0 dB until
-    match-loudness asks for a trim."""
+    """The preamp filter's presence must never depend on a value; it is inert at 0 dB."""
     config_dir, fake = _eq_box(monkeypatch, tmp_path, "sound_current.yml", peqs=())
     (tmp_path / "settings.json").write_text(json.dumps({"match_loudness": match_loudness}))
 
@@ -2513,12 +2153,11 @@ async def test_apply_settings_reapplies_with_trim_without_restamping_profile(
     )
 
     generated = Path(fake.loaded_path).read_text()
-    assert "sound_preamp:" in generated  # match-loudness trim applied
+    assert "sound_preamp:" in generated
     assert payload["output_trim_db"] > 0
     assert "warning" not in payload
     assert load_sound_settings(settings_path).match_loudness is True
     assert load_sound_settings(settings_path).volume_floor_db == -24.0
-    # The profile JSON is untouched: not re-stamped, not overwritten.
     assert load_profile(profile_path).updated_at == "2020-01-01T00:00:00+00:00"
 
 
@@ -2660,7 +2299,6 @@ def test_concurrent_split_page_settings_merge_and_live_state_converge(
     assert len(save_snapshots) == 2
     assert emitted[-1]["settings"] == merged.to_dict()
     assert emitted[-1]["trim"] == sound_profile_apply._output_trim(profile, merged)
-    # Only the save that moved the floor reconciles the fader.
     assert reconciled_floors == [-30.0]
     assert responses[emitted[-1]["worker"]]["sound_settings"] == merged.to_dict()
 
@@ -2671,8 +2309,6 @@ def test_concurrent_profile_and_settings_apply_converge_in_both_orders(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """Profile and Settings Apply linearize one complete Sound transaction."""
-
     settings_path = tmp_path / "sound_settings.json"
     profile_path = tmp_path / "sound_profile.json"
     config_dir = tmp_path / "configs"
@@ -2714,8 +2350,6 @@ def test_concurrent_profile_and_settings_apply_converge_in_both_orders(
     worker_role = threading.local()
 
     class ObservedSoundStateLock:
-        """Expose the second worker's exact attempt at the real boundary."""
-
         def __init__(self) -> None:
             self._lock = threading.Lock()
             self._owner: int | None = None
@@ -2827,8 +2461,7 @@ def test_concurrent_profile_and_settings_apply_converge_in_both_orders(
 
         second_future = executor.submit(run, second_operation, "second")
         assert second_boundary_attempted.wait(timeout=1.0)
-        # Before the first transaction is released, the second must be waiting at
-        # the shared ordering boundary rather than entering the DSP transaction.
+        # The second worker must wait at the shared lock, not in the DSP transaction.
         assert not second_entered_emit.wait(timeout=0.25)
         assert entered_sources == [
             "sound" if first_operation == "profile" else "sound_settings"
@@ -2930,7 +2563,6 @@ async def test_audition_volume_floor_holds_updates_and_restores_on_stop(floor_to
 
 
 async def test_audition_volume_floor_update_survives_a_withdrawn_owner(floor_tone):
-    """An owner withdrawn mid-audition degrades the update, it does not fail it."""
     fake = _owned(_FakeCamilla(db=-18.0))
 
     await _play(floor_tone, fake)
@@ -2955,8 +2587,7 @@ def _dominant_frequency_hz(samples: np.ndarray, sample_rate: int) -> float:
 
 
 async def test_camilla_op_lock_is_released_when_a_waiter_is_cancelled():
-    """A cancelled waiter must not strand the CamillaDSP op lock: every later
-    audition and stop would block forever with the fader down at the floor."""
+    """A lock left behind would block every later audition and stop, with the fader at the floor."""
     session = volume_floor_tone.VolumeFloorToneSession()
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -3022,7 +2653,6 @@ async def test_volume_floor_stop_stops_runner_before_slow_update_restore(floor_t
     write_fader = fake.set_volume_db
 
     async def slow_relevel(db: float, *, best_effort: bool = False) -> bool:
-        """Hold the update's relevel in its fader write once, before its new claim is back."""
         del fake.set_volume_db
         update_entered.set()
         await release_update.wait()
@@ -3052,13 +2682,11 @@ async def test_volume_floor_stop_stops_runner_before_slow_update_restore(floor_t
 
 @pytest.mark.parametrize("ending", ["stop", "max_duration"])
 async def test_floor_tone_moves_the_fader_only_under_the_dsp_writer_lock(
-    floor_tone, tmp_path: Path, ending: str,
+    floor_tone, ending: str,
 ):
-    """Every audition write lands under the lock every reconciler probes, and
-    the lock goes once the fader is back: on the page's (pagehide) stop, and on
-    the runner's 10-minute limit, which ends a tone whose page vanished
-    (ADR-0368)."""
-    held = _writer_lock_held(tmp_path)
+    """The lock that every reconciler probes covers each audition write, until the fader is back.
+    The runner's 10-minute limit ends a tone whose page vanished (ADR-0368)."""
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
 
     await _play(floor_tone, fake)
@@ -3092,11 +2720,9 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
     floor_tone, tmp_path: Path, monkeypatch, caplog, failure: str,
     raised: type[BaseException], fader_moved: bool,
 ):
-    """Never unannounced, never stranded (#3038): no lock, a lock that cannot be
-    won, or a dead lock thread refuses before the fader moves; whatever else a
-    start raises lets the lock go, only after the restore funnel once the fader
-    moved."""
-    held = _writer_lock_held(tmp_path)
+    """A start that cannot take the lock refuses before the fader moves. Any later failure
+    releases the lock, after the restore if the fader moved (#3038)."""
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held, breaks={
         "camilla_unreadable": "read",
         "camilla_unavailable": "unmute",
@@ -3116,9 +2742,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
                 broken.setattr(
                     volume_floor_tone, "DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S", 0.05,
                 )
-                await writer.enter_async_context(camilla_graph_mutation(
-                    source="test.swap", lock_path=tmp_path / ".dsp_apply.lock",
-                ))
+                await writer.enter_async_context(dsp_writer_lock(source="test.swap"))
             start = asyncio.create_task(floor_tone.start_or_update(
                 {"volume_floor_db": -24.0},
                 camilla_factory=(
@@ -3139,7 +2763,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
     assert all(fake.held_at_write)
     assert FakeVolumeFloorToneRunner.instances[0].started is False
     assert not (tmp_path / "absent").exists()
-    # Admitted like any DSP writer, so a refusal reads like any other's.
+    # The refusal reads like that of any other DSP writer.
     assert len(event_field_maps(
         caplog, "dsp.writer_lock", result="timeout", source="volume_floor_tone",
     )) == (failure == "lock_held_by_a_dsp_writer")
@@ -3153,16 +2777,13 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
 
 @pytest.mark.parametrize("interruption", ["cancel", "stop"])
 async def test_a_floor_tone_interrupted_while_it_waits_never_plays(
-    floor_tone, tmp_path: Path, interruption: str,
+    floor_tone, interruption: str,
 ):
-    """A start cancelled, or answered by a stop, while it waits for the lock
-    never moves the fader, and lets go of the lock its thread wins after."""
-    held = _writer_lock_held(tmp_path)
+    """The lock that its thread wins too late must be released."""
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
 
-    async with camilla_graph_mutation(
-        source="test.swap", lock_path=tmp_path / ".dsp_apply.lock",
-    ):
+    async with dsp_writer_lock(source="test.swap"):
         start = asyncio.create_task(_play(floor_tone, fake))
         await asyncio.sleep(0.1)
         if interruption == "cancel":
@@ -3175,7 +2796,7 @@ async def test_a_floor_tone_interrupted_while_it_waits_never_plays(
             await start
     else:
         assert (await asyncio.wait_for(start, timeout=5.0))["status"] == "stopped"
-    # Well past the thread's 10 ms acquire poll, so a kept late win shows.
+    # Well past the thread's 10 ms acquire poll, so that a kept late win shows.
     await asyncio.sleep(0.2)
 
     assert held() is False
@@ -3185,13 +2806,10 @@ async def test_a_floor_tone_interrupted_while_it_waits_never_plays(
 
 @pytest.mark.parametrize("runner_stop", ["returns", "raises"])
 async def test_a_stop_between_publishing_and_starting_the_runner_still_restores(
-    floor_tone, tmp_path: Path, runner_stop: str,
+    floor_tone, runner_stop: str,
 ):
-    """A page's stop that lands after the session published its runner and
-    before the runner started — the real one, whose thread cannot be joined
-    yet — restores the fader and releases the lock whatever the runner's stop
-    does, and the next audition plays."""
-    held = _writer_lock_held(tmp_path)
+    """The real runner is published but not started, so its thread cannot be joined yet."""
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
     stop_called = threading.Event()
     stoppers: list[threading.Thread] = []
@@ -3232,27 +2850,26 @@ async def test_a_stop_between_publishing_and_starting_the_runner_still_restores(
     assert held() is False
 
 
-@pytest.mark.parametrize("reconciler", ["voice_observer", "floor_save"])
+@pytest.mark.parametrize("reconciler", ["mux_observer", "floor_save"])
 async def test_no_reconciler_corrects_the_floor_tone_up_but_each_repairs_it_after(
     floor_tone, tmp_path: Path, monkeypatch, reconciler: str,
 ):
-    """jasper-voice's 1 Hz observer and the fresh coordinator a Save of the floor
-    runs both read the tone's floor as a deep quiet drift.
-    See ADR-0368."""
+    """jasper-mux's 1 Hz observer and the coordinator of a floor save both read the tone's
+    floor as a deep quiet drift. See ADR-0368 and ADR-0455."""
     client, web, _hold = _household_fader(tmp_path, monkeypatch)
     household_db = client.db
     _owned(web)
-    voice = VolumeCoordinator(
-        camilla=_real_controller(client, tmp_path),
+    mux = VolumeCoordinator(
+        camilla=_real_controller(client),
         persistence=VolumePersistence(configured_path()),
         backend=_FakeBackend(selected="idle"),
     )
-    voice.load_persisted_level()
+    mux.load_persisted_level()
 
     async def reconcile() -> bool:
-        if reconciler == "voice_observer":
-            await voice.maybe_reconcile_camilla()
-            return not voice.reconcile_deferred
+        if reconciler == "mux_observer":
+            await mux.maybe_reconcile_camilla()
+            return not mux.reconcile_deferred
         return await sound_profile_apply._reconcile_volume_curve_after_settings(
             camilla_factory=lambda: web,
         )
@@ -3276,10 +2893,7 @@ async def test_no_reconciler_corrects_the_floor_tone_up_but_each_repairs_it_afte
 async def test_a_floor_save_never_raises_the_fader_a_measurement_holds(
     tmp_path: Path, monkeypatch, hold_read: str,
 ):
-    """A floor save's reconcile raises the fader only once jasper-control's
-    hold says no measurement holds it: open or unreadable, the save writes
-    nothing and reports ``volume_reconciled: false``.
-    See ADR-0368."""
+    """An open or unreadable hold: the save writes nothing to the fader. See ADR-0368."""
     monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     client, web, hold = _household_fader(tmp_path, monkeypatch)
@@ -3313,9 +2927,7 @@ async def test_a_floor_save_never_raises_the_fader_a_measurement_holds(
 async def test_saving_the_floor_while_the_tone_plays_neither_waits_nor_fails(
     floor_tone, tmp_path: Path, monkeypatch,
 ):
-    """The floor never reaches the graph, so saving it takes no writer lock:
-    the tone's hold costs the save nothing, the floor is kept, and its volume
-    reconcile defers to the tone (ADR-0368)."""
+    """The floor never reaches the graph, so saving it takes no writer lock (ADR-0368)."""
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     client, web, _hold = _household_fader(tmp_path, monkeypatch)
     _owned(web)
@@ -3346,8 +2958,7 @@ async def test_saving_the_floor_while_the_tone_plays_neither_waits_nor_fails(
 async def test_apply_settings_warns_but_keeps_settings_on_reapply_failure(
     tmp_path: Path, monkeypatch
 ):
-    # Without a saved layout the re-apply refuses before it ever reaches the
-    # failing reload, and a refusal is a typed body, not this warning.
+    # Without a saved layout the re-apply is a typed refusal, not this warning.
     config_dir, fake = _eq_box(
         monkeypatch, tmp_path, "sound_current.yml", fail_set=True,
     )
@@ -3362,14 +2973,12 @@ async def test_apply_settings_warns_but_keeps_settings_on_reapply_failure(
     )
 
     assert "warning" in payload
-    # Settings persist despite the re-apply failure (no revert, no silent loss).
     assert load_sound_settings(settings_path).headroom_trim_db == 6.0
 
 
 async def test_apply_settings_returns_the_typed_refusal_not_a_prose_warning(
     tmp_path: Path, monkeypatch
 ):
-    """A graph that cannot host EQ is a typed outcome on /settings too."""
     _configure_passive_layout_for_eq(monkeypatch, tmp_path)
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     settings_path = tmp_path / "sound_settings.json"
@@ -3413,8 +3022,7 @@ async def test_live_draft_profile_updates_active_config_without_persisting(
     assert len(fake.active_raw_values) == 1
     assert "sound_curve_bass:" in fake.active_raw_values[0]
     assert "room_peq_1:" in fake.active_raw_values[0]
-    # Default settings -> no output trim, so boosts boost. The preamp is
-    # always DEFINED (its presence must not depend on a value) and inert.
+    # The preamp is always defined; its presence must not depend on a value.
     assert "  sound_preamp:" in fake.active_raw_values[0]
     assert "gain: 0.0000" in fake.active_raw_values[0]
     assert payload["live_status"] == "live"
@@ -3433,7 +3041,6 @@ async def _live(fake, draft, config_dir):
 
 
 def _one_band(**band) -> SoundProfile:
-    """One parametric band: 1 kHz, +2 dB, Q 1, with ``band``'s fields moved."""
     return SoundProfile(parametric_bands=(
         ParametricBand(**{"freq_hz": 1000.0, "gain_db": 2.0, "q": 1.0, **band}),
     ))
@@ -3457,15 +3064,14 @@ def _one_band(**band) -> SoundProfile:
         pytest.param(
             replace(_one_band(), curve_id="harman"), id="curve_preset_changed",
         ),
-        # A biquad's type lives in its parameters; CamillaDSP recomputes
-        # coefficients in place.
+        # A biquad's type is a parameter; CamillaDSP recomputes coefficients in place.
         pytest.param(_one_band(biquad_type="Highshelf"), id="retyped"),
     ],
 )
 async def test_a_live_edit_writes_parameters_and_never_swaps_the_pipeline(
     tmp_path: Path, monkeypatch, edited,
 ):
-    """The whole point: a drag must not reach the ducked swap path."""
+    """A drag must not reach the ducked swap path."""
     config_dir, fake = _eq_box(monkeypatch, tmp_path, epoch="epoch-1")
     await _live(fake, _one_band(), config_dir)
     swaps_after_install = len(fake.active_raw_values)
@@ -3481,10 +3087,9 @@ async def test_a_live_edit_writes_parameters_and_never_swaps_the_pipeline(
 async def test_the_live_trim_is_frozen_so_an_edit_cannot_step_the_level(
     tmp_path: Path, monkeypatch,
 ):
-    """Match-loudness must not move the trim mid-edit."""
     config_dir, fake = _eq_box(monkeypatch, tmp_path, epoch="epoch-1")
     (tmp_path / "settings.json").write_text('{"match_loudness": true}')
-    # Saved intent is flat, so the frozen trim is whatever flat earns...
+    # The frozen trim is the one that the saved flat profile earns.
     profile_path = tmp_path / "sound_profile.json"
     monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(profile_path))
     save_profile(SoundProfile(), profile_path)
@@ -3492,7 +3097,6 @@ async def test_the_live_trim_is_frozen_so_an_edit_cannot_step_the_level(
     quiet = SoundProfile(parametric_bands=(
         ParametricBand(freq_hz=1000.0, gain_db=1.0, q=1.0),
     ))
-    # ...and a draft loud enough that a LIVE trim would visibly differ.
     loud = SoundProfile(parametric_bands=(
         ParametricBand(freq_hz=100.0, gain_db=12.0, q=0.5),
         ParametricBand(freq_hz=1000.0, gain_db=12.0, q=0.5),
@@ -3505,11 +3109,7 @@ async def test_the_live_trim_is_frozen_so_an_edit_cannot_step_the_level(
     second = await _live(fake, loud, config_dir)
     after_loud = fake.running
 
-    # The preamp is always present; what must not move is its GAIN. A
-    # draft-derived trim would have turned the loud draft down.
     assert _preamp_gain(after_quiet) == _preamp_gain(after_loud)
-    # Same filter set both times, so the edit is a parameter write and the
-    # broadband gain never steps.
     import yaml as _yaml
 
     assert set(_yaml.safe_load(after_quiet)["filters"]) == set(
@@ -3589,8 +3189,7 @@ async def test_apply_profile_rejects_unknown_active_config(tmp_path: Path):
             config_dir=tmp_path / "configs",
             camilla_factory=lambda: fake,
         )
-    # The durable path wraps the carrier refusal as DspApplyError; the route's
-    # discrimination unwraps it to a stable, typed reason (a 200 body, not 502).
+    # The durable path wraps the carrier refusal as DspApplyError.
     refusal = sound_setup._carrier_refusal(excinfo.value)
     assert refusal is not None
     assert refusal.reason_code == "unknown_config"
@@ -3629,7 +3228,6 @@ def _program_bake_member_kwargs(monkeypatch) -> None:
 async def test_apply_profile_blocks_a_carrier_that_cannot_host_eq(
     tmp_path: Path, monkeypatch, basename, yaml_factory, reason_code, prepare,
 ):
-    """A graph preference EQ cannot ride refuses by NAME and changes nothing."""
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
@@ -3650,8 +3248,6 @@ async def test_apply_profile_blocks_a_carrier_that_cannot_host_eq(
     assert refusal is not None
     assert refusal.reason_code == reason_code
     assert refusal.to_payload()["status"] == "blocked"
-    # Fail closed: the active config was never overwritten / re-loaded, and the
-    # refusal raised before the apply transaction, so no failure state landed.
     assert fake.loaded_path is None
     assert last_dsp_apply_state() is None
 
@@ -3662,8 +3258,7 @@ def test_carrier_refusal_unwraps_raw_and_wrapped():
     raw = CarrierCannotHostEq("unknown_config", "m")
     assert sound_setup._carrier_refusal(raw) is raw
 
-    # The durable path's in-lock re-check wraps the refusal as DspApplyError
-    # (...) in the rare concurrent-swap race; the unwrap must still find it.
+    # A concurrent swap makes the in-lock check raise this wrapped form.
     try:
         try:
             raise raw
@@ -3676,14 +3271,9 @@ def test_carrier_refusal_unwraps_raw_and_wrapped():
 
 
 def test_apply_route_returns_200_blocked_for_active_config(tmp_path, monkeypatch):
-    # The headline user-facing contract, exercised through the real do_POST
-    # handler (the carrier unit tests cannot reach it). A graph that
-    # can't host EQ yields HTTP 200 {status:"blocked"} — the page's honest-hint
-    # vocabulary — never a 502 toast or a silent no-op. A regression that
-    # dropped the handler's `return` (falling through to the 502 branch) would
-    # pass every other test but fail this one.
+    # Through the real do_POST: a handler that lost its ``return`` would fall through to the
+    # 502 branch, and no other test would see it.
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
-    # CSRF / host guard is covered by its own tests; bypass it to drive dispatch.
     monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
 
     config_dir = tmp_path / "configs"
@@ -3704,7 +3294,6 @@ def test_apply_route_returns_200_blocked_for_active_config(tmp_path, monkeypatch
     payload = json.loads(resp.split(b"\r\n\r\n", 1)[1].decode())
     assert payload["status"] == "blocked"
     assert payload["reason_code"] == "active_baseline_compile_unavailable"
-    # Fail closed: active config never swapped, no prepare_failed state.
     assert fake.loaded_path is None
     assert last_dsp_apply_state() is None
 
@@ -3712,18 +3301,13 @@ def test_apply_route_returns_200_blocked_for_active_config(tmp_path, monkeypatch
 async def test_apply_profile_rechecks_carrier_under_lock_against_concurrent_swap(
     tmp_path: Path, monkeypatch
 ):
-    # TOCTOU guard: the carrier is re-resolved UNDER the dsp-apply writer
-    # lock, so if the loaded config is swapped to an active graph between the
-    # pre-lock fast-check and lock acquisition (a concurrent active-startup load
-    # shares that lock), the durable apply refuses in-lock and NEVER re-emits a
-    # stereo config over the active crossover. Simulated by a fake that reports
-    # a hostable config on the first read (pre-lock) and an active graph on
-    # every read after (in-lock).
+    # The loaded config can change between the check and the writer lock. The in-lock check
+    # must see it: a stereo config must never replace the active crossover.
     _configure_passive_layout_for_eq(monkeypatch, tmp_path)
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
-    (config_dir / "sound_current.yml").write_text(_room_config())  # hostable
+    (config_dir / "sound_current.yml").write_text(_room_config())
     (config_dir / "active_speaker_baseline.yml").write_text(
         _active_baseline_config()
     )
@@ -3752,9 +3336,7 @@ async def test_apply_profile_rechecks_carrier_under_lock_against_concurrent_swap
     refusal = sound_setup._carrier_refusal(excinfo.value)
     assert refusal is not None
     assert refusal.reason_code == "active_baseline_compile_unavailable"
-    # The in-lock re-check fired (pre-check saw the hostable config first).
     assert cam.calls >= 2
-    # The stereo config was NEVER loaded over the active crossover.
     assert cam.loaded_path is None
 
 
@@ -3823,7 +3405,6 @@ def test_tuning_handoff_follows_the_pages_applied_record(monkeypatch, review_rea
 def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
     monkeypatch, program_id, has_applied,
 ):
-    """Hostname-derived, and closed against credentials."""
     from jasper.active_speaker import tuning_handoff
     from jasper.identity.reader import DEFAULT_HOSTNAME
 
@@ -3890,7 +3471,6 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
                                     "rear_muted_in_tune", "rear_calibration_invalid"])
 def test_cardioid_compare_availability_contract(tmp_path, monkeypatch, reason):
     from types import SimpleNamespace
-    from jasper.active_speaker import baseline_profile
 
     applied = {"applied_at": "2026-09-21T12:00:00Z", "recomposition_snapshot": {
         "rear_calibration": {"schema": 1} if reason == "rear_calibration_invalid"
@@ -4005,7 +3585,6 @@ def test_unavailable_level_never_blocks_compare(compare_evidence, tmp_path, monk
     elif failure == "selector":
         monkeypatch.setattr(readers, "newest_rear_pair_round", Mock(side_effect=LookupError()))
     else:
-        from jasper.active_speaker import baseline_profile
         monkeypatch.setattr(baseline_profile, "load_applied_baseline_profile_state", Mock(side_effect=OSError()))
     level = rear_compare.rear_compare_level()
     assert (level["status"], level["reason"], level["trim_db"], level["louder"]) == ("unavailable", reason, None, None)
@@ -4153,7 +3732,7 @@ async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):
     assert sound_active_speaker._cardioid_compare_payload()["state"] == "off"
     client = _FakeClient()
     client.parse_yaml = lambda text: text
-    cam = _controller(client, tmp_path)
+    cam = _controller(client)
     async def anchor(**kwargs):
         return str(current)
     monkeypatch.setattr(cam, "get_config_file_path", anchor)
@@ -4176,8 +3755,6 @@ async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):
     ('mono', 'active', 3, True, 3), ('stereo', 'active', 3, True, 6),
 ])
 def test_setup_layout_choices_build_distinct_driver_outputs(layout, crossover, channels, cardioid, count):
-    from jasper.active_speaker.layout import build_speaker_layout, layout_choices
-
     choices = dict(layout=layout, crossover=crossover, channels=channels, cardioid=cardioid)
     topology = build_speaker_layout(mono_output_topology(), choices)
     targets = [channel.target_id(group.id) for group in topology.speaker_groups for channel in group.channels]
@@ -4234,7 +3811,6 @@ def test_setup_research_import_uses_one_draft_writer_and_preserves_edits(tmp_pat
 
 def _stored_setup(tmp_path, monkeypatch, *, stereo):
     from jasper.web import sound_speaker_setup as setup
-    from jasper.active_speaker import baseline_profile
     from jasper.active_speaker.design_draft import save_design_draft
     from jasper.active_speaker.driver_safety import build_driver_research_context
     from tests.test_active_speaker_driver_safety import (
@@ -4343,6 +3919,10 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert (view['kind'], view['stage'], view['issues'], view['draft'], view['base_preview']) == (
         'normal', 'tune', [], {'operator_inputs': {}, 'manual_settings': {}, 'targets': []}, {})
     assert [program['id'] for program in view['programs']] == list(programs_for_topology(normal))
+    assert not view['applied']['has_previous']
+    monkeypatch.setattr(baseline_profile, 'load_baseline_profile_state', lambda: {
+        'status': 'applied', 'previous': {'tune': 'f' * 64, 'at': '2026-12-01T08:30:00Z'}})
+    assert setup.load_setup_view()['applied']['has_previous']
 
     monkeypatch.setattr(setup, 'load_output_topology', lambda: active)
     assert setup.load_setup_view() == before
@@ -4364,7 +3944,6 @@ def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, 
 
 def test_setup_saves_details_on_a_layout_with_a_subwoofer(tmp_path, monkeypatch):
     from jasper.web import sound_speaker_setup as setup
-    from jasper.active_speaker import baseline_profile
 
     topology = mono_output_topology(mode='full_range_passive', with_subwoofer=True)
     monkeypatch.setenv('JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE', str(tmp_path / 'draft.json'))
@@ -4384,7 +3963,6 @@ def test_setup_saves_details_on_a_layout_with_a_subwoofer(tmp_path, monkeypatch)
 @pytest.mark.parametrize('style', ['', 'compression_driver'])
 def test_setup_partial_details_return_research_action_without_measurement_errors(tmp_path, monkeypatch, style):
     from jasper.web import sound_speaker_setup as setup
-    from jasper.active_speaker import baseline_profile
     from tests.test_active_speaker_driver_safety import _operator_inputs
 
     topology = mono_output_topology()
@@ -4424,8 +4002,8 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
     (dict(max_sweep_duration_s=None), None),
 ], ids=['tweeter_sensitivity_undeclared', 'woofer_outputs_disagree', 'sweep_duration_missing'])
 def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, rear_woofer_db):
-    """The setup page lists the run door's own refusals of the declaration, each before the driver
-    issues it lists, so they are fixed before a run opens (ADR-0323 §2, ADR-0382)."""
+    """The run door's own refusal comes first, so that it is fixed before a run opens
+    (ADR-0323 §2, ADR-0382)."""
     topology, profile, _targets = _profile_and_targets(rear=True, **shape)
     if rear_woofer_db is not None:
         next(t for t in profile['targets'] if t['target_id'].endswith(':rear'))['effective_sensitivity_db_2v83_1m'] = rear_woofer_db
@@ -4445,6 +4023,30 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
     listed = [issue for issue in profile['issues'] if issue['severity'] == 'blocker']
     assert (view['stage'], view['issues']) == (
         'tune', [{'severity': 'blocker', 'code': refused.value.code, 'message': str(refused.value)}, *listed])
+
+
+@pytest.mark.parametrize('lacks,tweeters,crossover_codes', [
+    ('minimum', ['left:tweeter', 'right:tweeter'], set()), ('crossover', [], {'crossover_candidate_missing'}),
+])
+def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, tweeters, crossover_codes):
+    from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
+    from tests.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
+    save_output_topology(topology)
+    research = standard_driver_research()
+    if lacks == 'minimum':
+        del research['drivers'][1]['recommended_highpass_hz']
+    else:
+        research['crossover_candidates'] = []
+    (tmp_path / 'design_draft.json').write_text(json.dumps(research_design_draft(topology, research)))
+    view = sound_speaker_setup.load_setup_view()
+    assert view['stage'] == 'apply'
+    assert [issue['target_id'] for issue in view['issues'] if issue['code'] == 'tweeter:required_highpass_missing'] == tweeters
+    assert 'crossover_preview_not_ready' not in {issue['code'] for issue in view['issues']}
+    for crossover in view['base_preview']['crossovers']:
+        assert {issue['code'] for issue in crossover['issues'] if issue['severity'] == 'blocker'} == crossover_codes
 
 
 def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monkeypatch):
@@ -4523,8 +4125,6 @@ def test_a_refused_reset_keeps_the_stored_run(tmp_path, monkeypatch):
 
 
 def _cardioid_layout():
-    from jasper.active_speaker.layout import build_speaker_layout
-
     return build_speaker_layout(mono_output_topology(), dict(layout='mono', crossover='active', channels=3, cardioid=True))
 
 
@@ -4573,11 +4173,14 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
         assert not sound_speaker_setup._cardioid_view(topology, muted)['applied']['on']
 
 
-@pytest.mark.parametrize('layout,cabinet', [
-    (mono_output_topology, []),
-    (_cardioid_layout, ['cabinet_width_m', 'cabinet_height_m', 'cabinet_depth_m', 'toe_in_degrees']),
-])
-def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch, layout, cabinet):
+@pytest.mark.parametrize('layout,cabinet,placement,unused', [
+    (lambda: mono_output_topology(mode='full_range_passive'), [], [],
+     {'speaker_height_m', 'mic_height_m', 'distance_m', 'ceiling_height_m', 'cabinet_width_m', 'cabinet_height_m'}),
+    (mono_output_topology, [], ['speaker_height_m', 'mic_height_m', 'distance_m'], {'cabinet_width_m', 'cabinet_height_m'}),
+    (_cardioid_layout, ['cabinet_width_m', 'cabinet_height_m', 'cabinet_depth_m', 'toe_in_degrees'],
+     ['speaker_height_m', 'mic_height_m', 'distance_m'], set()),
+], ids=['normal', 'active', 'cardioid'])
+def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch, layout, cabinet, placement, unused):
     path = tmp_path / 'measurement_geometry.json'
     path.write_text(json.dumps({'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0, 'front_wall_m': 0.5}))
     monkeypatch.setattr(measurement_geometry, 'DEFAULT_PATH', str(path))
@@ -4587,7 +4190,8 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
     retired = view()
     assert retired['issue']['code'] == measurement_geometry.DECLARED_GEOMETRY_UNREADABLE
     assert retired['values'] == {'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0}
-    assert set(retired['fields']) == {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)}
+    fields = {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)} - unused
+    assert set(retired['fields']) == fields
     typed = {'ceiling_height_m': 2.4, 'side_wall_m': 0.8,
              'cabinet_back_wall_m': 0.2, 'cabinet_depth_m': 0.33, 'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35,
              'toe_in_degrees': 10.0}
@@ -4598,6 +4202,6 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
         assert measurement_geometry.load_declared_geometry(path).to_dict() == rig
         json_post_with_csrf(base, '/setup/geometry', {'side_wall_m': None})
     assert saved['setup']['geometry'] == {
-        'fields': sound_speaker_setup.GEOMETRY_FIELDS, 'cabinet_fields': cabinet,
-        'placement_fields': ['speaker_height_m', 'mic_height_m', 'distance_m'], 'values': rig}
+        'fields': {name: sound_speaker_setup.GEOMETRY_FIELDS[name] for name in fields}, 'cabinet_fields': cabinet,
+        'placement_fields': placement, 'values': rig}
     assert measurement_geometry.load_declared_geometry(path).to_dict() == {k: v for k, v in rig.items() if k != 'side_wall_m'}

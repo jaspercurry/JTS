@@ -1,11 +1,4 @@
-/* wake.css — page-specific visuals for /assistant/wake/.
- *
- * Only what app.css doesn't already cover: the microphone and echo cards,
- * the sensitivity slider, and wake-word radio cards. Shared
- * chrome (.app-header, .page, .section, .info-card, .badge, .btn--*, .field,
- * .disclosure) comes from app.css. Everything here is themed off the
- * canonical design tokens — no hardcoded palette — so it re-skins with the
- * rest of the UI. */
+/* /assistant/wake/ — page-specific styles. */
 
 .wake-help {
   color: var(--muted);
@@ -14,7 +7,7 @@
   line-height: 1.5;
 }
 
-/* ----- Microphone and echo cards ------------------------------------------ */
+/* microphone and echo cards */
 
 .mic-status-card .info-card {
   padding-bottom: 1rem;
@@ -211,23 +204,9 @@
   line-height: 1.45;
   margin-top: 0.12rem;
 }
-.sensitivity-control {
-  display: flex;
-  gap: 0.6rem;
-  align-items: center;
-}
-.sensitivity-control input[type="range"] {
-  flex: 1;
+.sensitivity-panel input[type="range"] {
+  width: 100%;
   accent-color: var(--primary);
-}
-.sensitivity-control input[type="range"]:disabled {
-  opacity: 0.4;
-}
-.sensitivity-control .sensitivity-value {
-  min-width: 3em;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--foreground);
 }
 @media (max-width: 720px) {
   .sensitivity-panel {
@@ -235,7 +214,7 @@
   }
 }
 
-/* ----- Wake-word model picker -------------------------------------------- */
+/* wake-word model picker */
 
 .wake-row {
   display: block;

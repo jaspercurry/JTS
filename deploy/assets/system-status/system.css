@@ -1,10 +1,4 @@
-/* Status dashboard — page-specific styles.
-   Shared tokens, the sticky header, cards, key/value lists, status
-   pills, and buttons live in /assets/app.css. This is the dashboard's
-   own visualisation vocabulary: vital-stat tiles, sparklines, per-core
-   CPU bars, tables, the audio-health/source cards, and the collapsible.
-   Token-based; served static and cache-busted by build SHA (see
-   jasper.web.chrome.canonical_page). */
+/* /system/ and /system/audio/ — page-specific styles. */
 .app-main {
   max-width: 48rem;
   margin: 0 auto;
@@ -28,20 +22,17 @@ code {
 a.link { color: var(--primary); }
 a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
 
-/* A lede sentence above a key/value list. app.css spaces a card's blocks with
-   `.info-card > * + *`, which `.deflist { margin: 0 }` then cancels at equal
-   specificity, so a list placed AFTER a note butts straight into it. Same
-   restoration `.current-incident .deflist` makes further down. */
+/* app.css spaces a card's blocks with `.info-card > * + *`, which
+   `.deflist { margin: 0 }` cancels at equal specificity, so a list placed AFTER a note
+   would butt straight into it. */
 .info-card__note + .deflist { margin-top: 12px; }
-/* Park labels are class TOKENS ("roleful active endpoint unconverged"), so the
-   shared max-content label column starves the reason it explains on a narrow
-   screen. Stack, like the incident card's list at the same breakpoint. */
+/* Park labels are class TOKENS ("roleful active endpoint unconverged"), so the shared
+   max-content label column starves the reason on a narrow screen. */
 @media (max-width: 619px) {
   .deflist--parks { grid-template-columns: 1fr; row-gap: 4px; }
   .deflist--parks dd + dt { margin-top: 6px; }
 }
 
-/* Vital stats grid */
 .stat-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
 @media (min-width: 560px) { .stat-grid { grid-template-columns: 1fr 1fr; } }
 @media (min-width: 820px) { .stat-grid { grid-template-columns: repeat(3, 1fr); } }
@@ -64,7 +55,6 @@ a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
 .stat-card__sub { font-size: 12px; color: var(--muted); }
 .stat-card__chart { margin-top: 8px; }
 
-/* Sparkline */
 .sparkline { width: 100%; height: 32px; color: var(--tone, var(--status-ok)); }
 .sparkline__area { fill: currentColor; opacity: 0.18; }
 .sparkline__line {
@@ -72,7 +62,6 @@ a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
   vector-effect: non-scaling-stroke;
 }
 
-/* Per-core CPU bars */
 .cpu-bars { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; }
 .cpu-bars__col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .cpu-bars__track {
@@ -83,7 +72,6 @@ a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
 .cpu-bars__fill { width: 100%; background: var(--tone, var(--status-ok)); transition: height 200ms ease; }
 .cpu-bars__label { font-size: 10px; color: var(--muted); }
 
-/* Tables (per-service + diagnostics) */
 .table-wrap {
   max-width: 100%;
   overflow-x: auto;
@@ -125,7 +113,6 @@ a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 .segmented__btn[data-latency-pending][aria-pressed="true"]::after { content: " ✓"; }
 
-/* Narrow screens: stack the .system-actions form-actions row full-width. */
 @media (max-width: 559px) {
   .system-actions .form-actions {
     flex-direction: column;
@@ -137,7 +124,6 @@ a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
   }
 }
 
-/* Audio troubleshooting — diagnostic density without status-dashboard noise. */
 .audio-main { gap: 36px; }
 .audio-main > *,
 .audio-main .info-card,
@@ -235,7 +221,7 @@ a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
   font-size: 12px;
 }
 
-/* The only large audio alert is reserved for a path that cannot play. */
+/* Only for a path that cannot play. */
 .current-incident {
   margin: -20px;
   padding: 20px 20px 20px 18px;
@@ -352,7 +338,7 @@ article.incident-row .incident-row__summary {
   .current-incident .deflist dd + dt { margin-top: 6px; }
 }
 
-/* Inactive sources are supporting context, not four competing health cards. */
+/* Inactive sources are supporting context, not competing health cards. */
 .source-readiness { display: grid; }
 .source-readiness__row {
   display: grid;
@@ -387,7 +373,6 @@ article.incident-row .incident-row__summary {
   }
 }
 
-/* Raw bounded snapshots live behind the closed Technical details disclosure. */
 .technical-stack { display: grid; gap: 18px; }
 .technical-block { min-width: 0; }
 .technical-json {
@@ -405,7 +390,6 @@ article.incident-row .incident-row__summary {
   white-space: pre;
 }
 
-/* Collapsible (per-service usage) */
 .collapsible__toggle {
   display: flex; align-items: center; gap: 8px;
   width: 100%; padding: 0 0.25rem; text-align: left;
@@ -423,7 +407,6 @@ article.incident-row .incident-row__summary {
   .incident-row__chevron { transition: none; }
 }
 
-/* Debug logging card */
 .debug-rows { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
 .debug-row {
   display: flex; align-items: center; gap: 10px;

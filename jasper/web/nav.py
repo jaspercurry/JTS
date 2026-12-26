@@ -78,7 +78,6 @@ NAV: tuple[NavRow, ...] = (
 
 
 def entry(path: str) -> NavRow:
-    """The row for `path`; a hub's row is the landing row that links it."""
     for row in NAV:
         if row.path == path:
             return row
@@ -86,16 +85,12 @@ def entry(path: str) -> NavRow:
 
 
 def children(parent: str) -> tuple[NavRow, ...]:
-    """The rows one level under `parent` — a hub's rows, or the landing's."""
     return tuple(row for row in NAV if row.parent == parent)
 
 
 def hub_paths() -> tuple[str, ...]:
-    """The landing rows that are themselves parents: the static hub pages.
-
-    Being a parent is not enough — a page one level down keeps its own
-    daemon when it gains a child.
-    """
+    """The landing rows that are themselves parents: the static hub pages. A parent one
+    level down is a page of its own, not a hub."""
     parents = {row.parent for row in NAV}
     return tuple(r.path for r in NAV if r.parent == "/" and r.path in parents)
 
@@ -133,11 +128,8 @@ def _section_html(group: str, rows: Sequence[NavRow], *, heading: bool) -> str:
 
 
 def landing_groups_html(rows: Sequence[NavRow], *, page_title: str = "") -> str:
-    """The `<nav class="groups">` inner markup, one section per group.
-
-    `page_title` is the title of the page these groups render on, so the
-    section named after it drops its heading rather than repeating it.
-    """
+    """The `<nav class="groups">` inner markup, one section per group. The section named
+    after `page_title` drops its heading."""
     groups: dict[str, list[NavRow]] = {}
     for row in rows:
         groups.setdefault(row.group, []).append(row)
@@ -147,12 +139,9 @@ def landing_groups_html(rows: Sequence[NavRow], *, page_title: str = "") -> str:
 
 
 def render_hub(path: str, *, caps: dict[str, bool], app_css_version: str) -> str:
-    """The static hub page for `path`: its child rows as settings groups.
-
-    Rendered at install time (`jasper.web.landing`) and served from disk, so
-    it carries no per-request state — the capability island gates the rows
-    before any fetch, exactly as on the landing page.
-    """
+    """The static hub page for `path`: its child rows as settings groups. Rendered at
+    install time (`jasper.web.landing`) and served from disk, so it carries no
+    per-request state."""
     row = entry(path)
     rows = children(path)
     if not rows:

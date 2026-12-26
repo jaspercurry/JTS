@@ -2,11 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// render.js — pure catalog -> HTML-string builders for the /assistant/tools/ UI.
-//
-// main.js/detail.js own fetches, POSTs, and event delegation. This module
-// turns catalog packs/tools into markup only. Every catalog field is
-// untrusted and is escaped or URL-validated before landing in innerHTML.
+// Pure catalog -> HTML-string builders. Every catalog field is untrusted and is escaped or
+// URL-validated before landing in innerHTML.
 
 import { escapeHtml } from "/assets/shared/js/escape.js";
 
@@ -25,22 +22,11 @@ const STATUS_BADGE = {
   needs_setup: { label: "Needs setup", tone: "warn" },
 };
 
-// A setup_url is only ever a same-origin wizard path
-// ("/assistant/transit/", "/assistant/ha/", "/assistant/google/"). Require an
-// absolute path ("/..."), then RESOLVE it against the page origin and demand
-// the result stay on that origin over http(s). A
-// character-level guard is not enough: the WHATWG URL parser folds "\" -> "/"
-// AND strips ASCII tab/newline from the whole input BEFORE parsing, so "//host",
-// "/\\host", and even "/<TAB>/host" / "/<LF>/host" all normalize to a
-// scheme-relative, OFF-ORIGIN URL while slipping past a regex that only inspects
-// the second character. Delegating to the real parser closes that whole
-// obfuscation class — and the `javascript:`/`data:` schemes, which an
-// absolute path can't form — in one place. escapeHtml escapes characters but
-// never validates origin/scheme, so this is the href's own boundary. The
-// catalog is the marketplace's future home for third-party setup links.
-// (`location` is absent in the Node test harness; fall back to a fixed
-// same-origin base so the same code path is exercised — Node's URL parser
-// matches the browser's for these cases.)
+// A setup_url is only ever a same-origin wizard path, so RESOLVE it against the page origin and
+// demand that the result stays there over http(s). A character-level guard is not enough: the
+// WHATWG URL parser folds "\" -> "/" AND strips ASCII tab/newline BEFORE parsing, so "//host",
+// "/\\host", "/<TAB>/host" and "/<LF>/host" all normalize to a scheme-relative, OFF-ORIGIN URL.
+// (`location` is absent in the Node test harness, hence the fixed base.)
 function safeSetupUrl(u) {
   if (typeof u !== "string" || !u.startsWith("/")) return null;
   try {

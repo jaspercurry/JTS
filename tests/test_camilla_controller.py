@@ -38,8 +38,8 @@ from ._async_wait import wait_signalled
 from ._log_events import event_field_maps, event_fields, event_records
 
 
-# Every controller graph door demands a declared 0 dB ceiling (NN-1,
-# ADR-0313), so a test graph has to carry one to reach the fake client.
+# Every controller graph door demands a declared 0 dB ceiling (NN-1, ADR-0313),
+# so a test graph has to carry one to reach the fake client.
 CEILING_GRAPH = "---\ndevices:\n  volume_limit: 0.0\nfilters: {}\n"
 LOUD_GRAPH = "---\ndevices:\n  volume_limit: 6.0\nfilters: {}\n"
 
@@ -116,15 +116,12 @@ class _FakeClient:
 
 @pytest.fixture(autouse=True)
 def _instant_graph_mutation_duck(monkeypatch):
-    """Every graph mutation holds a duck for the Camilla volume ramp. Tests
-    that are not about the fade itself should not pay that wall time."""
+    """A test that is not about the fade must not wait for the volume ramp."""
     monkeypatch.setattr(camilla_module, "MAIN_VOLUME_RAMP_SETTLE_S", 0.0)
 
 
-def _controller(fake: _FakeClient, tmp_path: Path | None = None) -> CamillaController:
+def _controller(fake: _FakeClient) -> CamillaController:
     cam = CamillaController("127.0.0.1", 1234)
-    if tmp_path is not None:
-        cam._graph_mutation_lock_path = tmp_path / ".dsp_apply.lock"
 
     async def call(fn):
         return fn(fake)
@@ -134,8 +131,7 @@ def _controller(fake: _FakeClient, tmp_path: Path | None = None) -> CamillaContr
 
 
 def test_crossover_controller_defaults_to_camilla2_port(monkeypatch):
-    # No env set -> the camilla#2 (endpoint-crossover) defaults: loopback,
-    # port 1235 (distinct from camilla#1's 1234).
+    # camilla#2 is the endpoint crossover; its port differs from camilla#1's 1234.
     monkeypatch.delenv("JASPER_CAMILLA2_HOST", raising=False)
     monkeypatch.delenv("JASPER_CAMILLA2_PORT", raising=False)
     cam = crossover_controller()
@@ -209,9 +205,9 @@ async def test_set_main_mute_forwards_boolean_to_camilla():
     assert fake.volume.mutes == [True, False]
 
 
-async def test_set_active_config_raw_uploads_without_file_path_reload(tmp_path):
+async def test_set_active_config_raw_uploads_without_file_path_reload():
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
 
     assert await cam.set_active_config_raw(CEILING_GRAPH)
 
@@ -232,8 +228,7 @@ async def test_get_active_config_raw_returns_running_graph_yaml():
     fake = _FakeClient(active_raw_value="---\nfilters: {}\n")
     cam = _controller(fake)
 
-    # Reads the RUNNING graph (active_raw), the read-back counterpart to
-    # set_active_config_raw — distinct from the persisted config file path.
+    # The RUNNING graph (active_raw), not the persisted config file path.
     assert await cam.get_active_config_raw() == "---\nfilters: {}\n"
 
 
@@ -245,8 +240,7 @@ async def test_get_active_config_raw_none_when_no_active_config():
 
 
 async def test_get_playback_peak_all_returns_full_channel_list_untruncated():
-    # Every channel Camilla reports passes through in order, unlike the
-    # stereo-pair truncation `_level_pair` does for `get_playback_rms`.
+    # No stereo-pair truncation, unlike `get_playback_rms`.
     fake = _FakeClient(playback_peak_value=[-3.0, -6.0, -9.0, -12.0])
     cam = _controller(fake)
 
@@ -254,8 +248,7 @@ async def test_get_playback_peak_all_returns_full_channel_list_untruncated():
 
 
 async def test_get_playback_rms_all_returns_full_channel_list_untruncated():
-    # Same contract as get_playback_peak_all — and the reason /state can show
-    # all four drivers of an active-crossover box instead of the front pair.
+    # /state shows all four drivers of an active-crossover box through this.
     fake = _FakeClient(playback_rms_value=[-108.03, -1000.0, -108.03, -1000.0])
     cam = _controller(fake)
 
@@ -282,7 +275,6 @@ async def test_get_playback_rms_all_best_effort_returns_none_when_unavailable():
 
 
 async def test_get_playback_peak_all_missing_data_returns_empty_list():
-    # List analog of _level_pair's (-inf, -inf) sentinel pair.
     fake = _FakeClient(playback_peak_value=None)
     cam = _controller(fake)
 
@@ -321,9 +313,9 @@ async def test_get_playback_peak_all_raises_when_not_best_effort():
         await cam.get_playback_peak_all()
 
 
-async def test_patch_config_uses_camilla_query_escape_hatch(tmp_path):
+async def test_patch_config_uses_camilla_query_escape_hatch():
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
 
     patch = {"filters": {"sound_simple_bass": {"parameters": {"gain": 1.5}}}}
 
@@ -335,13 +327,11 @@ async def test_patch_config_uses_camilla_query_escape_hatch(tmp_path):
 async def test_every_graph_door_refuses_a_config_above_the_hearing_ceiling(
     tmp_path: Path, caplog,
 ) -> None:
-    """NN-1 holds at the controller, not only inside ``apply_dsp_config``'s
-    file transaction: each door asks the one rule before it mutates anything,
-    and the refusal is a ValueError so no ``except CamillaUnavailable`` site
-    swallows it.
-    See ADR-0313."""
+    """NN-1 holds at the controller, not only in ``apply_dsp_config``: each door
+    checks before it mutates anything, and the refusal is a ValueError so that no
+    ``except CamillaUnavailable`` swallows it. See ADR-0313."""
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
     loud = tmp_path / "loud.yml"
     loud.write_text(LOUD_GRAPH, encoding="utf-8")
     caplog.set_level(logging.ERROR, logger=camilla_module.__name__)
@@ -369,7 +359,7 @@ async def test_a_best_effort_graph_door_refuses_without_raising(
     tmp_path: Path,
 ) -> None:
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
     loud = tmp_path / "loud.yml"
     loud.write_text(LOUD_GRAPH, encoding="utf-8")
 
@@ -382,7 +372,7 @@ async def test_a_best_effort_graph_door_refuses_without_raising(
 
 async def test_every_graph_door_admits_a_declared_ceiling(tmp_path: Path) -> None:
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
     compliant = tmp_path / "ceiling.yml"
     compliant.write_text(CEILING_GRAPH, encoding="utf-8")
     patch = {"filters": {"gain": {"type": "Gain"}}}
@@ -408,7 +398,7 @@ async def test_the_path_door_refuses_a_graph_it_cannot_prove(
     """Non-negotiable 1: a graph whose limit the door cannot prove never loads,
     and only a read or decode failure logs as unreadable (ADR-0452)."""
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
     caplog.set_level(logging.WARNING, logger=camilla_module.__name__)
     path = tmp_path / "graph.yml"
     if raw is not None:
@@ -427,7 +417,7 @@ async def test_all_graph_mutations_enter_the_lowest_admission_context(
     monkeypatch,
 ) -> None:
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
     sources: list[str] = []
 
     @contextlib.asynccontextmanager
@@ -456,13 +446,11 @@ async def test_every_pipeline_replacement_is_bracketed_by_a_duck(
     tmp_path: Path,
 ) -> None:
     """The headroom gain can move tens of dB across a swap at an unchanged
-    volume; each mutation that REPLACES the pipeline must duck the fader
-    before it and restore after.
-    """
+    volume."""
     fake = _FakeClient()
     duck = -camilla_module.GRAPH_SWAP_DUCK_DB
 
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
     (tmp_path / "candidate.yml").write_text(CEILING_GRAPH, encoding="utf-8")
     assert await cam.set_config_file_path(str(tmp_path / "candidate.yml"))
     assert fake.ops == [f"vol={duck:g}", "set_file_path", "reload", "vol=0"]
@@ -472,10 +460,9 @@ async def test_every_pipeline_replacement_is_bracketed_by_a_duck(
     assert fake.ops == [f"vol={duck:g}", "set_active_raw", "vol=0"]
 
 
-async def test_patch_config_is_serialized_but_never_ducked(tmp_path: Path) -> None:
-    """Parameter patches keep the fader steady and retain the DSP writer lock."""
+async def test_patch_config_is_serialized_but_never_ducked() -> None:
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
 
     assert await cam.patch_config({"filters": {"gain": {"type": "Gain"}}})
 
@@ -483,12 +470,11 @@ async def test_patch_config_is_serialized_but_never_ducked(tmp_path: Path) -> No
     assert not [op for op in fake.ops if op.startswith("vol=")]
 
 
-async def test_graph_swap_never_touches_main_mute(tmp_path: Path) -> None:
-    """The duck rides main_volume on purpose: the release algebra is stated in
-    dB and a mute has none, and it keeps the coordinator and the floor-tone
-    audition the only two ``main_mute`` writers."""
+async def test_graph_swap_never_touches_main_mute() -> None:
+    """The release algebra is in dB and a mute has none; the coordinator and the
+    floor-tone audition stay the only two ``main_mute`` writers."""
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
 
     assert await cam.set_active_config_raw(CEILING_GRAPH)
 
@@ -496,13 +482,11 @@ async def test_graph_swap_never_touches_main_mute(tmp_path: Path) -> None:
 
 
 async def test_graph_swap_holds_the_duck_for_the_camilla_volume_ramp(
-    tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """Camilla ramps the volume change; the swap waits for that fade."""
     monkeypatch.setattr(camilla_module, "MAIN_VOLUME_RAMP_SETTLE_S", 0.2)
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
     duck = -camilla_module.GRAPH_SWAP_DUCK_DB
 
     started = time.monotonic()
@@ -515,10 +499,10 @@ async def test_graph_swap_holds_the_duck_for_the_camilla_volume_ramp(
 async def test_dsp_apply_ducks_both_the_load_and_its_rollback(
     tmp_path: Path,
 ) -> None:
-    """The restore direction is the loud one — undoing a boosted correction
-    gives the attenuation back. Its rollback load ducks like the first."""
+    """The rollback is the loud direction: undoing a boosted correction gives the
+    attenuation back."""
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
     duck = -camilla_module.GRAPH_SWAP_DUCK_DB
     candidate = tmp_path / "candidate.yml"
     candidate.write_text(CEILING_GRAPH, encoding="utf-8")
@@ -557,7 +541,7 @@ async def test_failed_graph_mutation_restores_the_pre_swap_volume(
     fake = _FakeClient()
     fake.volume.values.append(-18.0)
     fake.ops.clear()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
 
     def boom(path: str) -> None:
         raise CamillaUnavailable("websocket closed mid-swap")
@@ -578,18 +562,17 @@ async def test_failed_graph_mutation_restores_the_pre_swap_volume(
     "canonical_db,readable,expected_db",
     [
         (-21.212121, True, -21.212121),
-        # Unreadable at release: the canonical target, never above the -12.5 dB
-        # entry level.
+        # Unreadable: the canonical target, never above the -12.5 dB entry level.
         (-10.0, False, -12.5),
         (-30.0, False, -30.0),
-        # A provider that fails releases against the entry snapshot instead.
+        # A provider that fails releases against the entry snapshot.
         (OSError("provider down"), True, -12.5),
     ],
 )
 async def test_every_ducking_swap_releases_against_the_canonical_target(
     tmp_path: Path, monkeypatch, canonical_db, readable, expected_db,
 ) -> None:
-    """Every swap that ducks releases against the canonical target (ADR-0004)."""
+    """See ADR-0004."""
     async def household() -> float:
         if isinstance(canonical_db, Exception):
             raise canonical_db
@@ -614,7 +597,7 @@ async def test_every_ducking_swap_releases_against_the_canonical_target(
                 return reads.pop()()
 
             fake.volume.main_volume = main_volume  # type: ignore[method-assign]
-        cam = _controller(fake, tmp_path)
+        cam = _controller(fake)
         assert await mutate(cam)
         assert fake.volume.values[-1] == pytest.approx(expected_db)
 
@@ -622,8 +605,8 @@ async def test_every_ducking_swap_releases_against_the_canonical_target(
 @pytest.mark.parametrize(
     "reference,current,entry,expected",
     [
-        # Readable: the holder gives back its own 40 dB (-60 -> -20) and
-        # nothing else, never above the reference; the entry level is moot.
+        # Readable: the holder gives back its own 40 dB and no more, never above
+        # the reference; the entry level is moot.
         (-10.0, -60.0, -50.0, -20.0),
         (-30.0, -60.0, -50.0, -30.0),
         # Unreadable: the reference, never above the entry level.
@@ -640,16 +623,12 @@ def test_the_duck_release_gives_back_its_own_depth_and_no_more(
     ) == pytest.approx(expected)
 
 
-async def test_swap_below_the_duck_clamp_boundary_skips_the_duck(
-    tmp_path: Path,
-) -> None:
-    """Guards the clamp boundary only. A fader within GRAPH_SWAP_DUCK_DB of
-    MIN_MAIN_VOLUME_DB cannot be ducked further without clamping, so the swap
-    runs without one."""
+async def test_swap_below_the_duck_clamp_boundary_skips_the_duck() -> None:
+    """A fader this close to MIN_MAIN_VOLUME_DB cannot be ducked without clamping."""
     fake = _FakeClient()
     fake.volume.values.append(camilla_module.MIN_MAIN_VOLUME_DB + 1.0)
     fake.ops.clear()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
 
     assert await cam.set_active_config_raw(CEILING_GRAPH)
 
@@ -796,9 +775,9 @@ async def test_silent_recv_uses_socket_timeout_and_keeps_one_retry(monkeypatch):
 async def test_failure_memory_skips_the_retry_only_inside_the_window(
     monkeypatch, gap_s: float, recovers: bool | str, clients_after: int,
 ):
-    """A wedged websocket must not charge every caller two connect timeouts.
-    Each attempt burns CAMILLA_OPERATION_TIMEOUT_S, so the window is judged
-    from before the attempt; a reachable daemon disarms the memory."""
+    """A wedged websocket must not charge every caller two connect timeouts. The
+    window counts from before the attempt, because each attempt burns
+    CAMILLA_OPERATION_TIMEOUT_S."""
     from camilladsp.exceptions import ConfigValidationError
 
     clock = types.SimpleNamespace(now=0.0, healthy=False)
@@ -831,14 +810,9 @@ async def test_failure_memory_skips_the_retry_only_inside_the_window(
     call = lambda: controller._call(lambda client: client.main_volume())
 
     if recovers == "retry":
-        # Arm the memory as an unrelated abandonment would have, moments
-        # before a call whose first attempt is config-rejected (so this
-        # stale memory can't itself cause an abandon) and whose retry
-        # succeeds. That retry-success must clear the memory: the next
-        # call reuses the still-cached client and fails once more (1 new
-        # client so far), and that failure must get its own retry (a 2nd
-        # new client) rather than an instant abandon off the stale
-        # timestamp -- which is what leaves only Call A's 2 clients behind.
+        # A stale memory, then a call whose first attempt is config-rejected and
+        # whose retry succeeds. That success must clear the memory, so the next
+        # failing call gets its own retry: 1 rejected client, 1 cached, 1 new.
         controller._failed_at = (
             2 * CAMILLA_OPERATION_TIMEOUT_S - CAMILLA_FAILURE_MEMORY_S / 2
         )
@@ -866,11 +840,7 @@ async def test_failure_memory_skips_the_retry_only_inside_the_window(
 
 
 async def test_call_classifies_config_validation_error_as_config_rejected(monkeypatch):
-    """W6 hardware run 4 finding J: a healthy CamillaDSP that REJECTED a config
-    (e.g. "Use of missing mixer 'split_active_2way'") used to be folded into
-    the same ``CamillaUnavailable`` a dead/unreachable daemon raises, so the
-    journal logged ``reason=CamillaUnavailable`` while Camilla was up and
-    answering."""
+    """A healthy daemon that REJECTS a config must not look like an unreachable one."""
     from camilladsp.exceptions import ConfigValidationError
 
     from jasper.camilla.client import CamillaConfigRejected
@@ -885,15 +855,11 @@ async def test_call_classifies_config_validation_error_as_config_rejected(monkey
 
     with pytest.raises(CamillaConfigRejected) as exc_info:
         await controller._call(operation)
-    # A CamillaUnavailable subclass: every existing `except CamillaUnavailable`
-    # call site keeps catching it unchanged.
+    # Every `except CamillaUnavailable` call site must still catch it.
     assert isinstance(exc_info.value, CamillaUnavailable)
 
 
 async def test_call_still_raises_bare_camilla_unavailable_for_other_errors(monkeypatch):
-    """The new classification is SPECIFIC to ConfigValidationError -- an
-    unrelated failure (e.g. a genuinely unreachable daemon) still raises the
-    bare CamillaUnavailable, not the config-rejected subclass."""
     from jasper.camilla.client import CamillaConfigRejected
 
     controller = CamillaController("127.0.0.1", 1234)
@@ -1101,9 +1067,8 @@ async def test_close_disconnects_ephemeral_client_without_reconnect():
     assert controller._client is None
 
 
-# Real OS threads (Event.wait/join) back this retry loop, so the wall-clock
-# bound must absorb scheduler jitter on a loaded CI runner, not just the
-# nominal budget (#3919).
+# Real OS threads back this retry loop, so the wall-clock bound must absorb the
+# scheduler jitter of a loaded CI runner (#3919).
 _CI_SCHEDULING_JITTER_ALLOWANCE_S = 1.0
 
 
@@ -1190,14 +1155,10 @@ async def test_cancelled_connect_queued_on_global_lock_never_runs_mutation(
     assert websocket.default_timeout == 17.0
 
 
-async def test_failed_duck_release_logs_a_named_event(
-    tmp_path: Path,
-    caplog,
-) -> None:
-    """A release the websocket drops leaves the speaker quiet in a band the
-    reconciler will not heal, so it has to be visible in the journal."""
+async def test_failed_duck_release_logs_a_named_event(caplog) -> None:
+    """The reconciler does not heal the quiet band that a dropped release leaves."""
     fake = _FakeClient()
-    cam = _controller(fake, tmp_path)
+    cam = _controller(fake)
     real_set_main_volume = fake.volume.set_main_volume
 
     def fail_on_release(value: float) -> None:
@@ -1207,7 +1168,7 @@ async def test_failed_duck_release_logs_a_named_event(
 
     fake.volume.set_main_volume = fail_on_release  # type: ignore[method-assign]
 
-    with caplog.at_level(logging.WARNING, logger="jasper.camilla"):
+    with caplog.at_level(logging.WARNING, logger="jasper.camilla.client"):
         assert await cam.set_active_config_raw(CEILING_GRAPH)
 
     fields = event_fields(caplog, "camilla.graph_swap_duck_restore_failed")
@@ -1225,7 +1186,7 @@ async def test_graph_replacement_retires_only_its_audition(tmp_path, monkeypatch
     state = {"kind": audition.AUDITION_STATE_KIND, "schema_version": 1,
              "layer": "rear_compare", "token": "owned", "deadline_at": 1800.0}
     record.write_text(json.dumps(state))
-    cam = _controller(_FakeClient(), tmp_path)
+    cam = _controller(_FakeClient())
     if case == "other_endpoint":
         cam._port = 1235
     elif case == "duck_release_failed":
@@ -1248,11 +1209,11 @@ async def test_graph_replacement_retires_only_its_audition(tmp_path, monkeypatch
     assert record.exists() is (case not in {"applied", "duck_release_failed"})
 
 
-def test_secondary_graph_write_does_not_import_audition(tmp_path, monkeypatch):
+def test_secondary_graph_write_does_not_import_audition(monkeypatch):
     import builtins
     from unittest.mock import Mock
 
-    cam = _controller(_FakeClient(), tmp_path)
+    cam = _controller(_FakeClient())
     cam._port = 1235
     imports = Mock(wraps=builtins.__import__)
     monkeypatch.setattr(builtins, "__import__", imports)

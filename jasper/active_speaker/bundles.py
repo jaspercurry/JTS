@@ -5,11 +5,10 @@
 """Active-speaker commissioning bundle: one durable, hashed, retention-bounded directory per commissioning attempt.
 Manifest primitives come from ``jasper.audio_measurement.bundles``.
 
-- **Split authority.** ``info.json`` is never reconstructed into measurement or candidate authority. A FRESH bundle
-  directory also owns the exact admission marker; a missing one refuses audible production work.
+- **Split authority.** ``info.json`` names the session and is never reconstructed into measurement or candidate
+  authority.
 - **Fail-soft forensic writes.** A write that fails logs one ``active_speaker.bundle_write_failed`` WARNING and
-  returns ``None``. The flow may continue as non-admitted diagnostic evidence, but no production playback or positive
-  authority may be minted from it.
+  returns ``None``. A session whose bundle did not open plays nothing.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ import functools
 import logging
 import os
 import shutil
+import stat
 import time
 import uuid
 from pathlib import Path
@@ -29,13 +29,7 @@ from jasper.audio_measurement.bundles import (
     record_artifact,
     write_json_artifact,
 )
-from jasper.audio_measurement.admission.excitation_artifacts import (
-    ensure_directory_mode,
-    AdmissionArtifactError,
-    AdmissionAuthority,
-    create_admission_authority,
-    open_admission_authority,
-)
+from jasper.platform.atomic_io import fsync_directory
 from jasper.platform.env_file import read_env_file
 from jasper.platform.json_fields import sha256_file
 from jasper.platform.log_event import log_event
@@ -63,12 +57,21 @@ DEFAULT_SESSIONS_MAX_BUNDLES = 12
 SESSIONS_MAX_BUNDLES_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_MAX_BUNDLES"
 
 BUNDLE_FILE_MODE = 0o640
+# No setgid bit: a hardened unit (RestrictSUIDSGID=) refuses a request for one. The installer's setgid parent directory
+# already gives a new directory its group.
+BUNDLE_DIRECTORY_MODE = 0o750
 
 # ``closed`` ends a measurement session without claiming success or adoption.
 _VALID_STATES = frozenset({"open", "closed", "proposal_ready", "applied", "failed", "abandoned"})
 _UNFINISHED_STATES = frozenset({"open", "proposal_ready"})
 
 _BUILD_MANIFEST_PATH = BUILD_MANIFEST_FILE
+
+
+def ensure_directory_mode(path: str | os.PathLike[str]) -> None:
+    """chmod only when the umask left the mode different: a chmod strips the setgid bit that the parent gave."""
+    if stat.S_IMODE(os.stat(path).st_mode) & 0o777 != BUNDLE_DIRECTORY_MODE:
+        os.chmod(path, BUNDLE_DIRECTORY_MODE)
 
 
 def _env_int(name: str, default: int) -> int:
@@ -109,7 +112,7 @@ def _fail_soft(op: str):
         def wrapper(*args, **kwargs):
             try:
                 return fn(*args, **kwargs)
-            except (OSError, BundleError, AdmissionArtifactError, ValueError) as exc:
+            except (OSError, BundleError, ValueError) as exc:
                 bundle_dir = kwargs.get("bundle_dir")
                 if bundle_dir is None and args and isinstance(args[0], Path):
                     bundle_dir = args[0]
@@ -285,8 +288,7 @@ def open_bundle(
     sessions_dir: Path | None = None,
 ) -> dict[str, Any] | None:
     """Open a new commissioning bundle, first marking any ``open`` one ``abandoned``: at most one is open at a time.
-    ``None`` on an I/O failure; evidence taken after that has no exact authority, so it cannot enter the admitted
-    playback/candidate path.
+    ``None`` on an I/O failure.
     """
 
     root = sessions_dir if sessions_dir is not None else _default_sessions_dir()
@@ -325,13 +327,6 @@ def open_bundle(
     except (AttributeError, TypeError, KeyError) as exc:
         raise BundleError(f"malformed output topology: {exc}") from exc
 
-    # Only after every pure input has validated, so a malformed caller cannot leave a marker-only directory behind.
-    create_admission_authority(
-        bundle_dir,
-        bundle_kind=BUNDLE_KIND,
-        bundle_id=session_id,
-    )
-
     info = {
         "bundle_schema_version": BUNDLE_SCHEMA_VERSION,
         "kind": BUNDLE_KIND,
@@ -349,31 +344,18 @@ def open_bundle(
         },
         "placement": {"policy_id": DRIVER_PLACEMENT_POLICY_ID},
     }
-    ensure_directory_mode(bundle_dir)
-    _write_info(bundle_dir, info)
+    bundle_dir.mkdir()
+    try:
+        ensure_directory_mode(bundle_dir)
+        fsync_directory(root)
+        _write_info(bundle_dir, info)
+    except (OSError, BundleError):
+        # Retention counts a partial directory, so one left here would cost a finished round.
+        shutil.rmtree(bundle_dir, ignore_errors=True)
+        raise
     result = {**info, "bundle_dir": str(bundle_dir)}
     enforce_retention(root)
     return result
-
-
-def open_bundle_admission_authority(
-    bundle_dir: str | Path,
-    *,
-    expected_session_id: str,
-) -> AdmissionAuthority:
-    """Open only a bundle with its exact admission marker. A bundle without one stays historical evidence: nothing
-    here creates or repairs a marker on an existing directory.
-    """
-
-    target = Path(bundle_dir)
-    info = _read_info(target)
-    if info.get("kind") != BUNDLE_KIND or info.get("session_id") != expected_session_id:
-        raise BundleError("commissioning bundle identity does not match its session")
-    return open_admission_authority(
-        target,
-        expected_bundle_kind=BUNDLE_KIND,
-        expected_bundle_id=expected_session_id,
-    )
 
 
 @_fail_soft("mark_state")

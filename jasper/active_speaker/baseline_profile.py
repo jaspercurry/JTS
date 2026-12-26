@@ -50,12 +50,11 @@ def baseline_candidate_fingerprint(candidate: Mapping[str, Any]) -> str:
 def _load_saved_state(path: Path) -> dict[str, Any] | None:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(raw, dict):
+    except (OSError, ValueError):
         return None
     if (
-        raw.get("artifact_schema_version") != SCHEMA_VERSION
+        not isinstance(raw, dict)
+        or raw.get("artifact_schema_version") != SCHEMA_VERSION
         or raw.get("kind") != BASELINE_PROFILE_KIND
     ):
         return None
@@ -186,6 +185,12 @@ def load_applied_baseline_profile_state(
 ) -> dict[str, Any] | None:
     """Read the applied Layer-A SSOT, even while a new candidate is staged."""
     return _frozen_applied_profile(load_baseline_profile_state(path))
+
+
+def applied_record_unreadable() -> bool:
+    """The record's file is there and holds no record. The loaders answer ``None`` for it, as for no record, so that a
+    new apply can replace it; ask here before the declared tune takes the place of the applied one."""
+    return baseline_profile_state_path().exists() and load_baseline_profile_state() is None
 
 
 #: An undo found no ``previous`` in the applied record: nothing was applied before this tune.

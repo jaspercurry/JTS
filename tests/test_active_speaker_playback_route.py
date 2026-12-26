@@ -25,10 +25,10 @@ from jasper.output.dac import (
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.active_speaker.playback_route import resolve_output_layout
 from jasper.output.topology import (
-    OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
 from tests.active_speaker_fixtures import register_passive_only_dac
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 
 def _topology(
@@ -49,37 +49,13 @@ def _topology(
         hardware["card_id"] = card_id
     if children:
         hardware["child_devices"] = children
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "t",
-        "name": "n",
-        "status": "draft",
-        "hardware": hardware,
-        "speaker_groups": groups or [],
-        "routing": routing or {},
-    })
+    return saved_topology(*(groups or []), routing=routing or {}, hardware=hardware)
 
 
 GENERIC_SINGLE_DAC = "generic_single_dac"
 
 
-_TWO_WAY_GROUP = [{
-    "id": "mono",
-    "label": "Mono",
-    "kind": "mono",
-    "mode": "active_2_way",
-    "channels": [
-        {"role": "woofer", "physical_output_index": 0, "identity_verified": True},
-        {
-            "role": "tweeter",
-            "physical_output_index": 1,
-            "identity_verified": True,
-            "startup_muted": True,
-            "protection_required": True,
-        },
-    ],
-}]
+_TWO_WAY_GROUP = [saved_group("mono", "active_2_way")]
 
 
 def test_capability_mirrors_missing_layout_without_direct_dac_fallback() -> None:
@@ -213,19 +189,7 @@ def test_innomaker_roleful_layout_is_no_longer_a_gap() -> None:
 
 def test_passive_layout_on_a_no_lane_dac_is_not_a_gap(monkeypatch) -> None:
     profile = register_passive_only_dac(monkeypatch)
-    topo = _topology(profile.id, 2, groups=[{
-        "id": "left",
-        "label": "Left",
-        "kind": "left",
-        "mode": "full_range_passive",
-        "channels": [
-            {
-                "role": "full_range",
-                "physical_output_index": 0,
-                "identity_verified": True,
-            },
-        ],
-    }])
+    topo = _topology(profile.id, 2, groups=[saved_group("left")])
 
     assert active_lane_capability_gap(topo) is None
 
@@ -270,42 +234,8 @@ DAC8X_ACTIVE_ROUTE_CHANNELS = dac.active_outputd_lane_channels_for(
 
 
 def _left_topology() -> OutputTopology:
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "living_room",
-        "name": "Living room",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": HIFIBERRY_PHYSICAL_OUTPUTS,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "active_2_way",
-                "channels": [
-                    {
-                        "role": "woofer",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    },
-                    {
-                        "role": "tweeter",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                        "startup_muted": True,
-                        "protection_required": True,
-                    },
-                ],
-            }
-        ],
-        "routing": {"main_left_group_id": "left"},
-    })
+    return saved_topology(
+        saved_group("left", "active_2_way"), hardware=saved_hardware(card_id="DAC8"))
 
 
 def test_active_playback_route_capability_resolves_dac8x_to_the_active_ring() -> None:
@@ -325,19 +255,7 @@ def test_active_playback_route_capability_resolves_dac8x_to_the_active_ring() ->
 
 def test_active_playback_route_capability_counts_subwoofer_output_lane() -> None:
     raw = _left_topology().to_dict()
-    raw["speaker_groups"].append({
-        "id": "sub",
-        "label": "Subwoofer",
-        "kind": "subwoofer",
-        "mode": "subwoofer",
-        "channels": [
-            {
-                "role": "subwoofer",
-                "physical_output_index": HIFIBERRY_PHYSICAL_OUTPUTS - 1,
-                "identity_verified": True,
-            },
-        ],
-    })
+    raw["speaker_groups"].append(saved_group("subwoofer", first=HIFIBERRY_PHYSICAL_OUTPUTS - 1))
     raw["routing"]["subwoofer_group_ids"] = ["sub"]
 
     capability = active_playback_route_capability(

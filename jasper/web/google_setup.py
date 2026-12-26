@@ -2,16 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Google OAuth setup wizard at /assistant/google/.
-
-Multi-account, household-aware; mirrors `jasper.web.spotify_setup` without
-playlists or transport routing. One index page renders one of three states: no
-CLIENT_ID/SECRET (guided setup), creds but no accounts (redirect-URI
-instructions + add-account form), or the management UI.
-
-Routes are the paths the page sees, without the /assistant/google/
-prefix. All page behaviour lives in the ES module
-`/assets/google/js/main.js`; there is no inline `<script>`.
+"""Google OAuth setup wizard at /assistant/google/, for more than one household
+account. The index page renders one of three states: no CLIENT_ID/SECRET (guided
+setup), creds but no accounts, or the management UI.
 """
 from __future__ import annotations
 
@@ -62,34 +55,25 @@ from .chrome import canonical_page, return_to_href
 
 logger = logging.getLogger(__name__)
 
-# Google OAuth client IDs end in `.apps.googleusercontent.com`.
-# Loose pattern — Google has changed the leading numeric chunk's
-# length over time, and a strict regex would reject perfectly-valid
-# IDs the next time the format shifts.
+# Loose pattern: Google has changed the length of the leading numeric chunk.
 _CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$")
 
 _AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 _TOKEN_URI = "https://oauth2.googleapis.com/token"
 _USERINFO_URI = "https://openidconnect.googleapis.com/v1/userinfo"
 
-# ----------------------------------------------------------------------
-# Persistence helpers — env file + token writes.
-# ----------------------------------------------------------------------
-
 
 def _creds(cfg: dict[str, Any]) -> tuple[str, str]:
     """Client ID + secret, read fresh from the file per request. The file is
     the only source: an inherited `GOOGLE_CLIENT_*` is a start-time copy that
-    would hide a later write and outlive a reset — AGENTS.md
-    "Single-writer env files". Neither jasper-web unit sources this file."""
+    would hide a later write and outlive a reset."""
     creds = read_env_file(cfg["creds_path"])
     return creds.get("GOOGLE_CLIENT_ID", ""), creds.get("GOOGLE_CLIENT_SECRET", "")
 
 
 def _write_creds_file(client_id: str, client_secret: str, *, path: str) -> None:
-    # 0640 in the setgid jasper-secrets dir → group `jasper-secrets`
-    # (voice + web only). GOOGLE_CLIENT_SECRET stays off the broad
-    # `jasper` group; the root /system/diagnostics jasper-doctor reads it.
+    # The setgid jasper-secrets dir gives the group `jasper-secrets` (voice + web
+    # only), so GOOGLE_CLIENT_SECRET stays off the broad `jasper` group.
     write_env_file(path, {
         "GOOGLE_CLIENT_ID": client_id,
         "GOOGLE_CLIENT_SECRET": client_secret,
@@ -110,10 +94,7 @@ def _setup_wizard_html(
     back_href: str = "/assistant/",
     submitted: Mapping[str, str] | None = None,
 ) -> bytes:
-    """State 1: no CLIENT_ID/SECRET configured. Wraps `_setup_wizard_body`
-    with the page chrome. The body itself is also rendered, in
-    read-only mode, inside the state-3 management page as a
-    "View setup guide" disclosure — see `_setup_wizard_body`."""
+    """State 1: no CLIENT_ID/SECRET configured."""
     body = _setup_wizard_body(
         redirect_uri, csrf_token, read_only=False, submitted=submitted,
     )
@@ -127,22 +108,9 @@ def _setup_wizard_body(
     redirect_uri: str, csrf_token: str = "", *, read_only: bool = False,
     submitted: Mapping[str, str] | None = None,
 ) -> str:
-    """The 4-step setup walkthrough body. In active mode (read_only=False)
-    rendered as the State 1 wizard with localStorage progress tracking
-    + the paste-creds form at step 4. In read-only mode (rendered
-    inside the state-3 management page) it's a static reference: no
-    Reset Progress button, no "I've done this →" buttons, no script,
-    no paste-creds form, and the redirect URI in step 4 displays as
-    inline text rather than a copy widget (the management page has
-    its own redirect URI section with a copy button).
-
-    The wizard's interactive behaviour (progress tracking, "mark done",
-    reset-progress confirm, copy-to-clipboard) is delegated to
-    /assets/google/js/main.js (confirms and copies via the shared
-    confirm-forms.js / copy.js modules) — this function emits only markup
-    with `data-*` hooks the module binds to.
-
-    The four steps mirror Google's actual UI as of May 2026.
+    """The 4-step setup walkthrough. `read_only` is the reference copy on the
+    state 3 management page: no buttons and no creds form. The steps mirror
+    Google's actual UI as of May 2026.
     """
     redirect_safe = html.escape(redirect_uri)
     if read_only:
@@ -154,13 +122,10 @@ def _setup_wizard_body(
         redirect_widget = f'<p class="step4-redirect"><code>{redirect_safe}</code></p>'
         creds_form = ""
     else:
-        # The reset-progress confirm and click handler live in the ES
-        # module; this button just carries the data-action hook.
         progress_button = """<button type="button" class="btn btn--ghost wizard-progress-reset"
         data-action="reset-progress">Reset progress</button>"""
         intro = '<p class="form-hint">Create one Google Cloud OAuth client, then paste its Client ID and Secret here. Each step links to the right Google page.</p>'
         mark_done = '<button class="btn btn--primary mark-done" type="button">I\'ve done this →</button>'
-        # data-copy points the shared copy.js handler at the input by id.
         redirect_widget = f"""<div class="copy-row step4-redirect">
               <input id="step4-redirect" type="text" readonly value="{redirect_safe}" data-select-on-click>
               <button type="button" class="btn btn--default" data-copy="step4-redirect">Copy</button>
@@ -202,7 +167,7 @@ def _setup_wizard_body(
 
 
 def _cloud_project_steps_html(mark_done: str) -> str:
-    """Steps 1-3, the Google Cloud console work, each closed by `mark_done`."""
+    """Steps 1-3, the Google Cloud console work."""
     return f"""
   <!-- ===== Step 1: Create or pick a Cloud project ===== -->
   <li class="setup-step" data-step="1">
@@ -289,8 +254,6 @@ def _cloud_project_steps_html(mark_done: str) -> str:
 def _oauth_client_step_html(
     redirect_widget: str, creds_form: str, *, is_open: bool = False,
 ) -> str:
-    """Step 4: create the OAuth client, then paste its credentials here. The
-    redirect URI it registers is the bounce page in jasper.identity.oauth_redirect."""
     return f"""
   <!-- ===== Step 4: Create OAuth client + paste creds ===== -->
   <li class="setup-step" data-step="4">
@@ -329,14 +292,8 @@ def _oauth_client_step_html(
 
 
 def _redirect_uri_section_html(redirect_uri: str) -> str:
-    """The 'add this redirect URL to your OAuth client' block.
-    Used as a re-reference in state 2 (when sign-in fails with
-    redirect_uri_mismatch) and state 3 (collapsed under "OAuth
-    client settings"). The setup wizard's step 4 includes this URL
-    inline so the user adds it during initial client creation;
-    this section exists for the cases where they need to re-add
-    or fix it after the fact. The Copy button is wired by the
-    shared copy.js module."""
+    """The 'add this redirect URL to your OAuth client' block, for a sign-in that
+    fails with redirect_uri_mismatch."""
     redirect_safe = html.escape(redirect_uri)
     return f"""
 <h3>The redirect URL</h3>
@@ -362,14 +319,9 @@ def _redirect_uri_section_html(redirect_uri: str) -> str:
 
 
 def _project_number_from_client_id(client_id: str) -> str | None:
-    """Google OAuth Client IDs look like
-    `123456789012-randomstring.apps.googleusercontent.com` — the leading
-    numeric chunk before the first hyphen is the Cloud project number,
-    which the Cloud Console accepts as a `?project=` query value (same
-    URL surface as project IDs like `jts-speaker-496013`). Return it
-    so the wizard can deep-link into the right project's Branding /
-    Audience / Clients tabs without remembering URLs. Returns None
-    for malformed Client IDs."""
+    """The Cloud project number, which leads a Client ID
+    (`123456789012-randomstring.apps.googleusercontent.com`) and which the Cloud
+    Console accepts as a `?project=` query value. None for a malformed ID."""
     if not client_id or "-" not in client_id:
         return None
     head = client_id.split("-", 1)[0]
@@ -377,17 +329,9 @@ def _project_number_from_client_id(client_id: str) -> str | None:
 
 
 def _connection_details_html(client_id: str) -> str:
-    """Read-only inspection panel for a configured connection: scopes,
-    Client ID (masked + reveal-on-click), and deep-links into the
-    Cloud Console for this specific project. Rendered in state 2 and
-    state 3 — anywhere the wizard knows there are credentials to
-    inspect. Distinct from the existing 'OAuth client settings'
-    details, which is for destructive ops (reset credentials).
-
-    The "Show full" button reveals the Client ID without leaking it
-    into inline JS: the full value rides in a `data-full` attribute
-    (escaped for an HTML attribute) that the delegated reveal handler
-    in /assets/google/js/main.js reads and writes into the display."""
+    """Read-only panel for a configured connection: scopes, Client ID and links
+    into the Cloud Console for this project. The "Show full" button reads the
+    escaped `data-full` attribute, so the ID is never in inline JS."""
     masked = (
         html.escape(client_id[:8] + "…" + client_id[-30:])
         if len(client_id) > 38 else "configured"
@@ -464,15 +408,8 @@ def _redirect_uri_page_html(
     *, status_msg: str = "", back_href: str = "/assistant/",
     submitted: Mapping[str, str] | None = None,
 ) -> bytes:
-    """State 2: credentials saved, no accounts linked yet. The user
-    already added the redirect URI during the wizard's step 4, so the
-    primary action here is "link a household member's account". The
-    redirect URI section lives in a collapsible <details> as a
-    fallback for the redirect_uri_mismatch case.
-
-    The destructive "Reset Google credentials" form carries a
-    `data-confirm` message that the shared confirm-forms.js module
-    confirms (via jtsConfirm) before letting the native POST proceed."""
+    """State 2: credentials saved, no accounts linked yet. The redirect URI
+    section is a fallback for the redirect_uri_mismatch case."""
     masked = (
         client_id[:8] + "…" + client_id[-30:]
         if len(client_id) > 38 else "configured"
@@ -505,12 +442,9 @@ def _redirect_uri_page_html(
 
 
 def _account_li_html(account: GoogleAccount, *, is_default: bool, csrf_token: str = "") -> str:
-    """One linked-account row. The account name is untrusted-ish (user
-    label, validated against `ACCOUNT_NAME_PATTERN` on save) and the email comes
-    from Google; both are HTML-escaped before interpolation. The
-    remove-confirm message rides in `data-confirm` (escaped for an
-    attribute) — never inline JS — so the shared confirm-forms.js module
-    can confirm before the native POST."""
+    """One linked-account row. The account name is a user label and the email comes
+    from Google; both are HTML-escaped, and the remove-confirm message rides in
+    `data-confirm`, never inline JS."""
     name = html.escape(account.name)
     email = html.escape(account.email or "(unknown email)")
     badge = '<span class="badge badge--ok">default</span>' if is_default else ""
@@ -558,9 +492,6 @@ def _management_html(
         for a in registry.accounts
     ]
     csrf = csrf_field_html(csrf_token)
-    # Clarification copy above the Add account form — only meaningful
-    # when at least one account is already linked (state 3). State 2
-    # uses _redirect_uri_page_html, which has its own intro framing.
     add_account_clarification = (
         '<p class="form-hint add-account-hint">Add another '
         'household member below. No Google Cloud setup to redo.</p>'
@@ -603,18 +534,11 @@ def _management_html(
     )
 
 
-# ----------------------------------------------------------------------
-# OAuth helpers.
-# ----------------------------------------------------------------------
-
-
 _PENDING_FLOWS = PendingFlows[tuple[str, str | None]]()
 
 
 def _build_flow(cfg: dict[str, Any], creds: tuple[str, str], *, state: str | None = None):
-    """Construct a google_auth_oauthlib Flow with our Web-application
-    client config. Imported lazily so the module is importable in
-    unit tests without the google-auth-oauthlib wheel installed."""
+    """Imported lazily, so unit tests run without the google-auth-oauthlib wheel."""
     from google_auth_oauthlib.flow import Flow
     flow = Flow.from_client_config(
         {
@@ -650,9 +574,8 @@ _USERINFO_OPENER = urllib.request.build_opener(_RefuseRedirect)
 
 
 def _fetch_userinfo(access_token: str) -> dict[str, Any]:
-    """Hit Google's OIDC userinfo endpoint with the freshly-issued
-    access token. Returns ``{}`` on any error — the wizard falls back
-    to "(unknown email)" rather than failing the whole link."""
+    """The OIDC claims for a fresh access token; ``{}`` on any error, and the
+    wizard then shows "(unknown email)" rather than failing the whole link."""
     if not access_token:
         return {}
     req = urllib.request.Request(
@@ -670,11 +593,6 @@ def _fetch_userinfo(access_token: str) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         logger.warning("userinfo fetch failed: %s", e)
         return {}
-
-
-# ----------------------------------------------------------------------
-# HTTP handler.
-# ----------------------------------------------------------------------
 
 
 def _render_index(
@@ -704,10 +622,8 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
 
 
 def _get_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> Flash:
-    # Google bounces the browser here as a cross-site top-level
-    # navigation. `guard_read_request`'s default already allows that
-    # (and still refuses a cross-site fetch read), which is why this
-    # route needs no guard of its own.
+    # Google bounces the browser here as a cross-site top-level navigation, which
+    # the table's own read guard allows.
     qs = urllib.parse.parse_qs(urllib.parse.urlparse(handler.path).query)
     code = qs.get("code", [""])[0]
     state = qs.get("state", [""])[0]  # CSRF nonce
@@ -759,7 +675,7 @@ def _post_setup_credentials(
     with saving("Could not save credentials", render=page):
         _write_creds_file(client_id, client_secret, path=cfg["creds_path"])
     outcome = restart_voice_daemon().outcome
-    # Action + requester only — never the client_id/secret.
+    # Never the client_id/secret in this line.
     log_event(logger, "google.credentials", client=handler.address_string())
     return Flash(
         "Credentials saved. Now add the redirect URL to your OAuth client.",
@@ -790,15 +706,13 @@ def _post_start(
     registry = GoogleRegistry.load(cfg["registry_path"])
     token_path = default_token_path_for(name)
     registry.add_or_update(GoogleAccount(name=name, token_path=token_path))
-    registry.save()
+    with saving(render=page):
+        registry.save()
     nonce = new_nonce()
     try:
         flow = _build_flow(cfg, creds, state=nonce)
-        # `prompt='consent'` forces Google to issue a refresh
-        # token even if the user has already consented — the
-        # one we get on first consent is the only one we'll
-        # ever see otherwise, and a re-link would silently
-        # fail.
+        # Google issues a refresh token only on the first consent, so without
+        # `prompt='consent'` a re-link would silently fail.
         auth_url, _state = flow.authorization_url(
             access_type="offline",
             prompt="consent",
@@ -809,11 +723,9 @@ def _post_start(
             "authorize-url build failed: %s", redact_secrets(str(e))
         )
         raise Refused(failure_text("Could not start OAuth", e), render=page) from e
-    # google-auth-oauthlib defaults autogenerate_code_verifier=True,
-    # so authorization_url() generated a PKCE verifier and stored
-    # it on this Flow instance. The /callback handler builds a
-    # fresh Flow (no shared state across requests), so the verifier
-    # has to ride along, keyed by the nonce Google round-trips back.
+    # authorization_url() generated a PKCE verifier on this Flow instance
+    # (autogenerate_code_verifier defaults to True). /callback builds a fresh
+    # Flow, so the verifier rides along, keyed by the nonce.
     _PENDING_FLOWS.add(nonce, (name, flow.code_verifier))
     return Flash(to=auth_url)
 
@@ -831,7 +743,8 @@ def _post_remove(
         delete_env_file(removed.token_path)
     except OSError as e:
         raise Refused(failure_text(f"Could not remove {name}", e)) from e
-    registry.save()
+    with saving():
+        registry.save()
     outcome = restart_voice_daemon().outcome
     log_event(logger, "google.unlink", client=handler.address_string())
     return Flash(f"Removed {name}.", restart=outcome)
@@ -844,10 +757,10 @@ def _post_default(
     registry = GoogleRegistry.load(cfg["registry_path"])
     if not registry.set_default(name):
         raise Refused("Account not found")
-    registry.save()
-    # Account-identity config — symmetric with spotify.default.
-    # (No restart here: Google's default is read lazily, but the
-    # config change is still worth the audit line.)
+    with saving():
+        registry.save()
+    # jasper-voice keeps the registry it loaded at start, so the new default
+    # applies from its next restart.
     log_event(logger, "google.default", client=handler.address_string())
     return Flash(f"Default set to {name}")
 
@@ -861,17 +774,13 @@ def _exchange_code(
     if account is None:
         raise RuntimeError(f"unknown account: {account_name}")
     flow = _build_flow(cfg, creds, state=account_name)
-    # Restore the PKCE verifier that /start stashed under the nonce
-    # (the callback already popped the pending entry, so a redo
-    # can't reuse it — the next /start creates a fresh nonce).
     if verifier is not None:
         flow.code_verifier = verifier
     flow.fetch_token(code=code)
     granted = flow.credentials
     if not granted.refresh_token:
-        # `prompt='consent'` should always produce one. If we
-        # get here Google probably rate-limited the consent
-        # screen for this user — the user can retry.
+        # `prompt='consent'` should always produce one; Google probably
+        # rate-limited the consent screen for this user.
         raise RuntimeError(
             "Google did not return a refresh token. Try again "
             "in a moment, or revoke this app at "
@@ -883,9 +792,7 @@ def _exchange_code(
         scopes=list(granted.scopes or GOOGLE_SCOPES),
         token_uri=granted.token_uri or _TOKEN_URI,
     )
-    # Best-effort identity lookup so the management page can
-    # show "user@example.com" next to the label. Failure here
-    # is non-fatal — the account still works for tools.
+    # Best effort: the account still works for tools without the email.
     info = _fetch_userinfo(granted.token or "")
     email = (info.get("email") or "").strip()
     display = (info.get("name") or "").strip()
@@ -903,7 +810,6 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         "registry_path": registry_path(),
         **(overrides or {}),
     }
-    # The tables live in this closure because they bind each route body to `cfg`.
     _GET_ROUTES: RouteTable = {
         "/": functools.partial(_get_index, cfg),
         "/callback": flash_refusals(functools.partial(_get_callback, cfg)),

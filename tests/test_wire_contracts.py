@@ -32,18 +32,13 @@ FANIN_MAIN_RS = REPO / "rust" / "jasper-fanin" / "src" / "main.rs"
 OUTPUTD_CONFIG_RS = REPO / "rust" / "jasper-outputd" / "src" / "config.rs"
 
 
-# ---------------------------------------------------------------------------
-# 1. fan-in STATUS JSON — Rust emitter vs Python consumers
+# 1. fan-in STATUS JSON: the Rust emitter against its Python consumers.
 #
-# Each daemon's STATUS reply is read with fail-soft .get() chains, so a renamed
-# Rust key silently turns into None on /state and in the doctor. The daemons'
-# own tests commit the contract (`tests/_status_contract.py`); these check the
-# Python reads against it.
-#
-# Names only. These are the reads section 1b's AST walk cannot resolve —
-# per-input blocks keyed by a runtime label, payloads passed to another
-# module's helper — so the key must be pinned to a consumer by hand.
-# ---------------------------------------------------------------------------
+# Every reader is fail-soft, so a renamed Rust key turns into None on /state and
+# in the doctor. The daemons' own tests commit the contract
+# (`tests/_status_contract.py`). These are the reads that the AST walk of 1b
+# cannot resolve: blocks keyed by a runtime label, and payloads passed to another
+# module's helper.
 
 FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
     # FaninView.sample
@@ -53,8 +48,7 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
         "input_buffer_frames", "selected_input", "rms_dbfs",
         "watchdog", "last_progress_age_ms", "pings_skipped",
     },
-    # Per-lane reads through `fanin_usbsink_input` / the live route's lane
-    # lookup.
+    # Per-lane reads: `fanin_usbsink_input` and the live route's lane lookup.
     "jasper/local_sources/source_state.py": {"source", "direct", "streaming"},
     "jasper/usbsink/live_route.py": {
         "source", "resampler", "locked", "target_fill_frames",
@@ -71,7 +65,6 @@ FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
 
 
 def _typed_blocks(shape: type, path: tuple[str, ...] = ()):
-    """Each TypedDict of a STATUS shape with its key path; lists are walked through."""
     yield path, shape
     for key, hint in get_type_hints(shape).items():
         while get_origin(hint) is list:
@@ -108,18 +101,10 @@ def test_fanin_status_keys_match_python_consumers():
     assert not problems, "\n".join(problems)
 
 
-# ---------------------------------------------------------------------------
-# 1b. STATUS JSON key PATHS — the same seam, with nesting modeled
-#
-# The flat key-name check above cannot see WHERE a key sits: `/state` read
-# outputd's `aec_clock` at the top level while outputd nests it under
-# `reference_outputs`, and shipped null fields for months with the flat guard
-# green. This half walks each Python consumer's AST for the dotted paths it
-# reads out of a STATUS payload and asserts the daemon's contract lists each
-# one at that depth. The flat check stays for what the walk cannot resolve — a
-# per-input read keyed by a runtime label, a payload handed to another
-# module's helper.
-# ---------------------------------------------------------------------------
+# 1b. STATUS JSON key paths. The flat check above cannot see where a key sits: a
+# top-level read of outputd's `aec_clock`, which outputd nests under
+# `reference_outputs`, served null with the flat check green. This half walks each
+# consumer's AST for the dotted paths it reads.
 
 #: Single-argument calls that hand back the same mapping (`_mapping` coerces a
 #: non-Mapping to `{}`), and attributes that unwrap an evidence record.
@@ -218,8 +203,7 @@ def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
 
 
 def _python_status_paths(consumer: str, roots: dict[str, str]) -> dict[str, set[tuple[str, ...]]]:
-    """Dotted paths a consumer (``file`` or ``file::function``) reads, grouped
-    by the daemon that emitted them."""
+    """Grouped by the daemon that emitted them."""
     rel, _, function = consumer.partition("::")
     tree: ast.AST = ast.parse((REPO / rel).read_text())
     if function:
@@ -238,14 +222,12 @@ def _python_status_paths(consumer: str, roots: dict[str, str]) -> dict[str, set[
     return found
 
 
-#: consumer file (or ``file::function`` where the root name is reused) -> where
-#: a STATUS payload ENTERS it -> the daemon that sent it. A root is a parameter/local name, or a zero-argument producer call
-#: (`evidence.outputd_status()`), whose value is the whole payload. A target
-#: ``daemon.path`` marks a root that is one element at that path.
+#: Consumer file (or ``file::function`` where the root name is reused) -> where a
+#: STATUS payload enters it (a name, or a zero-argument producer call) -> the
+#: daemon that sent it. ``daemon.path`` marks a root that is one element there.
 STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
-    # `outputd` here is the raw payload of `read_outputd_status()`.
-    # Its fan-in half is NOT a root: `current["fanin"]` is the AirPlay
-    # sampler's normalized model, not what jasper-fanin emitted.
+    # `current["fanin"]` is not a root: it is the AirPlay sampler's normalized
+    # model, not what jasper-fanin emitted.
     "jasper/control/audio_health.py": {"outputd": "outputd"},
     "jasper/cli/doctor/audio_runtime_fanin.py": {"evidence.fanin_status": "fanin"},
     "jasper/cli/doctor/audio_runtime_outputd.py": {
@@ -256,14 +238,11 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
         "evidence.outputd_status": "outputd",
         "outputd_status": "outputd",
     },
-    # doctor/usbsink.py is NOT a root: it reads the usbsink lane through
-    # `fanin.status`'s projections, which is where the `inputs` nesting is
-    # spelled and pinned.
+    # doctor/usbsink.py is not a root: it reads through `fanin.status`.
     "jasper/fanin/status.py": {"fanin_status": "fanin"},
     "jasper/control/fanin_view.py": {"status": "fanin"},
     "jasper/control/fanin_view.py::_input_observation": {"entry": "fanin.inputs"},
-    # doctor/grouping.py only FORWARDS `evidence.outputd_status().payload`;
-    # the keys are read here, under the parameter it forwards into.
+    # doctor/grouping.py only forwards the payload; the keys are read here.
     "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
     "jasper/control/grouping_supervisor.py": {"status": "outputd"},
     "jasper/aec/chip_init.py": {"status": "outputd"},
@@ -303,7 +282,6 @@ def test_python_status_reads_match_the_rust_emitters_nesting():
 
 
 def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
-    """The chip-ref writer's per-write observation ring (#2253)."""
     writes = _reference_writes({
         RECENT_WRITES_KEY: [
             {
@@ -332,7 +310,6 @@ def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
     ("CHIP_REF_BUFFER_FRAMES", xvf3800.CHIP_AEC_REFERENCE_BUFFER_FRAMES),
 ])
 def test_outputd_chip_ref_geometry_matches_the_xvf_profile(rust_name, python_value):
-    """outputd opens the chip reference at the geometry aec-init expects."""
     match = re.search(
         rf"pub const {rust_name}: u32 = ([0-9_]+);", OUTPUTD_CONFIG_RS.read_text(),
     )
@@ -341,11 +318,8 @@ def test_outputd_chip_ref_geometry_matches_the_xvf_profile(rust_name, python_val
 
 
 
-#: The head of fan-in's one-line control dispatch, and the catch-all arm that
-#: closes it. Extraction is bounded to that block — same idiom as
-#: ``tests/test_dac_profiles.py::_rust_env_match_literals`` — so a verb-shaped
-#: match arm or ``starts_with`` anywhere else in state.rs, its own
-#: ``#[cfg(test)]`` module included, cannot enter the dispatch vocabulary.
+#: Extraction is bounded to this dispatch block, so a verb-shaped match arm or
+#: ``starts_with`` elsewhere in state.rs cannot enter the vocabulary.
 _FANIN_DISPATCH_ANCHOR = "fn response_for_command(&self, command: &str) -> String {"
 _FANIN_DISPATCH_END = "other =>"
 
@@ -371,9 +345,6 @@ def _fanin_dispatch_verbs() -> set[str]:
 
 
 async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_path):
-    """Every verb mux puts on fan-in's control UDS is one fan-in dispatches,
-    and every one of them goes to the socket mux is configured with.
-    """
     override = "/tmp/override.sock"
     sent: list[tuple[str, str]] = []
 
@@ -390,9 +361,6 @@ async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_pat
     await m._fanin_none(reason="test")
 
     verbs = {command.split(" ", 1)[0] for command, _ in sent}
-    # The fan-in half of `jasper.platform.wire`, verb-only: that module owns
-    # these spellings now, so the expected set is read from it rather than
-    # restated as literals (test_formatter_bytes_match_the_literal_they_replaced pins their bytes).
     assert verbs == {
         wire.FANIN_NONE,
         wire.fanin_select("label").split(" ", 1)[0],
@@ -405,11 +373,8 @@ async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_pat
 
 
 def test_control_socket_paths_agree_across_processes(monkeypatch):
-    """fan-in's control socket path is a hardcoded Rust constant (its
-    config.rs reads no env override), outputd's unit pins the env explicitly,
-    and mux's is hardcoded on both sides — fan-in's source-notify thread spells
-    it in Rust, so it is pinned against the Python constant here.
-    """
+    """fan-in's path is a hardcoded Rust constant, outputd's unit pins the env,
+    and mux's is hardcoded on both sides."""
     from jasper import mux
     from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
     from jasper.fanin import status as fanin_status
@@ -459,9 +424,7 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
 async def test_state_aggregate_probes_both_daemon_control_sockets(
     monkeypatch, tmp_path,
 ):
-    """`/state` reaches both daemons over the paths their units bind, and
-    forks nothing to do it (ADR-0233 rule 2).
-    """
+    """ADR-0233 rule 2: `/state` forks nothing."""
     from jasper.control import state_aggregate
 
     probed: list[str] = []
@@ -498,24 +461,13 @@ async def test_state_aggregate_probes_both_daemon_control_sockets(
     assert spawned == []
 
 
-# ---------------------------------------------------------------------------
-# `/state`'s own key set (ADR-0270).
-#
-# jasper-doctor parses this payload by key, and every reader of it is
-# fail-soft: a key that moved a level down serves null on every real speaker
-# and throws nowhere (outputd's `aec_clock`, read one nesting level too high,
-# did exactly that). So the sets are written out here rather than derived from
-# the producer. `schema_version` is what a consumer pins against — bump it in
-# `state_aggregate` when a set changes.
-#
-# Scope: the whole wire set — the aggregate builds every key `/state` serves.
-# `tests/test_control_server_system.py` pins an HTTP response against this same
-# set, so a key attached anywhere else is caught rather than shipped unpinned.
-# ---------------------------------------------------------------------------
+# `/state`'s own key set (ADR-0270). Every reader is fail-soft, so a key that
+# moves a level serves null and throws nowhere. The sets are written out here, not
+# derived from the producer. Bump `schema_version` in `state_aggregate` when a set
+# changes.
 
-#: Fed to the aggregate as the daemons' STATUS bodies. The blocks below must
-#: publish each body flat and verbatim — nesting or wrapping one is the bug
-#: this pins.
+#: The daemons' STATUS bodies. The aggregate must publish each one flat and
+#: verbatim.
 _FAKE_FANIN_STATUS = {"inputs": {}, "pings_skipped": 0}
 _FAKE_OUTPUTD_STATUS = {"dac": {"aec_clock": {"offset_ppm": 0.0}}, "xruns": 0}
 
@@ -544,7 +496,6 @@ _STATE_KEY_SETS: dict[tuple[str, ...], set[str]] = {
 
 
 async def _state_payload(monkeypatch, tmp_path, **overrides):
-    """The real aggregate over stub daemon bodies."""
     from jasper.control import state_aggregate
 
     async def no_status(*_args, **_kwargs):
@@ -617,14 +568,8 @@ async def test_state_opens_no_secret_compartment(monkeypatch, tmp_path):
     assert [p for p in opened if "secrets" in p] == []
 
 
-# ---------------------------------------------------------------------------
-# 3. /system/snapshot payload — jasper-control vs the dashboard ES module
-#
-# The /system/ dashboard polls data.json (proxied to jasper-control's
-# /system/snapshot). renderSection() is fail-soft: a renamed payload key
-# silently blanks a section. Every name the ES modules read is checked against
-# the payload the real builder/sampler/composer returns.
-# ---------------------------------------------------------------------------
+# 3. /system/snapshot payload against the dashboard ES modules. renderSection() is
+# fail-soft: a renamed payload key silently blanks a section.
 
 _SYSTEM_STATUS_JS_DIR = REPO / "deploy" / "assets" / "system-status" / "js"
 
@@ -648,7 +593,6 @@ def _payload_key_names(payload: object) -> set[str]:
 
 
 def _system_snapshot_payload() -> dict:
-    """Run the real /system/snapshot builder with its samplers absent."""
     from jasper.control.handlers.system import SystemRoutes
 
     class _Probe(SystemRoutes):
@@ -683,9 +627,8 @@ def test_dashboard_snapshot_top_level_keys_exist_in_server_payload():
     assert not problems, "\n".join(problems)
 
 
-# Metric names the vitals / network / software cards read from
-# snap.metrics.current (vitalsCards / networkList / softwareList in
-# sections.js + views.js).
+# Read from snap.metrics.current by vitalsCards / networkList / softwareList
+# (sections.js and views.js).
 DASHBOARD_METRICS_CURRENT_KEYS = {
     "mem_total_mb", "temp_c", "throttled_now", "throttled_history",
     "fan_present", "fan_rpm", "fan_pwm", "disk_used_pct", "disk_total_gb",
@@ -714,8 +657,7 @@ def test_dashboard_metrics_current_keys_exist_in_sampler():
     assert not problems, "\n".join(problems)
 
 
-# audio-view.js / audio-sections.js render only this normalized presentation
-# model.
+# Read by audio-view.js and audio-sections.js.
 DASHBOARD_AUDIO_HEALTH_KEYS = {
     "schema_version", "sampled_at", "overall", "signal_path", "latency",
     "sources", "technical", "status", "headline", "detail",
@@ -733,12 +675,10 @@ _HEALTH_SAMPLED_AT = 1000.0
 
 
 def test_dashboard_audio_health_keys_exist_in_normalized_sampler():
-    """Every name the Audio view reads must survive producer → payload."""
     from jasper.control.audio_incidents import IssueTracker, SessionRollup, issue_row
     from tests.audio_health_fixtures import compose_audio_health
 
-    # An active USB source with one recurring, recovered incident — the one box
-    # shape that reaches every optional block of the composed contract.
+    # The one box shape that reaches every optional block of the composed contract.
     candidate = issue_row(
         "audio.dropout", scope="source", source_id="usbsink",
         impact="continuity", severity="warn", title="Playback interrupted",
@@ -777,11 +717,9 @@ def test_dashboard_audio_health_keys_exist_in_normalized_sampler():
     )
 
 
-# The transport-park card (sections.js transportParkCard) reads NESTED names,
-# which the top-level `snap.*` sweep above cannot see. Each entry is the JS
-# access spelling -> the payload key it must find, so a rename on either side
-# fails here instead of silently blanking the one surface a browser can learn
-# about a park from.
+# The transport-park card (sections.js transportParkCard): JS access spelling ->
+# payload key. The names are nested, so the top-level `snap.*` sweep cannot see
+# them.
 DASHBOARD_TRANSPORT_PARK_READS = {
     "park.status": "status",
     "park.parks": "parks",
@@ -794,10 +732,8 @@ DASHBOARD_TRANSPORT_PARK_READS = {
 }
 
 
-#: A complete `<object>.<property>` access, bounded on both ends. Whole
-#: tokens rather than a substring scan, because `park.converge_refused` is
-#: CONTAINED IN `park.converge_refused_text` — containment would wave an
-#: appending rename straight through the pin it exists to hold.
+#: Whole tokens, not substrings: `park.converge_refused` is contained in
+#: `park.converge_refused_text`, so containment would pass an appending rename.
 _JS_PROPERTY_ACCESS = re.compile(r"\b([A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*)(?![\w$])")
 
 
@@ -806,7 +742,6 @@ def _js_property_accesses(js: str) -> set[str]:
 
 
 def test_dashboard_transport_park_keys_exist_in_park_snapshot():
-    """Every name the park card reads must survive the park reader → payload."""
     from jasper.control import transport_eligibility
 
     js = _js_property_accesses(_system_status_js_text())

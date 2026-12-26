@@ -2,16 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The measurement daemon's capture and microphone state.
+"""The measurement daemon's capture and microphone state: the capture slot with
+its stop/position/retake signals, and the household microphone readers.
 
-The layer :mod:`jasper.web.correction_handlers` route bodies and
-:mod:`jasper.web.correction_setup`'s request handler both call: the capture
-slot and its stop/position/retake signals, and the household microphone
-readers. The loop bridge it schedules onto lives one layer down,
-in :mod:`jasper.web.correction_runtime`.
-
-Split out of ``correction_setup``; it imports nothing from its two callers,
-which is what keeps the modules acyclic.
+It imports nothing from the modules that call it, which keeps them acyclic.
 """
 from __future__ import annotations
 
@@ -96,7 +90,6 @@ def live_run_id() -> str | None:
 
 
 def _get_capture_slot_for(kind_prefix: str) -> dict[str, Any] | None:
-    """Return capture state only to the flow that owns it."""
     capture = _get_capture_slot()
     with _session_lock:
         pending = _pending_capture
@@ -124,20 +117,13 @@ def _get_capture_slot_for(kind_prefix: str) -> dict[str, Any] | None:
 
 
 def _enforce_session_volume_ceiling(v2host: Any) -> None:
-    """Lazy wall-clock-ceiling enforcement, and the one place a live position
-    gate learns the walk outlived its ceiling (issue #2506).
+    """Force-drain a session volume that outlived the ceiling its stage armed, and
+    tell the live position gate, so a hold blocking on a slow-but-alive positioner
+    ends by NAME (``session_ceiling_expired``) rather than as an anonymous timeout.
 
-    The enforcement itself is unchanged and cheap on the happy path: an
-    in-memory ``stale_active`` check, then a force-drain of a session volume
-    that outlived the ceiling its stage armed. What is added is telling the
-    session's :class:`~.correction_crossover_v2.PositionGate`, when there is
-    one, so a hold blocking on a slow-but-alive positioner ends by NAME
-    (``session_ceiling_expired``) rather than as an anonymous timeout.
-
-    It has to be told rather than sample the plan itself: this call drains what
-    it finds, so the plan stops reporting ``stale_active`` immediately after,
+    The gate has to be told rather than sample the plan itself: this call drains
+    what it finds, so the plan stops reporting ``stale_active`` immediately after,
     and a gate sampling on its own 1.5 s re-post cadence would race that drain.
-    Detection therefore has ONE owner, which is this call.
     """
     if not v2host.enforce_session_volume_ceiling_if_stale(
         correction_runtime.run_async, correction_runtime.camilla_controller
@@ -162,11 +148,9 @@ def _begin_capture_slot(
     request_complete: Callable[[], None] | None = None,
     request_retake: Callable[[], None] | None = None,
 ) -> bool:
-    """Atomically claim the single capture slot. Returns False if one is
-    already in flight (so a double-tap can't spawn two sessions + a file
-    race for one position).
-    The slot is released by `_set_capture_slot(None)` on a failed open, or by the
-    background runner setting `complete`/`failed`."""
+    """Atomically claim the single capture slot; False if one is already in flight,
+    so a double-tap can't spawn two sessions. `_set_capture_slot(None)` releases it
+    on a failed open, else the runner sets a terminal status."""
     with _session_lock:
         return _claim_capture_slot_locked(
             kind_label, session_id=session_id, request_stop=request_stop, position_gate=position_gate,
@@ -245,9 +229,9 @@ def _request_capture_stop(kind_prefix: str, reason: str = REASON_USER_STOPPED) -
         if callback is None:
             raise RuntimeError("this capture cannot be stopped safely")
         try:
-            # Request callbacks are deliberately non-blocking signals. Fire
-            # one under the same lock as the public state so another tab can
-            # never observe ``stopping`` before the owner is actually signaled.
+            # Request callbacks are non-blocking signals. Fire one under the same
+            # lock as the public state, so another tab can never observe
+            # ``stopping`` before the owner is actually signaled.
             callback(reason)
         except (OSError, RuntimeError, ValueError) as exc:
             _capture_slot = {
@@ -262,14 +246,7 @@ def _request_capture_stop(kind_prefix: str, reason: str = REASON_USER_STOPPED) -
 
 @dataclass(frozen=True)
 class CaptureKind:
-    """Per-flow plug for the generic capture orchestrator (`_run_capture`).
-
-    Each measurement flow injects only what is flow-specific — how to mint its
-    capture session, and how to run it + consume the recorded WAV (play its
-    stimulus, then analyze). The orchestrator owns everything common: the
-    single-slot re-entrancy guard, the `/status.capture` holder, and the
-    background-task lifecycle. Adding a kind is a descriptor, not a second copy
-    of the handler.
+    """What one measurement flow plugs into `_run_capture`.
 
     ``open()`` mints the kind's session; ``run_and_consume(pi_session)`` walks
     it and feeds each recorded WAV to the kind's analysis seam.
@@ -280,12 +257,9 @@ class CaptureKind:
     run_and_consume: Callable[[Any], Awaitable[None]]
     request_stop: Callable[[str], None] | None = None
     position_gate: Any | None = None
-    #: The session's all-spots-measured signal, or None. Routed to
-    #: POST /crossover/v2/complete via the slot, with the same lifecycle
-    #: as ``request_stop``.
+    #: The session's all-spots-measured signal (POST /crossover/v2/complete).
     request_complete: Callable[[], None] | None = None
-    #: The session's per-take retake signal, or None. Routed to
-    #: POST /crossover/v2/retake via the slot, same lifecycle again.
+    #: The session's per-take retake signal (POST /crossover/v2/retake).
     request_retake: Callable[[], None] | None = None
     session_id: str = ""
     join_entry: Any = None
@@ -362,30 +336,23 @@ def _run_capture(
     idle_hold: Callable[[str], AbstractContextManager[Any]],
     claimed: bool = False,
 ) -> dict[str, Any]:
-    """Own the common capture lifecycle for any kind. The caller has already run
-    the kind's own state/calibration prechecks; this claims the slot, mints the
-    session, and spawns the background runner.
+    """Claim the slot, mint the session and spawn the background runner. The caller
+    has already run the kind's own state/calibration prechecks.
 
-    ``idle_hold`` — REQUIRED, no default. This function's job is spawning work
-    that outlives its caller's HTTP request, and the socket-activated process
-    `os._exit(0)`s after ~600 s with nothing inbound — on JTS3 that killed a
-    crossover-v2 session mid-verify because the wizard saw no inbound traffic
-    for the whole measurement (see issue #1854). Whether this
-    kind's runner needs the process kept alive is a decision each call site
-    owns and states:
+    ``idle_hold`` has no default: this spawns work that outlives its caller's HTTP
+    request, and the socket-activated process `os._exit(0)`s after ~600 s with
+    nothing inbound. Each call site states whether its runner must survive that:
 
-    * pass the process's real hold (``systemd.IdleShutdownTracker.hold``, from
-      ``main`` through the handler cfg) when the runner must survive an idle
-      window — long walks, anything whose only traffic is outbound;
-    * pass ``systemd.no_hold`` when it must not, or need not.
+    * the process's real hold (``systemd.IdleShutdownTracker.hold``) for long walks
+      and anything whose only traffic is outbound;
+    * ``systemd.no_hold`` when it must not, or need not.
 
-    A real hold is taken here, on the request thread BEFORE the runner is
-    scheduled, and released in the runner's own ``finally``, so no window
-    exists in either direction."""
+    The hold is taken on the request thread BEFORE the runner is scheduled and
+    released in the runner's own ``finally``, so no window exists in either
+    direction."""
     if not claimed and not _begin_capture_slot(kind.label, **_kind_slot_owners(kind)):
-        # Name the ACTUAL holder when it is still readable. A race between
-        # this read and the failed claim above can only widen to the generic
-        # wording, never misreport which measurement is in the way.
+        # A race between this read and the failed claim can only widen to the
+        # generic wording, never name the wrong holder.
         holder = _get_capture_slot()
         held_by = str(holder.get("kind") or "") if holder else ""
         raise CrossoverV2Refused(
@@ -445,10 +412,7 @@ def _run_capture(
                     **refusal_envelope(exc),
                 })
             finally:
-                # Every terminal path — complete, stopped, failed, and any
-                # raise out of the arms above — releases the idle-exit hold
-                # here, so the wizard can idle out again the moment the
-                # session is genuinely over.
+                # Every terminal path releases the idle-exit hold here.
                 session_hold.close()
 
         waiting = _publish_capture_waiting(kind.label, joined=kind.join_entry is not None)

@@ -58,9 +58,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "bin" / "jasper-aec-reconcile"
 VOICE_RESTART_CMD = "--no-block restart jasper-voice.service"
 
-# Persist only the registry fields the runtime writer carries into jasper.env.
-# Read live from xvf3800, never hard-coded, so this can't drift from the
-# xvf3800 registry (ADR-0235).
+# The registry fields the runtime writer carries into jasper.env (ADR-0235).
 _PERSISTED_REGISTRY_ENV = (
     f"JASPER_XVF_SUPPORTED_ALSA_CARDS={','.join(xvf3800.ALSA_CARD_NAMES)}\n"
     f"JASPER_XVF_RECOMMENDED_CHANNELS={xvf3800.RECOMMENDED_CAPTURE_CHANNELS}\n"
@@ -70,12 +68,7 @@ _PERSISTED_REGISTRY_ENV = (
 def _unit_command_indices(
     lines: list[str], verb: str, unit: str
 ) -> list[int]:
-    """Positions of `systemctl <verb> ... <unit> ...` in the fake's log.
-
-    systemctl takes many units per invocation, so the reconciler's teardown
-    helpers batch them; match on the verb plus the unit rather than on one
-    exact argument string.
-    """
+    """Positions of `systemctl <verb> ... <unit> ...` in the log; one call can carry many units."""
     return [
         index
         for index, line in enumerate(lines)
@@ -97,20 +90,12 @@ def _alignment_record(tmp_path: Path) -> Path:
 
 
 def _publish_record(tmp_path: Path, health: AlignmentHealth) -> None:
-    """Leave a record behind from a pass that already finished.
-
-    The reconciler clears the record before it restarts jasper-aec-init, so
-    this is the leftover of an EARLIER pass, never the verdict of the one under
-    test — for that, see `_publishing_init_systemctl`.
-    """
+    """The reconciler clears an EARLIER pass's record before it restarts jasper-aec-init."""
     _alignment_record(tmp_path).write_text(health.to_shell(), encoding="utf-8")
 
 
 def _publishing_init_systemctl(tmp_path: Path, health: AlignmentHealth) -> Path:
-    """A systemctl double whose jasper-aec-init restart publishes `health` and
-    then succeeds — the shape of the real oneshot, which writes its record
-    during the run the reconciler is waiting on.
-    """
+    """The shape of the real oneshot: a jasper-aec-init restart publishes `health`, then succeeds."""
     return _systemctl_double(
         tmp_path,
         "init-publishes-systemctl",
@@ -123,15 +108,11 @@ def _publishing_init_systemctl(tmp_path: Path, health: AlignmentHealth) -> Path:
 
 
 def _fake_mixer_tools(tmp_path: Path, failing: str = "") -> tuple[Path, Path]:
-    """A logging amixer/alsactl double. `failing` (amixer or alsactl), if
-    given, exits 1 after logging — a fake that fails on demand, so
-    each mixer-repair failure is exercised without a real mixer."""
+    """A logging amixer/alsactl double; `failing` names the tool that exits 1."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "mixer.log"
-    # argv is logged PIPE-joined, never space-joined: the XVF capture mixer
-    # control names carry spaces, so a space-joined log cannot tell one
-    # argument from three and would read as covered over a quoting regression.
+    # Pipe-joined: XVF mixer control names carry spaces.
     for name in ("amixer", "alsactl"):
         exit_code = 1 if name == failing else 0
         executable = bin_dir / name
@@ -152,20 +133,15 @@ def _run_reconcile(
     script: Path = SCRIPT,
     cwd: Path = ROOT,
 ) -> subprocess.CompletedProcess[str]:
-    """Run the reconciler against a tmp_path-rooted copy of every file, marker
-    and unit-control surface it reads or writes. Nothing here may reach the
-    host's real /var/lib/jasper, /etc/jasper or /run.
+    """Run the reconciler with every file, marker and unit-control surface under tmp_path.
 
-    Absent-by-default is deliberate for three of them: no alignment record
-    (so a pass reads "fully ready"), no accessory-mics.env (so a pass starts
-    from "no accessory microphone"), and no restart stamp (so a first pass
-    always restarts voice).
+    Absent by default: the alignment record (reads as "fully ready"),
+    accessory-mics.env, and the restart stamp (a first pass always restarts voice).
     """
     fake_systemctl, systemctl_log = _fake_systemctl(tmp_path)
     env = os.environ.copy()
-    # The reconciler falls back to $JASPER_VOICE_PROVIDER when the provider
-    # file says nothing, and CI exports it so jasper.voice.config loads. Drop it, or
-    # the provider-park cases see a valid provider and never park.
+    # CI exports this and the reconciler falls back to it, so the
+    # provider-park cases would never park.
     env.pop("JASPER_VOICE_PROVIDER", None)
     env.update(
         {
@@ -237,39 +213,30 @@ def _write_env(
 def _write_card(tmp_path: Path, card: str = "Array", channels: int = 6) -> None:
     card_dir = tmp_path / "asound" / card
     card_dir.mkdir(parents=True, exist_ok=True)
-    # The kernel's stream0 carries a Playback "Channels:" line ahead of the
-    # Capture one; without it a fixture cannot catch a parser that reads the
-    # first match instead of the Capture block's.
+    # The kernel's stream0 puts Playback first: a parser must not read its "Channels:" line.
     (card_dir / "stream0").write_text(
         f"Playback:\n  Channels: 2\nCapture:\n  Channels: {channels}\n"
     )
 
 
 def _ready_marker(tmp_path: Path) -> Path:
-    """The volatile POSITIVE verdict jasper-aec-bridge.service reads through
-    ``ConditionPathExists=``. This reconciler is its single writer;
-    ``_run_reconcile`` redirects it into tmp_path."""
+    """jasper-aec-bridge.service starts only when this exists (``ConditionPathExists=``)."""
     return tmp_path / "run" / "aec-bridge-ready"
 
 
 def _prepublish_ready_marker(tmp_path: Path) -> None:
-    """Stand in for an earlier pass that admitted the bridge."""
     marker = _ready_marker(tmp_path)
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("reason=previous\n")
 
 
 def _marker(tmp_path: Path) -> Path:
-    """The persistent NEGATIVE gate marker jasper-voice.service reads through
-    ``ConditionPathExists=!``. This reconciler is its single writer;
-    ``_run_reconcile`` redirects it into tmp_path."""
+    """jasper-voice.service does not start while this exists (``ConditionPathExists=!``)."""
     return tmp_path / "voice-input-absent"
 
 
 def _marker_fields(path: Path) -> dict[str, str]:
-    """A marker body (or a snapshot of one) as ``key -> value``:
-    ``reason=<code>`` plus, where the code cannot carry the whole fact,
-    ``detail=<prose>``."""
+    """``reason=<code>``, plus ``detail=<prose>`` where the code cannot carry the whole fact."""
     return dict(
         line.split("=", 1) for line in path.read_text().splitlines() if line
     )
@@ -304,7 +271,6 @@ def _stage(
 
 
 def _systemctl_double(tmp_path: Path, name: str, body: str) -> Path:
-    """A logging ``systemctl`` stand-in; `body` runs before the default exit 0."""
     executable = tmp_path / name
     executable.write_text(
         "#!/usr/bin/env bash\n"
@@ -318,17 +284,11 @@ def _systemctl_double(tmp_path: Path, name: str, body: str) -> Path:
 
 
 def _double_name(unit: str) -> str:
-    """A unit name that is safe as an executable's file name.
-
-    macOS SIGKILLs an executable whose name ends in `.service`, so a double
-    named after the unit it fakes never runs and every call through it looks
-    like a failure.
-    """
+    """macOS SIGKILLs an executable whose name ends in `.service`."""
     return unit.removesuffix(".service")
 
 
 def _systemctl_failing(tmp_path: Path, unit: str) -> Path:
-    """A double whose ``restart <unit>`` fails."""
     return _systemctl_double(
         tmp_path,
         f"systemctl-restart-fails-{_double_name(unit)}",
@@ -337,11 +297,7 @@ def _systemctl_failing(tmp_path: Path, unit: str) -> Path:
 
 
 def _systemctl_reporting(tmp_path: Path, verb: str, unit: str, status: int) -> Path:
-    """A double whose ``<verb> ... <unit>`` query answers `status`.
-
-    systemd's query exits are a class, not a value: 3 is "inactive" for
-    ``is-active`` and 1 is "disabled" for ``is-enabled``.
-    """
+    """systemd query exits: 3 is "inactive" for ``is-active``, 1 is "disabled" for ``is-enabled``."""
     return _systemctl_double(
         tmp_path,
         f"systemctl-{verb}-{status}-{_double_name(unit)}",
@@ -382,7 +338,6 @@ def _package_launcher(path: Path, setup: str) -> Path:
 def _write_synthetic_xvf_resolver(
     tmp_path: Path, card: str,
 ) -> Path:
-    """Inject a future registry profile without a second resolver process."""
     return _package_launcher(tmp_path / "synthetic-xvf-resolver",
         "from jasper.mics.xvf3800 import RuntimeProfile, FirmwareVariant, chip_beam_plan\n"
         f"variant = FirmwareVariant('xvf3800_future_variant', 'Future_XVF3800', '', 6, (), 'future', alsa_card_name={card!r})\n"
@@ -391,9 +346,8 @@ def _write_synthetic_xvf_resolver(
 
 
 def test_candidate_default_is_the_mic_registry_card_list(tmp_path: Path) -> None:
-    """With no operator override the default candidate list is the registry's
-    own card names — the script keeps no copy of them (ADR-0235). The detected
-    card is prepended, so compare the deduplicated order."""
+    """The script keeps no copy of the registry's card names (ADR-0235). The
+    detected card is prepended, hence the dedupe."""
     _stage(tmp_path, "udp:9876")
 
     result = _run_reconcile(tmp_path, "--reason", "test")
@@ -406,11 +360,8 @@ def test_candidate_default_is_the_mic_registry_card_list(tmp_path: Path) -> None
 
 
 def test_jasper_env_values_are_data_never_shell(tmp_path: Path) -> None:
-    """/etc/jasper/jasper.env is where an operator-pasted provider key lands
-    until the next deploy sweeps it into its compartment, and the installer
-    writes it unquoted. A pass must read it, never evaluate it: no command
-    substitution runs as root, and a value carrying a space and a `#` reaches
-    its use whole instead of being split and truncated."""
+    """/etc/jasper/jasper.env can hold an operator-pasted provider key, unquoted: a
+    pass reads it as root and must never evaluate it."""
     marker = tmp_path / "marker"
     mic = "plughw:Odd Mic#1"
     _stage(
@@ -423,12 +374,8 @@ def test_jasper_env_values_are_data_never_shell(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert not marker.exists()
-    # `current_mic` is the one field this test deliberately gives an embedded
-    # space, to pin that the value reaches its use whole (see docstring) —
-    # this shell script never logfmt-quotes it the way jasper.platform.log_event does,
-    # so stderr_events' tokenizer would itself split on that space and
-    # truncate the value it exists to check. Anchor on the next field
-    # instead, same idiom as the `candidates=(.*?) legs=` pin below.
+    # The value holds a space and the log line is not quoted, so stderr_events
+    # would truncate it.
     assert re.findall(r"current_mic=(.*?) aec_mic=", result.stderr) == [mic]
 
 
@@ -485,17 +432,13 @@ def test_voice_wants_the_bridge_only_while_the_bridge_carries_the_mic(
     channels: int | None,
     wants_bridge: bool,
 ) -> None:
-    """`Wants=` starts a unit even when it is disabled, so the want cannot live
-    statically in jasper-voice.service: a box with no local mic — a streambox
-    answering through a paired Bluetooth remote — would pull the whole AEC
-    stack up anyway.
-    """
+    """`Wants=` starts even a disabled unit, so a static want would pull the AEC
+    stack up on a box with no local mic."""
     systemd_dir = tmp_path / "systemd"
     dropin = systemd_dir / "jasper-voice.service.d" / "10-aec-bridge-want.conf"
     dropin.parent.mkdir(parents=True)
     if not wants_bridge:
-        # Seed ONLY here, so this case proves REMOVAL rather than
-        # never-created, and the other proves CREATION rather than survival.
+        # Seeded only here: this case proves removal, the other proves creation.
         dropin.write_text("[Unit]\nWants=jasper-aec-bridge.service\n")
 
     _stage(tmp_path, mic_device, channels=channels)
@@ -547,11 +490,8 @@ def test_reconcile_enables_udp_aec_when_array_is_6_channel(tmp_path: Path) -> No
 
 
 def test_bridge_ready_marker_publish_and_revoke_are_events(tmp_path: Path) -> None:
-    """Ready-marker publish/revoke (ADR-0235 :187-204) are the most
-    load-bearing verdicts in the file — jasper-aec-bridge.service's
-    StartLimitAction=reboot gates on the marker — and had no event= line
-    (G12). Every pass withdraws first (unconditional), then
-    republishes only where a verdict settles (ADR-0224)."""
+    """jasper-aec-bridge.service's StartLimitAction=reboot gates on this marker, so
+    every pass revokes it first (ADR-0224)."""
     _stage(tmp_path, "Array", channels=6)
 
     result = _run_reconcile(tmp_path, "--reason", "test")
@@ -565,8 +505,6 @@ def test_bridge_ready_marker_publish_and_revoke_are_events(tmp_path: Path) -> No
 def test_bridge_ready_marker_stays_revoked_with_no_candidate_mic(
     tmp_path: Path,
 ) -> None:
-    """The mirror case: nothing admits the bridge, so the unconditional
-    top-of-pass revoke fires but the marker is never republished."""
     _stage(tmp_path, "udp:9876")
 
     result = _run_reconcile(tmp_path, "--reason", "test")
@@ -586,8 +524,6 @@ def test_bridge_ready_marker_stays_revoked_with_no_candidate_mic(
 def test_direct_mic_selected_event_for_another_mic(
     tmp_path: Path, current_mic: str, changed: str
 ) -> None:
-    """Another microphone is captured directly, and the pass that falls back
-    to it must be greppable (G12)."""
     _stage(
         tmp_path, current_mic, extra="JASPER_MIC_DEVICE_CANDIDATES=UsbMic\n",
         card="UsbMic", channels=2,
@@ -607,10 +543,8 @@ def test_direct_mic_selected_event_for_another_mic(
 
 
 def test_voice_input_absent_marker_mark_carries_the_reason(tmp_path: Path) -> None:
-    """The absence marker's success path (ADR-0235 :1625) had no event= line
-    (G12); jasper-voice.service gates ExecStart on the marker's absence, so
-    this is what a no-input box's journal shows. The code is the greppable
-    axis; the prose it replaced rides beside it as `detail=`."""
+    """jasper-voice.service gates ExecStart on this marker, so this event is what a
+    no-input box's journal shows."""
     _stage(tmp_path, "udp:9876")
 
     result = _run_reconcile(tmp_path, "--reason", "test")
@@ -624,10 +558,7 @@ def test_voice_input_absent_marker_mark_carries_the_reason(tmp_path: Path) -> No
         d["reason"]
         for d in stderr_events(result.stderr, "aec_reconcile.voice_input_absent")
     ] == [MIC_ABSENT_NO_LOCAL_OR_ACCESSORY]
-    # `detail=` is operator prose with embedded spaces and always the last
-    # field on its line; this shell script never logfmt-quotes it, so
-    # stderr_events' tokenizer (built for jasper.platform.log_event's quoted output)
-    # would truncate it at the first space. Match to end of line instead.
+    # `detail=` is unquoted prose and the last field: match to the end of the line.
     [detail] = re.findall(
         r"^.*event=aec_reconcile\.voice_input_absent.*\bdetail=(.*)$",
         result.stderr,
@@ -652,7 +583,7 @@ def test_the_bridge_ready_revoke_precedes_the_absence_mark(tmp_path: Path) -> No
 def test_voice_input_absent_marker_clear_carries_the_markers_own_reason(
     tmp_path: Path,
 ) -> None:
-    """A hand-pinned mic clears the marker under the marker's own reason."""
+    """`hw:9,0` is a hand-pinned mic."""
     _marker(tmp_path).write_text(f"reason={MIC_ABSENT_XVF_CAPTURE_ABSENT}\n")
     _stage(tmp_path, "hw:9,0")
 
@@ -681,8 +612,7 @@ def test_a_chip_fault_with_the_mic_present_degrades_to_the_direct_mic(
     tmp_path: Path, failing_unit: str, disposition: str
 ) -> None:
     # ADR-0450 / non-negotiable 6: a present mic never parks on a chip fault.
-    # Voice keeps running on the XVF card with no echo cancel, under the
-    # fault record.
+    # Voice runs on the XVF card with no echo cancel.
     env_file = _stage(tmp_path, "Array", channels=6)
 
     result = _run_reconcile(
@@ -767,12 +697,8 @@ def test_a_failed_chip_lane_never_leaves_voice_parked_as_validating(
 def test_a_killed_init_faults_rather_than_reading_back_the_previous_pass(
     tmp_path: Path,
 ) -> None:
-    """aec-init writes AND unlinks its record from one `finally` a SIGKILL, an
-    OOM kill or an unmet `Requires=` never reaches, and a shipped box's
-    steady-state record is `disclosed_stale`. So the reconciler clears the
-    record before every init restart: a pass that published nothing is a fault,
-    not an inherited "run the commissioner".
-    """
+    """A SIGKILL, an OOM kill or an unmet `Requires=` skips aec-init's record
+    write, so the reconciler clears the record before each init restart."""
     env_file = _stage(tmp_path, "Array", channels=6)
     _publish_record(
         tmp_path,
@@ -797,9 +723,8 @@ def test_a_killed_init_faults_rather_than_reading_back_the_previous_pass(
 
 
 def _failed_init_systemctl(tmp_path: Path, disposition: str) -> Path:
-    """A systemctl double whose jasper-aec-init restart fails after publishing
-    `disposition`'s record — what the real oneshot leaves behind on a non-zero
-    exit. A bridge restart re-runs the failed init (Wants=) to the same end."""
+    """The record the real oneshot leaves on a non-zero exit. A bridge restart
+    re-runs the failed init (Wants=)."""
     record = alignment_health(disposition).to_shell()
     return _systemctl_double(
         tmp_path,
@@ -829,8 +754,8 @@ def _failed_init_systemctl(tmp_path: Path, disposition: str) -> Path:
 def test_a_six_channel_xvf_keeps_the_chip_lane_for_every_k_source(
     tmp_path: Path, disposition: str, init_exit: int, status: str
 ) -> None:
-    # ADR-0450: the chip is the only echo canceller. An unproven K is a
-    # disclosure on the chip lane, never a software fallback and never a park.
+    # ADR-0450: an unproven K is a disclosure on the chip lane, never a
+    # software fallback and never a park.
     env_file = _stage(tmp_path, "Array", channels=6)
     record = alignment_health(disposition)
     fake = (
@@ -921,8 +846,7 @@ def test_the_init_rerun_the_bridge_pulls_in_decides_the_lane(
 def test_reconcile_discloses_an_applied_alignment_its_proof_no_longer_matches(
     tmp_path: Path,
 ) -> None:
-    # jasper-aec-init armed the chip from the banked K and published its own
-    # `disclosed_stale` verdict; the reconciler copies that into the env file
+    # The reconciler copies jasper-aec-init's own `disclosed_stale` verdict
     # verbatim, and the stack stays up.
     env_file = _stage(tmp_path, "Array", channels=6)
     fake = _publishing_init_systemctl(
@@ -945,7 +869,6 @@ def test_reconcile_discloses_an_applied_alignment_its_proof_no_longer_matches(
         "measured on a different unit (xvf_serial)'"
     ) in body
     assert "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION='Run sudo jasper-aec-commission'" in body
-    # Chip-AEC is armed and carrying the mic, exactly as a `ready` box would be.
     assert "JASPER_AEC_CHIP_AEC_ENABLED=1" in body
     assert "JASPER_MIC_DEVICE=udp:9876" in body
     assert not _marker(tmp_path).exists()
@@ -957,11 +880,8 @@ def test_reconcile_discloses_an_applied_alignment_its_proof_no_longer_matches(
 def test_a_disclosure_reason_reaches_the_env_file_without_apostrophes(
     tmp_path: Path,
 ) -> None:
-    # This reason is the only free text routed into $ENV_FILE, which systemd
-    # reads through EnvironmentFile=. deploy/lib/jasper-env-file.sh's '\''
-    # idiom for an embedded apostrophe is read differently by bash `source`
-    # and by systemd's parser, so the daemons and this script would disagree
-    # on the value. Strip them at the boundary instead.
+    # bash `source` and systemd's EnvironmentFile= parser read the '\'' escape of
+    # deploy/lib/jasper-env-file.sh differently, so apostrophes are stripped.
     env_file = _stage(tmp_path, "Array", channels=6)
     fake = _publishing_init_systemctl(
         tmp_path,
@@ -979,21 +899,18 @@ def test_a_disclosure_reason_reaches_the_env_file_without_apostrophes(
     assert result.returncode == 0, result.stderr
     reason = _env_assignments(env_file)["JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON"]
     assert reason == "'this boxs proof moved'"
-    # And the file still round-trips through the reader every daemon uses.
     assert "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=disclosed_stale" in (
         env_file.read_text()
     )
 
 
 def _drive_alignment_disposition(tmp_path: Path, disposition: str) -> Path:
-    """Put the box in the one state that lands on `disposition`; return the
-    file its published record is read back from."""
+    """Put the box in the one state that lands on `disposition`; return its env file."""
     env_file = tmp_path / "jasper.env"
     _stage(tmp_path, "Array", channels=6)
     if disposition == chip_aec_health.CHECKING:
-        # The transient inside activate_managed_chip_aec: snapshot the env file
-        # at the voice stop that immediately follows the write, since the pass
-        # goes on to overwrite it with its verdict.
+        # Transient: snapshot the env file at the voice stop right after the
+        # write, before the pass overwrites it with its verdict.
         snapshot = tmp_path / "checking.env"
         fake = _systemctl_double(
             tmp_path,
@@ -1056,8 +973,6 @@ def _drive_alignment_disposition(tmp_path: Path, disposition: str) -> Path:
 def test_every_published_record_is_the_one_chip_aec_health_writes(
     tmp_path: Path, disposition: str
 ) -> None:
-    """The reconciler publishes jasper.chip_aec.health's record verbatim, for
-    every disposition it can reach."""
     published = _drive_alignment_disposition(tmp_path, disposition)
 
     values = parse_env_file(str(published))
@@ -1109,10 +1024,8 @@ def test_reconcile_repairs_capture_mixer_before_arming_six_channel_aec(
 def test_mixer_repair_failure_is_one_event_per_invocation(
     tmp_path: Path, failing: str, controls: list[str]
 ) -> None:
-    """ensure_capture_mixer_open swallows every amixer/alsactl error so a
-    mixer failure never parks voice — but each failing invocation must still
-    become one greppable event=aec_reconcile.mixer_repair line, or a
-    silent-mute regression has no signal (ADR-0235 PR 12 / G12)."""
+    """ensure_capture_mixer_open swallows mixer errors so that they never park
+    voice: this event is the only signal of a silent-mute fault."""
     bin_dir, mixer_log = _fake_mixer_tools(tmp_path, failing=failing)
     _stage(tmp_path, "Array", channels=6)
 
@@ -1127,11 +1040,8 @@ def test_mixer_repair_failure_is_one_event_per_invocation(
     )
 
     assert result.returncode == 0, result.stderr
-    # `control=` can be an ALSA mixer name with embedded spaces (e.g.
-    # "Headset Capture Switch") and is always the last field on its line;
-    # this shell script never logfmt-quotes it, so stderr_events' tokenizer
-    # (built for jasper.platform.log_event's quoted output) would truncate it at the
-    # first space. Match to end of line instead.
+    # `control=` is an unquoted ALSA name with spaces and the last field: match
+    # to the end of the line.
     assert (
         re.findall(
             r"^.*event=aec_reconcile\.mixer_repair.*\bcontrol=(.*)$",
@@ -1140,7 +1050,6 @@ def test_mixer_repair_failure_is_one_event_per_invocation(
         )
         == controls
     )
-    # Non-fatal: the pass still arms AEC on the same run.
     assert "JASPER_MIC_DEVICE=udp:9876" in (tmp_path / "jasper.env").read_text()
 
 
@@ -1210,11 +1119,8 @@ def test_reconcile_leaves_an_unusable_provider_to_the_daemon(
 def test_reconcile_captures_directly_when_managed_xvf_is_not_6_channel(
     tmp_path: Path,
 ) -> None:
-    """#2984 Q2: a 2-channel XVF is a usable plain microphone.
-
-    Echo cancellation needs the 6-channel endpoint, so the box says so and
-    keeps hearing on the chip's direct capture instead of going deaf.
-    """
+    """A 2-channel XVF is a usable plain microphone: only echo cancellation needs
+    the 6-channel endpoint."""
     env_file = _stage(tmp_path, "udp:9876", channels=2)
     _marker(tmp_path).write_text("reason=stale\n")
 
@@ -1430,14 +1336,12 @@ def test_accessory_mic_does_not_unpark_managed_xvf(tmp_path: Path) -> None:
 
 
 def _park_no_accessory(tmp_path: Path) -> Path:
-    """stop_voice with the accessory probe resolved and empty."""
     _stage(tmp_path, "udp:9876")
     assert _run_reconcile(tmp_path, "--reason", "test").returncode == 0
     return _marker(tmp_path)
 
 
 def _park_accessory_unknown(tmp_path: Path) -> Path:
-    """stop_voice with the accessory probe unable to answer."""
     _write_env(tmp_path, "udp:9876")
     extra_env = _accessory_probe_fails(tmp_path)
     result = _run_reconcile(tmp_path, "--reason", "test", extra_env=extra_env)
@@ -1446,7 +1350,6 @@ def _park_accessory_unknown(tmp_path: Path) -> Path:
 
 
 def _park_managed_xvf_unusable(tmp_path: Path) -> Path:
-    """park_managed_xvf: a managed XVF with no eligible capture device."""
     _stage(tmp_path, "udp:9876")
     result = _run_reconcile(
         tmp_path,
@@ -1463,12 +1366,8 @@ def _park_managed_xvf_unusable(tmp_path: Path) -> Path:
 
 
 def _park_validation_bounce(tmp_path: Path) -> Path:
-    """activate_managed_chip_aec's own park: the ~8 s validation round trip.
-
-    The pass's own `restart_voice` clears the marker before the run returns,
-    so a fake systemctl snapshots it at the stop that immediately follows the
-    write (mirrors `_drive_alignment_disposition`'s CHECKING branch).
-    """
+    """The ~8 s validation park. The pass clears the marker before it returns, so
+    snapshot it at the stop that follows the write."""
     _stage(tmp_path, "Array", channels=6)
     snapshot = tmp_path / "checking-marker.env"
     fake = _systemctl_double(
@@ -1504,7 +1403,6 @@ def test_every_park_writes_a_code_the_reader_knows(
     park: Callable[[Path], Path],
     code: str,
 ) -> None:
-    """The real marker reader recognizes every published park code."""
     body = park(tmp_path)
 
     fields = _marker_fields(body)
@@ -1524,7 +1422,6 @@ def test_every_park_writes_a_code_the_reader_knows(
 
 
 def _non_xvf_direct_mic_box(tmp_path: Path) -> None:
-    """Another microphone: captured directly with no echo cancel."""
     _stage(
         tmp_path,
         "UsbMic",
@@ -1535,16 +1432,15 @@ def _non_xvf_direct_mic_box(tmp_path: Path) -> None:
 
 
 def _two_channel_managed_xvf_box(tmp_path: Path) -> None:
-    """A managed XVF below the 6-channel endpoint the bridge reads: the park."""
     _stage(tmp_path, "Array", channels=2)
 
 
 def test_a_ready_pass_publishes_the_verdict_before_it_starts_the_bridge(
     tmp_path: Path,
 ) -> None:
-    """The bridge's ConditionPathExists is evaluated by PID 1 when it runs the
-    start job, and a condition-skipped restart still exits 0 — so a pass that
-    restarted the bridge before publishing would silently leave it down."""
+    """PID 1 evaluates the bridge's ConditionPathExists at the start job, and a
+    condition-skipped restart exits 0: publishing late would silently leave the
+    bridge down."""
     _stage(
         tmp_path,
         "Array",
@@ -1576,8 +1472,7 @@ def _chip_box_that_dies_before_it_settles(tmp_path: Path) -> dict[str, str]:
 
 
 def _unlisted_dac_with_a_stale_alignment(tmp_path: Path) -> dict[str, str]:
-    # The chip is the only echo canceller (ADR-0450): an unlisted DAC with a
-    # disclosed-stale alignment still runs the chip carrier.
+    # ADR-0450: the chip is the only echo canceller, so this box still runs it.
     _stage(
         tmp_path,
         "Array",
@@ -1593,12 +1488,10 @@ def _unlisted_dac_with_a_stale_alignment(tmp_path: Path) -> dict[str, str]:
 @pytest.mark.parametrize(
     ("stage", "pass_ok", "published"),
     [
-        # Both teardown shapes withdraw it, so nothing can restart the bridge
-        # back on top of the mic the pass just handed to jasper-voice.
+        # Nothing may restart the bridge on top of the mic that voice now captures.
         (_non_xvf_direct_mic_box, True, False),
         (_two_channel_managed_xvf_box, True, False),
-        # Fail closed with no exit trap: a pass that never settles leaves
-        # nothing standing for hardware nobody re-checked.
+        # Fail closed: a pass that never settles leaves no verdict.
         (_chip_box_that_dies_before_it_settles, False, False),
         (_unlisted_dac_with_a_stale_alignment, True, True),
     ],
@@ -1659,8 +1552,6 @@ def test_reconcile_keeps_jasper_env_group_readable(tmp_path: Path) -> None:
 
 
 def test_fresh_install_uses_chip_aec_on_supported_6ch_xvf(tmp_path: Path) -> None:
-    """The recommended 6-channel XVF3800 shape plus a measured output DAC
-    profile resolves to chip-AEC."""
     _stage(
         tmp_path,
         "Array",
@@ -1679,8 +1570,6 @@ def test_fresh_install_uses_chip_aec_on_supported_6ch_xvf(tmp_path: Path) -> Non
 def test_raw_usb_export_intent_survives_reconcile_without_changing_managed_xvf_voice(
     tmp_path: Path,
 ) -> None:
-    """USB-only raw intent cannot weaken the managed chip-AEC voice profile."""
-
     usb_mic_intent = tmp_path / "usb_mic.env"
     write_usb_mic_enabled(True, usb_mic_intent)
     write_usb_mic_leg(USB_MIC_RAW_XVF_LEG, usb_mic_intent)
@@ -1699,8 +1588,6 @@ def test_raw_usb_export_intent_survives_reconcile_without_changing_managed_xvf_v
 def test_mic_profile_resolver_failure_clears_stale_chip_support(
     tmp_path: Path,
 ) -> None:
-    """The resolver owns geometry truth; stale JASPER_XVF_* env must not
-    keep chip-AEC armed when the resolver is unavailable."""
     _stage(
         tmp_path,
         "Array",
@@ -1726,7 +1613,7 @@ def test_mic_profile_resolver_failure_clears_stale_chip_support(
     assert "JASPER_XVF_CHIP_AEC_SUPPORTED=0" in body
     assert "JASPER_XVF_CHIP_BEAM_PLAN=''" in body
     assert "JASPER_AEC_CHIP_AEC_ENABLED=0" in body
-    # Disarmed, not deafened: the mic is captured directly and the record says why.
+    # Disarmed, not deaf: the mic is captured directly.
     values = parse_env_file(str(tmp_path / "jasper.env"))
     assert values["JASPER_MIC_DEVICE"] == "Array"
     assert values[chip_aec_health.STATUS_KEY] == chip_aec_health.STATUS_DISCLOSED_STALE
@@ -1740,8 +1627,7 @@ def test_mic_profile_resolver_failure_clears_stale_chip_support(
 def test_a_six_channel_xvf_arms_the_chip_on_any_output_dac(
     tmp_path: Path, dac_id: str
 ) -> None:
-    """ADR-0450: the output DAC never gates chip AEC; an unproven K is
-    aec-init's disclosure, not the reconciler's choice of lane."""
+    """ADR-0450: the output DAC never gates chip AEC; aec-init discloses an unproven K."""
     env_file = _stage(
         tmp_path, "Array", extra=f"JASPER_AUDIO_DAC_ID={dac_id}\n", channels=6,
     )
@@ -1759,7 +1645,6 @@ def test_a_six_channel_xvf_arms_the_chip_on_any_output_dac(
 def test_present_managed_xvf_overrides_stale_non_owned_mic_device(
     tmp_path: Path,
 ) -> None:
-    """A stale custom-looking device must not bypass managed chip policy."""
     env_file = _stage(
         tmp_path,
         "UMIK-2",
@@ -1779,7 +1664,6 @@ def test_present_managed_xvf_overrides_stale_non_owned_mic_device(
 def test_resolver_discovered_future_xvf_reaches_managed_policy(
     tmp_path: Path,
 ) -> None:
-    """The detected card reaches policy without a second registry."""
     env_file = _stage(
         tmp_path, "operator-mic", card="FutureXvf", channels=6
     )
@@ -1798,8 +1682,7 @@ def test_resolver_discovered_future_xvf_reaches_managed_policy(
     assert "JASPER_XVF_PRESENT=1" in body
     assert "JASPER_XVF_ALSA_CARD=FutureXvf" in body
     assert "JASPER_AEC_MIC_DEVICE=FutureXvf" in body
-    # No production beam plan, so no chip beams: the mic is captured directly
-    # and the reason reaches the doctor.
+    # No production beam plan, so no chip beams.
     assert "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=disclosed_stale" in body
     reason = _env_assignments(env_file)["JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON"]
     assert reason == "'future XVF needs a validated beam plan'"
@@ -1812,12 +1695,7 @@ def test_resolver_discovered_future_xvf_reaches_managed_policy(
 def test_chip_aec_uses_static_hifiberry_known_good(
     tmp_path: Path,
 ) -> None:
-    """JTS3 path: measured HiFiBerry DAC8x hardware is codified known-good.
-
-    It must not depend on outputd's live SRO verdict at reconcile time; that
-    verdict is useful observability, but it is too noisy to be the boot gate for
-    hardware we have already approved.
-    """
+    """outputd's live SRO verdict is too noisy to gate boot for approved hardware."""
     _stage(
         tmp_path,
         "udp:9876",
@@ -1865,8 +1743,7 @@ def test_missing_package_keeps_running_state_and_the_last_records(
     installed = tmp_path / "installed" / "sbin" / "jasper-aec-reconcile"
     installed.parent.mkdir(parents=True)
     installed.write_bytes(SCRIPT.read_bytes())
-    # -S removes editable-install site paths; outside the checkout no package
-    # is available, even though the interpreter itself works.
+    # -S removes editable-install site paths, so no package is found outside the checkout.
     python = tmp_path / "isolated-python"
     python.write_text(f'#!/bin/sh\nexec "{sys.executable}" -S "$@"\n')
     python.chmod(0o755)
@@ -1936,8 +1813,8 @@ def test_package_pass_imports_with_only_the_standard_library() -> None:
 
 
 def test_no_candidate_mic_leaves_a_hand_set_device_alone(tmp_path: Path) -> None:
-    """No card staged, so no candidate mic: the chip stays off, and a device
-    that is neither udp: nor unset is left as the operator set it."""
+    """The chip stays off, and a device that is neither udp: nor unset stays as
+    the operator set it."""
     _write_env(tmp_path, "Array")
 
     result = _run_reconcile(tmp_path, "--reason", "test")
@@ -1977,10 +1854,8 @@ def test_chip_aec_sets_the_carrier_and_the_reference_producer(tmp_path: Path) ->
 def test_flex_linear_is_discovered_but_never_arms_the_square_chip_plan(
     tmp_path: Path, stale_card: str
 ) -> None:
-    """Flex linear firmware enumerates as L16K6Ch, not Array. The reconciler
-    selects the present Flex card — re-deriving a legacy Array pin left by the
-    XVF it replaced — but refuses the legacy square 150/210 chip plan and
-    captures the mic directly."""
+    """Flex linear firmware enumerates as L16K6Ch, not Array, and the square
+    150/210 beam plan does not fit it."""
     env_file = _stage(
         tmp_path,
         "udp:9876",
@@ -2008,10 +1883,7 @@ def test_flex_linear_is_discovered_but_never_arms_the_square_chip_plan(
 def test_mic_swap_rederives_stale_aec_card(
     tmp_path: Path,
 ) -> None:
-    """Swapping Flex linear (L16K6Ch) for square/circular XVF (Array)
-    must not leave the old card id pinned as the bridge capture device:
-    the detected mic profile owns the concrete ALSA card.
-    """
+    """L16K6Ch is the Flex linear card; Array is the square/circular one."""
     env_file = _stage(
         tmp_path,
         "udp:9876",
@@ -2059,8 +1931,7 @@ def test_chip_aec_comma_values_idempotent_across_runs(tmp_path: Path) -> None:
     "seeded_chip_producer",
     [
         "",
-        # The leaving-chip-AEC-mode transition: the XVF USB-IN producer was
-        # armed on the previous pass and has to be stood down.
+        # The XVF USB-IN producer that the previous pass armed.
         "JASPER_OUTPUTD_CHIP_REF_PCM=hw:CARD=Array,DEV=0\n"
         "JASPER_OUTPUTD_REFERENCE_UDP_TARGET=127.0.0.1:9891\n",
     ],
@@ -2069,8 +1940,7 @@ def test_chip_aec_comma_values_idempotent_across_runs(tmp_path: Path) -> None:
 def test_a_two_channel_xvf_runs_direct_and_stands_the_producers_down(
     tmp_path: Path, seeded_chip_producer: str
 ) -> None:
-    """The chip leg is gated on 6-channel firmware: below it the mic runs
-    direct and the bridge's producers stand down (ADR-0450)."""
+    """See ADR-0450."""
     _write_env(tmp_path, "udp:9876", extra=seeded_chip_producer)
     _write_card(tmp_path, channels=2)
 
@@ -2086,10 +1956,7 @@ def test_a_two_channel_xvf_runs_direct_and_stands_the_producers_down(
 
 
 def test_reconcile_parks_voice_and_aec_for_bonded_follower(tmp_path: Path) -> None:
-    """The dumb-follower profile: the Python-validated park flag in
-    grouping-voice.env parks voice (disable --now, never a boot-window
-    start) AND the AEC stack, before any mic/profile logic — a fully
-    healthy Array + valid provider must not override role state."""
+    """A healthy mic and a valid provider must not override the follower role."""
     _stage(tmp_path, "Array", channels=6)
     (tmp_path / "grouping-voice.env").write_text(
         f"{VOICE_TTS_SOCKET_ENV}={OUTPUTD_TTS_SOCKET}\n"
@@ -2108,9 +1975,7 @@ def test_reconcile_parks_voice_and_aec_for_bonded_follower(tmp_path: Path) -> No
 
 
 def test_reconcile_unparks_voice_when_flag_absent(tmp_path: Path) -> None:
-    """Unbond (or promotion to leader): the flag disappears from
-    grouping-voice.env and the very next reconcile resumes the normal
-    restart path — recovery needs no operator step."""
+    """Recovery after an unbond, or a promotion to leader, needs no operator step."""
     env_file = _stage(tmp_path, "Array", channels=6)
     (tmp_path / "grouping-voice.env").write_text(
         f"{VOICE_TTS_SOCKET_ENV}={OUTPUTD_TTS_SOCKET}\n"
@@ -2125,20 +1990,11 @@ def test_reconcile_unparks_voice_when_flag_absent(tmp_path: Path) -> None:
     assert "enable jasper-voice.service" in commands
 
 
-# --- microphone-presence marker -------------------------------------------
-# Both convergence directions: the marker is CREATED whenever voice is parked
-# for no mic, and REMOVED whenever a mic is present — including the custom-mic
-# path, which this script must never gate.
-
-
 def test_reconcile_is_noop_while_foreground_commissioner_owns_lifecycle(
     tmp_path: Path,
 ) -> None:
-    """Any pass under a LIVE marker that is not the commissioner's own
-    reason-keyed arm call — hotplug from its volatile XVF reset, timers,
-    deploys — mutates nothing but the bridge verdict, which it withdraws: the
-    commissioner has stopped the bridge for its audible measurement and nothing
-    may restart it until the cleanup pass republishes."""
+    """The commissioner stops the bridge for its audible measurement, so any other
+    pass may only withdraw the bridge verdict."""
     env_file = _write_env(tmp_path, "Array")
     before = env_file.read_bytes()
     (tmp_path / "chip-aec-commission-active").write_text("pid=123\n")
@@ -2175,13 +2031,9 @@ def test_live_commission_marker_arm_reason_pass_arms_reference_vector_only(
 
     assert result.returncode == 0, result.stderr
     values = _env_assignments(env_file)
-    # The reference vector: chip-ref writer armed, live UDP reference target
-    # cleared, and the software legs it replaces cleared with it.
     assert values["JASPER_OUTPUTD_CHIP_REF_PCM"] == "hw:CARD=Array,DEV=0"
     assert values["JASPER_OUTPUTD_REFERENCE_UDP_TARGET"] == "''"
     assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "1"
-    # Mutual exclusion holds for everything but the vector: the voice mic,
-    # the state cache, and every unit except outputd are untouched.
     assert values["JASPER_MIC_DEVICE"] == "Array"
     assert not (tmp_path / "xvf3800.json").exists()
     assert _systemctl_log(tmp_path).splitlines() == [
@@ -2189,8 +2041,6 @@ def test_live_commission_marker_arm_reason_pass_arms_reference_vector_only(
         "restart jasper-outputd.service",
     ]
     assert not _ready_marker(tmp_path).exists()
-    # A repeated arm call converges: an unchanged vector hands outputd
-    # nothing to restart.
     rerun = _run_reconcile(tmp_path, "--reason", ARM_RECONCILE_REASON)
     assert rerun.returncode == 0, rerun.stderr
     assert _systemctl_log(tmp_path).splitlines() == [
@@ -2199,8 +2049,8 @@ def test_live_commission_marker_arm_reason_pass_arms_reference_vector_only(
     ]
 
 
-# Every route that can take jasper-aec-bridge down, with the pass-start state
-# that reaches it and whether it ends with voice gated off.
+# Every route that stops jasper-aec-bridge: the pass-start state, extra env, and
+# whether the pass ends with voice gated off.
 _BRIDGE_STOP_ROUTES: dict[str, tuple[dict[str, object], dict[str, str], bool]] = {
     "no_local_mic": ({"mic": "udp:9876"}, {}, True),
     # hw:9,0 is not an owned value.
@@ -2210,8 +2060,7 @@ _BRIDGE_STOP_ROUTES: dict[str, tuple[dict[str, object], dict[str, str], bool]] =
         {},
         False,
     ),
-    # No interpreter for the mic-profile resolver, so no eligible capture
-    # device can be named: managed_xvf_policy_applies with a park reason.
+    # No interpreter for the mic-profile resolver, so no capture device can be named.
     "unresolvable_managed_xvf": (
         {"mic": "udp:9876"},
         {"JASPER_MIC_PROFILE_PYTHON": "/nonexistent/python3"},
@@ -2255,20 +2104,17 @@ def test_no_route_stops_the_bridge_before_it_gates_voice(
         if line.split()[1:2] == ["stop"]
         and "jasper-aec-bridge.service" in line.split()[2:]
     ]
-    # Every route in the table reaches a bridge stop; a staging change that
-    # stopped reaching one would otherwise pass this test vacuously.
+    # Without a bridge stop, this test would pass vacuously.
     assert bridge_stops, lines
     if parks:
         assert gated and gated[0] <= bridge_stops[0], lines
     elif gated:
-        # A route that marks only for the length of its own rebuild (and
-        # clears again before it ends) owes the same ordering.
+        # A mark that lasts only for the route's own rebuild owes the same order.
         assert gated[0] <= bridge_stops[0], lines
 
 
 def test_a_failed_marker_write_still_parks_voice(tmp_path: Path) -> None:
-    """The gate's own failure mode may not fall back to a guard that cannot
-    fire: with the marker unwritable, the unit is disabled instead."""
+    """An unwritable marker cannot gate voice, so the unit is disabled instead."""
     _stage(tmp_path, "udp:9876")
 
     result = _run_reconcile(
@@ -2291,9 +2137,8 @@ def test_a_failed_marker_write_still_parks_voice(tmp_path: Path) -> None:
     ("mic", "channels", "expected_command"),
     [
         ("Array", 6, VOICE_RESTART_CMD),
-        # A custom device is the operator's; we must not gate it, and the
-        # route never restarts voice — so it is where the `enable` half of the
-        # gate has to be, lifting a `disable` an earlier failed mark left.
+        # The custom route never restarts voice, so its `enable` must lift a
+        # `disable` that an earlier failed mark left.
         ("hw:9,0", None, "enable jasper-voice.service"),
     ],
     ids=("six-channel-array", "custom-device"),
@@ -2301,8 +2146,7 @@ def test_a_failed_marker_write_still_parks_voice(tmp_path: Path) -> None:
 def test_a_usable_mic_clears_a_stale_marker(
     tmp_path: Path, mic: str, channels: int | None, expected_command: str
 ) -> None:
-    """The ConditionPathExists gate must open the moment a mic is available
-    again; on the custom route the daemon's own exit-66 park is the net."""
+    """On the custom route the daemon's own exit-66 park is the net."""
     _stage(tmp_path, mic, channels=channels)
     _marker(tmp_path).write_text("reason=stale\n")
 
@@ -2313,21 +2157,8 @@ def test_a_usable_mic_clears_a_stale_marker(
     assert expected_command in _systemctl_log(tmp_path).splitlines()
 
 
-# --- measurement-class mic identity + hotplug change-gating ----------------
-#
-# Two coupled behaviours, both driven by the same udev rule
-# (deploy/udev/99-jasper-aec-reconcile.rules fires on EVERY sound-card
-# add|remove, id-agnostic on purpose — the policy lives in the reconciler):
-#
-#   1. a calibrated measurement microphone is never selected as the voice
-#      input, whatever the candidate list says; and
-#   2. a reconcile pass that resolves to no voice-relevant change does not
-#      restart jasper-voice or bounce the AEC stack.
-#
-# (2) is a GUARD, so most of what follows is its positive-control half: the
-# cases that must still restart. A gate nobody can trip guards nothing, and a
-# gate that suppresses a needed restart leaves a deaf speaker until the next
-# hardware event.
+# deploy/udev/99-jasper-aec-reconcile.rules fires on EVERY sound-card add or
+# remove, so the reconciler itself must ignore a measurement mic.
 
 UMIK2_USB_ID = "2752:002b"
 XVF_USB_ID = "2886:001a"
@@ -2336,7 +2167,6 @@ XVF_USB_ID = "2886:001a"
 def _write_usb_card(
     tmp_path: Path, card: str, usb_id: str, *, channels: int = 2
 ) -> None:
-    """A capture card that also exposes /proc/asound/<card>/usbid."""
     _write_card(tmp_path, card=card, channels=channels)
     (tmp_path / "asound" / card / "usbid").write_text(f"{usb_id}\n")
 
@@ -2348,15 +2178,9 @@ def _clear_systemctl_log(tmp_path: Path) -> None:
 
 
 def _armed_chip_aec_box(tmp_path: Path, alignment: str = "ready") -> None:
-    """A commissioned chip-AEC speaker: 6-channel XVF, provider set, and the
-    install's reconcile pass already run, so the env file, the alignment
-    status, and the /run stamp all describe the running state.
-
-    This is the state a measurement-mic hotplug arrives in, and the state in
-    which a second identical pass must change nothing. `alignment` picks which
-    armed state the baseline pass lands in — `disclosed_stale` is the same
-    stack with jasper-aec-init's disclosure standing.
-    """
+    """A commissioned chip-AEC speaker after its install pass: the env file, the
+    alignment status and the /run stamp describe the running state, so a second
+    identical pass must change nothing."""
     _stage(tmp_path, "Array", channels=6)
     extra_env = {}
     if alignment == "disclosed_stale":
@@ -2371,9 +2195,7 @@ def _armed_chip_aec_box(tmp_path: Path, alignment: str = "ready") -> None:
         )
     first = _run_reconcile(tmp_path, "--reason", "install", extra_env=extra_env)
     assert first.returncode == 0, first.stderr
-    # Sanity: the baseline pass really did arm the chip-AEC path and restart
-    # voice. Without this the "skipped" assertions below could pass against a
-    # box that never armed anything.
+    # Without this, the "skipped" assertions could pass on a box that never armed.
     assert VOICE_RESTART_CMD in _systemctl_log(tmp_path), first.stderr
     body = (tmp_path / "jasper.env").read_text()
     assert f"JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS={alignment}" in body
@@ -2382,8 +2204,8 @@ def _armed_chip_aec_box(tmp_path: Path, alignment: str = "ready") -> None:
 
 
 def _armed_direct_mic_box(tmp_path: Path) -> None:
-    """A settled non-XVF direct-mic speaker, one pass run so the env file and
-    the /run stamp describe the running state."""
+    """A settled direct-mic speaker: the env file and the /run stamp describe the
+    running state."""
     _stage(
         tmp_path,
         "UsbMic",
@@ -2399,9 +2221,7 @@ def _armed_direct_mic_box(tmp_path: Path) -> None:
 
 _ARMED_BOXES: dict[str, Callable[[Path], None]] = {
     "chip": _armed_chip_aec_box,
-    # `disclosed_stale` with the chip armed is as settled as `ready`, and it is
-    # long-lived by design: re-bouncing it on every udev sound-card event,
-    # deploy and wizard save would spend ~8 s of deafness each time.
+    # Long-lived by design: a bounce on each udev event would cost ~8 s of deafness.
     "chip-disclosed": lambda tmp_path: _armed_chip_aec_box(tmp_path, "disclosed_stale"),
     "direct": _armed_direct_mic_box,
 }
@@ -2430,23 +2250,20 @@ def _unit_reports(verb: str, unit: str, status: int) -> Callable[[Path], dict[st
 
 
 def _umik_hotplug(tmp_path: Path) -> dict[str, str]:
-    # Plugging a UMIK-2 in for a room measurement fires the id-agnostic
-    # sound-card udev rule. A restart there costs ~8 s of deafness on jts3,
-    # up to ~55 s worst case.
+    # A restart here costs ~8 s of deafness on jts3, up to ~55 s worst case.
     _write_usb_card(tmp_path, "UMIK2", UMIK2_USB_ID, channels=1)
     return {}
 
 
 def _provider_gone(tmp_path: Path) -> dict[str, str]:
-    # A running daemon still hears with its startup config. Only its next
-    # start owns the voice_not_set_up cue and exit 78.
+    # A running daemon still hears with its startup config. Its next start owns
+    # the voice_not_set_up cue and exit 78.
     (tmp_path / "voice_provider.env").write_text("JASPER_VOICE_PROVIDER=\n")
     return {}
 
 
 def _install_cut_short(tmp_path: Path) -> dict[str, str]:
-    # A commission owned the mic during a deploy, so the install pass ended
-    # before its voice restart: voice still runs the old code.
+    # The install pass ends before its voice restart, so voice still runs the old code.
     marker = tmp_path / "chip-aec-commission-active"
     marker.write_text("pid=1\n")
     (tmp_path / "proc" / "1").mkdir(parents=True)
@@ -2457,9 +2274,8 @@ def _install_cut_short(tmp_path: Path) -> dict[str, str]:
 
 
 def _newly_paired_accessory(tmp_path: Path) -> dict[str, str]:
-    # jasper.accessories.reconcile.refresh_voice_input starts this unit
-    # WITHOUT stopping voice; the published sources live outside jasper.env,
-    # so they are part of the stamp instead.
+    # refresh_voice_input starts this unit WITHOUT stopping voice. The sources
+    # live outside jasper.env, so the stamp must carry them.
     _pair_remote(tmp_path)
     return {}
 
@@ -2605,9 +2421,8 @@ def test_the_voice_restart_gate(
 def test_an_outputd_race_disclosure_keeps_bouncing_so_it_can_heal(
     tmp_path: Path,
 ) -> None:
-    # The chip lane stays up while aec-init waits on outputd (exit 3). That
-    # disclosure is not a steady state: the next trigger must re-run aec-init,
-    # or the race never heals (ADR-0450).
+    # ADR-0450: this disclosure is not a steady state. The next trigger must
+    # re-run aec-init, or the race with outputd never heals.
     _stage(tmp_path, "Array", channels=6)
     fake = _failed_init_systemctl(tmp_path, chip_aec_health.OUTPUTD_ENV_STALE)
     first = _run_reconcile(
@@ -2634,20 +2449,17 @@ def test_a_bond_and_an_unbond_both_restart_the_leaders_voice(
     _armed_chip_aec_box(tmp_path)
     grouping = tmp_path / "grouping-voice.env"
 
-    # Bond: the leader's grouping-derived voice env appears.
     grouping.write_text(f"{VOICE_TTS_SOCKET_ENV}={OUTPUTD_TTS_SOCKET}\n")
     result = _run_reconcile(tmp_path, "--reason", "systemd")
     assert result.returncode == 0, result.stderr
     assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
 
-    # Settled: the stamp absorbed the bonded content, so the next unchanged
-    # pass skips again — the restart above was the content change, not noise.
+    # The stamp now holds the bonded content.
     _clear_systemctl_log(tmp_path)
     result = _run_reconcile(tmp_path, "--reason", "systemd")
     assert result.returncode == 0, result.stderr
     assert VOICE_RESTART_CMD not in _systemctl_log(tmp_path)
 
-    # Unbond: back to solo. The leader must pick the solo TTS route back up.
     _clear_systemctl_log(tmp_path)
     grouping.unlink()
     result = _run_reconcile(tmp_path, "--reason", "systemd")
@@ -2679,8 +2491,7 @@ def test_a_six_channel_measurement_card_never_arms_the_aec_stack(
     assert "JASPER_MIC_DEVICE=udp:9876" not in body
     assert _marker(tmp_path).exists()
     if not stale_seed:
-        # The fallback is the stock first candidate — a real card name that
-        # simply parks while absent — never the instrument, never stale UDP.
+        # The fallback is a real card name, which parks while it is absent.
         assert "JASPER_MIC_DEVICE=Array" in body
         assert "JASPER_MIC_DEVICE=UMIK2" not in body
 
@@ -2698,16 +2509,11 @@ def test_runtime_readers_and_restart_filter_keys_are_all_published(tmp_path: Pat
     assert bridge_telemetry.BRIDGE_STATS_PATH_ENV not in keys
 
 
-# --- measurement-class exclusion from the candidate set --------------------
-
-
 def test_measurement_mic_is_never_selected_even_on_a_widened_candidate_list(
     tmp_path: Path,
 ) -> None:
-    """Defense in depth. The registry card list is a closed allowlist no
-    measurement mic appears in, so this only bites for an operator who widened
-    JASPER_MIC_DEVICE_CANDIDATES — and then it must bite: a UMIK-2 carries no
-    wake or AEC contract."""
+    """Only an operator who widens the candidate list can name a measurement mic.
+    A UMIK-2 has no wake or AEC contract."""
     _stage(
         tmp_path,
         "udp:9876",
@@ -2719,12 +2525,9 @@ def test_measurement_mic_is_never_selected_even_on_a_widened_candidate_list(
 
     assert result.returncode == 0, result.stderr
     body = (tmp_path / "jasper.env").read_text()
-    # Not selected, and not left as the published mic identity either: the
-    # real (absent) card is what the stale udp: value is cleared to.
     assert "JASPER_MIC_DEVICE=Array" in body
     assert "JASPER_MIC_DEVICE=UMIK2" not in body
     assert "JASPER_AEC_MIC_DEVICE=UMIK2" not in body
-    # No usable voice input, so voice parks — the honest outcome.
     assert "stop jasper-voice.service" in _systemctl_log(tmp_path)
     assert _marker(tmp_path).exists()
 
@@ -2748,12 +2551,9 @@ def test_a_non_measurement_usb_card_is_still_selectable(tmp_path: Path) -> None:
 def test_measurement_registry_probe_failure_excludes_nothing(
     tmp_path: Path,
 ) -> None:
-    """Fails OPEN. Refusing to classify must never be able to leave a speaker
-    with no microphone at all — the closed allowlist is still standing
-    underneath."""
-    # Breaks ONLY the measurement-registry bridge; every other bridge (chiefly
-    # the XVF profile resolver, whose failure would route this box down the
-    # managed-XVF park path instead) keeps working.
+    """Fails OPEN: a failed probe must never leave a speaker with no microphone."""
+    # Breaks ONLY the measurement registry: a failed XVF resolver would take the
+    # managed-XVF park path instead.
     broken = _python_double(
         tmp_path,
         "broken-measurement-python",
@@ -2780,7 +2580,6 @@ def test_measurement_registry_probe_failure_excludes_nothing(
 def test_measurement_exclusion_skips_the_registry_without_a_usb_card(
     tmp_path: Path,
 ) -> None:
-    """Cards without a USB identity do not load the measurement registry."""
     tripwire = _python_double(
         tmp_path,
         "tripwire-python",
@@ -2809,10 +2608,8 @@ def test_measurement_exclusion_skips_the_registry_without_a_usb_card(
 def test_a_card_still_registering_is_not_read_as_an_absent_mic(
     tmp_path: Path, budget_sec: float, state: str, absent: bool,
 ) -> None:
-    """A card directory without a stream0 is mid-registration (udev fires on
-    controlC* first), so the pass waits for it; only a card that never
-    registers is absent. The wait's first sleep lands stream0, so no case
-    races a clock."""
+    """udev fires on controlC* first, so a card directory without a stream0 is
+    still registering. The wait's first sleep lands stream0, so no case races a clock."""
     _stage(tmp_path, "Array", channels=6)
     stream = tmp_path / "asound" / "Array" / "stream0"
     body = stream.read_text()

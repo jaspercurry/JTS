@@ -4,21 +4,13 @@
 
 """Microphone + wake page at /assistant/wake/.
 
-This module serves the page and the wake-model form. `jasper-control` owns the
-microphone/AEC truth, including the user-facing `mic_settings` view model
-layered over the storage/runtime profile ids. The page's JavaScript renders
-that model from `/aec` and posts intent to the routes under it, which nginx
-sends straight to jasper-control; it does not decide what hardware can safely
-run.
+This module serves the page and the wake-word form (the model and the sensitivity,
+one save and one restart). `jasper-control` owns the microphone/AEC truth: the
+page's JavaScript renders the `mic_settings` view model from `/aec` and posts intent
+to the routes under it, which nginx sends straight to jasper-control.
 
-The model picker and the sensitivity slider write the same
-/var/lib/jasper/wake_model.env, so a model save preserves any
-JASPER_WAKE_THRESHOLD the slider wrote, and vice versa. wake_model.env is mode
-0644 (path + a number, not a secret) and jasper-voice sources it AFTER
-/etc/jasper/jasper.env so wizard-written values win.
-
-Behaviour lives in deploy/assets/wake/js/main.js; there is no inline
-``<script>``.
+jasper-voice sources wake_model.env AFTER /etc/jasper/jasper.env, so wizard-written
+values win.
 """
 from __future__ import annotations
 
@@ -28,7 +20,6 @@ import logging
 import os
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler
-from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
 from jasper.voice import wake_models
@@ -50,33 +41,20 @@ from .chrome import canonical_page, toggle_html
 logger = logging.getLogger(__name__)
 
 
-# ----------------------------------------------------------------------
-# State helpers — pure where possible.
-# ----------------------------------------------------------------------
-
-
-def _load_state(path: str = WAKE_MODEL_ENV_PATH) -> dict[str, str]:
-    """Read the wizard-managed env file ({} on missing/blank)."""
-    return read_env_file(path)
-
-
 def _active_model(state: dict[str, str]) -> str:
-    """The wake-model string the daemon would actually load right now.
-
-    Order of preference:
-      1. wake_model.env (wizard-managed)
-      2. process env (systemd already merged /etc/jasper/jasper.env)
-      3. the registry default (``wake_models.default()``)
-    """
+    """The wake-model string the daemon would load right now: wake_model.env, then the
+    process env (systemd already merged /etc/jasper/jasper.env), then the registry
+    default."""
     val = state.get("JASPER_WAKE_MODEL", "").strip()
     if val:
         return val
     return os.environ.get("JASPER_WAKE_MODEL", "").strip() or wake_models.default().model
 
 
-# ----------------------------------------------------------------------
-# HTML rendering.
-# ----------------------------------------------------------------------
+def _slider_position(threshold: float) -> str:
+    """Where the sensitivity slider stands for a threshold. Right is easier to
+    wake, so the position is ``1 - threshold``, on the slider's 0.05 steps."""
+    return f"{min(max(round((1 - threshold) * 20), 1), 19) / 20:.2f}"
 
 
 def _echo_card_html() -> str:
@@ -110,12 +88,8 @@ def _echo_card_html() -> str:
 
 
 def _mic_status_card_html() -> str:
-    """Render the compact mic/topology card and related USB export switch.
-
-    Values are placeholders until deploy/assets/wake/js/main.js hydrates
-    them from /aec. The USB export action lives beside the
-    physical microphone prerequisites it depends on.
-    """
+    """The microphone card and the USB export switch. Values are placeholders until
+    deploy/assets/wake/js/main.js hydrates them from /aec."""
     return f"""
 <section class="section mic-status-card">
   <div class="section__head">
@@ -170,22 +144,18 @@ def _mic_status_card_html() -> str:
 </section>"""
 
 
-def _sensitivity_html() -> str:
-    return """
+def _sensitivity_html(position: str) -> str:
+    return f"""
 <div class="sensitivity-panel">
-  <div class="sensitivity-copy">
-    <div class="sensitivity-title">Sensitivity</div>
+  <div>
+    <label class="sensitivity-title" for="sensitivity-input">Sensitivity</label>
     <div class="sensitivity-desc">
-      Lower fires more easily; higher needs a more confident wake match.
+      Right: wakes more easily, but also by mistake. Left: needs a clearer
+      wake word.
     </div>
   </div>
-  <div class="sensitivity-control">
-    <input type="range" id="sensitivity-input"
-           min="0.05" max="0.95" step="0.05" value="0.5" disabled>
-    <span class="sensitivity-value" id="sensitivity-value">—</span>
-    <button class="btn btn--ghost" id="sensitivity-save"
-            type="button" disabled>Save</button>
-  </div>
+  <input type="range" id="sensitivity-input" name="sensitivity"
+         min="0.05" max="0.95" step="0.05" value="{html.escape(position)}">
 </div>"""
 
 
@@ -196,9 +166,6 @@ def _row_html(
     is_picked: bool,
     available: bool,
 ) -> str:
-    """Render one model row. Disabled state shows a "not downloaded"
-    badge instead of "recommended" / "active" so the household can
-    tell at a glance why they can't pick it."""
     classes = ["wake-row"]
     if is_active:
         classes.append("is-active")
@@ -247,11 +214,8 @@ def _row_html(
 
 
 def _custom_row_html(model: str, *, is_active: bool) -> str:
-    """Operator set JASPER_WAKE_MODEL by hand to something outside the
-    curated registry — show it as a non-clickable info row so the
-    wizard never silently overwrites their choice. They keep it by
-    leaving the radio alone; they replace it by picking a registered
-    row and hitting Save."""
+    """An operator-set JASPER_WAKE_MODEL outside the registry, shown so the wizard
+    never silently overwrites it: leaving the radio alone keeps it."""
     active_cls = " is-active" if is_active else ""
     active_badge = '<span class="badge badge--ok">active</span>' if is_active else ""
     return f"""
@@ -300,8 +264,6 @@ def _index_html(
         picked = active_entry
     rows: list[str] = []
     if active_entry is None and active:
-        # Custom row at the top so the household sees what's currently
-        # in effect before the registered alternatives.
         rows.append(_custom_row_html(active, is_active=True))
     for entry in wake_models.REGISTRY:
         rows.append(_row_html(
@@ -310,6 +272,9 @@ def _index_html(
             is_picked=(picked is entry),
             available=wake_models.is_available(entry),
         ))
+    position = (submitted or {}).get("sensitivity") or _slider_position(
+        wake_models.read_wake_threshold(),
+    )
     body = f"""  {_mic_status_card_html()}
 
   {_echo_card_html()}
@@ -323,13 +288,13 @@ def _index_html(
       again in about 4 seconds. Re-run deploy to retry models marked
       <em>not downloaded</em>.
     </p>
-    {_sensitivity_html()}
-
-    <form method="post" action="save" id="wake-form">
+    <form method="post" action="save">
       {csrf_field_html(csrf_token)}
+      {_sensitivity_html(position)}
       {''.join(rows)}
       <div class="form-actions">
-        <button type="submit" class="btn btn--primary" id="wake-save">Save and restart voice</button>
+        <button type="submit" class="btn btn--primary"
+                data-busy-label="Saving…">Save and restart voice</button>
       </div>
     </form>
 
@@ -344,16 +309,9 @@ def _index_html(
     )
 
 
-# ----------------------------------------------------------------------
-# HTTP handler.
-# ----------------------------------------------------------------------
-
-
-def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
-    cfg = {"state_path": WAKE_MODEL_ENV_PATH, **(overrides or {})}
-
+def _make_handler() -> type[WizardHandler]:
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
-        state = _load_state(cfg["state_path"])
+        state = read_env_file(wake_models.WAKE_MODEL_FILE)
         ctx = begin_request(handler)
         send_html_response(handler, _index_html(
             state, ctx["csrf_token"], status_msg=ctx["flash"],
@@ -362,23 +320,34 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
     @form_guarded
     def _post_save(handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
         page = functools.partial(
-            _index_html, _load_state(cfg["state_path"]), submitted=form,
+            _index_html, read_env_file(wake_models.WAKE_MODEL_FILE), submitted=form,
         )
         key = (form.get("model") or "").strip()
-        if not key:
-            # A Custom model's radio renders disabled, so the browser posts none.
-            raise Refused("No model selected.", render=page)
+        position = form.get("sensitivity")
+        client = handler.address_string()
         with saving(render=page):
-            try:
-                picked = wake_models.select_wake_model(
-                    key, via="wizard", client=handler.address_string(),
-                    path=cfg["state_path"],
+            # An unmoved slider keeps a stored threshold that lies between two steps.
+            unmoved = _slider_position(wake_models.read_wake_threshold())
+            threshold = (
+                1 - float(position)
+                if position and float(position) != float(unmoved) else None
+            )
+            if key:
+                try:
+                    saved = wake_models.select_wake_model(
+                        key, via="wizard", client=client, threshold=threshold,
+                    ).label
+                except wake_models.WakeModelRefused as e:
+                    raise Refused(str(e), render=page) from e
+            elif threshold is not None:
+                # A Custom model's radio renders disabled, so the browser posts none.
+                wake_models.select_wake_threshold(threshold, via="wizard", client=client)
+                saved = "the sensitivity"
+            else:
+                raise Refused(
+                    "Nothing to save. Pick a wake word or move the slider.", render=page,
                 )
-            except wake_models.WakeModelRefused as e:
-                raise Refused(str(e), render=page) from e
-        outcome = restart_voice_daemon().outcome
-        extra = f" (sensitivity {picked.threshold})" if picked.threshold else ""
-        return Flash(f"Saved {picked.entry.label}{extra}.", restart=outcome)
+        return Flash(f"Saved {saved}.", restart=restart_voice_daemon().outcome)
 
     _GET_ROUTES = {"/": _get_index}
     _POST_ROUTES = {"/save": _post_save}

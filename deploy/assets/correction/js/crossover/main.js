@@ -61,15 +61,12 @@ const RETRY_MS = 5000;
 // ms between fetches on any other screen with no run in flight, only while visible: a run an
 // agent starts reaches an open page, and a stale page offers no old action.
 const IDLE_POLL_MS = 5000;
-// While the tab is hidden (screen off), poll far less often instead of
-// stopping outright — a stopped poller can't auto-advance the wizard when the
-// measurement finishes. Normal cadence resumes on visibilitychange (and on
-// the next render() call after that).
+// A hidden tab (screen off) polls far less often instead of stopping: a stopped poller can't
+// auto-advance the page when the measurement finishes.
 const HIDDEN_POLL_MS = 10000;
 const CAPTURE_STOPPABLE = new Set(['awaiting_join', 'starting', 'awaiting_capture']);
-// Wind-down: in flight, but the captures are over and the session is draining
-// its own work. A walkthrough has nothing to say here — the status line
-// narrates it instead.
+// In flight, but the captures are over and the session is draining its own work: the status
+// line narrates it, not the walkthrough.
 const CAPTURE_WINDING_DOWN = new Set(['stopping']);
 const CAPTURE_IN_FLIGHT = new Set([...CAPTURE_STOPPABLE, ...CAPTURE_WINDING_DOWN]);
 
@@ -85,23 +82,17 @@ function el(tag, attrs = {}, children = []) {
   return node;
 }
 
-// `action` (optional, issue #1820/#1821) renders the refusal's own resolution
-// control beside the message. It exists because a SESSION-OPEN refusal never
-// reaches the envelope: the envelope renders from a persisted `failure`, and the
-// pre-flight refuses before any state is written, on purpose. Without this the
-// household read "review the limits in speaker setup" as flat text and
-// had to go find the control themselves — one navigation plus one click, for a
-// refusal whose exact remedy the server already named. The server sends it in
-// the 400 body (`next_action`), from the same registry entry the hard-stop
-// screen would have read. `render()` clears only a take's acknowledgement, so
-// the control survives the refresh that follows a failed action.
+// `action` renders the refusal's own resolution control beside the message: a SESSION-OPEN
+// refusal never reaches the envelope, because the pre-flight refuses before any state is
+// written. The server sends it in the 400 body as `next_action` (#1820, #1821).
 function setStatus(message, tone = '', action = null) {
   takeAcknowledged = false;
   fetchErrorCovered = null;
   statusShown = [message, tone, action];
   els.status.dataset.tone = tone;
-  const href = (action && action.href) || '';
-  if (!href) {
+  const href = action?.href || '';
+  // A link to this page only reloads it and loses the message.
+  if (!href || href === '/sound/speaker/crossover/') {
     els.status.textContent = message || '';
     return;
   }
@@ -177,12 +168,8 @@ function renderSteps(steps) {
   els.steps.replaceChildren(...rows);
 }
 
-// Durable "a crossover is applied" signal, separate from the per-run step
-// stepper above (crossover_envelope.py's `_applied_chip` / `applied` field):
-// a manual/automatic crossover can be applied while the CURRENT measurement
-// run is still mid-way, or hasn't started at all. `state === "none"` keeps
-// the chip hidden via the native `hidden` attribute (app.css's
-// `[hidden] { display: none !important; }`).
+// The applied crossover, apart from this run's steps: one can be applied while the CURRENT
+// run is mid-way or not started.
 function renderApplied(applied) {
   const state = applied && applied.state ? String(applied.state) : 'none';
   els.applied.hidden = state === 'none';
@@ -275,21 +262,16 @@ function renderActions(primary, alternates = [], note = '', timing = {}) {
   }
 }
 
-// The prompt the walk is standing on, kept across the poll that follows a
-// release. The gate clears `position_pending` the moment the capture is
-// admitted, so without this the panel would drop from "Measurement 3 of 9 —
-// turn the microphone to +7°" to a bare status line for the whole 25 s the
-// tone plays, and the household would lose their place mid-round. Cleared
-// once neither a live capture nor a round's hold describes a spot, so it can
-// never describe a session that is over.
+// The prompt the walk is standing on, kept across the poll that follows a release: the gate
+// clears `position_pending` the moment the capture is admitted, and the household would
+// lose their place for the whole 25 s the tone plays. Cleared once neither a live capture
+// nor a round's hold describes a spot.
 let walkPrompt = null;
 let walkGeometry = null;
 let lastWalkKey = null;
 
-// A stable serialization of exactly what renderWalk builds — the same
-// tap-preserving discipline as actionRowKey. renderWalk runs on every 1.5 s
-// poll, and rebuilding the release button under a finger that is already
-// down is how hardware round 4 lost taps on the action row.
+// Exactly what renderWalk builds. It runs on every 1.5 s poll, and rebuilding the release
+// button under a finger that is already down loses the tap.
 function walkKey(prompt, pending, yielded, progress) {
   return JSON.stringify({prompt, pending: pending || null, yielded, busy, progress});
 }
@@ -309,9 +291,7 @@ function renderWalkDiagram(pending) {
   els.walkCaption.textContent = positionCaption(degrees, verticalDeg);
 }
 
-// Re-applies the units preference to the currently displayed prompt without
-// waiting for the next 1.5 s poll -- the diagram itself is unit-agnostic
-// (degrees/vertical_deg, not text), so only the two prose lines need it.
+// Does not wait for the next 1.5 s poll. The diagram is unit-agnostic.
 function refreshUnitsDisplay() {
   if (!walkPrompt) return;
   els.walkHeadline.textContent = formatDistances(walkPrompt.title || '');
@@ -338,11 +318,9 @@ function humanHold(capture, round) {
 function renderWalk(capture, {yielded, round = null}) {
   const walking = walkingCapture(capture);
   const pending = humanHold(capture, round);
-  // The entry the gate is EXECUTING, and the only thing that moves during a
-  // pose batch: configs 2..N are granted under the first config's release, so
-  // no second hold is published and the retained prompt would otherwise freeze
-  // the progress line for the whole batch. An open hold outranks it: the gate
-  // never publishes both, so a `current` beside one is a stale leftover.
+  // The entry the gate is EXECUTING, the only thing that moves during a pose batch: configs
+  // 2..N are granted under the first config's release, so no second hold is published. An
+  // open hold outranks it: a `current` beside one is a stale leftover.
   const current = walking && !pending ? capture.position_current : null;
   if (pending && pending.prompt) walkPrompt = pending.prompt;
   if (pending) walkGeometry = {degrees: pending.degrees, vertical_deg: pending.vertical_deg};
@@ -394,9 +372,8 @@ function renderCapture(capture, {suppressConnectAffordance = false, round = null
   els.capture.hidden = !active;
   els.captureStop.hidden = !stoppable;
   els.captureStop.disabled = stopInFlight;
-  // Ahead of the status branches below, all of which return early: the walk is
-  // a property of the SESSION, not of the branch that happens to be describing
-  // it, and it has to be torn down on the terminal ones too.
+  // Ahead of the early returns below: the walk is a property of the SESSION and has to be
+  // torn down on the terminal branches too.
   renderWalk(capture, {yielded: suppressConnectAffordance, round});
   if (!active) {
     if (capture && capture.status === 'failed') {
@@ -440,21 +417,15 @@ function pollDelay(env) {
 // Keep the action row stable across polls so a tap cannot lose its target.
 let lastActionRowKey = null;
 
-// A stable, order-preserving serialization of exactly what the action-row
-// builder below would build from these inputs — the fields the DOM
-// actually depends on, nothing else (no envelope fields like verdict_text/
-// steps that render() already updates through their own, non-destructive
-// setters).
+// Exactly what the action-row builder below reads.
 function actionRowKey(primary, alternates, note, timing) {
   return JSON.stringify({primary: primary || null, alternates, note, timing, busy});
 }
 
-// One gate for every render and action completion prevents competing capture controls.
 function renderActionRow(env) {
   if (!env) return;
   const captureActive = sessionBusy(env);
-  // A live capture suppresses new actions unless the envelope marks them
-  // show_during_capture; the same rule applies to primary and alternate actions.
+  // A live capture suppresses every action the envelope does not mark show_during_capture.
   const showPrimary = !captureActive
     || (env.next_action && env.next_action.show_during_capture);
   const alternates = Array.isArray(env.alternate_actions) ? env.alternate_actions : [];
@@ -462,17 +433,9 @@ function renderActionRow(env) {
     ? alternates.filter((action) => action && action.show_during_capture)
     : alternates;
   const primary = showPrimary ? env.next_action : null;
-  // W6.12: the row builder below unconditionally tears down and rebuilds
-  // the row (els.action.replaceChildren()), which every ~1.5s poll
-  // (render()'s own call, below) ran through even when NOTHING about the
-  // row had changed — hardware round 4 lost 4 taps this way, the classic
-  // "the poll fired between pointerdown and click and replaced the button
-  // out from under the tap" failure mode. Skip the rebuild when the row
-  // would come out byte-identical to what is already on screen; busy is
-  // included in the key because it changes each button's baked-in
-  // `disabled` without otherwise touching primary/alternates (see
-  // stopCapture/runAction's finally blocks, which rely on THIS
-  // function re-rendering once busy flips back to false).
+  // Skip a rebuild that would change nothing: a poll between pointerdown and click would
+  // replace the button out from under the tap. `busy` is in the key because it sets each
+  // button's `disabled`.
   const actions = env.pending?.actions;
   const shownPrimary = actions ? actions[0] : primary;
   const shownActions = actions ? actions.slice(1) : shownAlternates;
@@ -556,9 +519,8 @@ async function runAction(action, button) {
       envelopeStale = true;
       if (els.roundChoice) els.roundChoice.hidden = true;
       renderCapture(response.capture);
-      // The response's capture hasn't landed in `envelope` yet (that happens
-      // inside refresh() below) — hide the action row immediately against
-      // the capture we just started rather than waiting a round trip.
+      // The capture has not landed in `envelope` yet (refresh() below does that): hide the
+      // action row now rather than after a round trip.
       renderActionRow({capture: response.capture, next_action: null, alternate_actions: []});
       schedulePoll(POLL_MS);
     }
@@ -657,9 +619,6 @@ if (typeof document !== 'undefined') {
     renderedKey = null;
     refresh().catch(showFetchError);
   });
-  // Page-local units preference (#3629, #1941 Q2): a static toggle, wired
-  // once here like Stop above -- unlike the walk's own action
-  // button, it is never rebuilt by a render pass.
   setUnitsButtons(currentUnits());
   els.walkUnitsImperial.addEventListener('click', () => {
     setUnits(UNIT_IMPERIAL);
@@ -673,9 +632,7 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      // Re-apply whichever cadence is already in effect — schedulePoll()
-      // stretches it to HIDDEN_POLL_MS itself; a null intent (no active
-      // reason to poll) stays null.
+      // schedulePoll() stretches the current cadence to HIDDEN_POLL_MS; null stays null.
       schedulePoll(lastPollDelayMs);
       return;
     }

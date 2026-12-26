@@ -6,884 +6,269 @@
 
 from __future__ import annotations
 
-from jasper.output import topology_store as ot
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
-from jasper.platform import env_load
-from jasper.cli.doctor import audio_runtime_ring
+from jasper.active_speaker.output_contract import RING_STEREO_PROGRAM_CHANNELS, ring_channels_for_topology
+from jasper.cli.doctor import audio_runtime_ring as doctor
 from jasper.control import transport_eligibility
-from jasper.control.audio_signal_path import (
-    SIGNAL_PATH_CODES,
-    park_detail,
-    transport_park_signal,
-)
+from jasper.control.audio_signal_path import SIGNAL_PATH_CODES, transport_park_signal
 from jasper.control.audio_state_issues import state_issues
-from jasper.control.transport_eligibility import (
-    PARK_MONO_FULL_RANGE,
-    PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
+from jasper.control.transport_eligibility import PARK_MONO_FULL_RANGE, PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED
+from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV, OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
+from jasper.grouping.snapfifo import SNAPFIFO
+from jasper.output import topology_store
+from jasper.output.classify import OutputHardwareState, write_state
+from jasper.platform import env_load
+from jasper.route import ring_readiness
+from jasper.route.ring_wire import resolve_ring_wire
+from tests.active_speaker_fixtures import (
+    _active_topology,
+    _full_range_mono,
+    _full_range_stereo,
+    _subwoofer_topology,
+    _topology,
 )
-from jasper.fanin.coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
-from jasper.output.topology import OutputTopology
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
-from tests.active_speaker_fixtures import _active_group, _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology
+# A renamed key must fail here: outputd reads this one.
+LANE_ENV = "JASPER_OUTPUTD_DAC_CONTENT_LANE"
+ARMED = {OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1"}
+CANNED = SIGNAL_PATH_CODES["transport_unservable"]
+# Both steps: the first moves the graph, and only the reconciler writes the
+# marker that the park reads.
+REEMIT = ("sudo /opt/jasper/.venv/bin/jasper-active-speaker baseline-reemit "
+          "--endpoint ring && sudo systemctl start jasper-audio-hardware-reconcile")
 
-_PARKED = SIGNAL_PATH_CODES["transport_unservable"]
+DAC8 = saved_hardware(card_id="DAC8")
+ACTIVE = _active_topology("stereo", "active_2_way")
+STEREO = _full_range_stereo()
+# Roleful, but with no crossover, so there is no baseline to emit again.
+WITH_SUB = saved_topology(saved_group("left"), saved_group("right", first=1), saved_group("subwoofer", first=2),
+                          hardware=DAC8)
+MONO_NO_OUTPUT = saved_topology(saved_group("mono", physical_output_index=None), hardware=DAC8)
+HALF_SAVED = saved_topology(saved_group("left"), hardware=DAC8)
+APPLE_ACTIVE = saved_topology(saved_group("mono", "active_2_way"), hardware=saved_hardware("apple_usb_c_dongle", card_id="A"))
 
-#: The ring transport's arming marker, spelled as a LITERAL for the same
-#: reason the issue numbers below are: a case built from the constant it
-#: checks would move both sides together under a rename and stop pinning
-#: that the classifier reads the key outputd actually reads.
-_LANE_ENV = "JASPER_OUTPUTD_DAC_CONTENT_LANE"
-_ARMED = {OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1"}
+UNPROVEN = "unproven_endpoint"
+ARMED_NO_MODE = "endpoint_armed_without_active_modes"
 
-
-def _stereo_plus_subwoofer() -> OutputTopology:
-    """Passive stereo mains plus a subwoofer: roleful, but NOT active-crossover."""
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(
-        [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            },
-            {
-                "id": "right",
-                "label": "Right speaker",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 1}],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [{"role": "subwoofer", "physical_output_index": 2}],
-            },
-        ],
-        {
-            "main_left_group_id": "left",
-            "main_right_group_id": "right",
-            "subwoofer_group_ids": ["sub"],
-        },
-    )
-
-
-def _left_only() -> OutputTopology:
-    """A configured layout that is neither stereo nor mono — a half-finished
-    commissioning save. No ring geometry of either kind, and no named class."""
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(
-        [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            }
-        ],
-        {"main_left_group_id": "left"},
-    )
+BOXES = {
+    "stereo": (STEREO, {}, "ok", None),
+    "stereo-armed": (STEREO, ARMED, "ok", None),
+    "mono": (_full_range_mono(), {}, "ok", None),
+    # A bonded member with outputd's own lane plays, and one without it too.
+    **{f"lane-{value!r}": (STEREO, {LANE_ENV: value}, "ok", None) for value in ("1", "on", "", "0")},
+    # Setup itself holds a box with no layout silent (#2135).
+    "no-layout": (_topology([]), {}, "ok", None),
+    "active-armed": (ACTIVE, ARMED, "ok", None),
+    "active-mono-armed": (_active_topology("mono", "active_2_way"), ARMED, "ok", None),
+    # ADR-0184 and its mirror ADR-0189: operator signals, never parks.
+    "sub-unarmed": (WITH_SUB, {}, "ok", UNPROVEN),
+    "sub-armed": (WITH_SUB, ARMED, "ok", ARMED_NO_MODE),
+    # No ring and no class with a name: nobody may call it servable.
+    "half-saved": (HALF_SAVED, {}, "unclassified", None),
+    "sub-only": (_subwoofer_topology(), {}, "unclassified", None),
+    "mono-no-output": (MONO_NO_OUTPUT, {}, "parked", None),
+    "active-unarmed": (ACTIVE, {}, "parked", None),
+}
+PARKS = {
+    "mono-no-output": (PARK_MONO_FULL_RANGE, "#3117", None),
+    "active-unarmed": (PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED, None, REEMIT),
+}
+DOCTOR = {"ok": "ok", "parked": "fail", "unclassified": "warn", "unavailable": "skipped"}
+SIGNAL_REASONS = {
+    None: "", UNPROVEN: doctor.REASON_TRANSPORT_ENDPOINT_UNPROVEN,
+    ARMED_NO_MODE: doctor.REASON_TRANSPORT_ENDPOINT_ARMED_WITHOUT_ACTIVE_MODE,
+}
 
 
-def _mono_awaiting_its_output() -> OutputTopology:
-    """A mono layout that still resolves NO ring — the class's live trigger."""
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(
-        [
-            {
-                "id": "mono",
-                "label": "Mono speaker",
-                "kind": "mono",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range"}],
-            }
-        ],
-        {"mono_group_id": "mono"},
-    )
+def _check(monkeypatch, state):
+    monkeypatch.setattr(transport_eligibility, "snapshot", lambda *_args, **_kwargs: state)
+    return doctor.check_ring_transport_park()
 
 
-def _apple_active_2_way_mono() -> OutputTopology:
-    """An active-crossover layout saved on a USB DAC (one Apple dongle)."""
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "apple",
-        "name": "Apple speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": "apple_usb_c_dongle",
-            "device_label": "Apple USB-C audio adapter",
-            "physical_output_count": 2,
-            "card_id": "A",
-        },
-        "speaker_groups": [_active_group("mono", "active_2_way", 0)],
-        "routing": {"mono_group_id": "mono"},
-    })
+def _household_rows(state) -> dict[str, str]:
+    rows = state_issues({"warmup_active": True}, None, {}, {}, None, transport_park=state)
+    return {row["key"]: row["detail"] for row in rows}
 
 
-def _by_class(parks, park_class):
-    return next(park for park in parks if park["park_class"] == park_class)
-
-
-# --- one pin per class -------------------------------------------------------
-
-# (topology, env, expected class, expected issue, expected remedy)
-#
-# The issue numbers and the remedy command are spelled as LITERALS, never as
-# the module's own constants: a case built from the constant it checks is
-# tautological — renumbering an issue would move both sides together and the
-# owner's ruling (#3117 / #3118, and the one recorded command) would
-# stop being pinned by anything.
-_PARK_CASES = (
-    pytest.param(
-        _mono_awaiting_its_output(),
-        {},
-        PARK_MONO_FULL_RANGE,
-        "#3117",
-        None,
-        id="mono_full_range",
-    ),
-    pytest.param(
-        _active_topology("stereo", "active_2_way"),
-        {},
-        PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
-        None,
-        # BOTH steps. `baseline-reemit` moves the graph and writes no env; the
-        # marker this park reads has one writer, jasper-audio-hardware-reconcile.
-        # A one-step remedy would leave the operator re-running the doctor into
-        # the identical park.
-        "sudo /opt/jasper/.venv/bin/jasper-active-speaker baseline-reemit "
-        "--endpoint ring && sudo systemctl start jasper-audio-hardware-reconcile",
-        id="roleful_active_endpoint_unconverged",
-    ),
-)
-
-
-@pytest.mark.parametrize(
-    "topology,env,park_class,issue,remedy", _PARK_CASES
-)
-def test_each_class_parks_naming_its_issue_or_remedy(
-    topology, env, park_class, issue, remedy
-):
+@pytest.mark.parametrize(("topology", "env", "status", "signal"), BOXES.values(), ids=BOXES)
+def test_a_box_is_parked_only_when_no_ring_can_serve_it(request, monkeypatch, topology, env, status, signal):
     state = transport_eligibility.snapshot(topology, env)
-    assert state["status"] == "parked"
-    assert state["parked"] is True
-    park = _by_class(state["parks"], park_class)
-    assert park["issue"] == issue
-    assert park["remedy"] == remedy
-    # Every class carries exactly one of the two: a rebuild issue to wait on,
-    # or a command to run. A class with neither would be a park an operator
-    # cannot act on and cannot track.
-    assert (park["issue"] is None) != (park["remedy"] is None)
+    assert (state["status"], state["parked"]) == (status, status == "parked")
+    park = PARKS.get(request.node.callspec.id)
+    assert [(found["park_class"], found["issue"], found["remedy"]) for found in state["parks"]] == ([park] if park else [])
+    assert [name for name in (UNPROVEN, ARMED_NO_MODE) if state[name]] == ([signal] if signal else [])
+    assert state["converge_refused"] is None
+
+    result = _check(monkeypatch, state)
+    assert result.status == DOCTOR[status]
+    if status == "ok":
+        assert result.reason == SIGNAL_REASONS[signal]
+
+    # The household hears of a park, and of nothing else.
+    rows, headline = _household_rows(state), transport_park_signal(state)
+    if not park:
+        assert (rows, headline) == ({}, None)
+        return
+    park_class, issue, remedy = park
+    detail = rows[f"path.transport_park.{park_class}"]
+    assert (headline["status"], headline["headline"], headline["detail"]) == ("issue", CANNED.headline, detail)
+    assert detail != CANNED.detail
+    # An issue to wait on, or a command, which is a `sudo` line and stays off the card.
+    assert issue is None or issue in detail
+    assert remedy is None or remedy not in detail
 
 
-# --- one kill test per class -------------------------------------------------
+def test_the_ring_that_serves_a_mono_box_is_the_stereo_one():
+    assert ring_channels_for_topology(_full_range_mono()) == RING_STEREO_PROGRAM_CHANNELS
+    assert DAC_CONTENT_LANE_ENV == LANE_ENV
 
 
-def test_a_roleful_shape_is_not_the_mono_park():
-    """A subwoofer-only box reaches the no-ring gate too. #3117 is the
-    1-channel FULL-RANGE shape; anything else there gets no mono park."""
-    state = transport_eligibility.snapshot(_subwoofer_topology(), {})
-    assert state["status"] == "unclassified"
-    assert state["parks"] == []
+def test_each_park_class_has_words_of_its_own():
+    details = {tuple(_household_rows(transport_eligibility.snapshot(*BOXES[name][:2])).values()) for name in PARKS}
+    assert len(details) == len(PARKS)
+    # A class that the message table does not know yet keeps the shared words.
+    state = {"status": "parked", "parked": True, "parks": [
+        {"park_class": "no_message", "issue": "#9999", "remedy": None, "detail": "operator evidence"}]}
+    assert _household_rows(state) == {"path.transport_park.no_message": CANNED.detail}
+    signal = transport_park_signal(state)
+    assert (signal["headline"], signal["detail"]) == (CANNED.headline, CANNED.detail)
 
 
-def test_a_clean_passive_mono_box_is_ring_eligible_and_does_not_park():
-    """The flip."""
-    from jasper.active_speaker.output_contract import (
-        RING_STEREO_PROGRAM_CHANNELS,
-        ring_channels_for_topology,
-    )
-
-    topology = _full_range_mono()
-
-    assert ring_channels_for_topology(topology) == RING_STEREO_PROGRAM_CHANNELS
-    assert transport_eligibility.snapshot(topology, {})["status"] == "ok"
-
-
-def test_snapshot_separates_clean_mono_from_mono_with_issues():
-    """The status pair the operator surfaces read. A clean mono box is `ok`;
-    one still awaiting its physical output is `parked`."""
-    clean = transport_eligibility.snapshot(_full_range_mono(), {})
-    assert clean["status"] == "ok"
-    assert clean["parked"] is False
-    assert clean["parks"] == []
-
-    unassigned = transport_eligibility.snapshot(_mono_awaiting_its_output(), {})
-    assert unassigned["status"] == "parked"
-    assert unassigned["parked"] is True
-    assert PARK_MONO_FULL_RANGE in {
-        park["park_class"] for park in unassigned["parks"]
-    }
-
-
-def test_active_crossover_mono_does_not_park_as_mono_full_range():
-    """A roleful mono box is 2+ channels on the ACTIVE ring, not the
-    1-channel full-range shape #3117 tracks."""
-    state = transport_eligibility.snapshot(_active_topology("mono", "active_2_way"), _ARMED)
-    assert state["status"] == "ok"
-    assert state["parks"] == []
-
-
-def test_a_passive_stereo_plus_subwoofer_box_does_not_park_on_the_endpoint():
-    """`requires_roleful_graph` is True for a passive box that merely adds a
-    sub, but there is no active-speaker baseline to re-emit — parking it would
-    hand the household a remedy that cannot run."""
-    state = transport_eligibility.snapshot(_stereo_plus_subwoofer(), {})
-    assert state["status"] == "ok"
-    assert state["parks"] == []
-
-
-def test_converged_active_endpoint_does_not_park():
-    state = transport_eligibility.snapshot(
-        _active_topology("stereo", "active_2_way"), _ARMED
-    )
-    assert state["status"] == "ok"
-    assert state["parks"] == []
-
-
-@pytest.mark.parametrize(
-    "env",
-    [
-        pytest.param({_LANE_ENV: "1"}, id="marker_only"),
-        pytest.param({_LANE_ENV: "on"}, id="marker_word"),
-    ],
-)
-def test_a_marker_armed_member_is_served_and_does_not_park(env):
-    """THE CUTOVER, from the park's side: a marker-armed member PLAYS."""
-    assert transport_eligibility.snapshot(_full_range_stereo(), env)["status"] == "ok"
-
-
-@pytest.mark.parametrize(
-    "env",
-    [
-        pytest.param({}, id="neither_key"),
-        pytest.param({_LANE_ENV: ""}, id="ungrouping_clears_the_marker"),
-        pytest.param({_LANE_ENV: "0"}, id="marker_off"),
-    ],
-)
-def test_an_unarmed_lane_does_not_park(env):
-    """THE kill test for this class."""
-    assert transport_eligibility.snapshot(_full_range_stereo(), env)["status"] == "ok"
-
-
-def test_the_grouped_park_reads_the_key_the_ring_module_owns():
-    """The classifier and the ring identity must name ONE key."""
-    from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
-
-    assert DAC_CONTENT_LANE_ENV == _LANE_ENV
-
-
-def test_unconfigured_topology_does_not_park():
-    """An undeclared box holds silence through the speaker-setup park
-    (#2135); re-reporting it here would double-count one fact."""
-    from tests.active_speaker_fixtures import _topology
-
-    assert transport_eligibility.snapshot(_topology([]), {})["status"] == "ok"
-
-
-# --- the honest silence ------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "topology",
-    [
-        pytest.param(_left_only(), id="left_only_half_saved"),
-        pytest.param(_subwoofer_topology(), id="subwoofer_only"),
-    ],
-)
-def test_configured_but_unnamed_is_disclosed_not_called_servable(topology):
-    """No ring geometry of either kind and no class names it. Saying "ok" here
-    would tell an operator the ring can serve a box it demonstrably cannot."""
-    state = transport_eligibility.snapshot(topology, {})
-    assert state["status"] == "unclassified"
-    assert state["parked"] is False
-    assert state["parks"] == []
-
-
-def test_unclassified_reaches_no_household_surface():
-    state = transport_eligibility.snapshot(_left_only(), {})
-    assert transport_park_signal(state) is None
-    assert not state_issues(
-        {"warmup_active": True}, None, {}, {}, None, transport_park=state
-    )
-
-
-def test_a_ring_eligible_box_still_reports_ok():
-    """The ok arm must stay reachable — otherwise `unclassified` has quietly
-    become the answer for everything."""
-    state = transport_eligibility.snapshot(_full_range_stereo(), {})
-    assert state["status"] == "ok"
-    assert state["parks"] == []
-
-
-def test_a_corrupt_topology_file_is_not_a_healthy_box(tmp_path, monkeypatch):
-    """A REAL corrupt file, not a monkeypatched raise: the fail-soft loader
-    degrades corruption to an empty draft, which classifies as not-configured
-    and would report a rotted box as healthy on all three surfaces."""
-
-    corrupt = tmp_path / "output_topology.json"
-    corrupt.write_text("{not json at all", encoding="utf-8")
-    monkeypatch.setattr(ot, "topology_path", lambda _p=None: corrupt)
-
+@pytest.mark.parametrize(("text", "status"), [("{not json at all", "unavailable"), (None, "ok")])
+def test_a_layout_that_cannot_be_read_is_not_a_healthy_box(tmp_path, monkeypatch, text, status):
+    """A missing file is a fresh box; a corrupt one says nothing about the box."""
+    saved = tmp_path / "output_topology.json"
+    if text is not None:
+        saved.write_text(text)
+    monkeypatch.setattr(topology_store, "topology_path", lambda _path=None: saved)
     state = transport_eligibility.snapshot(env={})
-    assert state["status"] == "unavailable"
-    assert state["parked"] is False
-    assert state["parks"] == []
-    assert state["endpoint_armed_without_active_modes"] is False
+    assert (state["status"], state["parked"], state["parks"]) == (status, False, [])
+    assert (state[UNPROVEN], state[ARMED_NO_MODE], state["converge_refused"]) == (False, False, None)
+    assert _check(monkeypatch, state).status == DOCTOR[status]
 
 
-def test_a_missing_topology_is_still_not_configured(tmp_path, monkeypatch):
-    """Missing is NOT corrupt: a fresh box must reach `ok`, never `unavailable`."""
-
-    monkeypatch.setattr(
-        ot, "topology_path", lambda _p=None: tmp_path / "absent.json"
-    )
-    assert transport_eligibility.snapshot(env={})["status"] == "ok"
-
-
-@pytest.mark.parametrize("unreadable_layer", [None, "base", "outputd", "grouping"])
-def test_snapshot_distinguishes_missing_and_unreadable_env(
-    tmp_path, monkeypatch, unreadable_layer
-):
+@pytest.mark.parametrize("unreadable", ["base", "outputd", "grouping"])
+def test_an_env_layer_that_cannot_be_read_is_not_a_missing_one(tmp_path, monkeypatch, unreadable):
     paths = {name: tmp_path / f"{name}.env" for name in ("base", "outputd", "grouping")}
     monkeypatch.setenv("JASPER_ENV_FILE", str(paths["base"]))
     monkeypatch.setattr(env_load, "OUTPUTD_ENV_PATH", str(paths["outputd"]))
     monkeypatch.setattr(env_load, "OUTPUTD_GROUPING_ENV_FILE", str(paths["grouping"]))
-    if unreadable_layer is not None:
-        paths[unreadable_layer].mkdir()
-
-    state = transport_eligibility.snapshot(_full_range_stereo())
-    assert state["status"] == ("ok" if unreadable_layer is None else "unavailable")
-    assert state["parked"] is False
-    assert state["parks"] == []
-
-    if unreadable_layer is not None:
-        paths[unreadable_layer].rmdir()
-        paths[unreadable_layer].write_text("", encoding="utf-8")
-        assert transport_eligibility.snapshot(_full_range_stereo())["status"] == "ok"
+    assert transport_eligibility.snapshot(STEREO)["status"] == "ok"
+    paths[unreadable].mkdir()
+    state = transport_eligibility.snapshot(STEREO)
+    assert (state["status"], state["parked"], state["parks"]) == ("unavailable", False, [])
+    paths[unreadable].rmdir()
+    paths[unreadable].write_text("")
+    assert transport_eligibility.snapshot(STEREO)["status"] == "ok"
 
 
-# --- doctor -----------------------------------------------------------------
+# --- the ring can serve the box, and its graph never moved ---------------------
 
 
-@pytest.mark.parametrize(
-    "status,expected",
-    [
-        ("ok", "ok"),
-        ("parked", "fail"),
-        ("unavailable", "skipped"),
-        ("unclassified", "warn"),
-    ],
-)
-def test_doctor_severity_follows_the_park_status(monkeypatch, status, expected):
-    from jasper.cli.doctor.audio_runtime_ring import check_ring_transport_park
-
-    monkeypatch.setattr(
-        transport_eligibility,
-        "snapshot",
-        lambda *a, **k: {
-            "status": status,
-            "parked": status == "parked",
-            "parks": [
-                {
-                    "park_class": PARK_MONO_FULL_RANGE,
-                    "issue": "#3117",
-                    "remedy": None,
-                    "detail": "d",
-                }
-            ],
-            "error": "unreadable",
-        },
-    )
-    assert check_ring_transport_park().status == expected
+@pytest.fixture
+def loaded_graph(monkeypatch):
+    """Stands in for the loaded CamillaDSP graph; returns the reads of it."""
+    def install(*, note="", converged=False):
+        reads: list[object] = []
+        monkeypatch.setattr(ring_readiness, "read_loaded_camilla_graph",
+                            lambda *args, **_kwargs: reads.append(args) or SimpleNamespace(note=note))
+        monkeypatch.setattr(ring_readiness, "graph_at_active_ring_endpoint", lambda _graph: (converged, "plays hw:0,0"))
+        return reads
+    return install
 
 
-# --- ADR-0184: the coverage seam that is not a park --------------------------
-
-
-@pytest.mark.parametrize(
-    "topology,env,unproven,expected_reason",
-    [
-        (
-            _stereo_plus_subwoofer(), {}, True,
-            audio_runtime_ring.REASON_TRANSPORT_ENDPOINT_UNPROVEN,
-        ),
-        (
-            _stereo_plus_subwoofer(), _ARMED, False,
-            audio_runtime_ring.REASON_TRANSPORT_ENDPOINT_ARMED_WITHOUT_ACTIVE_MODE,
-        ),
-        (_active_topology("stereo", "active_2_way"), _ARMED, False, ""),
-        (_full_range_stereo(), {}, False, ""),
-    ],
-    ids=["seam_unarmed", "armed_no_modes", "armed_active_crossover", "plain_stereo"],
-)
-def test_an_unproven_endpoint_is_named_without_naming_a_park(
-    monkeypatch, topology, env, unproven, expected_reason
-):
-    """ADR-0184: a width resolves, nothing armed the endpoint, no class names it.
-    See ADR-0189.
-    """
-    from jasper.cli.doctor.audio_runtime_ring import check_ring_transport_park
-
-    state = transport_eligibility.snapshot(topology, env)
-    assert state["unproven_endpoint"] is unproven
-    assert state["status"] == "ok"
-    assert state["parks"] == []
-
-    monkeypatch.setattr(transport_eligibility, "snapshot", lambda *a, **k: state)
-    result = check_ring_transport_park()
-    assert result.status == "ok", result
-    assert result.reason == expected_reason
-
-
-@pytest.mark.parametrize(
-    "topology,env,park_class,issue,remedy", _PARK_CASES
-)
-def test_no_named_park_also_reports_an_unproven_endpoint(
-    topology, env, park_class, issue, remedy
-):
-    """The seam signal is the COMPLEMENT of class (c) on the same two inputs,
-    so a named park and the signal cannot describe one box — the double-report
-    ADR-0178 refuses, refused again."""
-    state = transport_eligibility.snapshot(topology, env)
-    assert state["unproven_endpoint"] is False
-
-
-def test_an_unproven_endpoint_reaches_no_household_surface():
-    """Operator-only. The box plays today and is unproven rather than named
-    silent afterwards; there is no household action either way."""
-    state = transport_eligibility.snapshot(_stereo_plus_subwoofer(), {})
-    assert state["unproven_endpoint"] is True
-    assert transport_park_signal(state) is None
-    issues = state_issues(
-        {"warmup_active": True}, None, {}, {}, None, transport_park=state
-    )
-    assert not [
-        row for row in issues if str(row["key"]).startswith("path.transport_park.")
-    ]
-
-
-# --- ring-eligible, converge refused -----------------------------------------
-
-
-def _loaded_graph(monkeypatch, *, note="", converged=True, detail="elsewhere"):
-    """Stand in for the loaded CamillaDSP graph the refusal signal reads."""
-    from jasper.route import ring_readiness
-
-    reads: list[object] = []
-
-    def _read(*args, **kwargs):
-        reads.append(args)
-        return SimpleNamespace(note=note)
-
-    monkeypatch.setattr(ring_readiness, "read_loaded_camilla_graph", _read)
-    monkeypatch.setattr(
-        ring_readiness,
-        "graph_at_active_ring_endpoint",
-        lambda graph: (converged, detail),
-    )
-    return reads
-
-
-def test_an_armed_endpoint_whose_graph_never_moved_names_itself(monkeypatch):
-    """The shape neither ADR-0178 nor ADR-0184 covers: ring-eligible, marker
-    ARMED, program never moved onto the endpoint. jasper/control/fanin_converge.py
-    refuses such a box every pass and leaves it as found, logging and keeping
-    nothing — so every surface read `parked: false` about a box going nowhere.
-    """
-    _loaded_graph(monkeypatch, converged=False, detail="plays hw:0,0")
-    state = transport_eligibility.snapshot(
-        _active_topology("stereo", "active_2_way"), _ARMED
-    )
-    # NOT a park: a refusal leaves the loaded graph running, so the "emits
-    # nothing" claim `parked` makes would be false.
-    assert state["status"] == "ok"
-    assert state["parks"] == []
-    assert state["parked"] is False
-    assert state["unproven_endpoint"] is False
+def test_an_armed_endpoint_whose_graph_never_moved_names_itself(monkeypatch, loaded_graph):
+    """The converge pass refuses such a box each time and keeps nothing. The
+    graph it has still plays, so this is no park."""
+    loaded_graph()
+    state = transport_eligibility.snapshot(ACTIVE, ARMED)
+    assert (state["status"], state["parked"], state["parks"], state[UNPROVEN]) == ("ok", False, [], False)
     assert "plays hw:0,0" in state["converge_refused"]
+    assert (_household_rows(state), transport_park_signal(state)) == ({}, None)
+    result = _check(monkeypatch, state)
+    assert (result.status, result.reason, result.speaker_silent) == ("ok", doctor.REASON_TRANSPORT_CONVERGE_REFUSED, False)
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        pytest.param({"converged": True}, id="graph_is_at_the_endpoint"),
-        pytest.param({"note": "no statefile", "converged": False}, id="unreadable"),
-    ],
-)
-def test_a_converged_or_unreadable_graph_claims_no_refusal(monkeypatch, kwargs):
-    """Only a graph this box positively read and found elsewhere is a refusal.
-    An unreadable graph is unknown, and the surfaces that own THAT shape
-    (`active_speaker_parked`, `camilla_recover`) are already loud about it."""
-    _loaded_graph(monkeypatch, **kwargs)
-    state = transport_eligibility.snapshot(
-        _active_topology("stereo", "active_2_way"), _ARMED
-    )
-    assert state["converge_refused"] is None
+@pytest.mark.parametrize("graph", [{"converged": True}, {"note": "no statefile"}])
+def test_a_converged_or_unreadable_graph_claims_no_refusal(loaded_graph, graph):
+    loaded_graph(**graph)
+    assert transport_eligibility.snapshot(ACTIVE, ARMED)["converge_refused"] is None
+
+
+@pytest.mark.parametrize(("topology", "env"), [(WITH_SUB, ARMED), (ACTIVE, {}), (STEREO, ARMED)],
+                         ids=["no-crossover", "unarmed", "no-active-ring"])
+def test_only_an_armed_active_box_pays_for_the_graph_read(loaded_graph, topology, env):
+    reads = loaded_graph()
+    assert transport_eligibility.snapshot(topology, env)["converge_refused"] is None
+    assert reads == []
 
 
 @pytest.mark.parametrize("route", ["ungrouped", "follower", "leader"])
-@pytest.mark.parametrize(
-    "fault", [None, "missing", "capture_device", "capture_format", "capture_channels",
-              "playback_device", "playback_format", "playback_channels", "pipe"],
-)
+@pytest.mark.parametrize("fault", [
+    None, "missing", "pipe",
+    *(f"{lane}_{field}" for lane in ("capture", "playback") for field in ("device", "format", "channels"))])
 def test_active_endpoint_checks_the_complete_route(tmp_path, monkeypatch, route, fault):
-    import yaml
-
-    from jasper.route import ring_readiness
-    from jasper.route.ring_wire import resolve_ring_wire
-    from jasper.grouping.snapfifo import SNAPFIFO
-
-    topology = _active_topology("stereo", "active_2_way")
-    monkeypatch.setattr(ring_readiness, "load_topology_for_wire", lambda: topology)
-    wire = resolve_ring_wire(topology)
-    leader = route == "leader"
-    ring_a = {"type": "Alsa", "device": "jts_ring_capture",
-              "format": wire.sample_format, "channels": wire.ring_a_channels}
+    monkeypatch.setattr(ring_readiness, "load_topology_for_wire", lambda: ACTIVE)
+    wire = resolve_ring_wire(ACTIVE)
+    ring_a = {"type": "Alsa", "device": "jts_ring_capture", "format": wire.sample_format, "channels": wire.ring_a_channels}
+    from_the_bond = {"type": "Alsa", "device": "jts_ring_grouping", "format": "S16_LE", "channels": 2}
     endpoint = {
-        "capture": dict(ring_a) if route == "ungrouped" else
-                   {"type": "Alsa", "device": "jts_ring_grouping", "format": "S16_LE", "channels": 2},
+        "capture": dict(ring_a) if route == "ungrouped" else from_the_bond,
         "playback": {"type": "Alsa", "device": "jts_ring_active_playback",
-                     "format": wire.sample_format, "channels": wire.ring_active_channels},
-    }
+                     "format": wire.sample_format, "channels": wire.ring_active_channels}}
     if fault not in (None, "missing", "pipe"):
         lane, field = fault.split("_")
         endpoint[lane][field] = 99 if field == "channels" else "wrong"
-    crossover = tmp_path / "crossover.yml"
-    crossover.write_text(yaml.safe_dump({"devices": endpoint}))
-    crossover_state = tmp_path / "crossover-state.yml"
-    crossover_state.write_text(yaml.safe_dump({"config_path": str(crossover)}))
-    monkeypatch.setenv("JASPER_CAMILLA2_STATEFILE", str(crossover_state))
-    primary = crossover
-    if leader:
-        primary = tmp_path / "primary.yml"
-        primary.write_text(yaml.safe_dump({"devices": {
-            "capture": ring_a,
-            "playback": {"type": "File", "filename": "/dev/null" if fault == "pipe" else SNAPFIFO,
-                         "format": "S16_LE", "channels": 2},
-        }}))
+
+    def graph(name, devices, variable):
+        config, state = tmp_path / f"{name}.yml", tmp_path / f"{name}-state.yml"
+        config.write_text(yaml.safe_dump({"devices": devices}))
+        state.write_text(yaml.safe_dump({"config_path": str(config)}))
+        monkeypatch.setenv(variable, str(state))
+        return config
+
+    crossover = graph("crossover", endpoint, "JASPER_CAMILLA2_STATEFILE")
+    if route == "leader":
+        graph("primary", {"capture": ring_a, "playback": {
+            "type": "File", "filename": "/dev/null" if fault == "pipe" else SNAPFIFO, "format": "S16_LE", "channels": 2}},
+            "JASPER_CAMILLA_STATEFILE")
+    else:
+        monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "crossover-state.yml"))
     if fault == "missing":
         crossover.unlink()
-    statefile = tmp_path / "primary-state.yml"
-    statefile.write_text(yaml.safe_dump({"config_path": str(primary)}))
-    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(statefile))
 
-    state = transport_eligibility.snapshot(topology, _ARMED)
-    # Missing primary evidence is unknown; a leader with no second stage is broken.
-    refused = fault is not None and not (not leader and fault in ("missing", "pipe"))
+    state = transport_eligibility.snapshot(ACTIVE, ARMED)
+    # With no primary graph nothing is known; a leader with no second stage is broken.
+    refused = fault is not None and not (route != "leader" and fault in ("missing", "pipe"))
     assert bool(state["converge_refused"]) is refused
     assert state["parked"] is False
 
 
-@pytest.mark.parametrize(
-    "topology,env",
-    [
-        pytest.param(_stereo_plus_subwoofer(), _ARMED, id="not_active_crossover"),
-        pytest.param(
-            _active_topology("stereo", "active_2_way"), {}, id="marker_unarmed"
-        ),
-        pytest.param(_full_range_stereo(), _ARMED, id="no_active_ring"),
-    ],
-)
-def test_the_refusal_signal_reads_no_graph_off_its_own_gate(
-    monkeypatch, topology, env
-):
-    """A box outside the gate never pays for the graph read.
-    See ADR-0189.
-    """
-    reads = _loaded_graph(monkeypatch, converged=False)
-    state = transport_eligibility.snapshot(topology, env)
-    assert state["converge_refused"] is None
-    assert reads == []
+# --- the remedy has to work on the DAC that is there ---------------------------
 
 
-# --- ADR-0189: the seam's mirror ---------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "topology,env,armed_without_modes,expected_reason",
-    [
-        pytest.param(
-            _stereo_plus_subwoofer(), _ARMED, True,
-            audio_runtime_ring.REASON_TRANSPORT_ENDPOINT_ARMED_WITHOUT_ACTIVE_MODE,
-            id="armed",
-        ),
-        pytest.param(
-            _stereo_plus_subwoofer(), {}, False,
-            audio_runtime_ring.REASON_TRANSPORT_ENDPOINT_UNPROVEN,
-            id="unarmed_is_the_0184_seam",
-        ),
-        pytest.param(
-            _active_topology("stereo", "active_2_way"),
-            _ARMED,
-            False,
-            "",
-            id="active_crossover_is_the_refusal_gate",
-        ),
-        pytest.param(_full_range_stereo(), _ARMED, False, "", id="no_active_ring"),
-    ],
-)
-def test_an_armed_endpoint_under_no_active_modes_discloses(
-    monkeypatch, topology, env, armed_without_modes, expected_reason
-):
-    """ADR-0189: the fourth combination stops reporting the greenest verdict."""
-    from jasper.cli.doctor.audio_runtime_ring import check_ring_transport_park
-
-    state = transport_eligibility.snapshot(topology, env)
-    assert state["endpoint_armed_without_active_modes"] is armed_without_modes
-    assert state["status"] == "ok"
-    assert state["parks"] == []
-
-    monkeypatch.setattr(transport_eligibility, "snapshot", lambda *a, **k: state)
-    result = check_ring_transport_park()
-    assert result.status == "ok", result
-    assert result.reason == expected_reason
-
-
-def test_the_two_endpoint_signals_are_never_both_true():
-    """ADR-0184's seam needs the marker UNarmed; ADR-0189's needs it ARMED.
-    See ADR-0178.
-    """
-    for env in ({}, _ARMED):
-        state = transport_eligibility.snapshot(
-            _stereo_plus_subwoofer(), env
-        )
-        assert not (
-            state["unproven_endpoint"]
-            and state["endpoint_armed_without_active_modes"]
-        )
-
-
-@pytest.mark.parametrize(
-    "refusal,expected_reason",
-    [
-        pytest.param(
-            "the loaded graph plays hw:0,0",
-            audio_runtime_ring.REASON_TRANSPORT_CONVERGE_REFUSED,
-            id="refused",
-        ),
-        pytest.param(None, "", id="converged"),
-    ],
-)
-def test_the_doctor_names_a_converge_refusal(monkeypatch, refusal, expected_reason):
-    """Parity with the ADR-0184 seam's branch beside it."""
-    from jasper.cli.doctor.audio_runtime_ring import check_ring_transport_park
-
-    state = {
-        "status": "ok",
-        "parked": False,
-        "parks": [],
-        "unproven_endpoint": False,
-        "converge_refused": refusal,
-    }
-    monkeypatch.setattr(transport_eligibility, "snapshot", lambda *a, **k: state)
-    result = check_ring_transport_park()
-    assert result.status == "ok", result
-    assert result.reason == expected_reason
-    # Never a park: the graph it already had keeps playing.
-    assert result.speaker_silent is False
-
-
-def test_a_converge_refusal_reaches_no_household_surface(monkeypatch):
-    """Operator-only, like the ADR-0184 seam: the box is not claimed silent,
-    and there is no household action either way."""
-    _loaded_graph(monkeypatch, converged=False)
-    state = transport_eligibility.snapshot(
-        _active_topology("stereo", "active_2_way"), _ARMED
-    )
-    assert state["converge_refused"]
-    assert transport_park_signal(state) is None
-    issues = state_issues(
-        {"warmup_active": True}, None, {}, {}, None, transport_park=state
-    )
-    assert not [
-        row for row in issues if str(row["key"]).startswith("path.transport_park.")
-    ]
-
-
-# --- /state and the household card -------------------------------------------
-
-
-def test_the_remedy_converges_the_marker_it_reads():
-    """The park reads the endpoint marker, whose single writer is
-    jasper-audio-hardware-reconcile. A remedy that stops at baseline-reemit
-    would not clear the park it is recorded against."""
-    assert "jasper-audio-hardware-reconcile" in transport_eligibility.ACTIVE_ENDPOINT_REMEDY
-
-
-@pytest.mark.parametrize(
-    "profile_id,status,topology_factory,expected",
-    [
-        pytest.param(
-            "hifiberry_dac8x", "ready",
-            lambda: _active_topology("stereo", "active_2_way"),
-            {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_and_ready",
-        ),
-        pytest.param(
-            # Recognized is enough: the remedy does not ask whether the box
-            # drives the DAC (ready with a selected card).
-            "hifiberry_dac8x", "blocked",
-            lambda: _active_topology("stereo", "active_2_way"),
-            {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_but_not_ready",
-        ),
-        pytest.param(
-            "hifiberry_dac8x_studio", "ready",
-            lambda: _active_topology("stereo", "active_2_way"),
-            {"ACTIVE_ENDPOINT_REMEDY"}, id="recognized_same_family_as_the_saved_dac",
-        ),
-        pytest.param(
-            "apple_usb_c_dongle", "ready",
-            lambda: _active_topology("stereo", "active_2_way"),
-            {"SAVED_DAC_NOT_ATTACHED_REMEDY"}, id="recognized_but_not_the_saved_dac",
-        ),
-        pytest.param(
-            "unknown", "unknown",
-            lambda: _active_topology("stereo", "active_2_way"),
-            {"NO_RECOGNIZED_DAC_REMEDY", "I2S_DAC_OVERLAY_CHECK_NAME"},
-            id="not_recognized_saved_dac_is_i2s",
-        ),
-        pytest.param(
-            "unknown", "unknown",
-            _apple_active_2_way_mono,
-            {"NO_RECOGNIZED_DAC_REMEDY"}, id="not_recognized_saved_dac_is_usb",
-        ),
-    ],
-)
+@pytest.mark.parametrize(("observed", "status", "topology", "expected"), [
+    # Recognized is enough: a DAC that is not ready yet keeps the remedy.
+    ("hifiberry_dac8x", "ready", ACTIVE, {"ACTIVE_ENDPOINT_REMEDY"}),
+    ("hifiberry_dac8x", "blocked", ACTIVE, {"ACTIVE_ENDPOINT_REMEDY"}),
+    ("hifiberry_dac8x_studio", "ready", ACTIVE, {"ACTIVE_ENDPOINT_REMEDY"}),
+    # ADR-0508: the layout belongs to another DAC.
+    ("apple_usb_c_dongle", "ready", ACTIVE, {"SAVED_DAC_NOT_ATTACHED_REMEDY"}),
+    # #2575: no step can work with no DAC at all.
+    ("unknown", "unknown", ACTIVE, {"NO_RECOGNIZED_DAC_REMEDY", "I2S_DAC_OVERLAY_CHECK_NAME"}),
+    ("unknown", "unknown", APPLE_ACTIVE, {"NO_RECOGNIZED_DAC_REMEDY"}),
+], ids=["ready", "not-ready", "same-family", "another-dac", "none-saved-i2s", "none-saved-usb"])
 def test_the_active_endpoint_remedy_can_clear_the_park_on_the_attached_dac(
-    monkeypatch, tmp_path, profile_id, status, topology_factory, expected,
-):
-    """The normal remedy re-emits onto a ring endpoint and converges it: neither
-    step can work with no recognized DAC (#2575) or on a DAC the layout was not
-    saved for (ADR-0508)."""
-    from jasper.output.classify import OutputHardwareState, write_state
-
-    monkeypatch.setenv(
-        "JASPER_OUTPUT_HARDWARE_STATE_PATH", str(tmp_path / "output_hardware.json")
-    )
-    write_state(
-        OutputHardwareState(
-            profile_id=profile_id,
-            profile_label=profile_id,
-            status=status,
-            physical_output_count=8,
-        )
-    )
-
-    state = transport_eligibility.snapshot(topology_factory(), {})
-    assert state["status"] == "parked"
-    [park] = [
-        p for p in state["parks"]
-        if p["park_class"] == PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED
-    ]
-    assert {
-        name
-        for name in (
-            "ACTIVE_ENDPOINT_REMEDY",
-            "SAVED_DAC_NOT_ATTACHED_REMEDY",
-            "NO_RECOGNIZED_DAC_REMEDY",
-            "I2S_DAC_OVERLAY_CHECK_NAME",
-        )
-        if getattr(transport_eligibility, name) in park["remedy"]
-    } == expected
-
-
-@pytest.mark.parametrize(
-    "topology,env,park_class,issue,remedy", _PARK_CASES
-)
-def test_a_live_park_writes_one_household_incident_per_class(
-    topology, env, park_class, issue, remedy
-):
-    state = transport_eligibility.snapshot(topology, env)
-    issues = state_issues(
-        {"warmup_active": True},
-        None,
-        {},
-        {},
-        None,
-        transport_park=state,
-    )
-    keys = {issue_row["key"] for issue_row in issues}
-    assert f"path.transport_park.{park_class}" in keys
-
-
-def test_a_live_park_takes_the_household_headline():
-    state = transport_eligibility.snapshot(_mono_awaiting_its_output(), {})
-    signal = transport_park_signal(state)
-    assert signal is not None
-    assert signal["status"] == "issue"
-    assert signal["headline"] == _PARKED.headline
-
-
-@pytest.mark.parametrize(
-    "topology,env,park_class,issue,remedy", _PARK_CASES
-)
-def test_a_live_park_says_which_shape_parked_the_box(
-    topology, env, park_class, issue, remedy
-):
-    """Owner ruling 2026-08-27: a real message, not one canned sentence."""
-    state = transport_eligibility.snapshot(topology, env)
-    rows = {
-        row["key"]: row
-        for row in state_issues(
-            {"warmup_active": True}, None, {}, {}, None, transport_park=state
-        )
-    }
-    row = rows[f"path.transport_park.{park_class}"]
-    assert row["detail"] != _PARKED.detail
-    assert row["detail"] in transport_park_signal(state)["detail"]
-    if issue is not None:
-        assert issue in row["detail"]
-    else:
-        # The one class carrying a recorded command instead of a tracked issue
-        # sends the household to diagnostics for it. The command itself is a
-        # `sudo` line — the register #2472 took off this card, and the operator
-        # surfaces that already print it do not need a second copy here.
-        assert remedy not in row["detail"]
-
-
-def test_each_park_class_gets_its_own_household_sentence():
-    details = set()
-    for case in _PARK_CASES:
-        topology, env, park_class = case.values[:3]
-        state = transport_eligibility.snapshot(topology, env)
-        details.add(park_detail(
-            [park for park in state["parks"] if park["park_class"] == park_class]
-        ))
-    assert len(details) == len(_PARK_CASES)
-    assert _PARKED.detail not in details
-
-
-def test_an_unnamed_park_class_keeps_the_canned_sentence():
-    """A class the classifier grows before the message table does."""
-    state = {
-        "status": "parked",
-        "parked": True,
-        "parks": [{
-            "park_class": "a_shape_with_no_message",
-            "issue": "#9999",
-            "remedy": None,
-            "detail": "operator evidence",
-        }],
-    }
-    signal = transport_park_signal(state)
-    assert signal["headline"] == _PARKED.headline
-    assert signal["detail"] == _PARKED.detail
-    rows = state_issues(
-        {"warmup_active": True}, None, {}, {}, None, transport_park=state
-    )
-    assert [
-        row["detail"]
-        for row in rows
-        if str(row["key"]).startswith("path.transport_park.")
-    ] == [_PARKED.detail]
+        monkeypatch, tmp_path, observed, status, topology, expected):
+    monkeypatch.setenv("JASPER_OUTPUT_HARDWARE_STATE_PATH", str(tmp_path / "output_hardware.json"))
+    write_state(OutputHardwareState(profile_id=observed, profile_label=observed, status=status, physical_output_count=8))
+    [park] = transport_eligibility.snapshot(topology, {})["parks"]
+    assert park["park_class"] == PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED
+    assert {name for name in ("ACTIVE_ENDPOINT_REMEDY", "SAVED_DAC_NOT_ATTACHED_REMEDY", "NO_RECOGNIZED_DAC_REMEDY",
+                              "I2S_DAC_OVERLAY_CHECK_NAME")
+            if getattr(transport_eligibility, name) in park["remedy"]} == expected

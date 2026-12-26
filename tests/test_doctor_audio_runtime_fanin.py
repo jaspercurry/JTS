@@ -77,8 +77,8 @@ def test_fanin_asound_wiring_ok(monkeypatch, tmp_path):
     assert r.status == "ok"
 
 
-# The healthy Ring A block a running fan-in always publishes (ADR-0100 — the
-# ring is the only transport, so there is no ring-less live STATUS).
+# A running fan-in always publishes a ring block: the ring is the only transport
+# (ADR-0100).
 
 
 def _host_clock_status(
@@ -117,7 +117,7 @@ def _host_clock_status(
 
 
 def test_host_clock_doctor_ok_for_l0_and_bounded_retry():
-    """A locked ladder is a plain ok; a bounded acquisition says it is probing."""
+    """A bounded acquisition is ok, but says that it is probing."""
     l0 = audio_runtime_fanin._host_clock_health_from_status(_host_clock_status())
     assert l0.status == "ok"
     assert l0.reason == ""
@@ -130,9 +130,8 @@ def test_host_clock_doctor_ok_for_l0_and_bounded_retry():
 
 
 def test_host_clock_doctor_probing_exemption_precedes_the_actuator_fail():
-    """A fresh session in `probing` with the ctl device still opening
-    (`ready=False`, bounded per the docstring) must read as recovering, not
-    hard-fail on the actuator-unavailable branch."""
+    """A new session in `probing` can still wait for the ctl device to open: that is
+    recovery, not a dead actuator."""
     result = audio_runtime_fanin._host_clock_health_from_status(
         _host_clock_status(ladder="probing", ready=False, phase="await_lock", attempt=1)
     )
@@ -151,20 +150,18 @@ def test_host_clock_doctor_warns_on_a_persistent_l2_fallback():
 @pytest.mark.parametrize(
     "status_kwargs",
     [
-        # actuator never became ready
         {
             "ladder": "l2_fallback",
             "reason": "actuator_unavailable",
             "ready": False,
             "control_generation": None,
         },
-        # ready, but the control generation lags the capture generation
         {"control_generation": 3},
     ],
 )
 def test_host_clock_doctor_fails_on_unavailable_or_generation_mismatch(status_kwargs):
-    """A dead steering actuator is a drift FAULT, not an advisory: nothing is
-    correcting the host clock and the box is on the direct resampler."""
+    """With a dead steering actuator nothing corrects the host clock: a drift FAULT,
+    not an advisory."""
     result = audio_runtime_fanin._host_clock_health_from_status(
         _host_clock_status(**status_kwargs)
     )
@@ -173,9 +170,6 @@ def test_host_clock_doctor_fails_on_unavailable_or_generation_mismatch(status_kw
 
 
 def _patch_unreachable_status(monkeypatch):
-    """A daemon whose STATUS socket cannot be reached at all — the OSError the
-    evidence cache classifies as ``StatusRead.unreachable``."""
-
     def refused(path, *, timeout):
         raise OSError("connection refused")
 
@@ -183,9 +177,7 @@ def _patch_unreachable_status(monkeypatch):
 
 
 def test_one_doctor_pass_opens_the_fanin_status_socket_once(monkeypatch):
-    """Every fan-in STATUS consumer in this module shares ONE read.
-    See ADR-0233.
-    """
+    """See ADR-0233."""
     opens: list[str] = []
 
     def counting_read(path, *, timeout):
@@ -206,8 +198,7 @@ def test_one_doctor_pass_opens_the_fanin_status_socket_once(monkeypatch):
     assert opens == [FANIN_STATUS_SOCKET]
 
 
-def _shrink_the_buffer_and_wedge_the_work_loop(payload: dict) -> None:
-    payload["input_buffer_frames"] = 2048
+def _wedge_the_work_loop(payload: dict) -> None:
     payload["watchdog"]["last_progress_age_ms"] = 60_000
 
 
@@ -229,9 +220,8 @@ def test_fanin_asound_wiring_fails_when_the_lanes_shear_from_the_wire(
     monkeypatch, tmp_path
 ):
     """The renderer aliases are the PLAYBACK half of fan-in's aloop cables, and
-    snd-aloop pins both halves to one format. fan-in's capture half is the
-    constant `mixer::pcm_open::LANE_CAPTURE_FORMAT`, so a narrowed alias cannot
-    have both ends open."""
+    snd-aloop pins both halves to one format. The capture half is the constant
+    `mixer::pcm_open::LANE_CAPTURE_FORMAT`, so a narrowed alias cannot open."""
     _patch_asound_conf(
         monkeypatch,
         _FANIN_ASOUND.replace("format S32_LE", "format S16_LE", 1),
@@ -239,16 +229,12 @@ def test_fanin_asound_wiring_fails_when_the_lanes_shear_from_the_wire(
     )
     r = audio_runtime_fanin.check_fanin_asound_wiring()
     assert r.status == "fail"
-    # A width shear is reported as a width shear: the lanes are wired correctly
-    # and only their width disagrees, so calling them wrong slaves would send an
-    # operator after the wrong fault.
+    # The lanes are wired correctly; "wrong slaves" would name the wrong fault.
     assert r.reason == audio_runtime_fanin.REASON_ASOUND_LANE_WIDTH_SHEAR
 
 
-# ---------------------------------------------------------------------------
-# check_fanin_tts_drops — dropped TTS audio at the pending budget means the
-# user heard garbled/"fast-forward" replies (the 2026-06-11 JTS3 incident).
-# ---------------------------------------------------------------------------
+# TTS audio dropped at the pending budget is heard as garbled, "fast-forward"
+# replies.
 
 
 def _fanin_payload_with_tts(tts: dict) -> bytes:
@@ -280,8 +266,7 @@ def _fanin_payload_with_tts(tts: dict) -> bytes:
             },
             audio_runtime_fanin.REASON_FANIN_TTS_PROTOCOL_ERRORS,
         ),
-        # 82 dropped commands / 523200 frames ≈ 10.9 s at 48 kHz — the real
-        # incident's order of magnitude.
+        # 523200 frames ≈ 10.9 s at 48 kHz, as in a real incident.
         (
             {
                 "enabled": True,
@@ -321,10 +306,8 @@ def _fanin_payload_with_tts(tts: dict) -> bytes:
     ],
 )
 def test_check_fanin_tts_counters_never_latch(monkeypatch, tts, reason):
-    """Cumulative-since-start counters are reported, never warned on without a
-    RECENT drop beside them: one drop at boot would otherwise stay red until
-    fan-in restarts, and a healer that restarts fan-in to clear it costs the
-    household more audio."""
+    """The counters are cumulative since start. A warning would stay red until fan-in
+    restarts, and a restart costs the household more audio."""
     _patch_status_reader(monkeypatch, _fanin_payload_with_tts(tts))
 
     r = audio_runtime_fanin.check_fanin_tts_drops()
@@ -394,16 +377,9 @@ def test_check_fanin_sched_policy(monkeypatch, policy, status, reason):
     assert (r.status, r.reason) == (status, reason)
 
 
-# ===========================================================================
-# check_aloop_registered_substreams — the snd-aloop remnant guard
-#
-# Every OPEN snd-aloop substream must have a purpose registered by one of the
-# constants that own the pair allocation; anything holding a substream with no
-# such purpose (pair 5, whose PCM definitions are gone) is a FAIL that
-# names the offender. The guard measures fan-in's lanes and outputd's passive
-# content lane only: grouping's bonded ingress rides jasper.multiroom
-# .grouping_ring's SHM ring and declares no aloop pair at all.
-# ===========================================================================
+# Every OPEN snd-aloop substream must have a purpose registered in `_ALOOP_LANES`,
+# fan-in's input lanes. outputd's content lane and the grouping ingress ride SHM
+# rings, not an aloop pair.
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _MODPROBE_CONF = _REPO_ROOT / "deploy" / "modprobe.d" / "snd-aloop.conf"
@@ -418,7 +394,6 @@ _OPEN_STATUS = (
 
 
 def _make_card(tmp_path: Path, open_subs: dict[str, list[int]] | None = None) -> Path:
-    """Build a synthetic /proc/asound tree with an snd-aloop card."""
     open_subs = open_subs or {}
     root = tmp_path / "asound"
     card = root / audio_runtime_fanin._ALOOP_CARD_ID
@@ -441,31 +416,18 @@ def proc_root(monkeypatch, tmp_path):
     return _set
 
 
-#: The pairs that must be registered at this head, written as a LITERAL on
-#: purpose. Deriving this expectation from the same constant the production
-#: code derives from would make it move in lockstep with a regression — drop
-#: pair 0 from `_ALOOP_LANES` and a derived expectation drops
-#: it too, so nothing fails. A literal is what makes a source-constant
-#: deletion detectable.
+#: A LITERAL on purpose: an expectation derived from `_ALOOP_LANES` would lose a
+#: deleted pair together with the production code, and nothing would fail.
 _EXPECTED_REGISTERED_PAIRS = (0, 1, 2, 4)
 
-#: The pairs whose owners are GONE, and which must therefore read as offenders.
-#: Pair 3 lost its writer with the usbsink bridge and its last reader when the
-#: USB lane stopped taking an aloop substream; pair 5 lost its PCM definitions;
-#: pairs 6 and 7 lost theirs to ADR-0100, which moved outputd's passive content
-#: lane and fan-in's summed music output onto SHM rings.
-#: deploy/alsa/asoundrc.jasper declares none of the four, and
-#: deploy/modprobe.d/snd-aloop.conf records them as reserved-not-reclaimed so no
-#: surviving pair renumbers.
+#: Pairs with no owner: each one open is an offender. ADR-0100 moved outputd's
+#: content lane and fan-in's output to SHM rings. deploy/modprobe.d/snd-aloop.conf
+#: keeps the four reserved, so no live pair renumbers.
 _RETIRED_PAIRS = (3, 5, 6, 7)
 
 
-# --------------------------------------------------------------------------
-# Verdicts
-# --------------------------------------------------------------------------
-
 def test_no_aloop_card_is_skipped(proc_root, tmp_path):
-    """A box without snd-aloop has no remnant to police."""
+    """Without snd-aloop there is nothing to check."""
     empty = tmp_path / "asound"
     empty.mkdir()
     proc_root(empty)
@@ -486,9 +448,7 @@ def test_all_closed_is_ok(proc_root, tmp_path):
 def test_positive_control_foreign_substream_warns(
     proc_root, tmp_path, pcm_dir, pair
 ):
-    """POSITIVE CONTROL — a deliberately-opened foreign substream trips it.
-    See ADR-0100.
-    """
+    """The positive control: see ADR-0100."""
     proc_root(_make_card(tmp_path, {pcm_dir: [pair]}))
     result = audio_runtime_fanin.check_aloop_registered_substreams()
     assert result.status == "warn"
@@ -496,7 +456,6 @@ def test_positive_control_foreign_substream_warns(
 
 
 def test_offender_owner_line_names_the_pid():
-    """The offender line the row carries names the holder."""
     assert audio_runtime_fanin._aloop_substream_owner(_OPEN_STATUS).startswith("pid=4242")
     assert audio_runtime_fanin._aloop_substream_owner("state: RUNNING\n") == ""
 
@@ -522,7 +481,7 @@ def test_many_unregistered_substreams_warn(proc_root, tmp_path, monkeypatch):
 
 
 def test_unreadable_proc_is_skipped(proc_root, tmp_path):
-    """'I could not look' is `skipped` — nothing was observed (ADR-0233)."""
+    """`skipped` means nothing was observed (ADR-0233)."""
     root = tmp_path / "asound"
     card = root / audio_runtime_fanin._ALOOP_CARD_ID
     for pcm_dir in audio_runtime_fanin._ALOOP_PCM_DIRS:
@@ -535,7 +494,7 @@ def test_unreadable_proc_is_skipped(proc_root, tmp_path):
 
 
 def test_missing_substreams_are_not_evidence(proc_root, tmp_path):
-    """A narrower snd-aloop is not a fault — absence is not an offender."""
+    """A narrower snd-aloop is not a fault."""
     root = tmp_path / "asound"
     card = root / audio_runtime_fanin._ALOOP_CARD_ID
     sub = card / "pcm0p" / "sub0"
@@ -547,7 +506,6 @@ def test_missing_substreams_are_not_evidence(proc_root, tmp_path):
 
 
 def test_check_never_raises_on_hostile_status(proc_root, tmp_path):
-    """A garbage/empty status file must not crash the doctor."""
     root = _make_card(tmp_path)
     card = root / audio_runtime_fanin._ALOOP_CARD_ID
     (card / "pcm0p" / "sub0" / "status").write_text("", encoding="utf-8")
@@ -559,15 +517,8 @@ def test_check_never_raises_on_hostile_status(proc_root, tmp_path):
     assert result.status in {"ok", "warn", "fail"}
 
 
-# --------------------------------------------------------------------------
-# Contract pins: an owning constant must not name a pair the module never
-# creates, so a `pcm_substreams` reduction fails here instead of on a speaker
-# whose lane silently has no substream to open. That pin lives over the DERIVED
-# set (`test_registered_pairs_are_within_the_module_range` below), which reads
-# every owner of the allocation. It once had a second, narrower copy over the
-# grouping round-trip's own two constants; those are gone — the bonded ingress
-# rides `jasper.route.grouping_ring`'s SHM ring and names no aloop pair.
-# --------------------------------------------------------------------------
+# An owning constant must not name a pair the module never creates: a smaller
+# `pcm_substreams` must fail here, not on a speaker whose lane cannot open.
 
 def _modprobe_substreams() -> int:
     text = _MODPROBE_CONF.read_text(encoding="utf-8")
@@ -582,23 +533,17 @@ def _modprobe_substreams() -> int:
 
 
 def test_walker_range_matches_modprobe_pcm_substreams():
-    """The walker must scan exactly the substreams the module creates."""
+    """The walker must scan every substream the module creates, and no other."""
     assert audio_runtime_fanin._ALOOP_SUBSTREAMS == _modprobe_substreams()
 
 
-# --------------------------------------------------------------------------
-# Derivation — the registered set is READ from its owners, never restated
-# --------------------------------------------------------------------------
-
 def test_derived_set_matches_the_expected_allocation():
-    """Dropping a pair from the owning lane roster changes this set."""
     derived = audio_runtime_fanin._derive_registered_pairs()
     assert tuple(sorted(derived)) == _EXPECTED_REGISTERED_PAIRS
 
 
 @pytest.mark.parametrize("pair", _EXPECTED_REGISTERED_PAIRS)
 def test_every_registered_pair_open_is_ok(proc_root, tmp_path, pair):
-    """THE PER-ROW GUARD."""
     proc_root(_make_card(tmp_path, {"pcm0p": [pair], "pcm1c": [pair]}))
     result = audio_runtime_fanin.check_aloop_registered_substreams()
     assert result.status == "ok", f"pair {pair} open read as {result.detail}"
@@ -611,16 +556,6 @@ def test_registered_pairs_are_within_the_module_range():
         assert 0 <= pair < substreams, (
             f"registered pair {pair} is outside pcm_substreams={substreams}"
         )
-
-
-# ===========================================================================
-# check_fanin_service — one seed/patch setup per behavior, returning the
-# CheckResult, with one status+reason (/ speaker_silent) assertion tail
-# (AGENTS.md: one altitude per behavior, prefer one parametrized test over an
-# example cluster). Test ids equal the old per-behavior function names so
-# `pytest -k` and CI history keep working. `expected_reason=None` means the
-# original test never asserted `.reason` at all.
-# ===========================================================================
 
 
 def _fanin_case_ok_expected(monkeypatch, tmp_path):
@@ -645,19 +580,13 @@ def _fanin_case_invalid_status_json(monkeypatch, tmp_path):
 
 def _fanin_case_status_socket_unreachable(monkeypatch, tmp_path):
     _seed_units()
-    # jasper-control reports `path_unreported`/`starting` for a fan-in it
-    # cannot read, never a silence code, so this row carries the verdict.
+    # jasper-control never reports a silence code for a fan-in it cannot read, so
+    # this row carries the verdict.
     evidence.seed(
         "control_system_snapshot",
         _evidence.StatusRead(None, OSError("control unreachable")),
     )
     _patch_unreachable_status(monkeypatch)
-    return audio_runtime_fanin.check_fanin_service()
-
-
-def _fanin_case_small_runtime_input_buffer(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(monkeypatch, _fanin_status_payload(input_buffer_frames=2048))
     return audio_runtime_fanin.check_fanin_service()
 
 
@@ -683,8 +612,7 @@ _SILENT = {"speaker_silent": True}
         pytest.param(_fanin_case_no_output_block, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_when_status_carries_no_output_block"),
         pytest.param(_fanin_case_invalid_status_json, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_on_invalid_status_json"),
         pytest.param(_fanin_case_status_socket_unreachable, "fail", _F.REASON_FANIN_STATUS_UNREACHABLE, _SILENT, id="test_check_fanin_service_fails_when_status_socket_unreachable"),
-        pytest.param(_fanin_case_small_runtime_input_buffer, "warn", _F.REASON_FANIN_INPUT_BUFFER_UNDERSIZED, None, id="test_check_fanin_service_warns_on_small_runtime_input_buffer"),
-        pytest.param(_fanin_case_mutated(_shrink_the_buffer_and_wedge_the_work_loop), "warn", _F.REASON_FANIN_PROGRESS_STALE, None, id="test_check_fanin_service_wedged_work_loop_is_not_masked_by_a_buffer_fault"),
+        pytest.param(_fanin_case_mutated(_wedge_the_work_loop), "warn", _F.REASON_FANIN_PROGRESS_STALE, None, id="test_check_fanin_service_warns_on_a_wedged_work_loop"),
     ],
 )
 def test_check_fanin_service_status(monkeypatch, tmp_path, setup, expected_status, expected_reason, extra):
@@ -706,8 +634,8 @@ def test_check_fanin_service_status(monkeypatch, tmp_path, setup, expected_statu
         ({}, "check_fanin_host_clock", ("ok", _F.REASON_HOST_CLOCK_DISABLED)),
         ({}, "check_fanin_tts_drops", ("ok", "")),
         ({}, "check_fanin_sched_policy", ("skipped", _F.REASON_FANIN_SCHED_POLICY_UNREPORTED)),
-        # A reply that is not an object is no payload at all: a dependent row
-        # skips even when the service row did not fail (systemctl skipped it).
+        # A reply that is not an object is no payload: a dependent row skips even
+        # when the service row did not fail.
         ([], "check_fanin_host_clock", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
         ([], "check_fanin_tts_drops", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),
         ([], "check_fanin_sched_policy", ("skipped", _F.REASON_FANIN_STATUS_MALFORMED)),

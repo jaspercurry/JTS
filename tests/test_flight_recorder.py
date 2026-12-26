@@ -152,7 +152,7 @@ def test_a_log_wrapper_keeps_its_callers_keys_distinct(tmp_path):
     s = io.StringIO()
     ring = fr.RingFlushHandler(10, s)
     store = ConversationStore(str(tmp_path / "conversations.db"))
-    logger = logging.getLogger("jasper.conversation_history")
+    logger = logging.getLogger("jasper.voice.conversation_history")
     logger.addHandler(ring)
     logger.setLevel(logging.DEBUG)
     propagate, logger.propagate = logger.propagate, False

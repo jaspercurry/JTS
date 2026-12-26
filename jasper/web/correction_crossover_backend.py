@@ -67,8 +67,7 @@ def status_payload() -> dict[str, Any]:
         payload["timing"] = timing_status_lines(applied, recent.get("speaker"))
     else:
         payload["timing"] = snapshot["timing"]
-    # v2 session state. Fail-soft: an unreadable v2 state must
-    # never take down the whole status surface.
+    # An unreadable v2 state must never take down the whole status surface.
     try:
         from .correction_crossover_v2_status import crossover_v2_status_block
 

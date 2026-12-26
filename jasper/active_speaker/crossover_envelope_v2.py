@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from .driver_safety import driver_floor_issues
-from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
+from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
 from jasper.platform.json_fields import as_mapping
 from .measurement_programs import PROGRAM_ROWS, PURPOSE_SPEAKER, preset, run_purpose
 from .measurement_view import round_capture, run_door
@@ -201,6 +201,8 @@ def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
             action = dict(spec.own_action) if spec.own_action else {
                 "id": "speaker_setup", "label": "Back to speaker setup", "href": "/sound/speaker/",
             }
+            if not live and action["href"] == CROSSOVER_PAGE_PATH:
+                action = None
         elif spec.template == TEMPLATE_SESSION_RESTART:
             action = {**_reset_action(), "id": "restart_session"}
         elif spec.template == TEMPLATE_FIX_AND_RETRY and code not in NON_RETRIABLE_CODES:

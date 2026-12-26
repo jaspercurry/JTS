@@ -55,15 +55,14 @@ LIVE_DRAFT_UNAVAILABLE_LOG_INTERVAL_SEC = 30.0
 _live_draft_unavailable_log_at: dict[str, float] = {}
 
 
-# Profile Apply and the split EQ/setup settings pages both replace the live DSP
-# graph from persisted Sound state. Serialize their fresh reads, durable writes,
-# and live side effects so the final profile, settings, and graph describe one
-# ordered result instead of interleaving browser saves.
+# Profile Apply and the EQ/setup settings pages both replace the live DSP graph from
+# persisted Sound state: one lock over fresh read, durable write and live side
+# effects keeps the final profile, settings and graph one ordered result.
 _sound_state_write_lock = threading.Lock()
 _LAST_DSP_APPLY_SNAPSHOT_UNSET = object()
-# "Nobody probed the loaded graph on this response" — distinct from "probed,
-# and it can host EQ", so a payload built without a live CamillaDSP read never
-# claims the /sound/eq/ editor is usable.
+# "Nobody probed the loaded graph on this response", distinct from "probed, and it
+# can host EQ", so a payload built without a live CamillaDSP read never claims the
+# /sound/eq/ editor is usable.
 _EQ_CARRIER_NOT_PROBED = object()
 _SOUND_SETTINGS_FIELDS = frozenset({
     "headroom_trim_db",
@@ -107,8 +106,7 @@ def _state_payload(
         "profile": profile.to_dict(),
         "curves": curve_payload(),
         "headroom_db": estimate_headroom_db(profile),
-        # 0 when the profile is disabled (bypass) OR flat (no active filters).
-        # The page opens on Off vs Saved based on this.
+        # 0 when the profile is disabled OR flat: the page opens on Off or Saved by it.
         "filter_count": len(build_sound_filters(profile)),
         "sound_settings": settings.to_dict(),
         "output_trim_db": _output_trim(profile, settings),
@@ -125,14 +123,10 @@ def _state_payload(
             "headroom_trim_max_db": HEADROOM_TRIM_MAX_DB,
             "volume_floor_min_db": VOLUME_FLOOR_MIN_DB,
             "volume_floor_max_db": VOLUME_FLOOR_MAX_DB,
-            # One owner (volume_curve.DEFAULT_VOLUME_FLOOR_DB, re-exported via
-            # sound.settings) → this payload → the page's reset control.
             "volume_floor_default_db": DEFAULT_VOLUME_FLOOR_DB,
         },
         "last_dsp_apply": last_dsp_apply,
         "dsp_write_epoch": dsp_write_epoch_from_state(last_dsp_apply),
-        # Whether the LOADED graph can host preference EQ, so /sound/eq/ can be
-        # a page state rather than a status line after a save is refused.
         "eq_carrier": (
             {"status": "unknown"}
             if eq_block is _EQ_CARRIER_NOT_PROBED
@@ -181,9 +175,8 @@ async def _apply_profile(
     config_dir: str | Path,
     camilla_factory: Callable[[], Any] = _camilla,
 ) -> dict[str, Any]:
-    # Settings Apply uses this same ordering boundary. Read settings only after
-    # entering it, then keep the durable profile write and live graph/trim emit
-    # together so neither operation can finish with the other's stale half.
+    # Read settings only after entering the lock, and keep the profile write and the
+    # live emit together, so neither can finish with the other's stale half.
     with _sound_state_write_lock:
         settings = load_sound_settings()
         apply_state, out_path, stamped = await _load_profile_config(
@@ -212,9 +205,8 @@ async def _apply_profile(
         config=out_path,
         op_id=apply_state.op_id,
     )
-    # Previews and the optional library are assembled outside the ordering
-    # boundary; the captured settings keep the response coherent with the DSP
-    # transaction without holding the lock across unrelated file I/O.
+    # Outside the lock: unrelated file I/O. The captured settings keep the response
+    # coherent with the DSP transaction.
     payload = _state_payload(
         stamped,
         library_path=library_path,
@@ -230,12 +222,10 @@ async def _apply_profile(
 
 
 def _carrier_refusal(exc: BaseException):
-    """Return the ``CarrierCannotHostEq`` behind ``exc`` if the loaded
-    CamillaDSP graph refused to host preference EQ, else ``None``.
+    """Return the ``CarrierCannotHostEq`` behind ``exc``, else ``None``.
 
-    A refusal arrives RAW from the live-draft path and the durable path's
-    pre-lock fast-check, and wrapped as ``DspApplyError`` (its ``__cause__``)
-    from the durable path's in-lock re-check in a concurrent-swap race. Both
+    It arrives raw from the live-draft path and the durable path's pre-lock check,
+    and as the ``__cause__`` of a ``DspApplyError`` from the in-lock re-check. Both
     map to a typed 200 body instead of a 502.
     """
     from jasper.sound.graph_carrier import CarrierCannotHostEq
@@ -258,16 +248,12 @@ async def _apply_settings(
 ) -> dict[str, Any]:
     """Merge global sound settings, then make the merged state live.
 
-    EQ and Setup share the one aggregate ``SoundSettings`` file and each page
-    posts only the fields it owns, so this fresh-reads and merges recognized
-    fields while holding one process-local lock through the durable save, DSP
-    re-emit, volume reconciliation, and response snapshots. The profile content
-    is not re-stamped or re-persisted. A full ``SoundSettings`` is also accepted
-    for internal callers and tests. A failed live re-apply returns the saved
-    state with a ``warning`` rather than reverting a setting already kept.
-    The floor never reaches the graph (``output_trim_db`` ignores it), so a save
-    of it alone re-emits nothing and needs no DSP writer lock, and only a
-    changed floor reconciles the fader (ADR-0368).
+    EQ and Setup share the one ``SoundSettings`` file and each page posts only the
+    fields it owns, so this merges the recognized fields into a fresh read under the
+    lock. A failed live re-apply returns the saved state with a ``warning`` rather
+    than reverting a setting already kept. The floor never reaches the graph
+    (``output_trim_db`` ignores it), so a save of it alone re-emits nothing and needs
+    no DSP writer lock, and only a changed floor reconciles the fader (ADR-0368).
     """
     raw_changes = changes.to_dict() if isinstance(changes, SoundSettings) else changes
     recognized = {
@@ -311,8 +297,7 @@ async def _apply_settings(
                 logger.exception("sound settings re-apply failed")
                 warning = f"Saved, but applying to the speaker failed: {e}"
             else:
-                # The same typed body /apply and /live-draft return, so the
-                # settings card branches on one shape instead of parsing prose.
+                # The typed body /apply and /live-draft return too.
                 log_event(
                     logger,
                     "sound.eq_blocked",
@@ -334,8 +319,7 @@ async def _apply_settings(
                 f"volume change: {e}"
             )
 
-        # Capture the response's live-state anchor after every side effect,
-        # still serialized; rendering happens outside the boundary.
+        # Read after every side effect, still under the lock.
         if apply_result is not None:
             apply_state, out_path, _ = apply_result
             last_dsp_apply_snapshot = apply_state.to_dict()
@@ -395,14 +379,8 @@ async def _live_draft_profile(
 ) -> dict[str, Any]:
     """Load a bounded preference-EQ draft into the active Camilla config.
 
-    The low-latency editing path: no profile persistence, no config-file
-    pointer change, no shared apply-state mutation. The durable Save/Apply path
-    is `_apply_profile`, which writes a validated YAML file and records
-    rollback state.
-
-    Returns only `live_status` and `dsp_write_epoch` — the browser reads
-    nothing else from this response (`runLiveDraft` in
-    `deploy/assets/sound-profile/js/main.js`).
+    The low-latency editing path: no profile persistence, no config-file pointer
+    change, no shared apply-state mutation. `_apply_profile` is the durable one.
     """
     from jasper.camilla.apply import dsp_write_epoch, dsp_writer_lock
     from jasper.route.ring_wire import capture_kwargs_for_coupling
@@ -412,18 +390,13 @@ async def _live_draft_profile(
     cam = camilla_factory()
     config_path = Path(config_dir)
     settings = load_sound_settings()
-    # The trim is derived from the SAVED profile, never from the draft, so an
-    # edit cannot move it. Match-loudness makes the trim a function of the
-    # profile's own EQ, so a draft-derived trim would fold into
-    # `active_baseline_headroom`'s VALUE and be written in place — an instant,
-    # un-ducked, full-spectrum level step mid-drag. The durable save realises
-    # the change instead, once and on the same rule (ADR-0219). `settings` is
-    # still re-read above, so a settings-page change to headroom_trim_db or
-    # match_loudness does move the trim, at one swap; the property this buys
-    # is only "not draft-derived". Safe because the trim is comfort accounting,
-    # not a clip guard — `devices.volume_limit` stays the hard ceiling regardless
-    # (`jasper.camilla.stereo_prefix`). The cost is that match-loudness stops
-    # tracking the draft until save.
+    # The trim is derived from the SAVED profile, never from the draft.
+    # Match-loudness makes the trim a function of the profile's own EQ, so a
+    # draft-derived trim would be written in place: an instant, un-ducked,
+    # full-spectrum level step mid-drag. The durable save realises the change once
+    # (ADR-0219); until then match-loudness does not track the draft. The trim is
+    # comfort accounting, not a clip guard: `devices.volume_limit` stays the hard
+    # ceiling.
     output_trim_db = _output_trim(load_profile(profile_path), settings)
     sound_filter_count = len(build_sound_filters(profile))
 
@@ -441,7 +414,7 @@ async def _live_draft_profile(
         )
         return _live_payload(status="unavailable", current_epoch=current_epoch)
 
-    async with dsp_writer_lock(config_path, source="sound_live_draft"):
+    async with dsp_writer_lock(source="sound_live_draft"):
         current_epoch = dsp_write_epoch()
         if expected_dsp_write_epoch != current_epoch:
             log_event(
@@ -469,8 +442,7 @@ async def _live_draft_profile(
         method = plan.method
 
         try:
-            # Duck-or-not is decided in jasper.sound.live_edit; an unchanged
-            # graph is not written at all.
+            # Duck-or-not is decided in jasper.sound.live_edit.
             if method != "unchanged":
                 await cam.set_active_config_raw(
                     yaml, best_effort=False, duck=plan.duck,
@@ -490,9 +462,8 @@ async def _live_draft_profile(
             "sound.live_draft",
             result="live",
             method=method,
-            # Empty unless the edit fell back to a ducked pipeline replace, and
-            # then it names the section that moved — the field that explains an
-            # audible fade to whoever reads this line.
+            # Empty unless the edit fell back to a ducked pipeline replace; then it
+            # names the section that moved, which explains an audible fade.
             swap_reason=plan.reason,
             output_trim=f"{output_trim_db:.1f}",
             room_peqs=result.room_peq_count,

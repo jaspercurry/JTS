@@ -30,10 +30,7 @@ from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_t
 
 from tests._log_events import event_fields, parse_event
 
-# The broker's peer-cred auth uses SO_PEERCRED (Linux-only — the broker runs on
-# the Pi). On a macOS dev box the constant is absent, so the server round-trip
-# tests are skipped there; CI on Linux is the source of truth. The pure-helper
-# and client-fallback tests run everywhere.
+# SO_PEERCRED is Linux-only: on macOS the tests that start a real broker skip.
 requires_peercred = pytest.mark.skipif(
     not hasattr(socket, "SO_PEERCRED"),
     reason="SO_PEERCRED is Linux-only (the restart broker runs on the Pi)",
@@ -44,22 +41,15 @@ _CONTROL_UNIT = _REPO / "deploy" / "systemd" / "jasper-control.service"
 
 
 def test_control_unit_declares_broker_runtime_dir():
-    """The broker binds /run/jasper-control/restart.sock; systemd must create
-    that dir (RuntimeDirectory) owned by the unit's user, or the broker can't
-    bind after the user drop."""
+    """After the user drop the broker can bind only in a dir that systemd made for
+    the unit's user."""
     text = _CONTROL_UNIT.read_text()
     assert "RuntimeDirectory=jasper-control" in text
-    # The default socket path lives under that runtime dir.
     assert restart_broker.DEFAULT_SOCKET_PATH.startswith("/run/jasper-control/")
 
 
-# --------------------------------------------------------------------------
-# Pure helpers: verb vocabulary, unit normalization, allowlist.
-# --------------------------------------------------------------------------
-
-
 def test_verb_vocabulary_is_closed_and_complete():
-    # The exact set the clients use. A new verb must be added deliberately.
+    # A new verb must be added on purpose.
     assert restart_broker.ALLOWED_VERBS == frozenset({
         "restart", "try-restart", "start", "stop", "reset-failed",
         "reboot", "poweroff",
@@ -73,7 +63,7 @@ def test_verb_vocabulary_is_closed_and_complete():
     ("try-restart", True, ["systemctl", "try-restart", "--no-block", "jasper-voice.service"]),
     ("start", True, ["systemctl", "start", "--no-block", "jasper-voice.service"]),
     ("stop", True, ["systemctl", "stop", "--no-block", "jasper-voice.service"]),
-    # reset-failed never takes --no-block even when asked.
+    # reset-failed never takes --no-block.
     ("reset-failed", True, ["systemctl", "reset-failed", "jasper-voice.service"]),
 ])
 def test_build_argv(verb, no_block, expected):
@@ -94,10 +84,8 @@ def test_normalize_unit(raw, normalized):
 
 
 def test_managed_units_excludes_tier_b_reconcilers():
-    """Tier-B reconcilers stay root and must NOT be brokerable — a
-    non-root daemon must never be able to ask the broker to restart the
-    self-healing units that recover Wi-Fi / output hardware / the DAC /
-    the dongle."""
+    """A non-root daemon must not be able to restart the root units that recover
+    Wi-Fi, output hardware and the DAC."""
     tier_b = {
         "jasper-wifi-guardian.service",
         "jasper-wifi-recover.service",
@@ -111,8 +99,7 @@ def test_managed_units_excludes_tier_b_reconcilers():
 
 
 def test_start_only_units_are_not_general_managed_units():
-    """Graph transitions may kick the fixed hardware reconcile helper, but only
-    with `start`; it must not become generally restartable/stoppable through the
+    """These accept `start` only: no client may restart or stop them through the
     broker."""
     assert restart_broker.START_ONLY_UNITS == frozenset({
         "jasper-audio-hardware-reconcile.service",
@@ -127,8 +114,7 @@ def test_start_only_units_are_not_general_managed_units():
 
 
 def test_managed_units_cover_every_routed_client_unit():
-    # Units the wizard / mux / correction client sites send that
-    # no inventory declares — they exist only at their call sites.
+    # Only the client call sites name these units; no inventory declares them.
     must_contain = {
         "jasper-voice.service", "jasper-control.service", "jasper-web.service",
         "jasper-mux.service", "jasper-input.service",
@@ -143,9 +129,8 @@ def test_managed_units_cover_every_routed_client_unit():
 
 @pytest.mark.parametrize("verb", ["restart", "try-restart"])
 def test_local_source_registry_units_are_broker_authorized(verb):
-    """jasper.local_sources.registry is the inventory the /system audio-refresh
-    and follower-park paths restart from, so the broker must authorize every
-    unit it declares."""
+    """The /system audio refresh and the follower park restart units from this
+    registry."""
     declared = set(local_source_park_units())
     declared.update(local_source_audio_refresh_units())
     for lifecycle in local_source_lifecycles():
@@ -162,11 +147,6 @@ def test_local_source_registry_units_are_broker_authorized(verb):
     )
 
 
-# --------------------------------------------------------------------------
-# Server: a real UDS broker on a tmp socket, with subprocess + uid patched.
-# --------------------------------------------------------------------------
-
-
 @dataclass
 class _FakeProc:
     returncode: int = 0
@@ -174,8 +154,8 @@ class _FakeProc:
 
 
 class _InlineThread:
-    """Runs the detached spawn's reaper inline, so its journal line has landed
-    by the time `_spawn_detached` returns."""
+    """Runs the reaper inline, so its journal line has landed when `_spawn_detached`
+    returns."""
 
     def __init__(self, *, target, args, daemon):
         self._target = target
@@ -186,7 +166,7 @@ class _InlineThread:
 
 
 class _FinishedPopen:
-    """Stands in for the detached child: already exited, nothing on stderr."""
+    """A detached child that has already exited, nothing on stderr."""
 
     returncode = 0
 
@@ -195,7 +175,6 @@ class _FinishedPopen:
 
 
 def _record_popen(monkeypatch) -> list[list[str]]:
-    """Capture the argv of every detached spawn instead of running it."""
     spawned: list[list[str]] = []
 
     def fake_popen(argv, **kw):
@@ -208,8 +187,8 @@ def _record_popen(monkeypatch) -> list[list[str]]:
 
 @pytest.fixture
 def broker(tmp_path, monkeypatch):
-    """Start a real broker on a tmp socket. Yields (socket_path, calls)
-    where `calls` records every systemctl argv the broker would run."""
+    """A real broker on a tmp socket. `calls` records every systemctl argv it would
+    run."""
     if not hasattr(socket, "SO_PEERCRED"):
         pytest.skip("SO_PEERCRED is Linux-only (the restart broker runs on the Pi)")
     calls: list[list[str]] = []
@@ -225,7 +204,6 @@ def broker(tmp_path, monkeypatch):
     sock_path = str(tmp_path / "restart.sock")
     server = restart_broker.start_broker(sock_path)
     assert server is not None
-    # serve_forever runs on a daemon thread started by start_broker.
     yield sock_path, calls, rc_holder
     server.shutdown()
     server.server_close()
@@ -251,8 +229,8 @@ def test_happy_path_restart(broker):
 
 
 def test_self_restart_is_queued_after_other_units(broker, monkeypatch):
-    """A wizard restart list may include jasper-control itself. The broker
-    must queue voice/mux first so killing control cannot cancel them."""
+    """The broker lives in jasper-control: to kill it first would cancel the other
+    restarts."""
     sock_path, calls, _ = broker
     popen_calls = _record_popen(monkeypatch)
 
@@ -292,13 +270,10 @@ def test_self_restart_is_queued_after_other_units(broker, monkeypatch):
 
 @pytest.mark.parametrize("verb", ["reboot", "poweroff"])
 def test_power_verbs_run_unit_less_and_detached(broker, monkeypatch, verb):
-    """reboot/poweroff take the box down, so the broker spawns them detached
-    and answers `queued_unconfirmed` — it cannot outlive its own systemctl to
-    report a verdict."""
+    """The broker cannot outlive its own systemctl, so it cannot report a verdict."""
     sock_path, calls, _ = broker
     spawned = _record_popen(monkeypatch)
-    # The peer is this test process; grant it explicitly rather than relying
-    # on the runner's own uid being root or jasper-control.
+    # Grant this test process: its uid may be neither root nor jasper-control.
     monkeypatch.setattr(restart_broker, "_power_verb_uids", lambda: (os.getuid(),))
 
     resp = restart_broker.request_restart(
@@ -306,7 +281,7 @@ def test_power_verbs_run_unit_less_and_detached(broker, monkeypatch, verb):
     )
 
     assert spawned == [["systemctl", verb]]
-    assert calls == []  # never the blocking, waited-on path
+    assert calls == []  # never the blocking path
     assert resp["ok"] is True
     assert resp["status"] == "queued_unconfirmed"
     assert resp["units"] == []
@@ -318,17 +293,15 @@ _WALL_WARNING = (
 
 
 @pytest.mark.parametrize("script,expected_events", [
-    # A polkit/logind denial: nonzero exit, the reason only on stderr.
+    # A polkit/logind denial.
     (
         "import sys; sys.stderr.write('Interactive authentication required\\n');"
         " sys.exit(1)",
         1,
     ),
     ("raise SystemExit(0)", 0),
-    # A HEALTHY `systemctl reboot` under jasper-control's polkit grant: the
-    # grant has no login1.set-wall-message, so systemctl warns on stderr and
-    # still exits 0. Journaling that as a denial would cry wolf on every
-    # successful reboot the household asks for.
+    # A healthy `systemctl reboot`: jasper-control's polkit grant has no
+    # login1.set-wall-message, so systemctl warns on stderr and still exits 0.
     (
         f"import sys; sys.stderr.write({_WALL_WARNING!r} + '\\n'); sys.exit(0)",
         0,
@@ -337,9 +310,8 @@ _WALL_WARNING = (
 def test_the_reaper_journals_only_a_nonzero_detached_spawn(
     monkeypatch, caplog, script, expected_events,
 ):
-    """A detached spawn's rc can never reach the client — reboot/poweroff and
-    the control self-restart answer `queued_unconfirmed` by contract.
-    """
+    """The client never sees the rc of a detached spawn, so the journal is its only
+    trace."""
     monkeypatch.setattr(
         restart_broker, "threading", SimpleNamespace(Thread=_InlineThread),
     )
@@ -354,17 +326,14 @@ def test_the_reaper_journals_only_a_nonzero_detached_spawn(
     ]
     assert len(denials) == expected_events
     if expected_events:
-        # The child's own stderr rode along, i.e. it was piped, not DEVNULL'd.
+        # The child's stderr was piped, not sent to DEVNULL.
         _, fields = parse_event(denials[0].getMessage())
         assert fields["rc"] == "1"
         assert "Interactive authentication required" in fields["detail"]
 
 
 def test_the_reaper_kills_and_journals_a_wedged_detached_child(monkeypatch, caplog):
-    """A detached child that never exits must not hang the reaper thread
-    forever: proc.communicate() carries the broker's own exec ceiling, and a
-    TimeoutExpired kills the child and journals the fact instead of leaking
-    the thread silently."""
+    """A wedged child must not leak the reaper thread silently."""
     killed = []
 
     class _WedgedPopen:
@@ -395,9 +364,6 @@ def test_the_reaper_kills_and_journals_a_wedged_detached_child(monkeypatch, capl
 
 
 def test_a_detached_spawn_does_not_wait_for_its_child(monkeypatch):
-    """The whole point of the detached path is that the broker answers before
-    the transition lands. Reaping stderr must stay off-thread, or a systemctl
-    that hangs holds the reply the broker was spawned detached to protect."""
     release = threading.Event()
     reaped = threading.Event()
 
@@ -415,15 +381,14 @@ def test_a_detached_spawn_does_not_wait_for_its_child(monkeypatch):
         ["systemctl", "reboot"], verb="reboot", units_label="-",
     )
 
-    assert not reaped.is_set()  # returned while the child is still running
+    assert not reaped.is_set()
     release.set()
-    assert reaped.wait(10)      # and the reaper did run, just not inline
+    assert reaped.wait(10)
 
 
 def test_a_detached_spawn_is_session_detached_with_piped_stderr(monkeypatch):
-    """The child may be restarting (or powering off) the broker that spawned
-    it, so it must leave the broker's session or die with it; and its stderr
-    is the reaper's only input, since the rc can never reach the client."""
+    """The child may restart or power off the broker that spawned it, so it must
+    leave the broker's session. Its stderr is the reaper's only input."""
     seen: dict[str, object] = {}
 
     def fake_popen(argv, **kw):
@@ -447,13 +412,11 @@ def test_a_detached_spawn_is_session_detached_with_piped_stderr(monkeypatch):
 
 
 def test_power_verb_is_refused_from_a_non_control_peer(broker, monkeypatch):
-    """Every broker client uid may ask for a unit action; only root and
-    jasper-control may ask for a power verb. polkit grants login1
-    reboot/power-off to jasper-control alone, so jasper-web/mux/voice/input
-    must not reach it through the socket."""
+    """polkit grants login1 reboot/power-off to jasper-control alone; the other
+    broker clients must not get it through the socket."""
     sock_path, calls, _ = broker
     spawned = _record_popen(monkeypatch)
-    # Any uid but the caller's: the peer is neither root nor jasper-control.
+    # Any uid but the caller's.
     monkeypatch.setattr(
         restart_broker, "_power_verb_uids", lambda: (os.getuid() + 1,),
     )
@@ -540,21 +503,20 @@ def test_nonzero_systemctl_surfaces_rc_and_stderr(broker):
     assert resp["ok"] is False
     assert resp["rc"] == 5
     assert "Unit not loaded" in resp["stderr"]
-    assert calls  # it DID attempt the restart
+    assert calls
 
 
 def test_a_peer_that_closes_without_an_answer_is_unavailable(
     tmp_path, monkeypatch,
 ):
-    """The peer accepts and reads the request, then closes without writing."""
-    # Bound relative to a chdir'd tmp_path: an absolute pytest tmp_path blows
-    # AF_UNIX's ~104-char sun_path limit on macOS, where this test also runs.
+    # A relative path: an absolute pytest tmp_path exceeds AF_UNIX's ~104-char limit on
+    # macOS.
     monkeypatch.chdir(tmp_path)
     sock_path = "silent.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(sock_path)
     listener.listen(1)
-    # Bounded so a failure before the client connects can't strand the thread.
+    # A failure before the client connects must not strand the thread.
     listener.settimeout(5)
 
     def accept_read_then_close():
@@ -585,9 +547,7 @@ def _send_late(monkeypatch, answered):
             return super().sendall(data, *args, **kwargs)
 
     class _SocketModuleWithLateSend:
-        """Everything the real socket module has, except a slow-sending
-        socket class.
-        """
+        """The real socket module, except for a slow-sending socket class."""
 
         socket = LateSendingSocket
 
@@ -598,7 +558,7 @@ def _send_late(monkeypatch, answered):
 
 
 def test_a_reply_already_delivered_survives_a_failed_send(tmp_path, monkeypatch):
-    """A failed sendall must not discard an answer the peer already wrote."""
+    """A failed sendall must not discard an answer that the peer already wrote."""
     monkeypatch.chdir(tmp_path)  # AF_UNIX sun_path is ~104 chars on macOS
     sock_path = "denied.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -614,7 +574,7 @@ def test_a_reply_already_delivered_survives_a_failed_send(tmp_path, monkeypatch)
         except OSError:
             return
         try:
-            with conn:  # answer and hang up; never read the request
+            with conn:
                 conn.sendall(b'{"ok": false, "error": "unauthorized peer"}\n')
         finally:
             answered.set()  # the close above is what fails the client's send
@@ -633,9 +593,7 @@ def test_a_reply_already_delivered_survives_a_failed_send(tmp_path, monkeypatch)
 
 
 def test_a_failed_send_with_no_answer_still_raises(tmp_path, monkeypatch):
-    """The recovery above must not swallow a genuine send failure: with
-    nothing to read, the original error still surfaces as BrokerUnavailable
-    rather than degrading into a causeless "empty broker response"."""
+    """The original error must surface, not a causeless "empty broker response"."""
     monkeypatch.chdir(tmp_path)
     sock_path = "silent.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -674,17 +632,15 @@ def test_a_failed_send_with_no_answer_still_raises(tmp_path, monkeypatch):
 def test_a_denied_peer_receives_its_rejection_not_a_broken_pipe(
     tmp_path, monkeypatch,
 ):
-    """The two pre-auth rejections answer from peer credentials alone, so the
-    handler can reply and close before the client's send completes.
-    """
+    """A rejection needs only peer credentials, so the handler can close before the
+    client's send ends."""
     monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {999999})
     sock_path = str(tmp_path / "restart.sock")
     server = restart_broker.start_broker(sock_path)
     assert server is not None
 
-    # Signal from the instance, not the class: socketserver closes the
-    # connection in shutdown_request, after the handler has replied, so this
-    # is the moment the client's send can start failing.
+    # socketserver closes the connection in shutdown_request, after the handler has
+    # replied: from then on the client's send can fail.
     closed = threading.Event()
     real_shutdown_request = server.shutdown_request
 
@@ -709,14 +665,11 @@ def test_a_denied_peer_receives_its_rejection_not_a_broken_pipe(
 
 @requires_peercred
 def test_unauthorized_peer_uid_rejected(tmp_path, monkeypatch):
-    """A peer whose uid is not in the allowlist is refused before any
-    systemctl runs."""
     calls: list[list[str]] = []
     monkeypatch.setattr(
         subprocess, "run",
         lambda argv, **kw: calls.append(list(argv)) or _FakeProc(),
     )
-    # Allow nobody the test runner is (use an impossible uid set).
     monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {999999})
     sock_path = str(tmp_path / "restart.sock")
     server = restart_broker.start_broker(sock_path)
@@ -746,11 +699,6 @@ def test_invalid_json_request_rejected(broker):
     assert calls == []
 
 
-# --------------------------------------------------------------------------
-# Client: BrokerUnavailable + the root fallback.
-# --------------------------------------------------------------------------
-
-
 def test_request_restart_raises_when_socket_absent(tmp_path):
     with pytest.raises(restart_broker.BrokerUnavailable):
         restart_broker.request_restart(
@@ -760,8 +708,6 @@ def test_request_restart_raises_when_socket_absent(tmp_path):
 
 
 def test_manage_units_falls_back_to_direct_systemctl_when_root(tmp_path, monkeypatch):
-    """Broker unreachable + euid 0 -> direct systemctl (the PR1 transition
-    safety net), logged loudly."""
     monkeypatch.setattr(
         restart_broker, "DEFAULT_SOCKET_PATH", str(tmp_path / "absent.sock"),
     )
@@ -783,7 +729,7 @@ def test_manage_units_falls_back_to_direct_systemctl_when_root(tmp_path, monkeyp
 
 
 def test_root_fallback_uses_same_narrow_timeout_exception(tmp_path, monkeypatch):
-    """The transition-only direct path cannot bypass the broker's ceiling."""
+    """The direct path cannot bypass the broker's ceiling."""
     monkeypatch.setattr(
         restart_broker, "DEFAULT_SOCKET_PATH", str(tmp_path / "absent.sock"),
     )
@@ -821,7 +767,7 @@ def test_root_fallback_uses_same_narrow_timeout_exception(tmp_path, monkeypatch)
 
 
 def test_extended_exec_ceilings_are_per_unit_and_per_verb():
-    """Each exemption is exactly one (unit, verb); nothing else is widened."""
+    """Each exemption is exactly one (unit, verb)."""
     assert set(restart_broker._EXTENDED_EXEC_TIMEOUT_CEILING_SEC) == {
         (restart_broker._SOURCE_INTENT_RECONCILE_UNIT, "start"),
         (USB_COUPLING_UNIT, "start"),
@@ -837,7 +783,6 @@ def test_extended_exec_ceilings_are_per_unit_and_per_verb():
         USB_COUPLING_UNIT, "start"
     )
     ordinary = restart_broker._EXEC_TIMEOUT_CEILING_SEC
-    # Every neighbouring shape keeps the ordinary ceiling.
     assert clamp(USB_COUPLING_UNIT, "restart") == ordinary
     assert clamp(USB_COUPLING_UNIT, "start", no_block=True) == ordinary
     assert clamp(
@@ -847,8 +792,6 @@ def test_extended_exec_ceilings_are_per_unit_and_per_verb():
 
 
 def test_manage_units_no_fallback_when_non_root(tmp_path, monkeypatch):
-    """Broker unreachable + non-root -> error dict, never a direct systemctl.
-    This is the post-user-drop behaviour: the broker is the only path."""
     monkeypatch.setattr(
         restart_broker, "DEFAULT_SOCKET_PATH", str(tmp_path / "absent.sock"),
     )
@@ -862,15 +805,13 @@ def test_manage_units_no_fallback_when_non_root(tmp_path, monkeypatch):
     )
     assert resp["ok"] is False
     assert "unavailable" in resp["error"]
-    assert ran == []  # NO direct systemctl when non-root
+    assert ran == []
 
 
 @pytest.mark.parametrize("verb", ["reboot", "poweroff"])
 def test_manage_units_power_verb_fallback_gated_like_the_broker(
     tmp_path, monkeypatch, verb,
 ):
-    """Broker unreachable + a caller that is neither root nor jasper-control
-    -> refused, never a direct `systemctl reboot`/`poweroff`."""
     monkeypatch.setattr(
         restart_broker, "DEFAULT_SOCKET_PATH", str(tmp_path / "absent.sock"),
     )
@@ -888,8 +829,8 @@ def test_manage_units_power_verb_fallback_gated_like_the_broker(
 def test_manage_units_power_verb_fallback_armed_for_jasper_control(
     tmp_path, monkeypatch, verb,
 ):
-    """The one non-root caller polkit actually grants login1
-    reboot/power-off to keeps its dead-broker fallback."""
+    """polkit grants login1 reboot/power-off to jasper-control, so its dead-broker
+    fallback stays."""
     monkeypatch.setattr(
         restart_broker, "DEFAULT_SOCKET_PATH", str(tmp_path / "absent.sock"),
     )
@@ -905,9 +846,6 @@ def test_manage_units_power_verb_fallback_armed_for_jasper_control(
 
 @pytest.mark.parametrize("call", ["request_restart", "manage_units"])
 def test_default_socket_path_is_resolved_at_call_time(call, tmp_path, monkeypatch):
-    """Both client entry points must read DEFAULT_SOCKET_PATH when called, not
-    when defined.
-    """
     monkeypatch.chdir(tmp_path)
     rebound = "rebound.sock"
     monkeypatch.setattr(restart_broker, "DEFAULT_SOCKET_PATH", rebound)
@@ -916,7 +854,7 @@ def test_default_socket_path_is_resolved_at_call_time(call, tmp_path, monkeypatc
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(rebound)
     listener.listen(1)
-    listener.settimeout(5)  # so a failure can never wedge the thread forever
+    listener.settimeout(5)  # a failure can never wedge the thread
     received: list[bytes] = []
 
     def answer_once():
@@ -943,14 +881,13 @@ def test_default_socket_path_is_resolved_at_call_time(call, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("verb,unit", [
-    ("exec", "jasper-voice"),    # outside the closed vocabulary
-    ("reboot", "jasper-voice"),  # in it, but a power verb never takes a unit
-    ("restart", "ssh"),          # allowlisted verb, unit outside MANAGED_UNITS
+    ("exec", "jasper-voice"),  # outside the closed vocabulary
+    ("reboot", "jasper-voice"),  # a power verb never takes a unit
+    ("restart", "ssh"),  # outside MANAGED_UNITS
 ])
 def test_root_fallback_refuses_what_the_broker_would_refuse(
     tmp_path, monkeypatch, caplog, verb, unit,
 ):
-    """The broker's request validation must hold on the fallback path too."""
     monkeypatch.setattr(
         restart_broker, "DEFAULT_SOCKET_PATH", str(tmp_path / "absent.sock"),
     )
@@ -962,9 +899,8 @@ def test_root_fallback_refuses_what_the_broker_would_refuse(
         resp = restart_broker.manage_units(unit, verb=verb, timeout=0.5)
 
     assert resp["ok"] is False
-    assert ran == []  # never reached systemctl
-    # …and says so in the journal, exactly as the broker path does — a refusal
-    # nobody can see is how the fallback drifted out of the allowlist before.
+    assert ran == []
+    # A silent refusal hides a drift from the allowlist.
     assert [
         r for r in caplog.records
         if getattr(r, "jasper_event", "") == "restart_broker.denied"
@@ -993,7 +929,7 @@ def test_operation_ceiling_preserves_reconciler_budgets(timeout, reset_failed, b
 def test_reset_then_manage_runs_the_action_whatever_the_reset_did(
     monkeypatch, reset_ok,
 ):
-    """The single owner of "clear the budget, then act anyway"."""
+    """The one owner of "clear the budget, then act anyway"."""
     calls: list[tuple[str, str, bool, float]] = []
 
     def fake_manage(*units, verb="restart", reason="", no_block=True, timeout=5.0):
@@ -1019,39 +955,30 @@ def test_reset_then_manage_runs_the_action_whatever_the_reset_did(
 
 
 def test_manage_units_prefers_broker_over_fallback(broker, monkeypatch):
-    """When the broker IS reachable, manage_units uses it and never touches
-    the direct path — even as root."""
     sock_path, calls, _ = broker
     monkeypatch.setattr(restart_broker, "DEFAULT_SOCKET_PATH", sock_path)
     monkeypatch.setattr(os, "geteuid", lambda: 0)
-    # The root fallback runs the same argv, so a failed broker call must not
-    # reach it unseen.
+    # The root fallback runs the same argv, so it must not be reached unseen.
     monkeypatch.setattr(
         restart_broker, "_direct_systemctl",
         lambda *a, **k: pytest.fail("reached the direct systemctl fallback"),
     )
     resp = restart_broker.manage_units("jasper-mux", verb="restart")
     assert resp["ok"] is True
-    # Positive proof of provenance: only the broker's reply carries `status`
-    # (_direct_systemctl returns ok/action/units/rc/stderr and nothing else).
+    # Only the broker's reply carries `status`.
     assert resp["status"] == "confirmed"
-    # Exactly one call, made by the broker (not a fallback duplicate).
     assert calls == [["systemctl", "restart", "--no-block", "jasper-mux.service"]]
 
 
-# --------------------------------------------------------------------------
-# exec-timeout bound: the client's timeout becomes the broker's systemctl
-# exec bound (clamped), and the client waits a margin past it — so a blocking
-# restart can't outlive the client's wait, and no client can pin a broker
-# thread past the hard ceiling.
-# --------------------------------------------------------------------------
+# The client's timeout becomes the broker's systemctl exec bound (clamped), and the
+# client waits a margin past it.
 
 
 @pytest.mark.parametrize("raw,expected", [
-    (None, restart_broker._DEFAULT_EXEC_TIMEOUT_SEC),    # missing -> default
-    ("not-a-number", restart_broker._DEFAULT_EXEC_TIMEOUT_SEC),  # junk -> default
-    (0.1, 1.0),                                           # clamped up to the floor
-    (12.0, 12.0),                                         # in-range passthrough
+    (None, restart_broker._DEFAULT_EXEC_TIMEOUT_SEC),
+    ("not-a-number", restart_broker._DEFAULT_EXEC_TIMEOUT_SEC),
+    (0.1, 1.0),
+    (12.0, 12.0),
     (370.0, restart_broker._EXEC_TIMEOUT_CEILING_SEC),
     (9999, restart_broker._EXEC_TIMEOUT_CEILING_SEC),
 ])
@@ -1112,9 +1039,8 @@ def test_extended_timeout_requires_exact_blocking_source_intent_start(
 
 @requires_peercred
 def test_broker_bounds_systemctl_to_client_exec_timeout(tmp_path, monkeypatch):
-    """request_restart(timeout=T) makes the broker run systemctl with that
-    bound (clamped to the ceiling), so its verdict always lands before the
-    client's socket — which waits T + margin — gives up."""
+    """The broker's verdict lands before the client's socket, which waits T + margin,
+    gives up."""
     seen: dict[str, float | None] = {}
 
     def fake_run(argv, **kwargs):
@@ -1131,19 +1057,15 @@ def test_broker_bounds_systemctl_to_client_exec_timeout(tmp_path, monkeypatch):
             timeout=7.0, socket_path=sock_path,
         )
         assert resp["ok"] is True
-        assert seen["timeout"] == 7.0  # client's timeout became the exec bound
+        assert seen["timeout"] == 7.0
 
-        # A normal over-ceiling request is clamped to the 120-second global
-        # bound, not the source-intent exception.
         restart_broker.request_restart(
             "jasper-voice.service", verb="restart", no_block=False,
             timeout=9999, socket_path=sock_path,
         )
         assert seen["timeout"] == restart_broker._EXEC_TIMEOUT_CEILING_SEC
 
-        # The parsed broker request grants the extended bound only to the exact
-        # blocking
-        # source-intent start shape.
+        # Only this exact blocking start gets the extended bound.
         restart_broker.request_restart(
             "jasper-source-intent-reconcile.service",
             verb="start",
@@ -1168,14 +1090,9 @@ def test_broker_bounds_systemctl_to_client_exec_timeout(tmp_path, monkeypatch):
         server.server_close()
 
 
-# ---------- _restart_unit: routes through the restart broker ----------
-# Regression for the 2026-06-24 jts.local follower reboot: six /grouping/set
-# POSTs from the leader in 44 s each restarted jasper-outputd; with no
-# reset-failed the 6th tripped outputd's StartLimitBurst and systemd escalated
-# to StartLimitAction=reboot, rebooting the Pi from deliberate config churn.
-# restart_broker.reset_then_manage now owns that reset-before-restart
-# sequencing and the unit/verb allowlist (#4816); these pins cover only that
-# reconcile.py wires each call site into it with the right unit/verb/no_block.
+# Restarts without reset-failed trip outputd's StartLimitBurst, and
+# StartLimitAction=reboot then reboots the Pi. reset_then_manage owns the sequence
+# (#4816); these tests cover only the wiring.
 
 
 @pytest.mark.parametrize(
@@ -1198,9 +1115,6 @@ def test_broker_bounds_systemctl_to_client_exec_timeout(tmp_path, monkeypatch):
 def test_restart_unit_routes_through_broker(
     monkeypatch, unit, no_block, active_only, expected_verb,
 ):
-    """Each call site asks the broker to reset-failed the target FIRST, then
-    run the verb/no_block/timeout combination it selected — reconcile.py no
-    longer builds a systemctl argv of its own."""
     from jasper.platform import restart_broker as rb
 
     calls: list[tuple[str, str, bool, float]] = []
@@ -1228,9 +1142,6 @@ def test_restart_unit_routes_through_broker(
 
 
 def test_restart_unit_surfaces_broker_refusal(monkeypatch, caplog):
-    """A broker-side refusal (crash budget, allowlist, unreachable broker)
-    reaches the caller as the same False a direct-systemctl failure used to,
-    still observable in the journal."""
     from jasper.platform import restart_broker as rb
 
     def fake_manage_units(*units, verb="restart", **_kw):

@@ -178,7 +178,7 @@ def _production_seams(tmp_path, monkeypatch, program, readmit):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", aplay)
     seams = bind_program_playback_seams(
         _LiveGraph(), artifact=SimpleNamespace(sha256=hashlib.sha256(_ADMITTED).hexdigest()),
-        config_dir=str(tmp_path), program=program, wav_path=str(wav_path), topology=object(),
+        program=program, wav_path=str(wav_path), topology=object(),
         safety_profile={}, role_targets={}, session_volume_db=-65.0, graph_yaml="program: graph\n",
     )
     return seams, wav_path, played

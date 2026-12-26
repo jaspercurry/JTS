@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the shared CamillaDSP graph-safety primitives."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -15,8 +13,8 @@ from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
 
 MUTE_GAIN = -120.0
 
-# An emitted-dialect graph: out0 hard-muted+wired, out1 unmuted tweeter wrapped
-# by protective HP + limiter and its own (unmuted) commission mute.
+# out0 is hard-muted and wired. out1 is an unmuted tweeter behind its protective high-pass
+# and limiter.
 EMITTED = """\
 filters:
   as_out0_commission_mute:
@@ -42,8 +40,7 @@ pipeline:
 
 
 def _dict_graph(*, channel_sugar: bool = False) -> dict:
-    """The same graph as a parsed dict, optionally using CamillaDSP's scalar
-    ``channel: N`` single-channel sugar in the pipeline."""
+    """The same graph as a dict; ``channel_sugar`` uses CamillaDSP's scalar ``channel: N``."""
     tw_step = {
         "type": "Filter",
         "names": [
@@ -86,11 +83,6 @@ def _dict_graph(*, channel_sugar: bool = False) -> dict:
     }
 
 
-# --------------------------------------------------------------------------- #
-# Scalar matchers
-# --------------------------------------------------------------------------- #
-
-
 def test_float_matches():
     assert gs.float_matches(-120.0, MUTE_GAIN)
     assert gs.float_matches("-120.0", MUTE_GAIN)
@@ -98,11 +90,6 @@ def test_float_matches():
     assert not gs.float_matches(None, MUTE_GAIN)
     assert not gs.float_matches("nope", MUTE_GAIN)
     assert not gs.float_matches(10**400, MUTE_GAIN)
-
-
-# --------------------------------------------------------------------------- #
-# Adapters: both dialects normalise to an equivalent view
-# --------------------------------------------------------------------------- #
 
 
 def test_adapters_agree_on_the_same_graph():
@@ -143,16 +130,10 @@ def test_camilla_dict_channel_sugar_and_list_equivalent():
     assert gs.pipeline_contains_chain(
         listed, channels={0}, required_names=("as_out0_commission_mute",)
     )
-    # bool is never a channel
     weird = gs.view_from_camilla_dict(
         {"pipeline": [{"type": "Filter", "channel": True, "names": ["x"]}]}
     )
     assert not gs.pipeline_contains_chain(weird, channels={1}, required_names=("x",))
-
-
-# --------------------------------------------------------------------------- #
-# filter_param_matches + pipeline_contains_chain
-# --------------------------------------------------------------------------- #
 
 
 def test_filter_param_matches():
@@ -161,7 +142,6 @@ def test_filter_param_matches():
         view, "as_out0_commission_mute", filter_type="Gain",
         params={"gain": MUTE_GAIN, "mute": True},
     )
-    # wrong type, wrong gain, wrong bool, missing filter all fail
     assert not gs.filter_param_matches(
         view, "as_out0_commission_mute", filter_type="Limiter", params={}
     )
@@ -182,18 +162,15 @@ def test_pipeline_contains_chain_requires_exact_channels():
         view, channels={1},
         required_names=("as_tweeter_protective_hp", "as_tweeter_startup_limiter"),
     )
-    # a name present but on a different channel set must not match
     assert not gs.pipeline_contains_chain(
         view, channels={0}, required_names=("as_tweeter_protective_hp",)
     )
-    # superset of channels must not match an exact-{1} step
     assert not gs.pipeline_contains_chain(
         view, channels={0, 1}, required_names=("as_tweeter_protective_hp",)
     )
 
 
 def _tweeter_hp_view(order: int):
-    """One tweeter output carrying one Linkwitz-Riley high-pass of ``order``."""
     return gs.view_from_camilla_dict(
         {
             "filters": {
@@ -214,8 +191,6 @@ def _tweeter_hp_view(order: int):
 
 
 def _tweeter_guard_view(order: int):
-    """``_tweeter_hp_view`` plus the limiter ``tweeter_guard_present``
-    additionally requires, both wired to the one tweeter output."""
     return gs.view_from_camilla_dict(
         {
             "filters": {
@@ -244,7 +219,7 @@ def _tweeter_guard_view(order: int):
 
 
 def test_the_emitted_graph_is_still_proved_against_the_derived_slope():
-    """#2897's blast-radius floor: the EMIT side did not move."""
+    """See #2897."""
     requirement = {
         "kind": "highpass",
         "cutoff_hz": 1_600.0,
@@ -267,7 +242,8 @@ def test_the_emitted_graph_is_still_proved_against_the_derived_slope():
 
 
 def test_the_l0_emit_gates_enforce_no_slope_above_12_db_per_octave():
-    """Why the topology gate is the ONE place a slope bound is applied."""
+    """These gates accept every order that the emitter can write. The topology prescription and
+    ``protection_requirement_present`` apply the slope bounds."""
     for order in sorted(SUPPORTED_LR_ORDERS):
         assert gs.output_highpass_protected(
             _tweeter_hp_view(order),
@@ -282,7 +258,7 @@ def test_the_l0_emit_gates_enforce_no_slope_above_12_db_per_octave():
             limiter_name="tweeter_limiter",
             limiter_clip_ceiling_db=-3.0,
         )
-    # …and the shape it DOES refuse is below every emittable order.
+    # What it does refuse is below every order that the emitter can write.
     assert not gs.tweeter_guard_present(
         _tweeter_guard_view(1),
         channels={1},
@@ -354,17 +330,11 @@ def test_protection_requirement_allows_only_same_role_grouped_channels():
     )
 
 
-# --------------------------------------------------------------------------- #
-# Mute / unmute invariants (incl. fail-closed L0 cases)
-# --------------------------------------------------------------------------- #
-
-
 def test_hard_mute_requires_both_gain_and_wiring():
     view = gs.view_from_yaml_dict(yaml.safe_load(EMITTED))
     assert gs.output_hard_muted_and_wired(
         view, 0, mute_name="as_out0_commission_mute", mute_gain_db=MUTE_GAIN
     )
-    # out1 is unmuted -> not a hard mute
     assert not gs.output_hard_muted_and_wired(
         view, 1, mute_name="as_out1_commission_mute", mute_gain_db=MUTE_GAIN
     )
@@ -378,7 +348,7 @@ def test_muted_but_unwired_fails_closed():
                 "parameters": {"gain": -120.0, "mute": True},
             }
         },
-        "pipeline": [],  # filter defined but never wired
+        "pipeline": [],  # defined, never wired
     }
     view = gs.view_from_camilla_dict(graph)
     assert not gs.output_hard_muted_and_wired(
@@ -387,16 +357,13 @@ def test_muted_but_unwired_fails_closed():
 
 
 def test_flat_graph_with_no_mutes_fails_closed():
-    # The JTS3 "flat passthrough" shape: no commission mutes at all. Every
-    # output-mute assertion must fail closed -> a flat graph can never be
-    # proven safe for a roleful (tweeter) topology.
+    # Without commission mutes, a flat graph can never be proven safe for a tweeter.
     flat = "filters:\n  flat:\n    type: Gain\n    parameters: { gain: 0.0 }\npipeline:\n  - type: Filter\n    channels: [0, 1]\n    names: [flat]\n"
     view = gs.view_from_yaml_dict(yaml.safe_load(flat))
     assert view.parsed_ok
     assert not gs.output_hard_muted_and_wired(
         view, 1, mute_name="as_out1_commission_mute", mute_gain_db=MUTE_GAIN
     )
-    # the tweeter protective HP + limiter aren't wired either
     assert not gs.pipeline_contains_chain(
         view,
         channels={1},
@@ -405,7 +372,7 @@ def test_flat_graph_with_no_mutes_fails_closed():
 
 
 def test_bool_is_never_a_channel_in_any_adapter():
-    # `bool` subclasses `int`; dropping it can only make a wiring check stricter.
+    # `bool` subclasses `int`.
     bool_channel = {"pipeline": [{"type": "Filter", "channels": [True], "names": ["m"]}]}
     assert not gs.pipeline_contains_chain(
         gs.view_from_camilla_dict(bool_channel), channels={1}, required_names=("m",)
@@ -416,24 +383,13 @@ def test_bool_is_never_a_channel_in_any_adapter():
 
 
 def test_none_in_names_is_dropped_not_stringified():
-    # A null in `names` is dropped, not turned into the string "None".
     camilla = {"pipeline": [{"type": "Filter", "channels": [0], "names": [None, "m"]}]}
     view = gs.view_from_camilla_dict(camilla)
     assert gs.pipeline_contains_chain(view, channels={0}, required_names=("m",))
     assert not gs.pipeline_contains_chain(view, channels={0}, required_names=("None",))
 
 
-# --------------------------------------------------------------------------- #
-# view_from_yaml_dict — runtime_contract's candidate/unknown-graph adapter.
-# Dict-taking (the caller owns the yaml.safe_load, like view_from_camilla_dict);
-# list-only, unlike the sugar-reading view_from_camilla_dict.
-# --------------------------------------------------------------------------- #
-
-
 def test_view_from_yaml_dict_matches_other_adapters_on_emitted():
-    # The emitted fixture, yaml.safe_load-ed, reads the same graph the emitted/
-    # camilla adapters do — and runtime_contract feeds exactly this (its own
-    # safe_load of the candidate text). The invariants hold on the result.
     view = gs.view_from_yaml_dict(yaml.safe_load(EMITTED))
     assert view.parsed_ok
     assert gs.output_hard_muted_and_wired(
@@ -447,10 +403,7 @@ def test_view_from_yaml_dict_matches_other_adapters_on_emitted():
 
 
 def test_view_from_yaml_dict_is_list_only_unlike_camilla_dict():
-    # List-only semantics: scalar `channel: N` sugar is ignored, NOT honoured.
-    # The contrast with view_from_camilla_dict (which DOES read the sugar) is
-    # exactly why runtime_contract must keep using this list-only adapter and not
-    # switch to the camilla-dict one.
+    # runtime_contract must keep this adapter, not the camilla-dict one that reads the sugar.
     sugar = {
         "filters": {"m": {"type": "Gain", "parameters": {"gain": 0.0}}},
         "pipeline": [{"type": "Filter", "channel": 1, "names": ["m"]}],
@@ -465,23 +418,17 @@ def test_view_from_yaml_dict_is_list_only_unlike_camilla_dict():
     assert gs.pipeline_contains_chain(
         gs.view_from_yaml_dict(listed), channels={1}, required_names=("m",)
     )
-    # contrast: view_from_camilla_dict DOES honour the scalar sugar
     assert gs.pipeline_contains_chain(
         gs.view_from_camilla_dict(sugar), channels={1}, required_names=("m",)
     )
 
 
 def test_view_from_yaml_dict_fails_closed_on_non_dict():
-    # runtime_contract pre-validates the dict, but the adapter still fails closed
-    # on a non-mapping — defence in depth for any other caller.
+    # runtime_contract checks for a dict first, but another caller may not.
     assert not gs.view_from_yaml_dict(None).parsed_ok
     assert not gs.view_from_yaml_dict(["a", "b"]).parsed_ok  # a list document
     assert not gs.view_from_yaml_dict("scalar").parsed_ok
 
-
-# --------------------------------------------------------------------------- #
-# tweeter_guard_present — runtime_contract's LOOSE policy
-# --------------------------------------------------------------------------- #
 
 TWEETER_CH = 1
 HP_NAME = "as_tweeter_protective_hp"
@@ -497,7 +444,6 @@ def _tweeter_view(
     include_limiter: bool = True,
     wired: bool = True,
 ) -> gs.GraphView:
-    """A view with the tweeter HP + limiter wired to channel 1, tunable per test."""
     hp_params = (
         {"type": "LinkwitzRileyHighpass", "freq": 1600.0, "order": 4}
         if hp_params is None
@@ -539,28 +485,24 @@ def test_tweeter_guard_accepts_exact_emitter_values():
 
 
 def test_tweeter_guard_loose_tolerances_accepted():
-    # None of these is the emitter's exact shape, and each is fine for the loose
-    # audible-protection policy:
-    assert _guard(  # any positive Fc, not the emitter's exact protective Fc
+    assert _guard(  # any positive Fc
         _tweeter_view(hp_params={"type": "LinkwitzRileyHighpass", "freq": 800.0, "order": 4})
     )
-    assert _guard(  # order >= 2 (not exactly 4)
+    assert _guard(  # order >= 2
         _tweeter_view(hp_params={"type": "LinkwitzRileyHighpass", "freq": 1600.0, "order": 2})
     )
-    assert _guard(  # order absent entirely
+    assert _guard(  # no order
         _tweeter_view(hp_params={"type": "LinkwitzRileyHighpass", "freq": 1600.0})
     )
-    assert _guard(  # clip_limit BELOW the ceiling (more aggressive limiting)
+    assert _guard(  # below the ceiling
         _tweeter_view(limiter_params={"clip_limit": -20.0, "soft_clip": True})
     )
-    assert _guard(  # clip_limit exactly at the ceiling
+    assert _guard(  # at the ceiling
         _tweeter_view(limiter_params={"clip_limit": -12.0, "soft_clip": True})
     )
 
 
 def test_tweeter_guard_loose_differs_from_strict():
-    # Pin that loose really is loose: a view the guard accepts is rejected by an
-    # exact filter_param_matches.
     view = _tweeter_view(
         hp_params={"type": "LinkwitzRileyHighpass", "freq": 800.0, "order": 2},
         limiter_params={"clip_limit": -20.0, "soft_clip": True},
@@ -575,7 +517,7 @@ def test_tweeter_guard_loose_differs_from_strict():
 
 
 def test_tweeter_guard_rejects_bad_highpass():
-    assert not _guard(  # non-positive Fc
+    assert not _guard(  # Fc is not positive
         _tweeter_view(hp_params={"type": "LinkwitzRileyHighpass", "freq": 0.0, "order": 4})
     )
     assert not _guard(
@@ -587,22 +529,20 @@ def test_tweeter_guard_rejects_bad_highpass():
     assert not _guard(  # wrong biquad sub-type
         _tweeter_view(hp_params={"type": "LinkwitzRileyLowpass", "freq": 1600.0, "order": 4})
     )
-    assert not _guard(_tweeter_view(include_hp=False))  # filter absent entirely
+    assert not _guard(_tweeter_view(include_hp=False))
 
 
 def test_tweeter_guard_rejects_bad_limiter():
-    assert not _guard(  # clip_limit ABOVE the ceiling
+    assert not _guard(  # above the ceiling
         _tweeter_view(limiter_params={"clip_limit": -6.0, "soft_clip": True})
     )
-    assert not _guard(  # clip_limit missing
+    assert not _guard(  # no clip_limit
         _tweeter_view(limiter_params={"soft_clip": False})
     )
-    assert not _guard(_tweeter_view(include_limiter=False))  # filter absent entirely
+    assert not _guard(_tweeter_view(include_limiter=False))
 
 
 def test_tweeter_guard_rejects_unwired():
-    # Both filters defined with correct params, but not wired into the pipeline
-    # for the tweeter channel -> fails closed.
     assert not _guard(_tweeter_view(wired=False))
 
 

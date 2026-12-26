@@ -2,17 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""/speaker/ — user-facing renderer display name.
+"""/speaker/ — the name shown in the AirPlay, Spotify Connect, Bluetooth and USB
+Audio pickers.
 
-Single setting: the name shown in AirPlay, Spotify Connect, Bluetooth,
-and USB Audio pickers. This is deliberately separate from
-``JASPER_HOSTNAME``; renaming the speaker does not change the address
-(``JASPER_HOSTNAME``, e.g. ``jts.local``) used to reach it. The hint
-shows this speaker's actual configured hostname, not a hardcoded one.
-
-URL surface (without the /speaker/ prefix):
-  GET  /         page render
-  POST /save     validate, duplicate-check, write state, restart services
+Separate from ``JASPER_HOSTNAME``: renaming the speaker does not change the address
+used to reach it.
 """
 
 from __future__ import annotations
@@ -70,11 +64,8 @@ logger = logging.getLogger(__name__)
 
 
 def _unit_active(unit: str) -> bool:
-    """Whether systemd currently reports ``unit`` active, read fresh.
-
-    The 5 s timeout gives systemd more time than the 2 s reader default. An
-    unavailable probe is logged so a skipped USB-gadget rebuild leaves evidence.
-    """
+    """Whether systemd currently reports ``unit`` active, read fresh. An unavailable
+    probe is logged, so a skipped USB-gadget rebuild leaves evidence."""
     states = read_unit_states((unit,), timeout=5.0)
     if states is None:
         log_event(
@@ -95,9 +86,8 @@ RESTART_UNITS = [
     "jasper-mux.service",
 ]
 
-# Renderer/advertising units are optional household sources.  A plain
-# `restart` starts an inactive unit even when it is disabled, so rename must
-# use systemd's active-only `try-restart` for this set.
+# Optional household sources. A plain `restart` starts an inactive unit even when it
+# is disabled, so these get the active-only `try-restart`.
 SOURCE_TRY_RESTART_UNITS = [
     LIBRESPOT_SERVICE,
     SHAIRPORT_SYNC_SERVICE,
@@ -107,12 +97,7 @@ SOURCE_TRY_RESTART_UNITS = [
 ]
 
 # 33.64 s is the worst FULL RESTART (Stopping -> Finished) measured for
-# jasper-usbgadget.service alone -- the same derivation
-# deploy/systemd/jasper-usbmic-apply.service's TimeoutStartSec documents
-# (also see tests/test_source_intent_systemd.py). Every blocking restart in
-# this module needs the same "did it actually finish" answer, not merely
-# "did systemd accept the job", so they all share this one bound rather than
-# repeating the derivation at five call sites.
+# jasper-usbgadget.service alone. Every blocking restart here shares this bound.
 _BLOCKING_RESTART_TIMEOUT_SEC = 60.0
 
 
@@ -224,63 +209,39 @@ def _find_conflicts(name: str) -> list[NameConflict]:
         return []
 
 
-def _refresh_gadget_consumers_after_rebuild(name_changed: bool) -> bool:
-    """Rebuild the USB gadget for a name change, then refresh the consumers a
-    real rebuild leaves stale.
+def _refresh_gadget_consumers_after_rebuild() -> bool:
+    """Rebuild the USB gadget for a new name, then refresh the consumers a real
+    rebuild leaves stale.
 
-    The composite USB gadget owns the host-visible device strings (product =
-    speaker name; the name-patch reruns as its ExecStartPre). Only a NAME
-    change touches those strings -- room is display-only and never reaches
-    the name-patch (deploy/usbsink/jasper-usbgadget-compose.sh's identity
-    reader resolves ``JASPER_SPEAKER_NAME`` alone), so a room-only edit must
-    never pay for a gadget rebuild plus a fan-in/usbmic bounce. The audio
-    label re-applies on a bound gadget's restart
-    only once the module index already names the override, which is the
-    steady state on any box that has composed USB audio before. On a box
-    where it does not yet (first enable, first boot after a kernel update)
-    the 10.3 s depmod runs out of band in jasper-usbsink-name-index.service
-    and the audio label lands on the following restart; jasper-doctor's
-    `usbsink name` check warns for that window rather than reporting a name
-    the host is not showing (#2176).
+    The gadget owns the host-visible device strings (product = speaker name). Its
+    audio label can land one restart later, where the module index does not yet name
+    the override (first enable, first boot after a kernel update); jasper-doctor's
+    `usbsink name` check warns for that window (#2176).
 
-    This restart is descriptor-string-only, never a composition change, so
-    jasper-usbgadget-converge would read it as already converged and skip
-    its own rebuild -- the token it reconciles on doesn't cover product/
-    audio strings. That makes this the only path that rebuilds the gadget
-    for a rename, so it also owes the converger's post-rebuild refresh: a
-    real rebuild destroys and recreates the UAC2Gadget ALSA card, and
-    jasper-fanin/jasper-usbmic hold the stale handle until bounced.
+    jasper-usbgadget-converge does not see a changed string: the token it reconciles
+    on covers the composition only. So this path does the rebuild for a rename, and
+    owes the converger's post-rebuild refresh: a real rebuild destroys and recreates
+    the UAC2Gadget ALSA card, and jasper-fanin/jasper-usbmic hold the stale handle
+    until bounced.
 
-    Active state is read fresh here, not from an earlier snapshot: by the
-    time this runs, _apply_name has already spent up to ~120 s in the
-    blocking bluetooth/source restarts above it, and the gadget's state at
-    rename-start is not pinned to its state now.
+    Active state is read here, not from an earlier snapshot: the blocking restarts
+    before this can take up to ~120 s.
 
-    Returns False only when a rebuild was attempted and failed; True when
-    nothing needed doing (room-only edit, or gadget not active) or the
-    rebuild succeeded, so the caller can fold this straight into its own
-    success return.
+    False only when a rebuild was attempted and failed.
     """
-    if not name_changed or not _unit_active(USBGADGET_SERVICE):
+    if not _unit_active(USBGADGET_SERVICE):
         return True
-    # Blocking, like the bluetooth restart in _apply_name: the caller must
-    # know the rebuild actually finished -- not merely that systemd accepted
-    # the job -- before it is safe to touch the consumers below.
+    # Blocking: the rebuild must be finished, not merely accepted by systemd, before
+    # the consumers below may be touched.
     gadget_restarted = _restart_units(
         [USBGADGET_SERVICE],
         no_block=False,
         timeout=_BLOCKING_RESTART_TIMEOUT_SEC,
     )
     if not gadget_restarted:
-        # A failed rebuild never gets a refresh -- there is no new card for
-        # fan-in/usbmic to pick up; _restart_units already logged the
-        # failure above.
         return False
-    # Same order as jasper-usbgadget-converge's post-rebuild refresh
-    # (fan-in before usbmic). Each call WARNs on its own failure via
-    # _restart_units and never blocks the other unit's try-restart; that
-    # outcome is best-effort, like the bluetooth/source restarts in
-    # _apply_name, and does not change this function's own return.
+    # Same order as jasper-usbgadget-converge's refresh: fan-in before usbmic. Best
+    # effort: a failure is logged and does not change this function's return.
     _restart_units(
         [FANIN_SERVICE],
         verb="try-restart",
@@ -296,7 +257,7 @@ def _refresh_gadget_consumers_after_rebuild(name_changed: bool) -> bool:
     return True
 
 
-def _apply_name(name: str, *, name_changed: bool) -> bool:
+def _apply_name(name: str) -> bool:
     units = list(RESTART_UNITS)
 
     _write_bluez_main_conf_name(name)
@@ -339,13 +300,12 @@ def _apply_name(name: str, *, name_changed: bool) -> bool:
         logger,
         "speaker_name.restart",
         units=",".join(units),
-        name_changed=name_changed,
         try_restart_units=",".join(SOURCE_TRY_RESTART_UNITS),
     )
     # A successful D-Bus alias update needs no bluetoothd restart. If it failed,
-    # reload the persisted main.conf first and WAIT: a later source pass must be
-    # the final Bluetooth lifecycle mutation so Requires= cannot strand the
-    # agent/dependents after they were restored.
+    # reload the persisted main.conf first and WAIT: a later source pass must be the
+    # final Bluetooth lifecycle mutation, so Requires= cannot strand the agent and
+    # dependents after they were restored.
     if not bluetooth_alias_applied:
         _restart_units(
             ["bluetooth.service"],
@@ -353,19 +313,18 @@ def _apply_name(name: str, *, name_changed: bool) -> bool:
             timeout=_BLOCKING_RESTART_TIMEOUT_SEC,
         )
 
-    # Refresh active source advertisements with a blocking active-only
-    # try-restart. Then synchronously re-assert canonical desired/effective
-    # source state; inactive/Off sources stay Off and a restarted Bluetooth
-    # control plane cannot leave desired-On dependents down.
+    # Refresh the active source advertisements.
     _restart_units(
         SOURCE_TRY_RESTART_UNITS,
         verb="try-restart",
         no_block=False,
         timeout=_BLOCKING_RESTART_TIMEOUT_SEC,
     )
-    # A start can join a source oneshot that was already activating before the
-    # rename refresh. The first bounded call drains that snapshot; the second
-    # guarantees a pass began after the Bluetooth/control-plane mutations above.
+    # Then re-assert canonical source state, so inactive/Off sources stay Off and a
+    # restarted Bluetooth control plane cannot leave desired-On dependents down.
+    # Twice: a start can join a source oneshot that was already activating before the
+    # refresh. The first bounded call drains that one; the second pass began after the
+    # Bluetooth mutations above.
     source_result: Mapping[str, Any] = {"ok": False, "error": "not run"}
     for _ in range(2):
         source_result = kick_source_reconcile(reason="speaker rename")
@@ -377,32 +336,33 @@ def _apply_name(name: str, *, name_changed: bool) -> bool:
             level=logging.WARNING,
         )
 
-    gadget_ok = _refresh_gadget_consumers_after_rebuild(name_changed)
+    gadget_ok = _refresh_gadget_consumers_after_rebuild()
 
-    # Core services restart separately because jasper-control's broker has
-    # special self-restart handling for the ordinary non-blocking restart verb.
+    # Apart from the sources: the broker handles jasper-control's own restart only for
+    # the plain non-blocking verb.
     _restart_units(units)
     return bool(source_result.get("ok")) and gadget_ok
 
 
 def _index_html(
     *,
+    saved_name: str,
     current_name: str,
     current_room: str,
     hostname: str,
     csrf_token: str,
     status_msg: str = "",
 ) -> bytes:
+    saved_attr = html.escape(saved_name, quote=True)
     value = html.escape(current_name, quote=True)
     room_value = html.escape(current_room, quote=True)
-    default_attr = html.escape(DEFAULT_SPEAKER_NAME, quote=True)
     default_text = html.escape(DEFAULT_SPEAKER_NAME)
     host_text = html.escape(hostname)
     body = f"""  <p class="form-hint">Change the name shown in AirPlay, Spotify Connect,
   Bluetooth, and USB Audio. The address stays <code>{host_text}</code>.</p>
 
   <form method="post" action="./save" id="speaker-name-form"
-        data-default="{default_attr}">
+        data-saved="{saved_attr}">
     {csrf_field_html(csrf_token)}
     <div class="field">
       <label for="speaker-name">Speaker name</label>
@@ -421,7 +381,7 @@ def _index_html(
       Leave blank to clear.</p>
     </div>
     <div class="form-actions">
-      <button type="submit" class="btn btn--primary">Save and restart</button>
+      <button type="submit" class="btn btn--primary" data-busy-label="Saving…">Save</button>
     </div>
   </form>"""
     return canonical_page(
@@ -442,6 +402,7 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         send_html_response(
             handler,
             _index_html(
+                saved_name=state.name,
                 current_name=state.name,
                 current_room=state.room,
                 hostname=resolve_hostname(),
@@ -452,10 +413,13 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
 
     @form_guarded
     def _post_save(_handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
+        state = read_state(cfg["state_path"])
+        current = state.name
         name = form.get("name", "")
         room = form.get("room", "")
         page = functools.partial(
             _index_html,
+            saved_name=current,
             current_name=name,
             current_room=room,
             hostname=resolve_hostname(),
@@ -468,14 +432,11 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         except SpeakerNameError as e:
             raise Refused(str(e), render=page) from e
 
-        state = read_state(cfg["state_path"])
-        current = state.name
         if requested == current and requested_room == state.room:
             return Flash("Name unchanged.", "info")
 
-        # Conflict-check only the renderer-visible name. The room label
-        # is local-only (no AirPlay/Bluetooth collision), so a room-only
-        # edit skips the network probe.
+        # The room is only shown on this speaker's own pages: no conflict check,
+        # and no restart below.
         if requested != current:
             conflicts = _find_conflicts(requested)
             if conflicts:
@@ -505,7 +466,9 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
             saved=repr(saved),
             room=repr(requested_room),
         )
-        if not _apply_name(saved, name_changed=(saved != current)):
+        if saved == current:
+            return Flash("Saved the room.")
+        if not _apply_name(saved):
             return Flash(
                 f'Saved the name "{saved}", but some audio sources could '
                 "not restart. Try again or check System status.",

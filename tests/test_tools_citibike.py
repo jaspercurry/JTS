@@ -2,22 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tool-dispatch tests for jasper.tools.citibike.
-
-Confirms:
-  - make_citibike_tools(None) and an empty/disabled client return []
-    (model doesn't see the tool when Citi Bike isn't configured)
-  - make_citibike_tools(<enabled client>) returns one tool named
-    get_citibike_status
-  - The tool dispatches to client.get_status, with station_label
-    routed through to station_filter
-  - The result shape is what the LLM expects: stations list,
-    ebike_only_mode echoed, filter echoed, no_match populated
-  - ebike_only_mode=True drops the classic_bikes field from each
-    station's dict
-  - TransitError from the client surfaces as {error: ...} (the LLM
-    has been instructed to read it verbatim)
-"""
+"""Tool dispatch of jasper.tools.citibike."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -30,15 +15,8 @@ from jasper.tools.citibike import make_citibike_tools
 from jasper.transit.base import TransitError
 
 
-# --- Stub CitiBikeClient ----------------------------------------------
-
-
 @dataclass
 class _FakeClient:
-    """Minimal duck-typed substitute for CitiBikeClient — only the
-    surface the tool actually touches (enabled, ebike_only, get_status).
-    Avoids subclassing the real client so the test verifies the tool's
-    contract, not its inheritance."""
     saved_count: int = 1
     ebike_only_flag: bool = False
     result: list[StationStatus] | None = None
@@ -76,9 +54,6 @@ def _ok_station(sid: str, label: str, **kw) -> StationStatus:
     return StationStatus(**defaults)
 
 
-# --- Gating: empty list when not configured ---------------------------
-
-
 def test_returns_empty_when_client_is_none():
     assert make_citibike_tools(None) == []
 
@@ -86,9 +61,6 @@ def test_returns_empty_when_client_is_none():
 def test_returns_empty_when_no_stations_saved():
     fake = _FakeClient(saved_count=0)
     assert make_citibike_tools(fake) == []
-
-
-# --- One tool registered when configured ------------------------------
 
 
 def test_returns_one_tool_when_configured():
@@ -104,18 +76,11 @@ def test_tool_name_is_get_citibike_status():
 
 
 def test_tool_schema_is_serializable():
-    """The tool's schema must round-trip through build_tool. The HA tool
-    test covers provider-specific schema serializers separately — here
-    we just confirm the basic introspection doesn't blow up."""
     fake = _FakeClient()
     [fn] = make_citibike_tools(fake)
     built = build_tool(fn)
     assert built.parameters is not None
-    # station_label argument with default ""
     assert "station_label" in built.parameters.get("properties", {})
-
-
-# --- Dispatch + result shape ------------------------------------------
 
 
 async def test_tool_passes_label_as_station_filter():
@@ -164,7 +129,7 @@ async def test_tool_result_drops_classic_when_ebike_only():
 
 
 async def test_tool_no_match_true_when_filter_excludes_everything():
-    fake = _FakeClient(result=[])  # client returns empty
+    fake = _FakeClient(result=[])
     [fn] = make_citibike_tools(fake)
     result = await fn(station_label="ghost")
     assert result["no_match"] is True
@@ -173,13 +138,10 @@ async def test_tool_no_match_true_when_filter_excludes_everything():
 
 
 async def test_tool_no_match_false_when_no_filter_passed():
-    fake = _FakeClient(result=[])  # client returns empty
+    fake = _FakeClient(result=[])
     [fn] = make_citibike_tools(fake)
     result = await fn(station_label="")
-    # Empty filter + empty result is NOT "no match" — it's "you have
-    # no saved stations." The LLM gets ebike_only_mode + an empty
-    # stations list; no_match=false signals "filter didn't exclude
-    # anything; the absence is structural."
+    # With no filter, an empty result means "you have no saved stations".
     assert result["no_match"] is False
 
 
@@ -187,7 +149,6 @@ async def test_tool_no_match_false_when_filter_whitespace_only():
     fake = _FakeClient(result=[])
     [fn] = make_citibike_tools(fake)
     result = await fn(station_label="   ")
-    # Whitespace doesn't count as a filter — strip() before the check.
     assert result["no_match"] is False
 
 
@@ -198,9 +159,7 @@ async def test_tool_multi_station_returns_per_station_dicts():
     ])
     [fn] = make_citibike_tools(fake)
     result = await fn()
-    # Labels are normalized for speech in the tool response: "9 Av"
-    # expands to "9th Avenue" so the LLM's TTS says "ninth avenue"
-    # rather than "nine av." See normalize_station_name docstring.
+    # normalize_station_name expands "9 Av" for speech.
     labels = [s["label"] for s in result["stations"]]
     assert labels == ["9th Avenue", "Atlantic"]
     assert result["stations"][1]["ebikes"] == 4
@@ -216,12 +175,7 @@ async def test_tool_propagates_offline_and_missing_status():
     [fn] = make_citibike_tools(fake)
     result = await fn()
     statuses = {s["label"]: s["status"] for s in result["stations"]}
-    # "9 Av" → "9th Avenue" via normalize_station_name; "Off" / "Ghost"
-    # have no abbreviations so they pass through unchanged.
     assert statuses == {"9th Avenue": "ok", "Off": "offline", "Ghost": "missing"}
-
-
-# --- Error handling ---------------------------------------------------
 
 
 async def test_tool_returns_error_dict_on_transit_error():
@@ -230,16 +184,12 @@ async def test_tool_returns_error_dict_on_transit_error():
     result = await fn()
     assert "error" in result
     assert "GBFS unreachable" in result["error"]
-    # On error path we do NOT also return a stations list — the LLM is
-    # instructed to speak {error} verbatim. Mixing both would be
-    # confusing.
+    # The LLM speaks {error} verbatim, so nothing else may stand beside it.
     assert "stations" not in result
 
 
 async def test_tool_propagates_unexpected_exception():
-    """Programming-error exceptions (not TransitError) should bubble
-    so the daemon's outer error handler logs and surfaces them. We
-    don't want to silently mask bugs by catch-all."""
+    """A programming error must reach the daemon's outer handler, not be masked."""
     fake = _FakeClient(raise_on_call=RuntimeError("bug"))
     [fn] = make_citibike_tools(fake)
     with pytest.raises(RuntimeError, match="bug"):

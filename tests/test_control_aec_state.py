@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io
+from jasper.platform.env_file import read_env_file
 from jasper.voice import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV, BRIDGE_STATS_STALE_SEC
 from jasper.chip_aec.health import (
@@ -20,7 +21,6 @@ from jasper.chip_aec.health import (
 from jasper.cli.doctor import aec
 from jasper.control import aec_endpoints
 from jasper.mics import xvf3800
-from jasper.web import wake_setup
 
 
 _MAINTENANCE_UNIT = aec_endpoints.AEC_COMMISSION_SERVICE
@@ -29,11 +29,11 @@ _MAINTENANCE_UNIT = aec_endpoints.AEC_COMMISSION_SERVICE
 @pytest.mark.parametrize(
     ("probe", "state", "expected"),
     [
-        # Job liveness: a Type=oneshot mid-run must not look interrupted.
+        # A Type=oneshot job in mid-run must not look interrupted.
         ("unit_active", "active", True),
         ("unit_active", "activating", True),
         ("unit_active", "inactive", False),
-        # Bridge readiness: `activating` is not yet carrying reference audio.
+        # An `activating` bridge does not carry reference audio yet.
         ("_aec_bridge_active", "active", True),
         ("_aec_bridge_active", "activating", False),
         ("_aec_bridge_active", "inactive", False),
@@ -55,14 +55,11 @@ def test_aec_probes_choose_their_own_activating_verdict(
 
 
 def test_batched_probe_spawns_once_and_falls_back_on_an_unresolved_unit(monkeypatch):
-    """One spawn answers the batch; a unit the batch could not resolve still
-    gets its own probe rather than inheriting a wrong verdict."""
     spawns: list[list[str]] = []
 
     def fake_run(argv, **_kwargs):
         spawns.append(list(argv))
-        # The batch resolves only the bridge (systemd left the second slot
-        # empty); the per-unit retry answers the maintenance unit.
+        # systemd leaves the slot of a unit that it cannot resolve empty.
         stdout = "active\n\n" if len(argv) > 3 else "activating\n"
         return subprocess.CompletedProcess(argv, 3, stdout=stdout, stderr="")
 
@@ -115,8 +112,7 @@ def _stub_xvf_runtime(
 def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     wake_model_file, monkeypatch,
 ):
-    """select_wake_model (the /assistant/wake/ form) and jasper-control's
-    sensitivity endpoint both read-modify-write wake_model.env."""
+    """Both writers read, change and write wake_model.env."""
     real_atomic_write = atomic_io.atomic_write_text
     model_write_paused = threading.Event()
     release_model_write = threading.Event()
@@ -130,9 +126,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
 
     def write_model():
         try:
-            wake_models.select_wake_model(
-                "hey_mycroft", via="wizard", path=str(wake_model_file),
-            )
+            wake_models.select_wake_model("hey_mycroft", via="wizard")
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
@@ -158,18 +152,14 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     assert not model_thread.is_alive()
     assert not threshold_thread.is_alive()
     assert not errors
-    assert wake_setup._load_state(str(wake_model_file)) == {
+    assert read_env_file(str(wake_model_file)) == {
         "JASPER_WAKE_MODEL": "hey_mycroft",
         "JASPER_WAKE_THRESHOLD": "0.42",
     }
 
 
-# ---------- _write_wake_threshold ------------------------------------------
-
-
 def test_write_wake_threshold_preserves_model(wake_model_file):
-    """The slider on /system writes the same file as the /assistant/wake/
-    wizard."""
+    """/system and /assistant/wake/ write one file."""
     wake_model_file.write_text(
         "JASPER_WAKE_MODEL=/var/lib/jasper/wake/jarvis_v2.onnx\n"
         "JASPER_WAKE_THRESHOLD=0.50\n"
@@ -181,9 +171,7 @@ def test_write_wake_threshold_preserves_model(wake_model_file):
 
 
 def test_write_wake_threshold_normalises_to_two_decimals(wake_model_file):
-    """Browsers can ship value="0.5000000001" after JSON roundtrip.
-    Match the slider step granularity (0.05) by formatting to two
-    decimal places — keeps wake_model.env clean and diffable."""
+    """A browser can send 0.5000000001 after a JSON round trip."""
     wake_models.select_wake_threshold(0.5000000001, via="control")
     body = wake_model_file.read_text()
     assert "JASPER_WAKE_THRESHOLD=0.50" in body
@@ -196,7 +184,6 @@ def test_write_wake_threshold_rejects_out_of_range(wake_model_file):
 
 
 def test_read_wake_threshold_default_when_file_missing(wake_model_file, monkeypatch):
-    """Fresh install: no wake_model.env yet."""
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     assert not wake_model_file.exists()
     assert wake_models.read_wake_threshold() == 0.3
@@ -217,20 +204,15 @@ def test_read_wake_threshold_uses_saved_base_before_shell(wake_model_file, monke
 
 
 def test_read_wake_threshold_default_matches_daemon_config(wake_model_file, monkeypatch):
-    """The control-plane unconfigured fallback MUST equal the daemon's
-    compiled-in default."""
+    """The fallback of the control server must equal the daemon's own default."""
     from jasper.voice.config import Config
 
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
-    # Config.from_env() requires a provider + key to construct; supply
-    # the minimum so we can read its compiled-in wake_threshold default.
+    # Config.from_env() needs a provider and a key.
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     assert not wake_model_file.exists()
     assert wake_models.read_wake_threshold() == Config.from_env().wake_threshold
-
-
-# ---------- aec_full_status -----------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -239,9 +221,8 @@ def test_read_wake_threshold_default_matches_daemon_config(wake_model_file, monk
 def test_audio_profile_status_answers_the_same_on_doctor_and_aec(
     wake_model_file, monkeypatch, probe_fails,
 ):
-    """ADR-0233 rule 1: one mic probe and one classifier behind both surfaces,
-    so a box cannot report one profile on /aec and another in jasper-doctor —
-    including when the probe fails and both take the same fallback."""
+    """See ADR-0233, rule 1: one probe and one classifier serve both surfaces, also when
+    the probe fails."""
     env = {
         "JASPER_MIC_DEVICE": "udp:9876",
         "JASPER_AEC_MIC_DEVICE": "Array",
@@ -268,18 +249,12 @@ def test_audio_profile_status_answers_the_same_on_doctor_and_aec(
     assert endpoint["audio_profile"] == from_doctor["audio_profile"]
 
 
-def test_aec_full_status_includes_legs_and_threshold(
+def test_aec_full_status_includes_legs(
     wake_model_file, monkeypatch,
 ):
-    """The /assistant/wake/ microphone settings view polls this every 3s. All
-    fields must be present in the response shape so the JS doesn't
-    have to null-check across deploy boundaries."""
-    wake_model_file.write_text("JASPER_WAKE_THRESHOLD=0.40\n")
-    # Stub the systemctl call — we don't want this unit test to
-    # depend on a live jasper-aec-bridge.service.
+    """The wake page polls this and does no null checks."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
-    # Stub the mic profile probe so the chip leg's `available` flag is
-    # deterministic off-device (no /proc/asound/Array here).
+    # Off the device there is no /proc/asound/Array.
     _stub_xvf_runtime(monkeypatch)
     monkeypatch.setattr(
         aec_endpoints,
@@ -296,7 +271,6 @@ def test_aec_full_status_includes_legs_and_threshold(
     assert status["bridge_active"] is True
     assert "software_aec3" not in status
     assert status["legs"]["chip_aec"]["available"] is True
-    assert status["threshold"] == 0.40
     assert status["audio_profile"]["active"] == "xvf_chip_aec"
     assert status["audio_profile"]["state"] == "active"
     assert status["mic_settings"]["schema_version"] == 1
@@ -372,7 +346,7 @@ def test_usb_mic_source_selection_distinguishes_requested_from_applied_source(
     runtime_source,
     expected,
 ):
-    """Applied wording follows fresh physical mode/leg, not saved intent."""
+    """The label follows the source that runs, not the saved choice."""
 
     stats = tmp_path / "aec_bridge_stats.json"
     stats.write_text(json.dumps({
@@ -481,9 +455,9 @@ def test_usb_mic_source_selection_never_invents_applied_state(
 
 
 @pytest.mark.parametrize("action,cancelling,echo_mode", [
-    # The chip is armed on an unproven K: applied, so no warning.
+    # The chip runs on an unproven K, so no warning.
     (ACTION_RECOMMISSION, True, "hardware_chip_aec"),
-    # aec-init left the chip bypassed: the page claims no cancel (ADR-0450).
+    # aec-init bypassed the chip, so the page must not claim that it cancels (ADR-0450).
     (ACTION_WAIT_FOR_OUTPUTD, False, "hardware_chip_aec_pending"),
 ])
 def test_aec_full_status_disclosed_chip_reads_the_alignment_record(
@@ -509,8 +483,7 @@ def test_aec_full_status_disclosed_chip_reads_the_alignment_record(
 
 
 def test_aec_full_status_with_no_mic(wake_model_file, monkeypatch):
-    """Fresh install with no microphone and no slider edit. The UI relies
-    on this shape being identical regardless of state."""
+    """The page needs the same response shape without a microphone."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
     _stub_xvf_runtime(monkeypatch, variant=None, present=False, channels=None)
     monkeypatch.setattr(aec_endpoints, "fresh_jasper_env", lambda: {})
@@ -518,9 +491,6 @@ def test_aec_full_status_with_no_mic(wake_model_file, monkeypatch):
     status = aec_endpoints.aec_full_status()
     assert status["bridge_active"] is False
     assert status["legs"]["chip_aec"]["available"] is False
-    # Unconfigured threshold falls back to the daemon default (0.3), not
-    # a higher value the slider would otherwise misrepresent as live.
-    assert status["threshold"] == 0.3
     assert status["microphone"]["processing_mode"] == "Direct mic"
     assert status["microphone"]["firmware"]["state"] == "absent"
     assert status["mic_settings"]["echo"]["mode"] == "no_mic"
@@ -529,8 +499,6 @@ def test_aec_full_status_with_no_mic(wake_model_file, monkeypatch):
 def test_aec_full_status_chip_available_tracks_firmware(
     wake_model_file, monkeypatch,
 ):
-    """The chip-AEC leg's `available` flag mirrors the detected mic beam
-    plan. Configured state is independent of available."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     _stub_xvf_runtime(
@@ -554,9 +522,7 @@ def test_aec_full_status_chip_available_tracks_firmware(
 
 
 def _unvalidated_beam_plan_runtime_profile() -> xvf3800.RuntimeProfile:
-    """One XVF profile whose beam plan is registered but not
-    production_validated — the case the crude `bool(chip_beam_plan)`
-    re-derivations used to mis-flag as available."""
+    """The plan is registered, but not ``production_validated``."""
     plan = xvf3800.ChipBeamPlan(
         plan_id="experimental_unvalidated",
         display_name="Experimental unvalidated",
@@ -603,8 +569,6 @@ def _doctor_chip_aec_status(monkeypatch) -> dict:
 def test_chip_aec_unavailable_for_unvalidated_beam_plan(
     wake_model_file, monkeypatch, build_status,
 ):
-    """A registered-but-unvalidated beam plan reads as chip-AEC NOT
-    available from both /aec and the doctor row."""
     monkeypatch.setattr(
         xvf3800, "detect_runtime_profile",
         lambda: _unvalidated_beam_plan_runtime_profile(),
@@ -620,9 +584,7 @@ def test_chip_aec_unavailable_for_unvalidated_beam_plan(
 def test_aec_full_status_commission_carries_last_run_verdict(
     wake_model_file, monkeypatch, tmp_path,
 ):
-    """`commission` pairs the live-job probe with the persisted last-run
-    outcome, so a failed audible run is visible on the page with its reason
-    instead of dying in the journal."""
+    """The page must show why the last audible run failed."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
     monkeypatch.setattr(aec_endpoints, "unit_active", lambda unit: False)
     _stub_xvf_runtime(monkeypatch)
@@ -713,7 +675,6 @@ def test_aec_full_status_flex_linear_parks_without_software_fallback(
 def test_aec_full_status_chip_aec_checking_is_not_reported_as_applied(
     wake_model_file, monkeypatch,
 ):
-    """The status card must not present a pending chip as applied runtime truth."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     _stub_xvf_runtime(monkeypatch)
@@ -768,10 +729,8 @@ def test_aec_full_status_names_stale_saved_aec_card(
 def test_aec_full_status_stale_aec_card_reports_pending(
     wake_model_file, monkeypatch,
 ):
-    """The bridge service can briefly remain active while the reconciler is
-    correcting a mic-card change. `/aec` must surface that as pending instead
-    of treating "bridge process is up" as an active echo canceller.
-    """
+    """The bridge can stay active for a short time while the reconciler corrects a
+    changed mic card. A process that is up is not yet an echo canceller."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     _stub_xvf_runtime(monkeypatch)
@@ -823,8 +782,7 @@ def test_aec_full_status_chip_aec_applied_requires_runtime_env(
 def test_aec_full_status_survives_firmware_probe_error(
     wake_model_file, monkeypatch,
 ):
-    """A failing firmware probe must never 500 the status GET the /assistant/wake/
-    page polls every 3 s — it degrades to available=False."""
+    """The wake page polls this every 3 s, so a failed probe must not return a 500."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
 

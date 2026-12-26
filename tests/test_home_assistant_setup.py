@@ -21,12 +21,9 @@ from jasper.web import home_assistant_setup as ha_setup
 from jasper.control.service_restart import RestartOutcome
 from jasper.web._common import RESTART_CLAUSE
 
-# Captured before any fixture swaps it out, so the one test that must
-# exercise the real verify path can put it back.
+# Taken before a fixture replaces it.
 _REAL_VERIFY_SYNC = ha_setup.verify_sync
 
-
-# ---- URL normalization ----------------------------------------------------
 
 @pytest.mark.parametrize(
     "raw, expected",
@@ -46,13 +43,12 @@ _REAL_VERIFY_SYNC = ha_setup.verify_sync
         ("ftp://x", ""),
         ("", ""),
         ("[::1", ""),
+        (f"eyJhbGciOiJIUzI1NiJ9.{'a' * 100}.{'b' * 43}", ""),
     ],
 )
 def test_normalize_url(raw, expected):
     assert ha_setup._normalize_url(raw) == expected
 
-
-# ---- Recent-URLs persistence ----------------------------------------------
 
 def test_recent_urls_empty_when_unset():
     assert ha_setup._recent_urls({}) == []
@@ -89,8 +85,6 @@ def test_push_recent_url_caps_at_max():
     assert len(out) == ha_setup.RECENT_URLS_MAX
 
 
-# ---- State machine --------------------------------------------------------
-
 def test_state_machine_none_when_empty():
     assert ha_setup._state_machine({}) == "none"
 
@@ -106,8 +100,6 @@ def test_state_machine_connected_when_url_and_token():
     }) == "connected"
 
 
-# ---- Profile link ---------------------------------------------------------
-
 def test_profile_link_appended_to_url():
     assert ha_setup._profile_link("http://x:8123") == "http://x:8123/profile/security"
 
@@ -115,14 +107,6 @@ def test_profile_link_appended_to_url():
 def test_profile_link_empty_for_empty_url():
     assert ha_setup._profile_link("") == ""
 
-
-# ---- discover_sync mapping (browse_once -> output dict) --------------------
-# discover_sync now delegates the browse/resolve/parse mechanics to the
-# shared one-shot primitive jasper.net.mdns.browse_once and keeps only the
-# HA-specific policy (SRV host -> host, port default 8123, IPv4-preferred
-# url, location_name/version from TXT). The end-to-end handler tests stub
-# discover_sync wholesale, so these unit tests are the only coverage of
-# that mapping through the shared jasper.net.mdns.browse_once boundary.
 
 def _ds(**kw):
     from jasper.net.mdns import DiscoveredService
@@ -138,9 +122,6 @@ def _ds(**kw):
 
 
 def test_discover_sync_maps_browse_once_to_output_dict(monkeypatch):
-    """A resolved instance maps to the documented dict: name passthrough,
-    SRV host with the trailing mDNS dot stripped, str-ified port, TXT-sourced
-    location_name + version, and an IPv4 base_url via _normalize_url."""
     import jasper.net.mdns as mdns
 
     captured = {}
@@ -152,7 +133,6 @@ def test_discover_sync_maps_browse_once_to_output_dict(monkeypatch):
 
     monkeypatch.setattr(mdns, "browse_once", _fake)
     out = ha_setup.discover_sync(3.0)
-    # browse_once was called with HA's fully-qualified service type + timeout.
     assert captured["service_type"] == ha_setup.HA_SERVICE_TYPE
     assert captured["timeout"] == 3.0
     assert out == [{
@@ -166,8 +146,6 @@ def test_discover_sync_maps_browse_once_to_output_dict(monkeypatch):
 
 
 def test_discover_sync_defaults_location_name_when_txt_absent(monkeypatch):
-    """No location_name TXT -> the dict falls back to 'Home Assistant';
-    a missing version TXT yields an empty string (not a KeyError)."""
     import jasper.net.mdns as mdns
     monkeypatch.setattr(mdns, "browse_once", lambda st, *, timeout: [_ds(txt={})])
     out = ha_setup.discover_sync()
@@ -177,9 +155,7 @@ def test_discover_sync_defaults_location_name_when_txt_absent(monkeypatch):
 
 
 def test_discover_sync_prefers_resolved_ipv4_address_over_srv_host(monkeypatch):
-    """The base_url is built from the resolved address (browse_once is V4Only,
-    so addresses[0] is IPv4), NOT the SRV hostname — even though `host`
-    still carries the SRV host for display."""
+    """``browse_once`` is V4Only, so addresses[0] is IPv4."""
     import jasper.net.mdns as mdns
     monkeypatch.setattr(
         mdns, "browse_once",
@@ -191,8 +167,7 @@ def test_discover_sync_prefers_resolved_ipv4_address_over_srv_host(monkeypatch):
 
 
 def test_discover_sync_defaults_port_to_8123_when_srv_reports_none(monkeypatch):
-    """A SRV record with port 0 (zeroconf reported none) defaults to 8123 —
-    both in the `port` field and the constructed url."""
+    """``browse_once`` gives port 0 when zeroconf reported none."""
     import jasper.net.mdns as mdns
     monkeypatch.setattr(
         mdns, "browse_once",
@@ -204,17 +179,13 @@ def test_discover_sync_defaults_port_to_8123_when_srv_reports_none(monkeypatch):
 
 
 def test_discover_sync_returns_empty_when_browse_once_returns_empty(monkeypatch):
-    """No instances on the LAN -> []. (browse_once is itself fail-soft and
-    returns [] on any failure; discover_sync just maps an empty list.)"""
     import jasper.net.mdns as mdns
     monkeypatch.setattr(mdns, "browse_once", lambda st, *, timeout: [])
     assert ha_setup.discover_sync() == []
 
 
 def test_discover_sync_never_raises_when_browse_once_raises(monkeypatch):
-    """Defense in depth: even though browse_once contracts never to raise,
-    discover_sync's own try/except still degrades a raising browse to [] so
-    POST /discover never 500s."""
+    """POST /discover must never answer 500."""
     import jasper.net.mdns as mdns
 
     def _boom(st, *, timeout):
@@ -224,13 +195,8 @@ def test_discover_sync_never_raises_when_browse_once_raises(monkeypatch):
     assert ha_setup.discover_sync() == []
 
 
-# ---- Handler end-to-end ----------------------------------------------------
-
 @pytest.fixture
 def wizard_server(tmp_path, monkeypatch):
-    """Spin up the wizard on an ephemeral port for an integration-style
-    round-trip. Mocks verify_sync so the test never hits the network,
-    and captures restart_voice_daemon calls."""
     state_path = str(tmp_path / "home_assistant.env")
 
     restarts: list[None] = []
@@ -238,7 +204,6 @@ def wizard_server(tmp_path, monkeypatch):
         ha_setup, "restart_voice_daemon",
         lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
     )
-    # Default verify mock: success. Individual tests override.
     monkeypatch.setattr(
         ha_setup, "verify_sync",
         lambda url, token, *, verify_ssl=True: {
@@ -246,7 +211,6 @@ def wizard_server(tmp_path, monkeypatch):
             "agents": [{"entity_id": "conversation.home_assistant", "name": "Home Assistant"}],
         },
     )
-    # mDNS scanner returns [] in tests (no live LAN browse).
     monkeypatch.setattr(ha_setup, "discover_sync", lambda timeout=None: [])
 
     server = make_http_server(
@@ -263,8 +227,6 @@ def wizard_server(tmp_path, monkeypatch):
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Stop urllib from auto-following 3xx. We want to assert on the
-    redirect's status code + Location header explicitly."""
     def http_error_303(self, req, fp, code, msg, headers):  # noqa: ARG002
         raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
     http_error_301 = http_error_302 = http_error_307 = http_error_308 = http_error_303
@@ -308,9 +270,7 @@ def _post(url: str, form: dict) -> tuple[int, str, str | None]:
     req = urllib.request.Request(url, data=body, method="POST")
 
     def _maybe_append_flash(loc: str | None) -> str | None:
-        # The flash travels in the jts_flash cookie, not the Location
-        # header; surface it after the location's `#` so string-contains
-        # assertions on the location still see it.
+        # The flash travels in the jts_flash cookie, not in the Location header.
         for cookie in jar:
             if cookie.name == "jts_flash":
                 flash = urllib.parse.unquote(cookie.value or "")
@@ -345,11 +305,9 @@ def test_save_url_only_transitions_to_state_partial(wizard_server):
     })
     assert status == 303
     assert loc == "./"
-    # Env file should have URL only, no token.
     saved = _read_env(state_path)
     assert saved[ha_setup.ENV_URL] == "http://homeassistant.local:8123"
     assert ha_setup.ENV_TOKEN not in saved
-    # No daemon restart for a partial save (token still missing).
     assert restarts == []
 
 
@@ -358,7 +316,6 @@ def test_get_after_url_save_renders_state_partial(wizard_server):
     _post(f"{base_url}/save", {"url": "homeassistant.local", "token": "", "agent_id": ""})
     status, body = _get(f"{base_url}/")
     assert status == 200
-    # State 2 should show the URL and the LLAT paste field
     assert "homeassistant.local:8123" in body
     assert "Long-Lived Access Token" in body
     assert "/profile/security" in body
@@ -373,24 +330,17 @@ def test_save_full_round_trip_writes_env_and_restarts(wizard_server):
     })
     assert status == 303
     assert "Connected to Home" in urllib.parse.unquote(loc)
-    # restarting=1 marker lets the connected page show its
-    # "Configuring…" UX instead of letting the user immediately
-    # try voice commands against a still-rebooting daemon.
+    # The connected page shows "Configuring…" while the daemon restarts.
     assert "restarting=1" in loc
     saved = _read_env(state_path)
     assert saved[ha_setup.ENV_URL] == "http://homeassistant.local:8123"
     assert saved[ha_setup.ENV_TOKEN] == "eyJ0eXAi.test-token"
-    # Recent URLs has the saved URL at the front
     recent = json.loads(saved[ha_setup.ENV_RECENT_URLS])
     assert recent == ["http://homeassistant.local:8123"]
-    # Daemon restarted on successful save
     assert len(restarts) == 1
 
 
 def test_verify_ssl_env_var_constant_matches_module():
-    """The wizard re-exports ENV_* constants from jasper.tools.home_assistant_client
-    rather than defining its own — that's the staff-review fix for
-    env-var-string duplication."""
     assert ha_setup.ENV_URL == ha_mod.ENV_URL == "JASPER_HA_URL"
     assert ha_setup.ENV_TOKEN == ha_mod.ENV_TOKEN == "JASPER_HA_TOKEN"
     assert ha_setup.ENV_AGENT_ID == ha_mod.ENV_AGENT_ID == "JASPER_HA_AGENT_ID"
@@ -408,8 +358,7 @@ def test_verify_ssl_stays_on_unless_the_state_says_false(value, expected):
 
 
 def test_save_persists_verify_ssl_off_when_user_accepts_self_signed(wizard_server):
-    """The 'Accept a self-signed certificate' checkbox in state 2 is
-    named `accept_self_signed`, NOT `verify_ssl`, so its checked state
+    """The checkbox is `accept_self_signed`, not `verify_ssl`, so its checked state
     matches the user's intent."""
     base_url, state_path, _ = wizard_server
     _post(f"{base_url}/save", {
@@ -424,41 +373,33 @@ def test_save_persists_verify_ssl_off_when_user_accepts_self_signed(wizard_serve
 
 
 def test_save_keeps_verify_ssl_strict_when_user_rejects_self_signed(wizard_server):
-    """Checkbox UNCHECKED = user did NOT opt into self-signed = strict
-    TLS verification (the safe default). The env file should NOT have
-    JASPER_HA_VERIFY_SSL=0 — absence = default safe."""
+    """An absent key means strict verification, the safe default."""
     base_url, state_path, _ = wizard_server
     _post(f"{base_url}/save", {
         "url": "https://homeassistant.local:8123",
         "token": "test-token",
         "agent_id": "",
         "accept_self_signed_present": "1",
-        # `accept_self_signed` field absent — checkbox UNCHECKED
+        # An unchecked box posts nothing.
     })
     saved = _read_env(state_path)
     assert ha_setup.ENV_VERIFY_SSL not in saved
 
 
 def test_save_omits_verify_ssl_when_default_safe(wizard_server):
-    """When `accept_self_signed_present` is absent (state-1 URL-only
-    form) AND no prior verify_ssl was saved, the env file should NOT
-    contain the verify_ssl key — absent = default safe (verify enabled)."""
+    """The state-1 form has no checkbox."""
     base_url, state_path, _ = wizard_server
     _post(f"{base_url}/save", {
         "url": "homeassistant.local",
         "token": "test-token",
         "agent_id": "",
-        # no accept_self_signed_present, no accept_self_signed
     })
     saved = _read_env(state_path)
     assert ha_setup.ENV_VERIFY_SSL not in saved
 
 
 def test_state_partial_renders_checkbox_for_https_url(wizard_server):
-    """HTTPS URLs show the self-signed-cert checkbox in state 2;
-    plain HTTP doesn't (no TLS to verify)."""
     base_url, state_path, _ = wizard_server
-    # State 2 — HTTPS URL, no token yet
     _post(f"{base_url}/save", {
         "url": "https://homeassistant.local:8123",
         "token": "",
@@ -466,14 +407,11 @@ def test_state_partial_renders_checkbox_for_https_url(wizard_server):
     })
     _, body = _get(f"{base_url}/")
     assert "Accept a self-signed certificate" in body
-    # The form field is named `accept_self_signed`, not `verify_ssl`,
-    # so a CHECKED box posts the user's stated intent (accept).
     assert "accept_self_signed" in body
     assert "accept_self_signed_present" in body
 
 
 def test_state_partial_omits_checkbox_for_http_url(wizard_server):
-    """Plain HTTP URLs don't show the cert checkbox."""
     base_url, state_path, _ = wizard_server
     _post(f"{base_url}/save", {
         "url": "homeassistant.local",  # normalizes to http://
@@ -486,7 +424,6 @@ def test_state_partial_omits_checkbox_for_http_url(wizard_server):
 
 def test_save_with_invalid_token_keeps_url_drops_token(wizard_server, monkeypatch):
     base_url, state_path, restarts = wizard_server
-    # Override verify to fail with an auth error
     monkeypatch.setattr(
         ha_setup, "verify_sync",
         lambda url, token, *, verify_ssl=True: {"ok": False, "error": "Token wasn't accepted."},
@@ -496,13 +433,11 @@ def test_save_with_invalid_token_keeps_url_drops_token(wizard_server, monkeypatc
         "token": "bad-token",
         "agent_id": "",
     })
-    # The answer is state 2: the URL is there and the token field is empty.
     assert status == 422
     assert "Token wasn&#x27;t accepted" in body
     assert 'value="http://homeassistant.local:8123"' in body
     assert "bad-token" not in body
     saved = _read_env(state_path)
-    # URL persisted, token dropped, daemon NOT restarted
     assert saved[ha_setup.ENV_URL] == "http://homeassistant.local:8123"
     assert ha_setup.ENV_TOKEN not in saved
     assert restarts == []
@@ -517,7 +452,6 @@ def test_save_with_invalid_token_keeps_url_drops_token(wizard_server, monkeypatc
 ])
 def test_save_rejects_garbage_url(wizard_server, monkeypatch, url, shown):
     base_url, state_path, _ = wizard_server
-    # Make sure verify never runs for an unparseable URL
     monkeypatch.setattr(
         ha_setup, "verify_sync",
         lambda url, token, *, verify_ssl=True: pytest.fail("verify should not be called"),
@@ -536,22 +470,18 @@ def test_save_rejects_garbage_url(wizard_server, monkeypatch, url, shown):
 
 def test_disconnect_clears_token_keeps_recent_urls(wizard_server):
     base_url, state_path, restarts = wizard_server
-    # First connect successfully
     _post(f"{base_url}/save", {
         "url": "homeassistant.local",
         "token": "valid-token",
         "agent_id": "",
     })
     restarts.clear()
-    # Disconnect
     status, _, _ = _post(f"{base_url}/disconnect", {})
     assert status == 303
     saved = _read_env(state_path)
-    # URL + token gone, but recent URLs persisted
     assert ha_setup.ENV_URL not in saved
     assert ha_setup.ENV_TOKEN not in saved
     assert ha_setup.ENV_RECENT_URLS in saved
-    # Daemon restarted to clear the in-memory HAClient
     assert len(restarts) == 1
 
 
@@ -572,15 +502,12 @@ def test_disconnect_describes_the_restart_it_actually_got(
 
 def test_reset_clears_url_keeps_recent_urls(wizard_server):
     base_url, state_path, _ = wizard_server
-    # Set up a partial state (URL only)
     _post(f"{base_url}/save", {"url": "homeassistant.local", "token": "", "agent_id": ""})
-    # Connect successfully (to populate recent URLs)
     _post(f"{base_url}/save", {
         "url": "homeassistant.local",
         "token": "good-token",
         "agent_id": "",
     })
-    # Reset
     status, _ = _get(f"{base_url}/reset")
     assert status == 303
     saved = _read_env(state_path)
@@ -591,7 +518,6 @@ def test_reset_clears_url_keeps_recent_urls(wizard_server):
 
 def test_discover_endpoint_returns_json_list(wizard_server, monkeypatch):
     base_url, _, _ = wizard_server
-    # Mock discovery to return one fake instance
     monkeypatch.setattr(ha_setup, "discover_sync", lambda timeout=None: [
         {
             "name": "Home._home-assistant._tcp.local.",
@@ -613,9 +539,7 @@ def test_discover_endpoint_returns_json_list(wizard_server, monkeypatch):
 
 
 def test_verify_endpoint_lists_conversation_agents(wizard_server, monkeypatch):
-    """POST /verify reads URL+token from the env file (not the request
-    body) and returns the conversation agents the picker renders.
-    """
+    """POST /verify takes no body: it reads the URL and the token from the env file."""
     bodies = {
         "/api/": {"message": "API running."},
         "/api/config": {"location_name": "Chez Jasper", "version": "2026.5.1"},
@@ -639,8 +563,6 @@ def test_verify_endpoint_lists_conversation_agents(wizard_server, monkeypatch):
             return httpx.Response(404)
         return httpx.Response(200, json=bodies[request.url.path])
 
-    # Narrow seam: only the HAClient the wizard builds is mocked, not
-    # every httpx.AsyncClient in the process.
     real_ha_client = ha_setup._ha_mod.HAClient
     monkeypatch.setattr(
         ha_setup._ha_mod, "HAClient",
@@ -651,7 +573,6 @@ def test_verify_endpoint_lists_conversation_agents(wizard_server, monkeypatch):
     monkeypatch.setattr(ha_setup, "verify_sync", _REAL_VERIFY_SYNC)
 
     base_url, _, _ = wizard_server
-    # Connect first — /verify takes no body, it reads the env file.
     _post(f"{base_url}/save", {
         "url": "homeassistant.local",
         "token": "good-token",
@@ -674,16 +595,12 @@ def test_verify_endpoint_lists_conversation_agents(wizard_server, monkeypatch):
 
 
 def test_ready_endpoint_returns_yes_when_ha_reachable(wizard_server, monkeypatch):
-    """POST /ready is the cheap-poll variant used by the connected-state
-    JS during the post-save restart window. One HA call (GET /api/)
-    via HAClient.probe_health, not three. Returns {ok: bool}."""
-    # Stub the whole probe — ready_sync's one HA call is HAClient's.
+    """The connected page polls /ready during the restart after a save."""
     monkeypatch.setattr(
         ha_setup, "ready_sync",
         lambda url, token, *, verify_ssl=True: {"ok": True},
     )
     base_url, _, _ = wizard_server
-    # Save URL+token first so the state file has values
     _post(f"{base_url}/save", {
         "url": "homeassistant.local",
         "token": "good-token",
@@ -697,9 +614,6 @@ def test_ready_endpoint_returns_yes_when_ha_reachable(wizard_server, monkeypatch
 
 
 def test_ready_endpoint_returns_no_when_unconfigured(wizard_server):
-    """When URL+token aren't saved, /ready short-circuits to ok=false
-    without trying to probe a missing HA. No mock needed — the real
-    ready_sync sees empty URL+token and returns ok=false."""
     base_url, _, _ = wizard_server
     body = urllib.parse.urlencode({}).encode()
     req = urllib.request.Request(f"{base_url}/ready", data=body, method="POST")
@@ -709,9 +623,7 @@ def test_ready_endpoint_returns_no_when_unconfigured(wizard_server):
 
 
 def test_state_connected_html_masks_token(wizard_server):
-    """The connected-state UI must NEVER render the full token into
-    the page body. mask_secret() shows prefix…suffix only for the
-    operator's display."""
+    """Secrets: the page never holds the full token, only prefix…suffix."""
     base_url, _, _ = wizard_server
     _post(f"{base_url}/save", {
         "url": "homeassistant.local",
@@ -720,24 +632,16 @@ def test_state_connected_html_masks_token(wizard_server):
     })
     status, body = _get(f"{base_url}/")
     assert status == 200
-    # Connected-state markers present
     assert "Connected" in body or "Disconnect" in body
-    # Full token not in body
     assert "eyJ0eXAi-very-secret-token-content-here-xyz" not in body
-    # Masked form is
     assert "eyJ0" in body  # prefix shown
     assert "…" in body
-    # Defense-in-depth: the old leaky JS constants must not reappear.
-    # If a future contributor inlines the token "for convenience,"
-    # this regresses immediately.
+    # These JS constants would put the token in the page.
     assert "VOICE_HA_TOKEN" not in body
     assert "VOICE_HA_URL" not in body
 
 
-# ---- helper ---------------------------------------------------------------
-
 def _read_env(path: str) -> dict:
-    """Parse the test's env file the same way env_file.read_env_file would."""
     out = {}
     try:
         with open(path) as f:

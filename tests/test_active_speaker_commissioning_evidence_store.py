@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -62,6 +63,24 @@ def test_publish_is_write_once_idempotent_and_conflict_strict(
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
         store.publish_json_artifact("captures/one.json", _doc("different")[0])
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.PATH_CONFLICT
+
+
+def test_a_saved_take_is_synced_to_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = _open_store(tmp_path)
+    store.publish_json_artifact("captures/one.json", _doc("one")[0])
+    calls: list[str] = []
+    real_replace = os.replace
+
+    def recording_replace(source, target) -> None:
+        calls.append("replace")
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", recording_replace)
+    monkeypatch.setattr(os, "fsync", lambda _fd: calls.append("fsync"))
+
+    store.publish_json_artifact("captures/two.json", _doc("two")[0])
+
+    assert calls == ["fsync", "replace", "fsync"]
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -123,7 +142,7 @@ def test_paths_reject_traversal_parent_symlinks_and_file_symlinks(
     link.symlink_to(target)
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
         store.identify_artifact("evidence/v1/artifacts/link.json")
-    assert raised.value.code is CommissioningEvidenceStoreErrorCode.NOT_REGULAR
+    assert raised.value.code is CommissioningEvidenceStoreErrorCode.INTEGRITY_MISMATCH
 
 
 def test_reads_are_bounded_and_detect_tamper_truncation_and_missing(
@@ -132,6 +151,10 @@ def test_reads_are_bounded_and_detect_tamper_truncation_and_missing(
     store = _open_store(tmp_path)
     artifact = store.publish_json_artifact("capture.json", _doc("original")[0])
     path = store.bundle_dir / artifact.relative_path
+
+    with pytest.raises(CommissioningEvidenceStoreError) as raised:
+        store.reopen_artifact(replace(artifact, bundle_id="another-session"))
+    assert raised.value.code is CommissioningEvidenceStoreErrorCode.INTEGRITY_MISMATCH
 
     path.write_bytes(b"tampered")
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
@@ -142,6 +165,11 @@ def test_reads_are_bounded_and_detect_tamper_truncation_and_missing(
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
         store.reopen_artifact(artifact)
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.INTEGRITY_MISMATCH
+
+    path.write_bytes(b"a" * (MAX_EVIDENCE_ARTIFACT_BYTES + 1))
+    with pytest.raises(CommissioningEvidenceStoreError) as raised:
+        store.reopen_artifact(artifact)
+    assert raised.value.code is CommissioningEvidenceStoreErrorCode.TOO_LARGE
 
     path.unlink()
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
@@ -208,6 +236,15 @@ def test_json_publish_is_canonical_and_strictly_reopened(tmp_path: Path) -> None
     )
 
 
+@pytest.mark.parametrize("raw", [b"[1]", b"{", b"\xff"])
+def test_a_file_that_is_not_a_json_object_is_malformed(tmp_path: Path, raw: bytes) -> None:
+    store = _open_store(tmp_path)
+    (store.bundle_dir / "other").write_bytes(raw)
+    with pytest.raises(CommissioningEvidenceStoreError) as raised:
+        store.reopen_json_artifact(store.identify_artifact("other"))
+    assert raised.value.code is CommissioningEvidenceStoreErrorCode.MALFORMED
+
+
 def test_disk_usage_failure_is_a_stable_store_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -229,17 +266,15 @@ def test_filesystem_metadata_failures_use_the_store_error_taxonomy(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import jasper.active_speaker.commissioning_evidence_store as evidence_store
-
     store = _open_store(tmp_path)
-    real_chmod = evidence_store.os.chmod
+    real_chmod = os.chmod
 
     def fail_artifact_chmod(path: str | Path, mode: int) -> None:
         if Path(path).name == "artifacts":
             raise OSError("simulated chmod failure")
         real_chmod(path, mode)
 
-    monkeypatch.setattr(evidence_store.os, "chmod", fail_artifact_chmod)
+    monkeypatch.setattr(os, "chmod", fail_artifact_chmod)
     with pytest.raises(CommissioningEvidenceStoreError) as raised:
         store.publish_json_artifact("metadata.json", _doc("value")[0])
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.PERSIST_FAILED
@@ -291,137 +326,11 @@ def test_publish_refuses_per_artifact_and_free_space_limits(
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.INSUFFICIENT_SPACE
 
 
-def test_directory_fsync_failure_after_link_is_outcome_unknown(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("umask", [0o022, 0o077])
+def test_new_artifact_inherits_the_sessions_directory_group(
+    tmp_path: Path, umask: int,
 ) -> None:
-    import jasper.active_speaker.commissioning_evidence_store as evidence_store
-
-    store = _open_store(tmp_path)
-    store.publish_json_artifact("first.json", _doc("first")[0])
-    real_fsync = evidence_store.fsync_directory
-    artifact_dir_calls = 0
-
-    def fail_final_artifact_dir_fsync(path: Path) -> None:
-        nonlocal artifact_dir_calls
-        if path.name == "artifacts":
-            artifact_dir_calls += 1
-            if artifact_dir_calls == 2:
-                raise OSError(errno.EIO, "directory fsync fault")
-        real_fsync(path)
-
-    monkeypatch.setattr(
-        evidence_store,
-        "fsync_directory",
-        fail_final_artifact_dir_fsync,
-    )
-    with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_json_artifact("second.json", _doc("second")[0])
-    assert (
-        raised.value.code
-        is CommissioningEvidenceStoreErrorCode.PERSIST_OUTCOME_UNKNOWN
-    )
-    published = store.identify_artifact(
-        "evidence/v1/artifacts/second.json"
-    )
-    assert published.sha256 == hashlib.sha256(_doc("second")[1]).hexdigest()
-    assert store.publish_json_artifact("second.json", _doc("second")[0]) == published
-    assert artifact_dir_calls == 3
-
-
-def test_identical_link_race_unlinks_temp_before_final_directory_fsync(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import jasper.active_speaker.commissioning_evidence_store as evidence_store
-
-    store = _open_store(tmp_path)
-    document, payload = _doc("raced")
-    raced = False
-    events: list[str] = []
-    real_unlink = evidence_store.os.unlink
-    real_fsync = evidence_store.fsync_directory
-
-    def race_link(_source: str, target: Path) -> None:
-        nonlocal raced
-        Path(target).write_bytes(payload)
-        raced = True
-        raise FileExistsError
-
-    def record_unlink(path: str | Path) -> None:
-        if raced:
-            events.append("unlink")
-        real_unlink(path)
-
-    def record_fsync(path: Path) -> None:
-        if raced:
-            events.append("fsync")
-        real_fsync(path)
-
-    monkeypatch.setattr(evidence_store.os, "link", race_link)
-    monkeypatch.setattr(evidence_store.os, "unlink", record_unlink)
-    monkeypatch.setattr(evidence_store, "fsync_directory", record_fsync)
-
-    artifact = store.publish_json_artifact("race.json", document)
-
-    assert store.reopen_artifact(artifact) == payload
-    assert events == ["unlink", "fsync"]
-    assert not list((store.bundle_dir / artifact.relative_path).parent.glob("*.tmp"))
-
-
-@pytest.mark.parametrize("link_race", [False, True])
-def test_identical_success_paths_refuse_drift_before_return(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    link_race: bool,
-) -> None:
-    import jasper.active_speaker.commissioning_evidence_store as evidence_store
-
-    store = _open_store(tmp_path)
-    relative = "evidence/v1/artifacts/drift.json"
-    target = store.bundle_dir / relative
-    document, payload = _doc("same")
-    if not link_race:
-        store.publish_json_artifact("drift.json", document)
-    else:
-        def race_link(_source: str, destination: Path) -> None:
-            Path(destination).write_bytes(payload)
-            raise FileExistsError
-
-        monkeypatch.setattr(evidence_store.os, "link", race_link)
-
-    real_read = evidence_store.CommissioningEvidenceStore._read_path
-    reads = 0
-
-    def drift_after_equality_read(
-        self: CommissioningEvidenceStore,
-        relative_path: str,
-    ) -> bytes:
-        nonlocal reads
-        raw = real_read(self, relative_path)
-        if relative_path == relative:
-            reads += 1
-            if reads == 1:
-                target.write_bytes(b"evil")
-        return raw
-
-    monkeypatch.setattr(
-        evidence_store.CommissioningEvidenceStore,
-        "_read_path",
-        drift_after_equality_read,
-    )
-
-    with pytest.raises(CommissioningEvidenceStoreError) as raised:
-        store.publish_json_artifact("drift.json", document)
-    assert (
-        raised.value.code
-        is CommissioningEvidenceStoreErrorCode.PERSIST_OUTCOME_UNKNOWN
-    )
-
-
-def test_new_artifact_inherits_the_authority_directory_group(
-    tmp_path: Path,
-) -> None:
+    """The measurement service runs with ``UMask=0077``."""
     shared_gid = next((gid for gid in os.getgroups() if gid != os.getegid()), os.getegid())
     sessions = tmp_path / "sessions"
     sessions.mkdir()
@@ -429,8 +338,12 @@ def test_new_artifact_inherits_the_authority_directory_group(
     # Mirror the installer-owned parent (deploy/lib/install/state-and-secrets.sh
     # `d:2770`): the setgid bit is what confers the group on Linux.
     sessions.chmod(stat.S_ISGID | 0o770)
-    store = _open_store(tmp_path)
-    artifact = store.publish_json_artifact("nested/group-owned.json", _doc("owned")[0])
+    previous = os.umask(umask)
+    try:
+        store = _open_store(tmp_path)
+        artifact = store.publish_json_artifact("nested/group-owned.json", _doc("owned")[0])
+    finally:
+        os.umask(previous)
     path = store.bundle_dir / artifact.relative_path
     assert store.reopen_artifact(artifact) == _doc("owned")[1]
     assert path.stat().st_gid == path.parent.stat().st_gid

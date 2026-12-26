@@ -1037,7 +1037,7 @@ async def test_scan_bus_recovery_has_a_fixed_timeout(monkeypatch):
     adapter = _FakeAdapter()
     engine = _scan_engine(adapter)
     engine._release_scan_owner_bus(engine._bus, reason="test")
-    monkeypatch.setattr(engine_module, "SCAN_DBUS_TIMEOUT_SEC", 0.01)
+    monkeypatch.setattr(engine_module, "BUS_CONNECT_TIMEOUT_SEC", 0.01)
     monkeypatch.setattr(engine_module, "MessageBus", lambda *, bus_type: bus)
 
     with pytest.raises(asyncio.TimeoutError):

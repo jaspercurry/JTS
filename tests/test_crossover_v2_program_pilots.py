@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Leading pilot pairs and repeat-level evidence."""
 from __future__ import annotations
 
 import json
@@ -109,9 +108,6 @@ def _synthesize(program, *, noise: float = 1e-4, seed: int = 0) -> np.ndarray:
     return cap
 
 
-# --- composer layout ----------------------------------------------------------
-
-
 _N3_MEASURE_TAIL_IDS = [
     "sweep_w", "gap_w_t", "sweep_t", "gap_t_w",
     "sweep_w_rep", "gap_w_t_rep", "sweep_t_rep", "gap_t_w_rep",
@@ -121,9 +117,7 @@ _N3_MEASURE_TAIL_IDS = [
 
 
 def test_measure_default_layout_is_unchanged_without_pilots():
-    """Opt-out (no leading pilot pair) still gets the N=3 interleaved shape
-    (sweep-composition PR-A, #1668) — pilots are the only thing this opt-out
-    controls, not the repeat count."""
+    """Without a pilot pair only the pilots go: the repeat count stays (#1668)."""
     prog = _measure_program(with_pilots=False)
     ids = [seg.segment_id for seg in prog.segments]
     assert ids == ["guard", *_N3_MEASURE_TAIL_IDS]
@@ -132,9 +126,8 @@ def test_measure_default_layout_is_unchanged_without_pilots():
 def test_measure_leading_pilot_pair_layout_and_gains():
     prog = _measure_program()
     ids = [seg.segment_id for seg in prog.segments]
-    # The pair is preceded by its own room-listening window (issue #1810) —
-    # without it `_pilot_observations` has no noise floor to judge the pilots
-    # against and the SNR guard on the linearity verdict cannot fire.
+    # Without its own room window, `_pilot_observations` has no noise floor to judge the
+    # pilots against, and the SNR guard cannot fire (#1810).
     assert ids[:6] == [
         "ambient",
         "pilot_woofer_lo", "pilot_gap_woofer_lo",
@@ -187,7 +180,6 @@ def test_verify_leading_pilot_pair_is_mono_summed():
     ]
     pilot = prog.segment("pilot_summed_lo")
     assert pilot.channel == 0 and pilot.role == "summed"
-    # Opt-out stays the legacy layout.
     legacy = build_verify_program(FC_HZ, sweep_s=1.5)
     assert [s.segment_id for s in legacy.segments] == ["guard", "sweep_verify", "tail"]
 
@@ -197,9 +189,6 @@ def test_pilot_gaps_are_silence():
     for seg in prog.segments:
         if seg.segment_id.startswith("pilot_gap_"):
             assert seg.kind == KIND_SILENCE
-
-
-# --- analysis: per-capture linearity ------------------------------------------
 
 
 def test_measure_pilot_linearity_clean_capture_passes():
@@ -213,7 +202,7 @@ def test_measure_pilot_linearity_clean_capture_passes():
     assert res.linearity_ok is True
     assert len(res.pilots) == 1
     assert res.pilots[0].captured_delta_db == pytest.approx(10.0, abs=0.5)
-    # The pilot pair does not perturb the sweep-anchored drift verdict.
+    # The pilot pair does not disturb the sweep-anchored drift verdict.
     assert not res.glitch_detected
     assert res.candidate is not None
 
@@ -234,7 +223,7 @@ def test_pilot_linearity_requires_usable_ambient(phase, keep_fraction, snr_valid
         prog = _finalize(prog.phase, prog.channels,
                          [seg for seg in prog.segments if seg != ambient], prog.total_samples)
     cap = _synthesize(prog)
-    # AGC-compress the HI pilot only: programmed 10 dB delta captured as ~4 dB.
+    # AGC-compress the HI pilot only: the programmed 10 dB step reads ~4 dB.
     role = "summed" if phase == "verify" else "woofer"
     hi = prog.segment(f"pilot_{role}_hi")
     start = GLOBAL_OFFSET + hi.start_sample
@@ -272,7 +261,7 @@ def test_pilot_linearity_requires_usable_ambient(phase, keep_fraction, snr_valid
 
 
 def test_legacy_measure_program_reports_no_pilot_verdict():
-    """No pilots ⇒ linearity is ``None`` (no evidence), not True/False."""
+    """``None`` is "no evidence"."""
     prog = _measure_program(with_pilots=False)
     cap = _synthesize(prog)
     res = analyze_program_capture(
@@ -291,9 +280,6 @@ def test_verify_pilot_linearity_verdict_present():
     res = analyze_program_capture(prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ))
     assert res.linearity_ok is True
     assert res.summed_response is not None
-
-
-# --- analysis: the pilot SNR guard, live on MEASURE and VERIFY (#1810) --------
 
 
 def _verify_pilot_program():
@@ -326,8 +312,8 @@ _PILOT_AT_10_DB_SNR = {"measure": -11.0, "verify": -22.0}
     (2.0, 0.0, 0.0, None),
     # A step 3 dB short there names the room, never the recorder.
     (1.0, 3.0, 0.0, refusal_copy.REASON_PILOT_LEVEL_COLLAPSE),
-    # Under `PILOT_STEP_MIN_SNR_DB` no step keeps a take: a squeeze under an
-    # AGC-lifted window, a squeeze in a steady room, a buried pair.
+    # Under `PILOT_STEP_MIN_SNR_DB` no step keeps a take: a squeeze under an AGC-lifted
+    # window, a squeeze in a steady room, a buried pair.
     (-4.5, 1.0, 3.0, refusal_copy.REASON_PILOT_LEVEL_COLLAPSE),
     (-6.5, 0.75, 0.0, refusal_copy.REASON_PILOT_LEVEL_COLLAPSE),
     (-20.0, 0.0, 0.0, refusal_copy.REASON_PILOT_LEVEL_COLLAPSE),
@@ -357,7 +343,7 @@ def test_the_pilot_step_decides_a_take_from_its_snr_limit(phase, snr_offset_db, 
 
 @pytest.mark.parametrize("phase", ["measure", "verify"])
 def test_short_ambient_window_does_not_feed_the_channel_map_rise_test(phase):
-    """The window is threaded into the level/SNR path ONLY."""
+    """The window feeds the level/SNR path ONLY."""
     prog = _measure_program() if phase == "measure" else _verify_pilot_program()
     cap = _synthesize(prog)
     res = analyze_program_capture(
@@ -367,18 +353,14 @@ def test_short_ambient_window_does_not_feed_the_channel_map_rise_test(phase):
     assert pilot.channel_map_ok is None
     assert pilot.channel_map_target_rise_db is None
     assert pilot.channel_map_cross_rise_db is None
-    # ...and the session verdict is UNKNOWN, never a PASS these phases did
-    # not measure and never the hard stop `all()` would have folded it into.
+    # UNKNOWN: neither a PASS that was not measured nor a hard stop.
     assert res.channel_map_ok is None
 
 
 @pytest.mark.parametrize("phase", ["measure", "verify"])
 def test_measure_summary_omits_the_channel_map_flag_it_cannot_judge(phase):
-    """`analysis_diagnostic_summary` drops a tri-state flag whose value is
-    ``None``, and these phases never thread an ambient window into the
-    channel-map check — so a healthy MEASURE/VERIFY take records no
-    ``channel_map_ok`` at all.
-    """
+    """These phases thread no ambient window into the channel-map check, so the flag
+    stays ``None``."""
     prog = _measure_program() if phase == "measure" else _verify_pilot_program()
     res = analyze_program_capture(
         prog, _synthesize(prog), SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
@@ -435,7 +417,7 @@ def test_repeat_level_uses_in_band_rms():
     cap = _synthesize(prog)
     rep = prog.segment("sweep_w_rep2")
     start = GLOBAL_OFFSET + rep.start_sample
-    n = 480  # 10 ms at 48 kHz, a handful of cycles at 60 Hz
+    n = 480  # 10 ms at 48 kHz
     t = np.arange(n) / SR
     transient = 0.6 * np.sin(2 * np.pi * 60.0 * t)  # dwarfs the ~0.33 sweep peak
     mid = start + rep.n_samples // 2
@@ -451,16 +433,8 @@ def test_repeat_level_uses_in_band_rms():
     assert res.glitch_detected is False
 
 
-# --------------------------------------------------------------------------- #
-# courtesy-tone prelude (issue #1677): locate/schedule/analysis unaffected
-# --------------------------------------------------------------------------- #
-#
-# The prelude adds a longer pre-roll ahead of everything ``_synthesize``
-# already convolves/captures; these pins confirm the relative-offset locate
-# math (``locate_global_offset``/``locate_segments``) absorbs it exactly the way
-# it already absorbed sweep-composition PR-A lengthening MEASURE, and that
-# every downstream gate (linearity, drift/glitch, candidate build) reaches
-# the SAME verdict on the SAME underlying capture with or without it.
+# Courtesy-tone prelude (#1677): a longer pre-roll must change no verdict on the same
+# capture.
 
 
 def test_measure_courtesy_prelude_clean_capture_still_passes_every_gate():
@@ -478,12 +452,8 @@ def test_measure_courtesy_prelude_clean_capture_still_passes_every_gate():
 
 
 def test_measure_courtesy_prelude_sweep_residuals_match_no_prelude_capture():
-    """The longer pre-roll must not degrade sweep-locate precision at all: on
-    an otherwise-identical synthetic capture (same noise seed), every located
-    sweep's residual-from-schedule and confidence are the SAME with or
-    without the prelude -- the relative-offset locate math (``locate_global_offset``
-    anchors on the first REAL stimulus either way) fully absorbs the extra
-    pre-roll rather than merely tolerating it."""
+    """Same capture, same noise seed: ``locate_global_offset`` anchors on the first
+    REAL stimulus either way."""
     plain = _measure_program(courtesy_prelude=False)
     prelude = _measure_program(courtesy_prelude=True)
     cap_plain = _synthesize(plain, seed=7)
@@ -502,23 +472,16 @@ def test_measure_courtesy_prelude_sweep_residuals_match_no_prelude_capture():
     for seg_id in ("sweep_w", "sweep_t", "sweep_w_rep", "sweep_t_rep", "sweep_w_rep2", "sweep_t_rep2"):
         plain_loc = locs_plain[seg_id]
         prelude_loc = locs_prelude[seg_id]
-        # rel=1e-4: the two captures differ in overall array length (the
-        # prelude's extra 3.6 s), so the downsample/resample step inside
-        # ``locate_global_offset`` can round a few ULPs differently -- this is
-        # floating-point noise, not a locate-precision regression, so the
-        # tolerance is loose enough to absorb it while still being far
-        # tighter than any value that would indicate a real behavior change.
+        # rel=1e-4: the captures differ in length by the prelude's 3.6 s, so the
+        # resample inside ``locate_global_offset`` can round a few ULPs differently.
         assert prelude_loc.residual_samples == pytest.approx(plain_loc.residual_samples, abs=0.01)
         assert prelude_loc.confidence == pytest.approx(plain_loc.confidence, rel=1e-4)
-        # Sanity floor so this test would actually catch a real regression
-        # (not just two equally-broken locates agreeing with each other).
+        # Two equally broken locates would also agree.
         assert plain_loc.confidence > 0.5
 
 
 def test_measure_courtesy_prelude_tone_segments_located_like_silence():
-    """The tone segments themselves are recorded exactly like a silence
-    segment in ``locate_segments`` -- no search, residual 0, confidence 1 --
-    because they are never in STIMULUS_KINDS."""
+    """A tone is never in STIMULUS_KINDS, so no search runs for it."""
     prog = _measure_program(courtesy_prelude=True)
     cap = _synthesize(prog)
     global_offset, _first, stimuli, _amb = locate_global_offset(prog, cap, SR)
@@ -533,10 +496,7 @@ def test_measure_courtesy_prelude_tone_segments_located_like_silence():
 
 
 def test_measure_courtesy_prelude_first_stimulus_is_still_the_leading_pilot():
-    """``locate_global_offset`` must keep correlating against the first REAL
-    stimulus (the leading pilot), never the tone -- confirmed indirectly: the
-    reported global offset lands the pilot at (or very near) its own
-    scheduled position once the correlation is resolved."""
+    """The correlation must never anchor on the tone."""
     prog = _measure_program(courtesy_prelude=True)
     cap = _synthesize(prog)
     global_offset, first, _stimuli, _amb = locate_global_offset(prog, cap, SR)
@@ -560,7 +520,7 @@ def test_verify_courtesy_prelude_clean_capture_still_passes():
 
 
 def _unreported_ledger(received_frames: int = 1_000_000):
-    """The frame ledger of a capture with no recorder report (issue #2094)."""
+    """The frame ledger of a capture with no recorder report (#2094)."""
     return reconcile_capture_frames(None, received_frames=received_frames)
 
 
@@ -573,14 +533,12 @@ def _reasons(integrity) -> dict[str, str]:
 
 
 def _splice(cap: np.ndarray, at: int, samples: int) -> np.ndarray:
-    """Insert ``samples`` of silence at ``at`` -- one discrete timeline step,
-    the 2026-07-27 hardware shape (everything after it arrives LATE)."""
+    """Insert ``samples`` of silence at ``at``: everything after it arrives LATE."""
     return np.concatenate([cap[:at], np.zeros(samples), cap[at:]])
 
 
 def test_verify_clean_capture_records_a_real_integrity_verdict():
-    """The three evaluable checks pass, and the one that CANNOT run here says
-    so by name instead of quietly reading as a pass."""
+    """The one check that CANNOT run here says so by name."""
     prog = _verify_pilot_program()
     cap = _synthesize(prog)
     res = analyze_program_capture(
@@ -589,20 +547,17 @@ def test_verify_clean_capture_records_a_real_integrity_verdict():
     integrity = res.capture_integrity
     assert integrity is not None
     assert _statuses(integrity) == {
-        # #2094: this fixture hands in raw samples, so there is no recorder
-        # report and the check says so rather than passing on no evidence.
+        # #2094: raw samples come with no recorder report.
         INTEGRITY_CHECK_CAPTURE_OVERRUN: INTEGRITY_NOT_EVALUATED,
         INTEGRITY_CHECK_SWEEP_HEARD: INTEGRITY_PASS,
         INTEGRITY_CHECK_SWEEP_SCHEDULE: INTEGRITY_PASS,
         INTEGRITY_CHECK_CLIPPED_RUN: INTEGRITY_PASS,
     }
-    # Every not-evaluated check says WHY, and an evaluated one carries no
-    # reason (the field is the unevaluated-only explanation, not a comment).
+    # Only a not-evaluated check carries a reason.
     reasons = _reasons(integrity)
     assert all(reasons[name] for name in integrity.not_evaluated)
     assert reasons[INTEGRITY_CHECK_SWEEP_HEARD] == ""
-    # The measured figures the verdicts were drawn from, disclosed on a PASS
-    # too -- a clean corpus needs the same fields a failing one has.
+    # The measured figures are disclosed on a PASS too.
     assert integrity.locate_confidence_min is not None
     assert integrity.locate_confidence_min >= SWEEP_LOCATE_CONFIDENCE_FLOOR
     assert integrity.schedule_residual_ms_worst is not None
@@ -615,9 +570,7 @@ def test_verify_clean_capture_records_a_real_integrity_verdict():
 
 
 def test_verify_splice_fails_the_schedule_check_and_flips_glitch_detected():
-    """The defect #1971 names, reproduced: a mid-capture insertion between the
-    leading pilots and the summed sweep. It used to leave ``glitch_detected``
-    False because nothing on this path ever looked."""
+    """A mid-capture insertion between the leading pilots and the summed sweep (#1971)."""
     prog = _verify_pilot_program()
     cap = _synthesize(prog)
     sweep = prog.segment("sweep_verify")
@@ -631,11 +584,9 @@ def test_verify_splice_fails_the_schedule_check_and_flips_glitch_detected():
     assert integrity.failed == (INTEGRITY_CHECK_SWEEP_SCHEDULE,)
     assert integrity.glitched is True
     assert res.glitch_detected is True
-    # The sweep was heard perfectly well -- this is a splice, not a level
-    # problem, and the record must not confuse the two.
+    # A splice, not a level problem.
     assert _statuses(integrity)[INTEGRITY_CHECK_SWEEP_HEARD] == INTEGRITY_PASS
-    # SIGNED, and in the right direction: everything after the insertion
-    # arrived LATE.
+    # SIGNED: everything after the insertion arrived LATE.
     assert integrity.schedule_residual_ms_worst is not None
     assert integrity.schedule_residual_ms_worst > SWEEP_SCHEDULE_RESIDUAL_CEILING_MS
 
@@ -658,25 +609,23 @@ def test_verify_clip_fails_the_clipped_run_check():
 
 
 def test_verify_analysis_always_carries_an_integrity_record():
-    """``None`` means "no evidence" to the conductor's gate, so the live
-    analyze seam must never produce it -- on either VERIFY program shape."""
+    """``None`` means "no evidence" to the conductor's gate, so the live analyze seam
+    must never produce it."""
     for prog in (
         _verify_pilot_program(),
-        build_verify_program(FC_HZ, sweep_s=1.5),  # legacy, pilot-less
+        build_verify_program(FC_HZ, sweep_s=1.5),  # pilot-less
     ):
         res = analyze_program_capture(
             prog, _synthesize(prog), SR,
             priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
         )
         assert res.capture_integrity is not None
-        # The one-bit projection can never disagree with the record it
-        # summarizes -- both are assigned from the same expression.
         assert res.glitch_detected == res.capture_integrity.glitched
 
 
 def test_measure_analysis_carries_no_verify_integrity_record():
-    """Scope: MEASURE keeps ``estimate_drift`` as its glitch owner. A record
-    here would be a second answer to one question."""
+    """MEASURE keeps ``estimate_drift`` as its glitch owner: a record here would be a
+    second answer."""
     prog = _measure_program()
     res = analyze_program_capture(
         prog, _synthesize(prog), SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
@@ -686,8 +635,6 @@ def test_measure_analysis_carries_no_verify_integrity_record():
 
 
 def test_verify_integrity_rides_the_retained_capture_sidecar():
-    """The operator forensic dump carries the record flat, like every other
-    block in ``analysis_diagnostic_summary``."""
     prog = _verify_pilot_program()
     cap = _synthesize(prog)
     sweep = prog.segment("sweep_verify")
@@ -704,9 +651,6 @@ def test_verify_integrity_rides_the_retained_capture_sidecar():
     assert summary["integrity_schedule_residual_ms_worst"] is not None
 
 
-# --- the not-evaluated paths, at the builder (deterministic locations) --------
-
-
 def _sweep_location(*, confidence: float, residual: float) -> SegmentLocation:
     return SegmentLocation(
         segment_id="sweep_verify", kind="summed_sweep", role=None,
@@ -717,8 +661,8 @@ def _sweep_location(*, confidence: float, residual: float) -> SegmentLocation:
 
 
 def test_unheard_sweep_leaves_the_schedule_check_not_evaluated():
-    """#1838's D3 rule, carried onto VERIFY: a sweep the locator could barely
-    find lands in the wrong place and THEN shows a huge residual."""
+    """A sweep that the locator could barely find lands in the wrong place and THEN
+    shows a huge residual."""
     prog = _verify_pilot_program()
     huge = 10.0 * SWEEP_SCHEDULE_RESIDUAL_CEILING_MS * 1e-3 * SR
     integrity = _verify_capture_integrity(prog, SR, [
@@ -732,7 +676,6 @@ def test_unheard_sweep_leaves_the_schedule_check_not_evaluated():
     assert "not confidently located" in (
         _reasons(integrity)[INTEGRITY_CHECK_SWEEP_SCHEDULE]
     )
-    # Failed, but only on the check that was actually asked.
     assert integrity.failed == (INTEGRITY_CHECK_SWEEP_HEARD,)
     assert integrity.schedule_residual_ms_worst == pytest.approx(huge / SR * 1000.0)
 
@@ -751,12 +694,11 @@ def test_no_summed_sweep_located_is_not_evaluated_never_a_pass():
     statuses = _statuses(integrity)
     assert statuses[INTEGRITY_CHECK_SWEEP_HEARD] == INTEGRITY_NOT_EVALUATED
     assert statuses[INTEGRITY_CHECK_SWEEP_SCHEDULE] == INTEGRITY_NOT_EVALUATED
-    # Nothing to inspect for a clipped run either -- "no stimulus, so nothing
-    # was clipped" would be the same didn't-look pass in a new place.
+    # Nothing to inspect for a clipped run either.
     assert statuses[INTEGRITY_CHECK_CLIPPED_RUN] == INTEGRITY_NOT_EVALUATED
     assert integrity.failed == ()
-    # A record of nothing but not-evaluated is UNEXAMINED, not clean -- and
-    # ``glitched`` is not what tells the two apart; ``not_evaluated`` is.
+    # UNEXAMINED, not clean: only ``not_evaluated`` tells the two apart, not
+    # ``glitched``.
     assert integrity.glitched is False
     assert set(integrity.not_evaluated) == set(statuses)
     assert integrity.locate_confidence_min is None
@@ -764,9 +706,7 @@ def test_no_summed_sweep_located_is_not_evaluated_never_a_pass():
 
 
 def test_default_capture_integrity_is_empty_not_clean():
-    """A bare ``CaptureIntegrity()`` reports nothing at all: no checks, no
-    failures, no not-evaluated. A consumer asking "was this examined" reads
-    the checks, never the bool."""
+    """"Was this examined" is a question for the checks, never for the bool."""
     empty = CaptureIntegrity()
     assert empty.checks == ()
     assert empty.failed == () and empty.not_evaluated == ()
@@ -788,9 +728,7 @@ def test_integrity_to_dict_is_json_safe_and_carries_the_reasons():
 
 
 def test_integrity_warns_only_on_a_failure_and_names_both_lists(caplog):
-    """The stable ``event=`` line a corpus sweep greps -- the VERIFY twin of
-    ``program_analysis.glitch``. It names BOTH lists, because a reader has to
-    be able to tell "a check failed" from "a check never ran"."""
+    """The event names both lists: "a check failed" is not "a check never ran"."""
     prog = _verify_pilot_program()
     over_ceiling = SWEEP_SCHEDULE_RESIDUAL_CEILING_MS * 1e-3 * SR * 3
     with caplog.at_level(logging.WARNING, logger=_ANALYSIS_LOGGER):

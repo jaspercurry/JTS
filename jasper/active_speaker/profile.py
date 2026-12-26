@@ -31,11 +31,6 @@ from jasper.platform.json_fields import CodedFieldError, JsonFields
 SCHEMA_VERSION = 1
 ACTIVE_PRESET_KIND = "jts_active_speaker_preset"
 
-#: WHICH AXIS the level fact was matched on: the MEASURE capture's per-driver responses are taken at
-#: ``contracts.DESIGN_AXIS_DEG``, so the match is ON AXIS, neither the listening window nor the power response. Where
-#: woofer beaming and horn directivity mismatch, those ratios differ and there is no single correct level.
-LEVEL_MATCH_AXIS = "design_axis_0deg"
-
 DRIVER_ROLES_BY_WAY: dict[int, tuple[str, ...]] = {
     WAY_COUNT_BY_MAIN_MODE[mode]: roles for mode, roles in MAIN_DRIVER_ROLES_BY_MODE.items()
 }

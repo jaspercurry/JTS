@@ -20,7 +20,7 @@ from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.env_file import read_value
 from jasper.platform.env_load import parse_bool_value
 
-logger = logging.getLogger("jasper.mic_mute_persistence")
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_PATH = "/var/lib/jasper/mic_mute.env"
@@ -33,7 +33,7 @@ def read_mic_muted(path: str | os.PathLike) -> bool:
         text = p.read_text(encoding="utf-8")
     except FileNotFoundError:
         return False
-    except OSError as e:
+    except (OSError, UnicodeError) as e:
         logger.warning("mic mute persistence: read %s failed (%s)", p, e)
         return False
     v = read_value(text, _KEY)

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from .status_types import OutputdStatus
 
 
-logger = logging.getLogger("jasper.platform.status_socket")
+logger = logging.getLogger(__name__)
 
 # Seconds, TOTAL deadline for connect + send + every recv, for a boot-time caller on the
 # 415 MB Pi Zero 2 W.

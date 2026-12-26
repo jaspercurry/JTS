@@ -13,10 +13,7 @@ from jasper.net import mdns
 from jasper.net.mdns import DiscoveredService, browse_once
 
 
-# ----------------------------------------------------------------------
-# Fakes — a minimal `zeroconf` + `zeroconf.asyncio` surface matching the
-# exact call shape jasper.net.mdns._browse uses.
-# ----------------------------------------------------------------------
+# Only the part of `zeroconf` and `zeroconf.asyncio` that jasper.net.mdns._browse calls.
 
 
 class _FakeInfo:
@@ -76,21 +73,16 @@ class _FakeServiceStateChange:
     Updated = "updated"
 
 
-# Per-test config the fakes read. Set by _install_fake_zeroconf.
 _RESOLVE_MAP: dict = {}
 _BROWSE_NAMES: list = []
 
-# A small but non-zero browse window for the parse-mapping tests. The fake
-# browser delivers names via ``loop.call_soon_threadsafe`` at construction;
-# ``asyncio.sleep(0)`` has a fast-path that can resume before that ready-queue
-# drains, so we give the loop one real timer tick (cheap — ~20 ms — and still
-# hardware-free). Production never browses with a zero window either.
+# Seconds. The fake browser delivers names with ``loop.call_soon_threadsafe``, and a zero
+# window can resume before that queue drains.
 _T = 0.02
 
 
 def _install_fake_zeroconf(monkeypatch, *, names, resolve):
-    """Inject a fake ``zeroconf`` + ``zeroconf.asyncio`` into sys.modules so
-    the lazy import inside ``_browse`` resolves to our fakes."""
+    """``_browse`` imports zeroconf lazily, so it finds these fakes in sys.modules."""
     global _RESOLVE_MAP, _BROWSE_NAMES
     _RESOLVE_MAP = dict(resolve)
     _BROWSE_NAMES = list(names)
@@ -109,27 +101,15 @@ def _install_fake_zeroconf(monkeypatch, *, names, resolve):
     monkeypatch.setitem(sys.modules, "zeroconf.asyncio", aio_mod)
 
 
-# ----------------------------------------------------------------------
-# Fail-soft: zeroconf unavailable / browse raises -> [].
-# ----------------------------------------------------------------------
-
-
 def test_browse_once_returns_empty_when_zeroconf_import_fails(monkeypatch):
-    """The lazy ``from zeroconf import ...`` failing (no zeroconf installed)
-    degrades to [] — never raises. Simulated by making the import raise."""
-    # Poison the import: a module whose attribute access raises ImportError
-    # on the names _browse pulls. Simplest is to remove zeroconf from
-    # sys.modules and block re-import via a finder-free sentinel.
     monkeypatch.setitem(sys.modules, "zeroconf", None)  # forces ImportError
     monkeypatch.setitem(sys.modules, "zeroconf.asyncio", None)
     assert browse_once("_jasper-control._tcp.local.", timeout=0.0) == []
 
 
 def test_browse_once_returns_empty_when_asyncio_run_raises(monkeypatch):
-    """A total failure at the ``asyncio.run`` boundary (the outer guard)
-    degrades to [] with a logged exception, never propagates."""
     def _boom(coro):
-        # Close the coroutine so we don't leak a 'never awaited' warning.
+        # Closed, or it warns that it was never awaited.
         coro.close()
         raise RuntimeError("event loop exploded")
 
@@ -137,14 +117,7 @@ def test_browse_once_returns_empty_when_asyncio_run_raises(monkeypatch):
     assert browse_once("_jasper-control._tcp.local.", timeout=0.0) == []
 
 
-# ----------------------------------------------------------------------
-# Parse mapping: a fake AsyncServiceInfo -> DiscoveredService.
-# ----------------------------------------------------------------------
-
-
 def test_browse_once_maps_fake_service_info(monkeypatch):
-    """A resolved instance maps to a DiscoveredService with name / server /
-    addresses / port / decoded TXT all populated from the (fake) info."""
     _install_fake_zeroconf(
         monkeypatch,
         names=["JTS jasper-control on jts3._jasper-control._tcp.local."],
@@ -170,9 +143,7 @@ def test_browse_once_maps_fake_service_info(monkeypatch):
 
 
 def test_browse_once_decodes_txt_bytes_with_replacement(monkeypatch):
-    """TXT keys/values are bytes from zeroconf; they decode UTF-8 with
-    'replace' (invalid bytes become U+FFFD, never raise). A value of None
-    (a bare key with no '=') decodes to ''."""
+    """Invalid bytes become U+FFFD. A bare key without "=" has the value None and decodes to ''."""
     name = "x._jasper-control._tcp.local."
     _install_fake_zeroconf(
         monkeypatch,
@@ -182,7 +153,6 @@ def test_browse_once_decodes_txt_bytes_with_replacement(monkeypatch):
                 "server": "x.local.",
                 "port": 8780,
                 "addresses": ["10.0.0.5"],
-                # 0xFF is not valid UTF-8 -> U+FFFD; flag has value None.
                 "properties": {b"label": b"caf\xc3\xa9", b"bad": b"\xff", b"flag": None},
             },
         },
@@ -196,9 +166,6 @@ def test_browse_once_decodes_txt_bytes_with_replacement(monkeypatch):
 
 
 def test_browse_once_skips_unresolvable_entry_keeps_others(monkeypatch):
-    """A single instance failing to resolve (async_request raises OR returns
-    False) is skipped — it does not fail the whole browse; siblings still
-    come back."""
     raises = "raises._jasper-control._tcp.local."
     falsey = "falsey._jasper-control._tcp.local."
     good = "good._jasper-control._tcp.local."
@@ -207,7 +174,7 @@ def test_browse_once_skips_unresolvable_entry_keeps_others(monkeypatch):
         names=[raises, falsey, good],
         resolve={
             raises: {"ok": RuntimeError("resolve boom")},
-            falsey: {"ok": False},  # async_request returned False
+            falsey: {"ok": False},
             good: {
                 "ok": True, "server": "good.local.", "port": 8780,
                 "addresses": ["10.0.0.7"], "properties": {},
@@ -219,8 +186,7 @@ def test_browse_once_skips_unresolvable_entry_keeps_others(monkeypatch):
 
 
 def test_browse_once_drops_addressless_instance(monkeypatch):
-    """An instance that resolves but yields NO address is dropped — an
-    address is the one field every consumer hard-requires."""
+    """Every consumer needs an address."""
     no_addr = "noaddr._jasper-control._tcp.local."
     with_addr = "ok._jasper-control._tcp.local."
     _install_fake_zeroconf(
@@ -239,10 +205,8 @@ def test_browse_once_drops_addressless_instance(monkeypatch):
 
 
 def test_browse_once_dedupes_repeated_names(monkeypatch):
-    """The browser may report the same instance via both Added and Updated;
-    ``_browse`` de-dupes by name so it resolves once, not N times."""
+    """The browser can report one instance as both Added and Updated."""
     name = "dup._jasper-control._tcp.local."
-    # Seed the SAME name three times into the browse stream.
     _install_fake_zeroconf(
         monkeypatch,
         names=[name, name, name],
@@ -257,9 +221,7 @@ def test_browse_once_dedupes_repeated_names(monkeypatch):
 
 
 def test_browse_once_defaults_port_to_zero_when_absent(monkeypatch):
-    """When the SRV record reports no port, ``port`` is 0 (the caller — e.g.
-    home_assistant_setup — decides whether to default it). Pinned so the
-    primitive stays policy-free."""
+    """The caller decides whether to use a default port."""
     name = "p._jasper-control._tcp.local."
     _install_fake_zeroconf(
         monkeypatch,
@@ -274,10 +236,8 @@ def test_browse_once_defaults_port_to_zero_when_absent(monkeypatch):
 
 
 def test_discovered_service_is_frozen():
-    """DiscoveredService is an immutable value object — the boundary contract
-    other agents code against."""
     svc = DiscoveredService(
         name="n", server="s.local.", addresses=("1.2.3.4",), port=8780, txt={},
     )
-    with pytest.raises(Exception):  # FrozenInstanceError (dataclasses)
+    with pytest.raises(Exception):  # FrozenInstanceError
         svc.port = 9999  # type: ignore[misc]

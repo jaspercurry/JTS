@@ -4,7 +4,7 @@
 
 """``jasper-settings`` -- read or change a speaker setting from a shell.
 
-One verb per ``/assistant/`` wizard page, each calling the owner function that
+Each verb but ``show`` is one ``/assistant/`` page and calls the owner function that
 page calls, so a change from an agent is validated and applied the way a change
 from the page is (ADR-0350). Its ``event=`` line prints on the caller's stderr;
 the journal records sudo's command line. ``--help`` is the contract (ADR-0204);
@@ -196,8 +196,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog=PROG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Read or change the speaker's settings the way its /assistant/ wizard "
-            "pages do: one verb per page, calling the page's own owner function, "
+            "Read or change the settings of the /assistant/voice/ and "
+            "/assistant/wake/ pages. Each verb calls the page's own owner function, "
             "so a change is validated and applied exactly as from the page. Its "
             "event= line (event=voice.save or event=wake.model, via=cli) prints on "
             "your stderr; the journal records sudo's command line. With no flags a "

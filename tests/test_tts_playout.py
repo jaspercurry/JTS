@@ -2,9 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for TtsPlayout's end-of-stream drain primitive and its wire
-transport.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -37,32 +34,22 @@ def _make() -> TtsPlayout:
 
 
 def _silence_pcm(*, sec: float, rate: int = TtsPlayout.INPUT_RATE) -> bytes:
-    """Build a mono int16 PCM blob of the requested duration. The
-    drain math keys off byte count, not amplitude, so all-zeros is
-    fine."""
+    """Mono int16; the drain math keys off byte count, not amplitude."""
     n = int(round(sec * rate))
     return np.zeros(n, dtype=np.int16).tobytes()
 
 
-# ---------------------------------------------------------------------------
-# Drain primitive — TtsPlayout.expected_drain_at / wait_drained
-#
-# Contract: end-of-turn timing anchors on samples ACTUALLY QUEUED to the
-# audio stack. Idle watchdog and play loop both consult the same deadline,
-# so it has to be exact across the relevant transitions: cold start,
-# busy append, idle rollover, barge-in flush, and tail-override.
-# ---------------------------------------------------------------------------
+# The drain primitive: end-of-turn timing anchors on the samples actually queued.
+# The idle watchdog and the play loop read the same deadline, so it must be exact.
 
 
 def test_drain_idle_when_nothing_written():
-    """Sentinel: a freshly-constructed player reports 0.0 (= drained)."""
     p = _make()
     assert p.expected_drain_at() == 0.0
 
 
 async def test_wait_drained_returns_immediately_when_idle():
-    """wait_drained on an idle player must NOT sleep — the watchdog
-    polls it on the hot path between mic frames."""
+    """The watchdog polls it on the hot path between mic frames."""
     p = _make()
     start = time.monotonic()
     await p.wait_drained()
@@ -71,9 +58,6 @@ async def test_wait_drained_returns_immediately_when_idle():
 
 
 def test_drain_deadline_includes_chunk_and_tail():
-    """`expected_drain_at` adds the configured tail to whatever ring
-    deadline is queued (regression catch: if the `+ self._drain_tail_sec`
-    in `expected_drain_at` gets removed, this test fails)."""
     p = TtsPlayout(drain_tail_sec=0.05)
     ring_end = time.monotonic() + 0.4
     p._ring_end_monotonic = ring_end
@@ -81,10 +65,8 @@ def test_drain_deadline_includes_chunk_and_tail():
 
 
 async def test_wait_drained_requests_the_full_remaining_deadline(monkeypatch):
-    """wait_drained must ask for (at least) the deadline's remaining
-    duration — the mechanism the idle watchdog leans on to never end a
-    turn before the last sample exits the DAC.
-    """
+    """The idle watchdog relies on it to never end a turn before the last sample
+    leaves the DAC."""
     p = _make()
     wait_sec = 0.05  # keep the test fast
     p._ring_end_monotonic = time.monotonic() + wait_sec
@@ -100,24 +82,12 @@ async def test_wait_drained_requests_the_full_remaining_deadline(monkeypatch):
     await p.wait_drained()
 
     assert len(requested) == 1
-    # No real sleep happens on either side of this comparison, so the only
-    # gap between `remaining` (read above) and wait_drained's own internal
-    # read of the same monotonic clock is a few microseconds of Python
-    # execution — not scheduler jitter. A 10ms epsilon stays far below the
-    # 50ms `wait_sec` used here, so a real logic bug (stale ring end,
-    # wrong chunk duration, double-counting the tail) still fails loudly.
+    # Only microseconds of Python separate the two clock reads, and 10 ms stays far
+    # below the 50 ms `wait_sec`, so a logic bug still fails.
     assert requested[0] == pytest.approx(remaining, abs=0.01)
 
 
-# The ring-population side of the drain primitive (deadline chaining across
-# busy writes, resetting when stale, the empty-write guard) is exercised via
-# _make_outputd, with a capturing fake stream attached.
-
-
 async def test_drain_appends_when_speaker_busy():
-    """Back-pressure case: two writes in quick succession queue
-    end-to-end. Deadline = now + 2 * chunk_duration, not now + chunk
-    (which would be the wrong "stream restarted from idle" answer)."""
     p, _ = playout_over_fake_stream()
     chunk_sec = 0.4
     before = time.monotonic()
@@ -129,32 +99,22 @@ async def test_drain_appends_when_speaker_busy():
 
 
 async def test_drain_anchors_fresh_after_idle_gap(monkeypatch):
-    """The opposite of the append case: if enough wall-clock has
-    passed that the prior deadline is in the past, the next write must
-    anchor on now() — NOT chain onto the stale deadline.
-    """
     p, _ = playout_over_fake_stream()
     chunk_sec = 0.1
     await p.write(_silence_pcm(sec=chunk_sec))
     first_deadline = p.expected_drain_at()
 
-    # Fast-forward our notion of "now" past the first deadline. The
-    # write code only reads time.monotonic() in tts_playout, so patching
-    # there is sufficient.
     fake_now = first_deadline + 1.0
     monkeypatch.setattr(tts_mod.time, "monotonic", lambda: fake_now)
 
     await p.write(_silence_pcm(sec=chunk_sec))
     second_deadline = p.expected_drain_at()
-    # New deadline is anchored on the fake "now", not chained to the
-    # first.
     assert second_deadline == pytest.approx(fake_now + chunk_sec, abs=1e-6)
 
 
 async def test_drain_unchanged_after_empty_write():
-    """Defensive: a zero-byte PCM write must not corrupt the drain
-    sentinel. Without the early-return guard, ``len(pcm)=0`` would
-    set ``_ring_end_monotonic = now + 0``, masking the idle state."""
+    """Without the early return, an empty write sets the deadline to now and hides
+    the idle state."""
     p, _ = playout_over_fake_stream()
     await p.write(b"")
     assert p.expected_drain_at() == 0.0
@@ -187,7 +147,6 @@ async def test_write_segment_reports_transport_acceptance(monkeypatch, state):
 
 
 def _speech_like_24k(chunks: int, chunk_samples: int) -> np.ndarray:
-    """A band-limited 24 kHz signal long enough to hold `chunks` joins."""
     t = np.arange(chunks * chunk_samples) / TtsPlayout.INPUT_RATE
     tone = (
         8000.0 * np.sin(2 * np.pi * 440.0 * t)
@@ -203,10 +162,8 @@ def _played_mono(stream) -> np.ndarray:
 
 
 async def test_chunked_upsample_matches_the_whole_signal_at_every_join():
-    """Provider audio arrives as ~95 ms deltas and each was resampled on its
-    own, so both edges of every chunk were interpolated against silence — a
-    tick at ~10 joins a second.
-    """
+    """Provider audio arrives in ~95 ms deltas. A chunk resampled on its own is
+    interpolated against silence at both edges: a tick at ~10 joins a second."""
     chunk = int(TtsPlayout.INPUT_RATE * 0.095)
     source = _speech_like_24k(10, chunk)
     p, stream = playout_over_fake_stream()
@@ -224,9 +181,6 @@ async def test_chunked_upsample_matches_the_whole_signal_at_every_join():
 
 @pytest.mark.parametrize("boundary", ["flush", "end_segment"])
 async def test_a_finished_segment_starts_the_upsampler_from_silence(boundary):
-    """A flush cuts the lane off mid-reply and end_segment closes a reply:
-    either way the next segment is different audio, so none of the last one
-    may bleed into its leading interpolation."""
     chunk = int(TtsPlayout.INPUT_RATE * 0.095)
     p, stream = playout_over_fake_stream()
 
@@ -419,8 +373,7 @@ async def test_outputd_transport_caches_loudness_profile_between_chunks(monkeypa
 
 
 async def test_outputd_transport_pins_assistant_profile_for_one_turn(monkeypatch):
-    """A mid-turn profile save (segment 1's end_segment) rewrites the
-    on-disk profile once it measures segment 1's audio."""
+    """Segment 1's ``end_segment`` rewrites the on-disk profile in mid-turn."""
     monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     profiles = [
         AssistantLoudnessProfile(
@@ -464,15 +417,12 @@ async def test_outputd_transport_pins_assistant_profile_for_one_turn(monkeypatch
 
     mono = np.array([1, 2], dtype=np.int16)
 
-    # Segment 1 of turn 1: loads and pins profiles[0]; its end_segment save
-    # measures (a stand-in for) different loudness and rewrites the store.
     await p.write_segment(mono.tobytes(), segment_kind="assistant")
     p._assistant_meter = _FixedMeter()  # type: ignore[assignment]
     await p.end_segment()
     for task in list(p._profile_save_tasks):
         await task
 
-    # Segment 2 of the SAME turn must still get profiles[0].
     await p.write_segment(mono.tobytes(), segment_kind="assistant")
     p._assistant_meter = _FixedMeter()  # type: ignore[assignment]
     await p.end_segment()
@@ -482,8 +432,6 @@ async def test_outputd_transport_pins_assistant_profile_for_one_turn(monkeypatch
     assert loads == 1
     assert [s[2] for s in stream.segments_started] == [profiles[0], profiles[0]]
 
-    # A new turn re-primes provider/model/voice and must force a fresh read,
-    # picking up the rewrite from turn 1.
     await p.prepare_assistant_context(
         provider="openai", model="gpt-realtime-2", voice="verse",
         tts_envelope_lufs=-16.0,
@@ -568,11 +516,7 @@ async def test_outputd_flush_silences_before_saving_profile(monkeypatch):
 
 
 async def test_outputd_end_segment_marks_ended_before_saving_profile(monkeypatch):
-    """The profile save now runs as a background task (it must not block
-    the caller's end-of-turn chirp), so this pins that the stream's
-    end_segment still fires first and the save still eventually runs —
-    not that end_segment() blocks until it completes.
-    """
+    """The save is a background task: it must not block the end-of-turn chirp."""
     events: list[str] = []
 
     class _OrderingStream(FakeOutputdStream):
@@ -600,12 +544,8 @@ async def test_outputd_end_segment_marks_ended_before_saving_profile(monkeypatch
 
 
 async def test_outputd_end_segment_does_not_block_on_slow_meter_finish(monkeypatch):
-    """Regression pin for the loop-blocking measurement pass: a slow
-    ``meter.finish()`` (the real one runs a pure-Python IIR filter twice
-    over the reply, ~0.7s of blocking per second of reply) must not delay
-    end_segment()'s return, and the profile save must still land once the
-    caller awaits the task it kept a reference to.
-    """
+    """The real ``meter.finish()`` runs a pure-Python IIR filter twice over the
+    reply: ~0.7 s of blocking per second of reply."""
     saved: list[tuple[str, str, str, LoudnessMeasurement]] = []
 
     def fake_update_profile(provider, model, voice, measurement, **kwargs):
@@ -655,8 +595,7 @@ async def test_outputd_end_segment_does_not_block_on_slow_meter_finish(monkeypat
     [(True, b"PROGRAM_DUCK_ON\n"), (False, b"PROGRAM_DUCK_OFF\n")],
 )
 def test_outputd_stream_adapter_program_duck_wire_bytes(on, wire):
-    """The exact verb fan-in already parses. Depth is fan-in's — the wire
-    carries the requested state and nothing else."""
+    """fan-in owns the depth; the wire carries only the requested state."""
     parent, child = socket.socketpair()
     adapter = client_mod.TtsStream(parent)
     seen: list[bytes] = []
@@ -849,8 +788,6 @@ async def test_meter_control_recovers_on_access_after_stuck_lock(
 async def test_closed_outputd_adapter_reconnect_is_single_publisher(
     monkeypatch,
 ) -> None:
-    """Concurrent callers share the replacement published under the lock."""
-
     parent, child = socket.socketpair()
     closed_stream = client_mod.TtsStream(parent)
     closed_stream.close()
@@ -894,10 +831,8 @@ async def test_closed_outputd_adapter_reconnect_is_single_publisher(
 async def test_refresh_connection_replaces_only_a_stream_whose_fanin_end_closed(
     monkeypatch, state, replaced,
 ) -> None:
-    """A fan-in restart leaves a socket whose far end is gone; the measurement
-    pause's refresh replaces it before the fail-closed PAUSE (#6113), retries
-    one it dropped while fan-in was still restarting, and leaves a live stream
-    and one poisoned for another reason (#2288) alone."""
+    """The measurement pause refreshes before its fail-closed PAUSE (#6113). A
+    stream poisoned for another reason stays (#2288)."""
 
     parent, child = socket.socketpair()
     stream = client_mod.TtsStream(parent)
@@ -926,7 +861,7 @@ async def test_refresh_connection_replaces_only_a_stream_whose_fanin_end_closed(
 
 
 async def test_measurement_meter_pause_has_250ms_cap_and_no_late_send() -> None:
-    """The fail-closed control is synchronous and cannot escape its reply."""
+    """The fail-closed control is synchronous, so it cannot escape its reply."""
 
     class _RefusingLock:
         def __init__(self) -> None:
@@ -1084,9 +1019,8 @@ def test_outputd_stream_adapter_sends_loudness_control_protocol():
 
 
 async def test_program_duck_reconnects_after_a_closed_socket(monkeypatch):
-    """Otherwise the first assistant turn after a fan-in restart plays over
-    undimmed music: the duck is the only command that never writes audio, so
-    nothing else would heal the connection first."""
+    """The duck never writes audio, so nothing else heals the connection first, and
+    the first turn after a fan-in restart would play over undimmed music."""
     p = TtsPlayout(socket_path="/tmp/outputd-test.sock", drain_tail_sec=0.0)
     parent, child = socket.socketpair()
     closed_stream = client_mod.TtsStream(parent)
@@ -1144,8 +1078,8 @@ async def test_outputd_transport_reconnects_after_closed_socket(monkeypatch):
 
 
 async def test_a_peer_closed_mid_segment_does_not_lose_the_next_chunk(monkeypatch):
-    """Same item id means no setup verb is due, so nothing but AUDIO32 would
-    reach the dead socket; the next chunk must go to a new stream."""
+    """The same item id means that no setup verb is due, so only AUDIO32 would
+    reach the dead socket."""
     monkeypatch.setattr(tts_mod, "StreamResampler", lambda up, down: lambda arr: arr)
     p = TtsPlayout(socket_path="/tmp/outputd-test.sock", drain_tail_sec=0.0)
     parent, child = socket.socketpair()
@@ -1334,11 +1268,6 @@ async def test_outputd_meter_control_reconnect_failure_is_best_effort(
     assert p._stream is broken_stream
 
 
-# ---------------------------------------------------------------------------
-# The shared fakes, against the objects they stand in for.
-# ---------------------------------------------------------------------------
-
-
 def _accepted_keywords(func) -> set[str]:
     params = inspect.signature(func).parameters
     return {
@@ -1364,10 +1293,8 @@ def _takes_var_keywords(func) -> bool:
     ids=["stream", "playout"],
 )
 def test_the_shared_playout_fakes_track_the_real_surface(fake, real):
-    """A fake that has drifted from the object it stands in for passes while
-    the defect it should catch is present — a real adapter method gained a
-    keyword its hand-rolled fakes lacked, so cancellation raised TypeError inside the tests.
-    """
+    """A fake that drifted from the object it stands in for passes while the defect
+    it should catch is present."""
     for name, member in vars(fake).items():
         if name.startswith("__"):
             continue

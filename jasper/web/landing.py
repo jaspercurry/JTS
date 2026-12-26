@@ -2,19 +2,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Install-time render of the static landing page and the area hubs.
+"""Install-time render of the static landing page and the area hubs, which nginx serves
+from disk.
 
-The landing page is deploy/index.html with its placeholders substituted; the
-`/sound/` and `/assistant/` hubs are rendered whole from the same manifest and
-capability map (`nav.render_hub`). nginx serves both from disk, so install.sh
-substitutes once: the app.css cache-bust token (the recorded build SHA), the
-install profile's capability map as the JSON data island the landing module
-gates on, the shared icon sprite (``chrome.CANONICAL_ICON_SPRITE``) and the
-settings groups (``nav.NAV``).
+The landing page is deploy/index.html with its placeholders substituted; the `/sound/`
+and `/assistant/` hubs are rendered whole from the same manifest and capability map
+(`nav.render_hub`).
 
-Every gated section ships ``hidden``, so gating only ever reveals and the page
-is right with every backend daemon down. An unsubstituted placeholder fails
-the install rather than shipping a literal ``__JTS_…__``.
+Every gated section ships ``hidden``, so gating only ever reveals and the page is right
+with every backend daemon down. A missing placeholder fails the install.
 """
 from __future__ import annotations
 
@@ -32,7 +28,6 @@ from .chrome import CANONICAL_ICON_SPRITE, json_island
 from .nav import children, hub_paths, landing_groups_html, render_hub
 
 def substitutions(*, app_css_version: str, caps: dict[str, bool]) -> dict[str, str]:
-    """Placeholder → replacement: the landing template's whole contract."""
     return {
         "__APP_CSS_VERSION__": app_css_version,
         "__JTS_CAPS_ISLAND__": json_island("landing-caps", caps),
@@ -47,7 +42,6 @@ def render_landing(
     app_css_version: str,
     caps: dict[str, bool],
 ) -> str:
-    """Substitute every landing-page placeholder, or raise ValueError."""
     subs = substitutions(app_css_version=app_css_version, caps=caps)
     missing = [name for name in subs if name not in template]
     if missing:
@@ -63,10 +57,9 @@ def write_hub_pages(
     """Write `<web_root>/<hub>/index.html` for every hub in the manifest."""
     for path in hub_paths():
         page = web_root / path.strip("/") / "index.html"
-        # Atomic, with the modes spelled out: nginx (www-data) serves these
-        # straight from disk, so it must never read a half-written page, and
-        # the install shell's umask must not decide whether the household
-        # gets a 403.
+        # Atomic, with the modes spelled out: nginx (www-data) must never read a
+        # half-written page, and the install shell's umask must not decide whether the
+        # household gets a 403.
         atomic_write_text(
             page,
             render_hub(path, caps=caps, app_css_version=app_css_version),

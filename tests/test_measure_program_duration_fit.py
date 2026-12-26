@@ -2,9 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The MEASURE composer fits each sweep to the duration limit admission judges
-it against (#2921).
-"""
+"""The MEASURE composer fits each sweep to the duration limit that admission judges
+it against (#2921)."""
 from __future__ import annotations
 
 import logging
@@ -39,8 +38,7 @@ from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.crossover_v2_fixtures import SESSION_VOLUME_DB
 
-#: Tonight's jts3 shape: the woofer runs 150-4000 Hz (the band whose 4 s
-#: request realizes over its ceiling) and the tweeter 1600-20000 Hz.
+#: A 4 s request over the woofer's band realizes above 4 s.
 WOOFER_BAND_HZ = (150.0, 4000.0)
 TWEETER_BAND_HZ = (1600.0, 20_000.0)
 
@@ -50,7 +48,6 @@ def _profile_and_targets(
     woofer_max_sweep_s: float = 4,
     tweeter_max_sweep_s: float = 6,
 ):
-    """A confirmed profile over the two bands above."""
     topology = mono_output_topology()
 
     def _limits(peak: float, max_sweep_s: float) -> dict[str, object]:
@@ -123,8 +120,7 @@ def _roles() -> list[RoleBand]:
 
 
 def _limits_for(profile, targets) -> dict[str, float]:
-    """The per-role effective limits the production context resolves -- read
-    from the SAME owner the admission gate reads."""
+    """From the SAME owner that the admission gate reads."""
     return {
         role: effective_sweep_duration_limit_s(profile, targets[role])
         for role in ("woofer", "tweeter")
@@ -132,8 +128,7 @@ def _limits_for(profile, targets) -> dict[str, float]:
 
 
 def _admit(topology, profile, targets, program, session_volume_db):
-    """Through the production play-time door (write + read back a WAV) --
-    ``admit_excitation_program`` had zero production callers and was retired."""
+    """Through the production play-time door: write a WAV and read it back."""
     import tempfile
     from pathlib import Path
 
@@ -163,13 +158,7 @@ def _sweep_duration_s(program, segment_id: str) -> float:
     return program.segment(segment_id).n_samples / PROGRAM_SAMPLE_RATE_HZ
 
 
-# --------------------------------------------------------------------------- #
-# 1. tonight's exact refusal
-# --------------------------------------------------------------------------- #
-
-
 def test_the_woofer_sweep_that_overshot_a_four_second_limit_is_now_admitted():
-    """The regression: woofer limit 4.0 s over 150-4000 Hz."""
     topology, profile, targets = _profile_and_targets()
     limits = _limits_for(profile, targets)
     assert limits["woofer"] == 4.0
@@ -179,14 +168,12 @@ def test_the_woofer_sweep_that_overshot_a_four_second_limit_is_now_admitted():
     unfitted = _compose(gains, sv)
     fitted = _compose(gains, sv, limits)
 
-    # The premise: the nominal request realizes ABOVE the limit, and the real
-    # admission evaluator refuses it for exactly that.
+    # The nominal request realizes ABOVE the limit, so admission refuses it.
     assert _sweep_duration_s(unfitted, "sweep_w") > limits["woofer"]
     refused = _admit(topology, profile, targets, unfitted, sv)
     assert not refused.allowed
     assert ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS in refused.refusals
 
-    # The fix: at or below the limit, phase-closing, and admitted.
     assert _sweep_duration_s(fitted, "sweep_w") <= limits["woofer"]
     admitted = _admit(topology, profile, targets, fitted, sv)
     assert admitted.allowed, admitted.refusals
@@ -194,8 +181,7 @@ def test_the_woofer_sweep_that_overshot_a_four_second_limit_is_now_admitted():
 
 
 def test_every_repeat_of_a_fitted_sweep_is_the_same_length():
-    """The repeats are the in-capture drift estimator: a fit that moved only
-    the first occurrence would silently break the comparison they exist for."""
+    """The repeats are the in-capture drift estimator, so their lengths must match."""
     _topology, profile, targets = _profile_and_targets()
     sv = SESSION_VOLUME_DB
     fitted = _compose(
@@ -209,8 +195,7 @@ def test_every_repeat_of_a_fitted_sweep_is_the_same_length():
 
 
 def test_the_fitted_length_closes_its_phase():
-    """A fitted sweep is a whole number of cycles at f1 -- what the harmonic
-    offsets and the deconvolution both ride on."""
+    """The harmonic offsets and the deconvolution need a whole number of cycles at f1."""
     fitted_s = phase_closing_duration_s(
         *WOOFER_BAND_HZ, at_or_below_s=4.0, sample_rate=PROGRAM_SAMPLE_RATE_HZ,
     )
@@ -226,7 +211,6 @@ def test_the_fitted_length_closes_its_phase():
 
 
 def test_the_fit_gives_up_a_hundredth_of_a_decibel_of_energy():
-    """The whole SNR cost of the fit, checked rather than asserted in prose."""
     import math
 
     nominal = synchronized_sweep_metadata(
@@ -249,7 +233,6 @@ def test_the_fit_gives_up_a_hundredth_of_a_decibel_of_energy():
 
 
 def test_the_declaration_the_research_prompt_asks_for_composes_admissibly():
-    """The fleet case, not one box's declaration."""
     topology, profile, targets = _profile_and_targets(
         woofer_max_sweep_s=4, tweeter_max_sweep_s=4,
     )
@@ -268,7 +251,7 @@ def test_the_declaration_the_research_prompt_asks_for_composes_admissibly():
 
 
 def test_about_half_of_plausible_woofer_bands_round_the_nominal_request_up():
-    """Why the collision is systemic rather than one unlucky band."""
+    """The collision is systemic, not one unlucky band."""
     def _realizes_above(f1: float, f2: float, request_s: float) -> bool:
         return synchronized_sweep_metadata(
             f1=f1, f2=f2, duration_approx_s=request_s,
@@ -289,12 +272,12 @@ def test_about_half_of_plausible_woofer_bands_round_the_nominal_request_up():
         for f1 in range(1000, 3001, 100)
         for f2 in range(12_000, 20_001, 500)
     ]
-    # The tweeter's grid rounds up just as often -- above its OWN 3 s request.
+    # The tweeter's grid rounds up too, above its OWN 3 s request.
     assert any(
         _realizes_above(f1, f2, DEFAULT_TWEETER_SWEEP_S) for f1, f2 in tweeter
     )
-    # It escapes anyway, and only because that 3 s nominal sits a second under
-    # the 4 s code-side ceiling: not one pair realizes past it.
+    # The 3 s nominal is a second under the 4 s code-side ceiling, so no pair realizes
+    # past it.
     assert not any(
         synchronized_sweep_metadata(
             f1=f1, f2=f2, duration_approx_s=DEFAULT_TWEETER_SWEEP_S,
@@ -304,14 +287,8 @@ def test_about_half_of_plausible_woofer_bands_round_the_nominal_request_up():
     )
 
 
-# --------------------------------------------------------------------------- #
-# 2. the tweeter, whose ceiling is code-side and unraisable
-# --------------------------------------------------------------------------- #
-
-
 def test_the_tweeter_fits_its_code_side_four_second_ceiling():
-    """No declaration can raise this one: ``driver_sweep_duration_s('tweeter')``
-    is 4.0 s and the ``min`` takes it whatever the operator declares."""
+    """No declaration can raise this one: the ceiling is code-side."""
     topology, profile, targets = _profile_and_targets(tweeter_max_sweep_s=20)
     limits = _limits_for(profile, targets)
     assert driver_sweep_duration_s("tweeter") == 4.0
@@ -326,9 +303,8 @@ def test_the_tweeter_fits_its_code_side_four_second_ceiling():
 
 
 def test_a_tweeter_declaration_below_its_nominal_sweep_is_fitted_too():
-    """The tweeter's nominal 3 s already clears a 4 s ceiling, so the ceiling
-    that actually bites it is a DECLARED one below that -- pinned here so the
-    role is not covered only by a case where the fit is inert."""
+    """The 3 s nominal clears the 4 s ceiling, so only a DECLARED limit below 3 s makes
+    the tweeter's fit act."""
     topology, profile, targets = _profile_and_targets(tweeter_max_sweep_s=2)
     limits = _limits_for(profile, targets)
     assert limits["tweeter"] == 2.0
@@ -346,10 +322,8 @@ def test_a_tweeter_declaration_below_its_nominal_sweep_is_fitted_too():
 
 
 def test_the_production_composer_admits_the_shape_it_actually_plays():
-    """End to end through ``SessionExcitation.measure_program`` -- pilots,
-    ambient window, courtesy prelude and all -- not the bare sweep pair the
-    tests above compose.
-    """
+    """Through ``SessionExcitation.measure_program``, pilots and ambient window
+    included."""
     from jasper.active_speaker.crossover_v2.programs import SessionExcitation
     from jasper.active_speaker.excitation_safety_plan import (
         resolve_driver_excitation_ceilings,
@@ -385,15 +359,9 @@ def test_the_production_composer_admits_the_shape_it_actually_plays():
     admitted = _admit(topology, profile, targets, _measure(limits), sv)
     assert admitted.allowed, admitted.refusals
     assert all(seg.execution_allowed for seg in admitted.segments)
-    # The pilots ride the same program and are unaffected: they are 0.8 s
-    # stimuli, nowhere near a duration ceiling, and the fit must not touch them.
+    # The pilots are 0.8 s stimuli: the fit must not touch them.
     pilots = [seg for seg in admitted.segments if seg.segment_id.startswith("pilot_")]
     assert pilots and all(seg.execution_allowed for seg in pilots)
-
-
-# --------------------------------------------------------------------------- #
-# 3. inert wherever there is room
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize(
@@ -405,10 +373,7 @@ def test_the_production_composer_admits_the_shape_it_actually_plays():
     ],
 )
 def test_the_fit_is_byte_inert_when_the_limits_leave_room(limits):
-    """Byte equality, not "close enough": every round banked before #2921 and
-    every box whose declaration leaves room must compose the SAME program, or
-    a stimulus_id comparison that anchors a before/after verdict moves under it.
-    """
+    """Byte equality: a before/after verdict is anchored on a stimulus_id comparison."""
     gains = {"woofer": -6.0, "tweeter": -46.0}
     assert _compose(gains, -20.0, limits).stimulus_id == _compose(
         gains, -20.0, None,
@@ -425,11 +390,6 @@ def test_a_role_absent_from_the_limits_keeps_its_nominal_sweep():
     assert _sweep_duration_s(partial, "sweep_t") == _sweep_duration_s(
         nominal, "sweep_t",
     )
-
-
-# --------------------------------------------------------------------------- #
-# 4. degenerate: a limit no sweep of that band can fit
-# --------------------------------------------------------------------------- #
 
 
 def test_a_limit_shorter_than_one_cycle_refuses_by_name():
@@ -449,11 +409,6 @@ def test_a_non_positive_or_non_finite_ceiling_refuses(bad):
         phase_closing_duration_s(150.0, 4000.0, at_or_below_s=bad)
 
 
-# --------------------------------------------------------------------------- #
-# 5. disclosure
-# --------------------------------------------------------------------------- #
-
-
 def test_the_compose_path_discloses_only_when_the_fit_shortened_the_request(caplog):
     gains = {"woofer": -6.0, "tweeter": -46.0}
     with caplog.at_level(logging.INFO, logger="jasper.audio_measurement.program"):
@@ -463,8 +418,7 @@ def test_the_compose_path_discloses_only_when_the_fit_shortened_the_request(capl
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="jasper.audio_measurement.program"):
         _compose(gains, -20.0, {"woofer": 4.0, "tweeter": 4.0})
-    # Once, for the one role the fit bit -- not once per occurrence, and not
-    # for the tweeter, whose 3 s nominal already clears 4 s.
+    # Only the woofer's fit acts: the tweeter's 3 s nominal clears 4 s.
     fields = event_fields(caplog, "measure_program.sweep_fitted")
     assert fields["role"] == "woofer"
     assert fields["limit_s"] == "4.0"

@@ -232,7 +232,7 @@ def _parse_tts_env() -> dict[str, Any]:
     return dict(
         # Fan-in inserts TTS before Camilla crossover/protection; the
         # grouping reconciler routes bonded members to outputd instead.
-        tts_outputd_socket=_env(
+        tts_socket=_env(
             VOICE_TTS_SOCKET_ENV, FANIN_TTS_SOCKET,
         ),
         # Python learns these profiles; the TTS IPC owner uses them for gain.
@@ -463,7 +463,7 @@ class Config:
     mic_capture_channels: int
     wake_events_dir: str
     wake_events_max_audio_bytes: int
-    tts_outputd_socket: str
+    tts_socket: str
     assistant_loudness_profile_path: str
     assistant_loudness_auto_seed: bool
     tts_drain_tail_sec: float

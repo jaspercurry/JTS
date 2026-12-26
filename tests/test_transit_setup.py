@@ -25,9 +25,6 @@ MIDTOWN = SavedLocation(40.758, -73.985, "Midtown")
 _MIDTOWN_WEATHER_ENV = {"JASPER_WEATHER_LAT": "40.758", "JASPER_WEATHER_LON": "-73.985"}
 
 
-# ---------- Pure helpers ---------------------------------------------------
-
-
 def test_owned_env_keys_includes_provider_keys():
     keys = transit_setup._owned_env_keys()
     assert "JASPER_SUBWAY_STATION_ID" in keys
@@ -38,13 +35,8 @@ def test_owned_env_keys_includes_provider_keys():
     assert "JASPER_TRAVEL_DEFAULT_MODE" in keys
 
 
-# ---------- Save action ----------------------------------------------------
-
-
 class _StubBus:
-    """In-process stand-in for the bus provider that captures key probes
-    and reports whatever validity the test wants. Matches the
-    `validate_credentials(creds: dict) -> dict | None` Protocol shape."""
+    """Captures the key probes and reports the validity that the test wants."""
     def __init__(self, accept: bool):
         self.accept = accept
         self.probed: list[str] = []
@@ -120,9 +112,7 @@ def test_apply_routes_save_clear_removes_existing_key():
 @pytest.mark.parametrize(
     'key,saved,form',
     [
-        # A marker key present with its "cleared" value (both/unchecked/
-        # empty) means the user explicitly deselected the preference, so
-        # the saved value must be dropped rather than left silently active.
+        # A marker key with its cleared value is an explicit deselection.
         ('JASPER_SUBWAY_DEFAULT_DIRECTION', 'uptown', {'nyc_subway_direction': 'both'}),
         ('JASPER_CITIBIKE_EBIKE_ONLY', '1', {'citibike_card': '1', 'citibike_station:abc': '9 Av'}),
         ('JASPER_CITIBIKE_STATIONS', 'abc|9 Av,def|Atlantic', {'citibike_card': '1'}),
@@ -137,9 +127,7 @@ def test_apply_save_clears_deselected_preference(key, saved, form):
 
 
 def test_apply_save_empty_picks_preserve_existing():
-    """User saves with only bus fields set — subway must not be wiped.
-    Test setup includes a saved key so the bus card is unlocked
-    (the locked-card guard would otherwise drop the bus stops)."""
+    """The saved key unlocks the bus card; a locked card drops the bus stops."""
     current = {
         "JASPER_SUBWAY_STATION_ID": "B12",
         "JASPER_MTA_BUSTIME_KEY": "preexisting-key",
@@ -161,14 +149,12 @@ def test_apply_save_valid_bus_key_is_persisted_after_probe():
 
 
 def test_apply_save_rejected_bus_key_returns_error_and_preserves_state():
-    """Probe says no → no write; old key untouched."""
     bus = _StubBus(accept=False)
     current = {"JASPER_MTA_BUSTIME_KEY": "old-key"}
     form = {"nyc_bus_key": "bad-key"}
     new, err = transit_setup._apply_save(form, current, bus_provider=bus)
     assert err is not None
     assert "BusTime" in err
-    # Old state untouched.
     assert new == current
 
 
@@ -184,8 +170,7 @@ def test_apply_save_blank_key_keeps_existing():
 
 
 def test_apply_save_locked_card_ignores_bus_picks_without_key():
-    """Defensive check against a crafted POST that submits
-    bus stops while the bus card is locked (no key set)."""
+    """Only a crafted POST can submit stops while the card is locked."""
     new, err = transit_setup._apply_save(
         {"nyc_bus_stops_manual": "MTA_100001|7 Av/42 St eastbound"},
         {},  # no key in state, no key in form
@@ -196,9 +181,6 @@ def test_apply_save_locked_card_ignores_bus_picks_without_key():
 
 
 def test_apply_save_locked_card_accepts_bus_picks_when_key_set_via_form():
-    """Inverse of the locked-card guard: if the user pastes a key AND
-    stop picks in the same submit (e.g. the bus card had just been
-    unlocked on the previous render), the picks land alongside the key."""
     bus = _StubBus(accept=True)
     new, err = transit_setup._apply_save(
         {
@@ -214,24 +196,13 @@ def test_apply_save_locked_card_accepts_bus_picks_when_key_set_via_form():
 
 
 def test_apply_save_subway_direction_default_when_unset_renders_both():
-    """Round-trip safety: state with no JASPER_SUBWAY_DEFAULT_DIRECTION
-    must render with "both" selected, NOT "uptown" — otherwise a
-    submit-without-touch silently mutates unconfigured state into
-    "uptown" on the next save."""
-    # We exercise the rendered HTML directly since this is render-time
-    # behavior; the save-time half is covered by the
-    # _both_clears_default test above.
+    """A page that preselects "uptown" would save it on the next untouched submit."""
     body = transit_setup.index_html({}, home=MIDTOWN).decode()
-    # "Both" option is selected when no default direction is set.
     assert 'value="both" selected' in body
 
 
-# ---------- Citi Bike save behaviour ---------------------------------------
-
-
 def test_apply_save_no_citibike_marker_preserves_existing():
-    """Form without `citibike_card` (card not rendered, e.g. user outside
-    coverage) must not touch citibike state."""
+    """Without `citibike_card` the card was not on the page (outside coverage)."""
     current = {
         "JASPER_CITIBIKE_STATIONS": "abc|9 Av",
         "JASPER_CITIBIKE_EBIKE_ONLY": "1",
@@ -250,7 +221,6 @@ def test_apply_save_citibike_stations_persisted():
     new, err = transit_setup._apply_save(form, {}, bus_provider=_StubBus(True))
     assert err is None
     assert new["JASPER_CITIBIKE_STATIONS"] == "abc|9 Av,def|Atlantic 4 Av"
-    # ebike_only checkbox absent → flag dropped (default False).
     assert "JASPER_CITIBIKE_EBIKE_ONLY" not in new
 
 
@@ -266,7 +236,6 @@ def test_apply_save_citibike_ebike_only_checkbox_persists():
 
 
 def test_apply_save_citibike_does_not_disturb_other_providers():
-    """Citi-Bike-only edit must not wipe subway / bus settings."""
     current = {
         "JASPER_SUBWAY_STATION_ID": "B12",
         "JASPER_MTA_BUSTIME_KEY": "preexisting-key",
@@ -283,9 +252,6 @@ def test_apply_save_citibike_does_not_disturb_other_providers():
     assert new["JASPER_BUS_STOPS"] == "MTA_100001|7 Av/42 St eastbound"
     assert new["JASPER_CITIBIKE_STATIONS"] == "abc|9 Av"
     assert new["JASPER_CITIBIKE_EBIKE_ONLY"] == "1"
-
-
-# ---------- Clear action ---------------------------------------------------
 
 
 def test_apply_clear_drops_only_owned_keys():
@@ -306,24 +272,16 @@ def test_apply_clear_drops_only_owned_keys():
     assert new["FOREIGN_KEY"] == "kept"
 
 
-# ---------- HTML render ----------------------------------------------------
-
-
 def test_index_html_with_coords_shows_subway_card(monkeypatch):
     html = transit_setup.index_html({}, home=MIDTOWN).decode()
-    # Subway card always renders (keyless).
+    # The subway card is keyless.
     assert "NYC Subway" in html
-    # Picker rows present.
     assert "Times Sq" in html  # nearest stop
-    # Bus card locked because no key.
     assert "needs an API key" in html
     assert "register" in html.lower() or "get a free" in html.lower()
 
 
 def test_index_html_with_coords_shows_citibike_card(monkeypatch):
-    """Citi Bike card renders alongside the subway and bus cards when
-    coords are inside the bbox. Stub `fetch_feed` so the render
-    doesn't make a real GBFS HTTP call."""
     import jasper.transit.citibike as citibike_mod
 
     info = {"data": {"stations": [
@@ -345,13 +303,10 @@ def test_index_html_with_coords_shows_citibike_card(monkeypatch):
     )
 
     html = transit_setup.index_html({}, home=MIDTOWN).decode()
-    # Citi Bike card present
     assert "Citi Bike" in html
-    # Live snapshot rendered: 7-3=4 classic, 3 ebikes, 25 docks
+    # 7 bikes - 3 e-bikes = 4 classic.
     assert "4 classic, 3 e-bikes, 25 docks" in html
-    # E-bike-only toggle present
     assert "Only mention e-bikes" in html
-    # Hidden marker field always emitted
     assert 'name="citibike_card"' in html
 
 
@@ -363,7 +318,6 @@ def test_index_html_with_coords_renders_ebike_only_checked_when_set(monkeypatch)
     )
     state = {"JASPER_CITIBIKE_EBIKE_ONLY": "1"}
     html = transit_setup.index_html(state, home=MIDTOWN).decode()
-    # The checkbox should be rendered with `checked` attribute.
     assert 'name="citibike_ebike_only" form="save-form" checked' in html
 
 
@@ -375,19 +329,14 @@ def test_index_html_outside_nyc_shows_no_coverage():
     assert "NYC Subway" not in html or "no UI yet" in html
 
 
-# ---------- HTTP handler end-to-end ----------------------------------------
-
-
 @pytest.fixture
 def wizard_server(tmp_path: Path, monkeypatch):
-    """Spin up the real handler on a random port with a tmpdir state
-    file and a stub restart hook. Yields (base_url, state_path, restarts);
-    the home location is read from ``tmp_path / "weather.env"``."""
+    """Yields (base_url, state_path, restarts). The home location is read from
+    ``tmp_path / "weather.env"``."""
     state_path = str(tmp_path / "transit.env")
     weather_path = str(tmp_path / "weather.env")
     restarts: list[None] = []
-    # NB: patch the symbol where it's looked up, not where defined —
-    # the handler imports it from _common into its own namespace.
+    # Patched where it is looked up: the handler imports it from _common.
     monkeypatch.setattr(
         transit_setup, "restart_voice_daemon",
         lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
@@ -469,9 +418,7 @@ def test_handler_post_clear_wipes_owned_keys(wizard_server):
 
 
 def test_handler_clear_relocks_bus_card_on_next_render(wizard_server, tmp_path):
-    """The page finds stops near the home location in weather.env. After
-    /clear, the next GET of / renders the bus card locked (no key) again:
-    the rendered page reflects persisted state only."""
+    """The page finds stops near the home location in weather.env."""
     base_url, state_path, _restarts = wizard_server
     atomic_io.write_env_file(
         str(tmp_path / "weather.env"), _MIDTOWN_WEATHER_ENV, mode=0o640,
@@ -481,7 +428,6 @@ def test_handler_clear_relocks_bus_card_on_next_render(wizard_server, tmp_path):
         "JASPER_BUS_STOPS": "MTA_100001|7 Av/42 St eastbound",
     }, mode=transit_setup.TRANSIT_FILE_MODE)
 
-    # Sanity check: with the key configured, the bus card is unlocked.
     with urllib.request.urlopen(f"{base_url}/") as r:
         body_before = r.read().decode()
     assert "needs an API key" not in body_before
@@ -495,8 +441,6 @@ def test_handler_clear_relocks_bus_card_on_next_render(wizard_server, tmp_path):
 
 
 def test_handler_save_uses_registry_bus_provider_by_default(wizard_server, monkeypatch):
-    """The wizard's save handler doesn't pass `bus_provider=` — it
-    defaults to `by_id('nyc_bus')`."""
     base_url, state_path, _restarts = wizard_server
     stub = _StubBus(accept=True)
     monkeypatch.setattr(
@@ -516,31 +460,18 @@ def test_handler_unknown_route_returns_404(wizard_server):
     assert r.status == 404
 
 
-# ---------- File mode ------------------------------------------------------
-
-
 def test_transit_env_file_mode_is_0640(tmp_path: Path):
-    """BusTime key is mildly sensitive — broader than wake (0644) but
-    narrower than OAuth secrets (0600). 0640 is the documented choice."""
+    """The BusTime key: 0640, as ``SECRET_ENV_MODE``, not the wake file's 0644."""
     p = tmp_path / "transit.env"
     atomic_io.write_env_file(str(p), {"K": "v"}, mode=transit_setup.TRANSIT_FILE_MODE)
     assert os.stat(p).st_mode & 0o777 == 0o640
-
-
-# ---------- System-instruction nudge --------------------------------------
-#
-# When the daemon boots with neither subway nor bus configured, the voice
-# model gets a conditional instruction redirecting transit questions to
-# /assistant/transit/. When either tool IS registered, the nudge is omitted so the
-# model just calls the live tool.
 
 
 def test_system_instruction_includes_transit_nudge_when_unconfigured():
     from jasper.voice.prompt import build_system_instruction
     prompt = build_system_instruction(location="", transit_configured=False)
     assert "jts.local/assistant/transit/" in prompt
-    # Conditional framing per CLAUDE.md guidance — "if the user asks…"
-    # rather than absolute "never".
+    # Conditional, not an absolute "never".
     assert "If the user asks" in prompt or "if the user asks" in prompt
 
 
@@ -569,8 +500,6 @@ def test_system_instruction_omits_travel_routes_nudge_when_configured():
 
 
 def test_system_instruction_transit_configured_defaults_to_true():
-    """Backwards-compat: callers not passing the new arg must NOT get
-    the nudge. The signature default is `True`."""
     from jasper.voice.prompt import build_system_instruction
     prompt = build_system_instruction(location="")
     assert "jts.local/assistant/transit/" not in prompt

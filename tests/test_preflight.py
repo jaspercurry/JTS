@@ -346,6 +346,8 @@ def test_preflight_issues(change, code):
     issue, = report.issues
     assert issue.code == code
     assert report.blocking and issue.blocking and issue.next_action
+    if change in {"mic", "identity", "calibration"}:
+        assert issue.detail == REASON_REGISTRY[code].message
     if change == "capacity":
         assert report.schedule == ()
 
@@ -385,7 +387,7 @@ def test_live_facts_surface_owner_refusals(monkeypatch, fault, branch):
         model_key="minidsp_umik2", model_label="UMIK-2"))
     monkeypatch.setattr(household_mic, "resolved_household_mic", lambda: None if fault == "no_calibration" else (
         object(), SimpleNamespace(model="dayton_imm6" if fault == "wrong_mic" else "minidsp_umik2", raw_path="unused")))
-    monkeypatch.setattr(household_mic, "resolve_mic_sensitivity", lambda **kwargs: facts.mic_sensitivity)
+    monkeypatch.setattr(household_mic, "_record_sensitivity", lambda calibration: facts.mic_sensitivity)
     report = preflight(plan, replace(preflight_live.read_preflight_facts(plan), context=None))
     code = "measure_box_not_ready" if fault == "box" else "measure_spl_calibration_required"
     assert any(issue.code == code and issue.blocking and issue.next_action for issue in report.issues)
@@ -400,7 +402,7 @@ def test_supplied_facts_do_not_read_files(monkeypatch):
     plan = AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))
     facts = ready_facts(plan)
     monkeypatch.setattr(measurement_geometry, "load_declared_geometry", unexpected_read)
-    monkeypatch.setattr(household_mic, "resolve_mic_sensitivity", unexpected_read)
+    monkeypatch.setattr(household_mic, "_record_sensitivity", unexpected_read)
     assert preflight(plan, facts).issues == ()
 
 

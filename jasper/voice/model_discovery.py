@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Manual discovery of provider voice models for the /voice wizard.
+"""Manual discovery of provider voice models for the /assistant/voice/ page.
 
 Page renders read only this module's cache; provider network calls happen only
 when a user presses "Refresh available models".
@@ -17,8 +17,8 @@ from jasper.platform.atomic_io import atomic_write_json
 from jasper.platform.json_fields import utc_now_iso
 from .catalog import provider_by_id, resolve
 
-# httpx is imported lazily in the fetch helpers: the socket-activated /voice
-# wizard imports this module and must stay light.
+# httpx is imported lazily in the fetch helpers: the socket-activated jasper-web
+# imports this module and must stay light.
 if TYPE_CHECKING:
     import httpx
 

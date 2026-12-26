@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""leader_config — the grouping reconciler's CamillaDSP apply arm
-(Increment 5)."""
 from __future__ import annotations
 
 import json
@@ -22,9 +20,7 @@ from tests._log_events import event_field_maps
 
 
 def test_restore_action_none_on_the_common_solo_reconcile():
-    """No stash + CamillaDSP already on a solo config ⇒ nothing to do.
-    This is every reconcile run on a solo speaker — it MUST be a no-op
-    (no CamillaDSP churn)."""
+    """Every reconcile on a solo speaker takes this path: no CamillaDSP churn."""
     assert restore_action(
         stash=None, stash_usable=False, bonded_active=False,
     ) == "none"
@@ -36,8 +32,7 @@ def test_restore_action_prefers_a_usable_stash():
         stash_usable=True,
         bonded_active=True,
     ) == "stash"
-    # Stash wins even if camilla already flipped off the bonded config
-    # (a half-finished prior unwind retries to the user's real config).
+    # A half-finished prior unwind retries to the user's real config.
     assert restore_action(
         stash="/var/lib/camilladsp/configs/sound_current.yml",
         stash_usable=True,
@@ -46,14 +41,12 @@ def test_restore_action_prefers_a_usable_stash():
 
 
 def test_restore_action_re_emits_when_stash_is_missing_gone_or_pipe_shaped():
-    # Bonded active but no stash at all (stash lost): re-emit solo.
+    # The stash is lost.
     assert restore_action(
         stash=None, stash_usable=False, bonded_active=True,
     ) == "re_emit"
-    # Stash exists but unusable — its file was deleted, OR its content is
-    # PIPE-shaped (a /sound save while bonded regenerated sound_current.yml
-    # with the pipe sink; restoring it after disband would point camilla at
-    # a FIFO whose creator is stopped — the restart-flap wedge): re-emit.
+    # The stash file is gone, or it is PIPE-shaped: after disband a pipe config
+    # would point camilla at a FIFO whose creator is stopped.
     assert restore_action(
         stash="/var/lib/camilladsp/configs/sound_current.yml",
         stash_usable=False,
@@ -62,8 +55,7 @@ def test_restore_action_re_emits_when_stash_is_missing_gone_or_pipe_shaped():
 
 
 def test_is_pipe_config_distinguishes_pipe_from_solo(tmp_path):
-    """The content check both stash guards share, against REAL emitted
-    configs (emitter/scanner drift fails here)."""
+    """The check that both stash guards share, against REAL emitted configs."""
     from jasper.multiroom.leader_config import _is_pipe_config
     from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
@@ -88,12 +80,10 @@ def test_is_pipe_config_distinguishes_pipe_from_solo(tmp_path):
 @pytest.mark.parametrize("playback,expected", [
     # The emitted shape: quoted filename, 2-space block, 4-space fields.
     ('  playback:\n    type: File\n    filename: "%(fifo)s"\n', True),
-    # Quoting and the block's indent are the shared parser's business, not
-    # this predicate's.
+    # Quoting and indent belong to the shared parser.
     ("  playback:\n    type: 'File'\n    filename: %(fifo)s\n", True),
     ('    playback:\n      type: File\n      filename: "%(fifo)s"\n', True),
-    # A File sink at any OTHER path is not the bond: the filename is matched
-    # EXACTLY, so a fifo-prefixed stale path is not pipe-shaped.
+    # The filename is matched EXACTLY.
     ('  playback:\n    type: File\n    filename: "%(fifo)s.old"\n', False),
     ('  playback:\n    type: File\n    filename: "/dev/null"\n', False),
     ('  playback:\n    type: Alsa\n    device: "jts_ring_playback"\n', False),
@@ -106,8 +96,7 @@ def test_playback_is_pipe_keys_on_type_and_exact_filename(playback, expected):
 
 
 def test_playback_is_pipe_fails_closed_on_a_duplicated_devices_key():
-    """An ambiguous config yields no devices subset at all, so the pipe
-    answer is False rather than a guess."""
+    """An ambiguous config yields no devices subset, so the answer is False."""
     from jasper.grouping.snapfifo import SNAPFIFO
 
     one = f'devices:\n  playback:\n    type: File\n    filename: "{SNAPFIFO}"\n'
@@ -116,10 +105,8 @@ def test_playback_is_pipe_fails_closed_on_a_duplicated_devices_key():
 
 
 def test_bonded_and_restore_names_are_jts_generated():
-    """The /sound preserve logic must recognise the reconciler's configs
-    as JTS-generated — else a profile save while bonded would refuse with
-    the custom-config error (or worse, an unlisted name would be treated
-    as hand-rolled)."""
+    """Else a /sound save while bonded would refuse these configs as custom,
+    hand-rolled ones."""
     from jasper.sound.camilla_yaml import is_jts_generated_config
 
     assert is_jts_generated_config(
@@ -131,17 +118,15 @@ def test_bonded_and_restore_names_are_jts_generated():
 
 
 async def test_apply_bonded_leader_refuses_active_config(tmp_path, monkeypatch):
-    """The leader bake must fail CLOSED over a roleful active-crossover config
-    — never silently rewrite it into the stereo pipe (which would drop the
-    crossover/limiter/HP)."""
+    """Driver protection: a rewrite into the stereo pipe would drop the
+    crossover, the limiter and the high-pass."""
     from jasper.multiroom import leader_config
     from jasper.grouping.config import GroupingConfig
     from jasper.sound.graph_carrier import CarrierCannotHostEq
     from tests.test_active_speaker_runtime_contract import _active_baseline_yaml
 
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
-    # Redirect the bonded-config write target off /var/lib (the shared apply
-    # engine mkdir's the candidate's parent before prepare runs).
+    # The shared apply engine makes the candidate's parent directory before prepare runs.
     monkeypatch.setattr(
         leader_config, "CANONICAL_CAMILLA_CONFIG_DIR", tmp_path / "configs",
     )
@@ -176,18 +161,13 @@ async def test_apply_bonded_leader_refuses_active_config(tmp_path, monkeypatch):
     refusal = err if isinstance(err, CarrierCannotHostEq) else err.__cause__
     assert isinstance(refusal, CarrierCannotHostEq)
     assert refusal.reason_code == "eq_on_active_bonded_member"
-    # Fail closed: the leader was never swapped onto the bonded pipe config.
     assert cam.loaded is None
 
 
 def test_solo_restore_emit_is_lenient_under_protected_tweeter(tmp_path, monkeypatch):
-    # Un-bonding must ALWAYS succeed. The solo-restore emit is deliberately NOT
-    # routed through the graph carrier (a refusal there would strand the speaker
-    # on the bonded pipe config), so it must stay lenient even under a
-    # protected-tweeter topology — the program-graph guard lives at the /sound
-    # carrier and correction, never on the shared emit_sound_config leaf. This
-    # pins that the solo-restore emit is never gated (the regression a leaf-level
-    # gate would have introduced).
+    # Un-bonding must ALWAYS succeed: a refusal here would strand the speaker on the
+    # bonded pipe config. So this emit does not go through the graph carrier, and the
+    # program-graph guard stays out of the shared emit_sound_config leaf.
     import json
 
     from jasper.sound.camilla_yaml import emit_sound_config
@@ -220,9 +200,7 @@ async def _run_solo_restore(tmp_path, monkeypatch) -> Path:
         leader_config, "BONDED_CONFIG_PATH", str(config_dir / "grouping_leader.yml")
     )
     monkeypatch.setattr(leader_config, "SOLO_RESTORE_PATH", str(solo_restore_path))
-    # No stash — forces the re_emit arm (test_restore_action_re_emits_when_
-    # stash_is_missing_gone_or_pipe_shaped pins the "stash=None -> re_emit"
-    # decision this relies on).
+    # No stash forces the re_emit arm.
     monkeypatch.setattr(leader_config, "PRIOR_STASH", str(tmp_path / "no-stash.txt"))
 
     async def fake_apply_dsp_config(*, prepare=None, **kwargs):
@@ -245,8 +223,7 @@ async def _run_solo_restore(tmp_path, monkeypatch) -> Path:
 
 
 def _save_topology(tmp_path, monkeypatch, topology) -> Path:
-    """Point the topology loader at ``topology`` (an OutputTopology, or raw
-    text for the corrupt case)."""
+    """``topology`` is an OutputTopology, or raw text for the corrupt case."""
     path = tmp_path / "output_topology.json"
     path.write_text(
         topology if isinstance(topology, str) else json.dumps(topology.to_dict())
@@ -256,14 +233,14 @@ def _save_topology(tmp_path, monkeypatch, topology) -> Path:
 
 
 def _unplanned_events(caplog) -> list[dict[str, str]]:
-    """The degraded-emit disclosures in ``caplog``, as structured fields."""
+    """The degraded-emit disclosures, as structured fields."""
     return event_field_maps(
         caplog, "multiroom.camilla_apply", result="solo_restore_unplanned",
     )
 
 
 def _solo_restore_yaml(muted=frozenset(), fold=None) -> str:
-    """The bytes the un-bond re-emit owes for a given channel plan."""
+    """The bytes that the un-bond re-emit owes for a given channel plan."""
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import load_profile
     from jasper.sound.settings import load_sound_settings, output_trim_db
@@ -282,19 +259,16 @@ def _solo_restore_yaml(muted=frozenset(), fold=None) -> str:
 
 
 async def test_solo_restore_re_emit_requests_no_rate_adjust(tmp_path, monkeypatch):
-    """It must say enable_rate_adjust=False — this box's local playback sink is
-    Ring B (ADR-0100), an ioplug CamillaDSP cannot actuate rate_adjust on
-    regardless of what the config asks for; see member_config's module
-    docstring."""
+    """The local playback sink is Ring B (ADR-0100), an ioplug on which
+    CamillaDSP cannot actuate rate_adjust."""
     written = await _run_solo_restore(tmp_path, monkeypatch)
 
     assert "enable_rate_adjust: false" in written.read_text()
 
 
-# #2179's channel plan reaches the THIRD flat writer. Un-bonding hands the box
-# back its own DAC, so the same mutes and the same mono fold every other flat
-# writer emits belong here — while the path's binding constraint (un-bonding
-# can never refuse) survives every way the plan can fail.
+# Un-bonding hands the box its own DAC back, so it owes the same mutes and mono
+# fold as every other flat writer (#2179), and it must never refuse, however the
+# plan fails.
 
 
 async def test_un_bonding_a_mono_box_emits_the_folded_muted_graph(
@@ -308,11 +282,8 @@ async def test_un_bonding_a_mono_box_emits_the_folded_muted_graph(
 
     text = (await _run_solo_restore(tmp_path, monkeypatch)).read_text()
 
-    # BOTH halves of the plan, against an independently-stated expectation:
-    # output 1 declined, and the program folded onto the one declared output.
+    # Output 1 is not declared, and the program folds onto the one declared output.
     assert text == _solo_restore_yaml(muted=frozenset({1}), fold=0)
-    # And judged by the verifier that owns the question rather than by reading
-    # the bytes: the emitted graph is one this topology accepts.
     graph = classify_camilla_graph(topology=topology, text=text)
     assert graph.allowed is True, graph.issues
     assert graph.details["hard_muted_outputs"] == [1]
@@ -321,8 +292,7 @@ async def test_un_bonding_a_mono_box_emits_the_folded_muted_graph(
 async def test_un_bonding_a_stereo_box_is_byte_identical_to_today(
     tmp_path, monkeypatch
 ):
-    """A stereo topology declares both outputs: nothing to mute, nothing to
-    fold. The plan must change nothing at all here."""
+    """A stereo topology declares both outputs: nothing to mute, nothing to fold."""
     from tests.active_speaker_fixtures import _full_range_stereo
 
     _save_topology(tmp_path, monkeypatch, _full_range_stereo())
@@ -336,9 +306,7 @@ async def test_un_bonding_a_stereo_box_is_byte_identical_to_today(
 async def test_un_bonding_never_refuses_on_a_corrupt_topology(
     tmp_path, monkeypatch, caplog, topology
 ):
-    """The binding constraint. A topology that cannot be read must not strand
-    the speaker on the bonded pipe config — it degrades to exactly the call
-    this path made before the plan existed, and says so."""
+    """A refusal would strand the speaker on the bonded pipe config."""
     from jasper.multiroom import leader_config
 
     _save_topology(tmp_path, monkeypatch, topology)
@@ -347,8 +315,7 @@ async def test_un_bonding_never_refuses_on_a_corrupt_topology(
         text = (await _run_solo_restore(tmp_path, monkeypatch)).read_text()
 
     assert text == _solo_restore_yaml()
-    # Degraded, and DISCLOSED — an unmuted graph on a box that may be mono is
-    # not something this path may emit silently.
+    # An unmuted graph on a box that may be mono must be disclosed.
     assert [fields["error"] for fields in _unplanned_events(caplog)] == [
         "OutputTopologyError"
     ]
@@ -357,7 +324,7 @@ async def test_un_bonding_never_refuses_on_a_corrupt_topology(
 async def test_un_bonding_never_refuses_on_a_valid_topology_with_a_bad_field(
     tmp_path, monkeypatch, caplog
 ):
-    """The case the corrupt-topology pins above cannot reach."""
+    """Valid JSON with one bad field, which the corrupt cases above do not reach."""
     import json as _json
 
     from jasper.multiroom import leader_config
@@ -379,8 +346,7 @@ async def test_un_bonding_never_refuses_on_a_valid_topology_with_a_bad_field(
 async def test_un_bonding_with_no_saved_topology_stays_quiet(
     tmp_path, monkeypatch, caplog
 ):
-    """A MISSING topology is not a failure — nothing is declared, so nothing is
-    undeclared. It takes the empty plan without claiming degradation."""
+    """A MISSING topology is not a failure: nothing is declared, so nothing is degraded."""
     from jasper.multiroom import leader_config
 
     monkeypatch.setenv(
@@ -397,17 +363,15 @@ async def test_un_bonding_with_no_saved_topology_stays_quiet(
 async def test_un_bonding_never_refuses_when_the_emit_rejects_the_plan(
     tmp_path, monkeypatch, caplog
 ):
-    """The other way the plan can fail: it is derived, but the emitter refuses
-    it at its own API boundary. Un-bonding still succeeds, on today's bytes."""
+    """The plan is derived, but the emitter refuses it at its own API boundary."""
     import jasper.sound.camilla_yaml as sound_yaml
     from jasper.multiroom import leader_config
     from jasper.sound.camilla_yaml import FlatChannelPlan
     from tests.test_active_speaker_runtime_contract import _full_range_mono_on
 
     _save_topology(tmp_path, monkeypatch, _full_range_mono_on(0))
-    # A plan the emitter MUST reject at its API boundary: a fold whose
-    # complement is left unmuted would put raw program on an output the
-    # topology never assigned.
+    # A fold whose complement is not muted would put raw program on an output that
+    # the topology never assigned.
     monkeypatch.setattr(
         sound_yaml,
         "flat_graph_channel_plan",

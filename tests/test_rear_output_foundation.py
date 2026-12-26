@@ -33,6 +33,7 @@ from tests.test_active_speaker_runtime_contract import (
     _dynamic_bass_descriptor, classify_camilla_graph,
 )
 from tests.active_speaker_fixtures import _active_topology, rear_recipe_document
+from tests.output_topology_fixtures import saved_group
 from tests.test_active_speaker_preset_binding import _crossover_preview
 
 
@@ -565,8 +566,7 @@ def _rear_pair_with_sub() -> tuple[ActiveSpeakerPreset, OutputTopology]:
     preset, topology = _rear_pair("mono")
     raw, saved = preset.to_dict(), topology.to_dict()
     raw["local_subwoofer"] = {"physical_output_index": 3, "label": "Sub"}
-    saved["speaker_groups"].append({"id": "sub", "label": "Subwoofer", "kind": "subwoofer", "mode": "subwoofer",
-                                    "channels": [{"role": "subwoofer", "physical_output_index": 3}]})
+    saved["speaker_groups"].append(saved_group("subwoofer", first=3))
     saved["routing"]["subwoofer_group_ids"] = ["sub"]
     return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(saved)
 

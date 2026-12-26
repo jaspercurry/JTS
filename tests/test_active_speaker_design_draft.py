@@ -34,11 +34,37 @@ from jasper.active_speaker.driver_pad import DriverPadError
 from jasper.output.topology import OutputTopology
 from jasper.active_speaker.installation import installation_evidence, normalise_installation
 from jasper.active_speaker.layout import build_speaker_layout
+from jasper.active_speaker._common import DRIVER_CLASSES
+from jasper.active_speaker.driver_safety import build_driver_research_context
 from tests.active_speaker_fixtures import current_research, mono_output_topology, research_design_draft
+from tests.test_active_speaker_driver_safety import _manual_settings, _operator_inputs, _research_result
 
 
 def _topology() -> OutputTopology:
     return mono_output_topology(card_id=None)
+
+
+L_PAD = {"kind": "l_pad", "series_ohm": 6.8, "shunt_ohm": 2.0}
+L_PAD_SAVED = {**L_PAD, "attenuation_db": -14.4, "effective_impedance_ohm": 8.4}
+
+
+def _driver(role: str = "woofer", **fields) -> dict:
+    return {"role": role, "target_id": f"mono:{role}", **fields}
+
+
+def _manual(*drivers: dict, **fields) -> dict:
+    """The draft a manual declaration builds."""
+    return build_design_draft(_topology(), manual_settings={"drivers": list(drivers), **fields})
+
+
+def _saved_driver(**fields) -> dict:
+    return _manual(_driver(**fields))["manual_settings"]["drivers"][0]
+
+
+def _researched_topology():
+    """A topology with a complete current packet for it, and its operator inputs."""
+    topology, inputs = _topology(), _operator_inputs()
+    return topology, _research_result(build_driver_research_context(topology, inputs)), inputs
 
 
 def test_installation_round_trips_without_changing_driver_authority(tmp_path):
@@ -61,20 +87,18 @@ def test_installation_round_trips_without_changing_driver_authority(tmp_path):
     assert normalise_installation({"amplifier_model": "TPA3255"}) == {"amplifier_model": "TPA3255"}
 
 
-@pytest.mark.parametrize('facts,code', [
-    ({'supply_voltage_v': -1}, 'field_not_positive'),
-    ({'supply_voltage_v': True}, 'field_not_numeric'),
-    ({'net_volume_l': float('inf')}, 'field_not_finite'),
-    ({'passive_radiator_count': 1.5}, 'field_not_integer'),
-    ({'passive_radiator_added_mass_g': -1}, 'field_negative'),
-    ({'safe_boost_db': 15}, 'unknown_installation_fields'),
-    ([], 'field_not_object'),
+@pytest.mark.parametrize("facts,code", [
+    ({"supply_voltage_v": -1}, "field_not_positive"),
+    ({"supply_voltage_v": True}, "field_not_numeric"),
+    ({"net_volume_l": float("inf")}, "field_not_finite"),
+    ({"passive_radiator_count": 1.5}, "field_not_integer"),
+    ({"passive_radiator_added_mass_g": -1}, "field_negative"),
+    ({"safe_boost_db": 15}, "unknown_installation_fields"),
+    ([], "field_not_object"),
 ])
 def test_installation_rejects_invalid_facts(facts, code):
     with pytest.raises(CodedFieldError) as caught:
-        build_design_draft(_topology(), manual_settings={
-            "drivers": [{"role": "woofer", "installation": facts}],
-        })
+        _saved_driver(installation=facts)
     assert caught.value.code == code
 
 
@@ -120,56 +144,36 @@ def _research() -> dict:
     }
 
 
-def _one_research_driver(driver: dict) -> dict:
-    research = {"artifact_schema_version": 2, "kind": DRIVER_RESEARCH_KIND,
-                "drivers": [{**driver, "target_id": f"mono:{driver['role']}"}]}
-    return normalise_driver_research(research)["drivers"][0]
-
-
-def test_design_draft_persists_research_without_authorizing_audio(tmp_path: Path):
+def test_design_draft_persists_research_and_counts_its_revisions(tmp_path: Path):
     path = tmp_path / "active_speaker_design_draft.json"
-
     research, inputs = current_research(_topology(), _research())
-    payload = save_design_draft(
-        _topology(),
-        driver_research=research,
-        operator_inputs={
-            **inputs,
-            "woofer": "Dayton Epique E150HE-44",
-            "tweeter": "Eminence F110M-8",
-            "notes": "bench bring-up",
-        },
-        path=path,
-        created_at="2026-06-10T12:00:00Z",
-    )
+    named = {**inputs, "woofer": "Dayton Epique E150HE-44", "tweeter": "Eminence F110M-8", "notes": "bench"}
+    payload = save_design_draft(_topology(), driver_research=research, operator_inputs=named, path=path)
     loaded = load_design_draft(path)
-    raw = json.loads(path.read_text(encoding="utf-8"))
 
-    assert payload["kind"] == DESIGN_DRAFT_KIND
-    assert payload["status"] == "ready_for_review"
-    assert payload["summary"]["driver_count"] == 2
-    assert payload["summary"]["crossover_candidate_count"] == 1
-    assert payload["driver_research"]["drivers"][1]["gain_offset_db"] == -18.5
-    assert (
-        payload["driver_research"]["drivers"][1]["gain_offset_db_provenance"]
-        == "research_estimate"
-    )
-    assert loaded["status"] == "ready_for_review"
-    assert raw["operator_inputs"]["tweeter"] == "Eminence F110M-8"
+    assert (payload["kind"], payload["status"], loaded["status"]) == (
+        DESIGN_DRAFT_KIND, "ready_for_review", "ready_for_review")
+    assert (payload["summary"]["driver_count"], payload["summary"]["crossover_candidate_count"]) == (2, 1)
+    tweeter = payload["driver_research"]["drivers"][1]
+    assert (tweeter["gain_offset_db"], tweeter["gain_offset_db_provenance"]) == (-18.5, "research_estimate")
+    assert loaded["operator_inputs"]["tweeter"] == "Eminence F110M-8"
+
+    again = save_design_draft(_topology(), operator_inputs={"notes": "second"}, path=path)
+    assert (payload["revision"], again["revision"]) == (1, 2)
+    assert load_design_draft(path)["operator_inputs"]["notes"] == "second"
 
 
-def test_save_design_draft_durable_fsyncs_the_write(tmp_path: Path, monkeypatch) -> None:
-    """#2292 scope 2: ``durable=True`` reaches ``atomic_write_text``'s fsync
-    (file + parent directory); the default save does not fsync at all."""
+def test_a_durable_save_fsyncs_and_every_save_is_group_readable(tmp_path: Path, monkeypatch) -> None:
+    """#2292 scope 2: only ``durable=True`` fsyncs, the file and its directory.
+    The accept seam runs as root while ``/sound/`` reads this store as
+    ``jasper-web`` (group ``jasper``), so both saves stay 0640."""
     fsync_calls: list[int] = []
     monkeypatch.setattr(os, "fsync", lambda fd: fsync_calls.append(fd))
     path = tmp_path / "active_speaker_design_draft.json"
-
-    save_design_draft(_topology(), path=path)
-    assert fsync_calls == []
-
-    save_design_draft(_topology(), path=path, durable=True)
-    assert len(fsync_calls) == 2  # file fsync + parent-directory fsync
+    for options, fsyncs in (({}, 0), ({"durable": True}, 2)):
+        save_design_draft(_topology(), path=path, **options)
+        assert len(fsync_calls) == fsyncs
+        assert path.stat().st_mode & 0o777 == 0o640
 
 
 def test_save_design_draft_refuses_a_non_finite_number_and_writes_nothing(
@@ -196,54 +200,17 @@ def test_save_design_draft_refuses_a_non_finite_number_and_writes_nothing(
     assert path.read_text(encoding="utf-8") == good
 
 
-def test_the_store_is_published_group_readable_so_the_wizard_can_read_it(
-    tmp_path: Path,
-) -> None:
-    """The crossover-accept seam runs in the ROOT ``jasper-correction-web``
-    process while ``/sound/`` reads this store as ``jasper-web`` (group
-    ``jasper``), so 0640 is what keeps the design page from rendering empty
-    against a store it cannot open -- the API reporting it "unreadable" at
-    revision 0.
-    """
+def test_driver_notes_share_one_bound():
+    def researched(notes):
+        raw = _research()
+        raw["drivers"][0]["notes"] = notes
+        return research_design_draft(_topology(), raw)["driver_research"]["drivers"][0]
 
-    path = tmp_path / "active_speaker_design_draft.json"
-
-    save_design_draft(_topology(), path=path)
-    assert path.stat().st_mode & 0o777 == 0o640
-
-    # And the durable accept-seam write keeps the same contract.
-    save_design_draft(_topology(), path=path, durable=True)
-    assert path.stat().st_mode & 0o777 == 0o640
-
-
-def test_driver_research_notes_remain_bounded():
-    raw = _research()
-    raw["drivers"][1]["notes"] = "x" * 2048
-    payload = research_design_draft(_topology(), raw)
-    assert len(payload["driver_research"]["drivers"][1]["notes"]) == 2048
-
-    raw["drivers"][1]["notes"] = "x" * 2049
-    with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        research_design_draft(_topology(), raw)
-    assert caught.value.code == "field_too_long"
-
-
-def test_manual_driver_notes_use_same_bound():
-    manual_settings = {
-        "drivers": [
-            {"role": "tweeter", "target_id": "mono:tweeter", "notes": "x" * 2048},
-        ],
-        "crossover_candidates": [],
-    }
-
-    payload = build_design_draft(_topology(), manual_settings=manual_settings)
-
-    assert len(payload["manual_settings"]["drivers"][0]["notes"]) == 2048
-
-    manual_settings["drivers"][0]["notes"] = "x" * 2049
-    with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        build_design_draft(_topology(), manual_settings=manual_settings)
-    assert caught.value.code == "field_too_long"
+    for author in (researched, lambda notes: _saved_driver(notes=notes)):
+        assert len(author("x" * 2048)["notes"]) == 2048
+        with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
+            author("x" * 2049)
+        assert caught.value.code == "field_too_long"
 
 
 def test_research_and_manual_drivers_share_field_normalisation() -> None:
@@ -257,18 +224,20 @@ def test_research_and_manual_drivers_share_field_normalisation() -> None:
         "recommended_highpass_hz": 35,
         "recommended_lowpass_hz": 2600,
         "gain_offset_db": -2.5,
+        "driver_class": "soft_dome",
+        "radiating_diameter_mm": 25,
         "notes": "same normalized fields",
-        "sources": ["https://example.test/woofer"],
     }
-    research_driver = _one_research_driver(common)
-    manual_driver = normalise_manual_settings({"drivers": [common]})["drivers"][0]
+    sources = ["https://example.test/woofer"]
+    research = {"artifact_schema_version": 2, "kind": DRIVER_RESEARCH_KIND,
+                "drivers": [{**common, "sources": sources, "target_id": "mono:woofer"}]}
+    (researched,) = normalise_driver_research(research)["drivers"]
+    (manual,) = normalise_manual_settings({"drivers": [{**common, "sources": sources}]})["drivers"]
 
-    assert research_driver["gain_offset_db_provenance"] == "research_estimate"
-    assert manual_driver["gain_offset_db_provenance"] == "operator_pinned"
-    assert research_driver["sources"] == ["https://example.test/woofer"]
-    assert "sources" not in manual_driver
-    for field in common.keys() - {"sources"}:
-        assert research_driver[field] == manual_driver[field]
+    assert (researched["gain_offset_db_provenance"], manual["gain_offset_db_provenance"]) == (
+        "research_estimate", "operator_pinned")
+    assert researched["sources"] == sources and "sources" not in manual
+    assert researched.items() >= common.items() <= manual.items()
 
 
 def test_research_requires_model_while_manual_driver_does_not() -> None:
@@ -277,140 +246,86 @@ def test_research_requires_model_while_manual_driver_does_not() -> None:
     with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
         normalise_driver_research(research)
     assert caught.value.code == "field_required"
-
-    payload = build_design_draft(
-        _topology(),
-        manual_settings={
-            "drivers": [
-                {
-                    "role": "woofer", "target_id": "mono:woofer",
-                    "notes": "operator knows the installed driver",
-                    "sources": ["https://example.test/not-retained"],
-                }
-            ],
-            "crossover_candidates": [],
-        },
-    )
-    manual_driver = payload["manual_settings"]["drivers"][0]
-    assert manual_driver["role"] == "woofer"
-    assert manual_driver["notes"] == "operator knows the installed driver"
-    assert "model" not in manual_driver
-    assert "sources" not in manual_driver
+    assert "model" not in _saved_driver(notes="operator knows the installed driver")
 
 
 def test_manual_crossover_settings_can_replace_ai_research():
-    payload = build_design_draft(
-        _topology(),
-        manual_settings={
-            "drivers": [
-                {
-                    "role": "woofer", "target_id": "mono:woofer",
-                    "model": "Epique E150HE-44",
-                    "sensitivity_db_2v83_1m": 83.3,
-                },
-                {
-                    "role": "tweeter", "target_id": "mono:tweeter",
-                    "model": "Eminence F110M-8",
-                    "sensitivity_db_2v83_1m": 108.0,
-                    "gain_offset_db": -24.7,
-                },
-            ],
-            "crossover_candidates": [
-                {
-                    "between_roles": ["woofer", "tweeter"],
-                    "frequency_hz": 2200,
-                    "filter_type": "Linkwitz-Riley",
-                    "slope_db_per_octave": 24,
-                    "confidence": "medium",
-                }
-            ],
-        },
-    )
+    candidate = {"frequency_hz": 2200, "filter_type": "Linkwitz-Riley", "slope_db_per_octave": 24,
+                 "confidence": "medium", "lower_polarity": "non-inverted", "upper_polarity": "inverted",
+                 "delay_ms": 0.4, "delay_target_role": "tweeter"}
+    payload = _manual(
+        _driver(model="Epique E150HE-44", sensitivity_db_2v83_1m=83.3),
+        _driver("tweeter", model="Eminence F110M-8", sensitivity_db_2v83_1m=108.0, gain_offset_db=-24.7),
+        crossover_candidates=[_candidate(**candidate)])
 
-    assert payload["status"] == "ready_for_review"
-    assert payload["driver_research"] is None
-    assert payload["summary"]["manual_driver_count"] == 2
-    assert payload["summary"]["manual_crossover_candidate_count"] == 1
-    assert payload["summary"]["missing_driver_info_target_ids"] == []
-    assert payload["summary"]["missing_crossover_candidate_pairs"] == []
+    assert (payload["status"], payload["driver_research"]) == ("ready_for_review", None)
+    assert payload["summary"].items() >= {
+        "manual_driver_count": 2, "manual_crossover_candidate_count": 1,
+        "missing_driver_info_target_ids": [], "missing_crossover_candidate_pairs": []}.items()
     assert "driver_research_missing" in {issue["code"] for issue in payload["issues"]}
-    assert (
-        payload["manual_settings"]["drivers"][1]["gain_offset_db_provenance"]
-        == "operator_pinned"
-    )
+    assert payload["manual_settings"]["drivers"][1]["gain_offset_db_provenance"] == "operator_pinned"
+    assert payload["manual_settings"]["crossover_candidates"][0].items() >= candidate.items()
+    # A crossover needs no driver beside it.
+    alone = _manual(crossover_candidates=[_candidate(**candidate)])["manual_settings"]
+    assert (alone["drivers"], len(alone["crossover_candidates"])) == ([], 1)
 
 
 def test_ui_suggested_gain_provenance_survives_normalisation():
-    payload = build_design_draft(
-        _topology(),
-        manual_settings={
-            "drivers": [
-                {
-                    "role": "tweeter", "target_id": "mono:tweeter",
-                    "model": "F110M-8",
-                    "gain_offset_db": -24.7,
-                    "gain_offset_db_provenance": "sensitivity_estimate",
-                }
-            ],
-            "crossover_candidates": [],
-        },
-    )
-
-    assert (
-        payload["manual_settings"]["drivers"][0]["gain_offset_db_provenance"]
-        == "sensitivity_estimate"
-    )
+    saved = _saved_driver(gain_offset_db=-24.7, gain_offset_db_provenance="sensitivity_estimate")
+    assert saved["gain_offset_db_provenance"] == "sensitivity_estimate"
 
 
 def test_design_draft_without_research_is_honest_needs_research():
-    payload = build_design_draft(
-        _topology(),
-        operator_inputs={"woofer": "Epique", "tweeter": "F110M-8"},
-        created_at="2026-06-10T12:00:00Z",
-    )
-
-    assert payload["status"] == "needs_research"
-    assert payload["driver_research"] is None
+    payload = build_design_draft(_topology(), operator_inputs={"woofer": "Epique", "tweeter": "F110M-8"})
+    assert (payload["status"], payload["driver_research"]) == ("needs_research", None)
     assert payload["summary"]["missing_driver_info_target_ids"] == ["mono:woofer", "mono:tweeter"]
     assert "driver_research_missing" in {issue["code"] for issue in payload["issues"]}
 
 
-def test_design_draft_rejects_unsupported_research_shape():
+@pytest.mark.parametrize(("change", "code"), [
+    (lambda raw: raw.update(kind="not_jts"), None),
+    # The preview may choose a RESEARCH candidate over the operator's, so its
+    # vocabulary is refused at the same door.
+    (lambda raw: raw["crossover_candidates"][0].update(slope_db_per_octave=18), "unsupported_slope"),
+], ids=["kind", "slope"])
+def test_design_draft_rejects_unsupported_research(change, code):
     raw = _research()
-    raw["kind"] = "not_jts"
-
-    with pytest.raises(ActiveSpeakerDesignDraftError):
+    change(raw)
+    with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
         research_design_draft(_topology(), raw)
+    assert code is None or caught.value.code == code
 
 
-def test_load_design_draft_fails_soft_on_unsupported_schema(tmp_path: Path):
+@pytest.mark.parametrize(("stored", "status", "code"), [
+    ({"artifact_schema_version": 99}, "unreadable", "design_draft_unsupported_schema"),
+    # A draft from before revisions reads as revision zero.
+    ({}, "ready_for_review", None),
+    ({"revision": True}, "unreadable", "design_draft_revision_invalid"),
+    ({"revision": "3"}, "unreadable", "design_draft_revision_invalid"),
+], ids=["schema", "no-revision", "boolean-revision", "text-revision"])
+def test_a_stored_draft_that_cannot_be_read_fails_soft(tmp_path: Path, stored, status, code):
     path = tmp_path / "active_speaker_design_draft.json"
-    path.write_text(
-        json.dumps({"artifact_schema_version": 99, "kind": DESIGN_DRAFT_KIND}),
-        encoding="utf-8",
-    )
+    path.write_text(json.dumps({
+        "artifact_schema_version": 1, "kind": DESIGN_DRAFT_KIND, "status": "ready_for_review",
+        **({"topology": _topology().to_dict(), "manual_settings": {"drivers": "nope"}} if code else {}), **stored,
+    }), encoding="utf-8")
 
-    payload = load_design_draft(path)
+    loaded = load_design_draft(path, topology=_topology() if code else None)
 
-    assert payload["status"] == "unreadable"
-    assert payload["issues"][0]["code"] == "design_draft_unsupported_schema"
+    assert (loaded["status"], loaded["revision"]) == (status, 0)
+    assert [issue["code"] for issue in loaded.get("issues", ())][:1] == ([code] if code else [])
+    assert "driver_safety_profile" not in loaded
 
 
 def test_a_stale_draft_loads_and_a_resave_writes_none_of_its_old_keys(tmp_path: Path) -> None:
     """A draft saved before ADR-0323 still carries the request artefact, its digests and a
     per-channel ``protection_status``. It loads, and one save from the loaded draft writes
     none of them, so a stale declaration fingerprint is cleared by a plain save."""
-    from tests.test_active_speaker_driver_safety import (
-        _manual_settings, _operator_inputs, _research_result,
-    )
-    from jasper.active_speaker.driver_safety import build_driver_research_context
-
     path = tmp_path / "draft.json"
-    topology = _topology()
-    research = _research_result(build_driver_research_context(topology, _operator_inputs()))
+    topology, research, inputs = _researched_topology()
     draft = save_design_draft(
         topology, driver_research=research, manual_settings=_manual_settings(),
-        operator_inputs=_operator_inputs(), path=path,
+        operator_inputs=inputs, path=path,
     )
     stale = json.loads(path.read_text())
     stale["driver_research_request"] = {"targets": []}
@@ -436,141 +351,54 @@ def test_a_stale_draft_loads_and_a_resave_writes_none_of_its_old_keys(tmp_path: 
     assert saved["manual_settings"] == draft["manual_settings"]
 
 
-@pytest.mark.parametrize(("where", "update", "code"), [
-    ("driver", {"horn_coverage_deg": 1}, "unknown_driver_fields"),
-    ("driver", {"crossover_search_band_hz": 1}, "unknown_driver_fields"),
-    ("driver", {"target_fingerprint": 1}, "unknown_driver_fields"),
-    ("research", {"artifact_schema_version": 1, "retired_key": 1}, "research_version_unsupported"),
-])
-def test_stored_research_the_import_refuses_refuses_on_load(tmp_path: Path, where, update, code) -> None:
-    from tests.test_active_speaker_driver_safety import _operator_inputs, _research_result
-    from jasper.active_speaker.driver_safety import build_driver_research_context
-
+@pytest.mark.parametrize(("node", "update", "code"), [
+    (lambda draft: draft["driver_research"]["drivers"][0], {"horn_coverage_deg": 1}, "unknown_driver_fields"),
+    (lambda draft: draft["driver_research"]["drivers"][0], {"crossover_search_band_hz": 1}, "unknown_driver_fields"),
+    (lambda draft: draft["driver_research"]["drivers"][0], {"target_fingerprint": 1}, "unknown_driver_fields"),
+    (lambda draft: draft["driver_research"], {"artifact_schema_version": 1, "retired_key": 1},
+     "research_version_unsupported"),
+    # A driver's size is its own radiating_diameter_mm (ADR-0384, #2902).
+    (lambda draft: draft["driver_research"]["drivers"][0]["cabinet"], {"radiator_diameter_mm": 132},
+     "unknown_driver_fields"),
+    (lambda draft: draft["manual_settings"]["drivers"][0]["cabinet"], {"radiator_diameter_mm": 132},
+     "unknown_driver_fields"),
+], ids=["horn", "search-band", "fingerprint", "version", "research-cabinet", "manual-cabinet"])
+def test_a_stored_key_the_reader_does_not_know_refuses_on_load(tmp_path: Path, node, update, code) -> None:
+    """Refused by its name, never dropped unseen."""
     path = tmp_path / "draft.json"
-    topology = _topology()
-    research = _research_result(build_driver_research_context(topology, _operator_inputs()))
-    save_design_draft(topology, driver_research=research, operator_inputs=_operator_inputs(), path=path)
-    stored = json.loads(path.read_text())
-    research = stored["driver_research"]
-    (research["drivers"][0] if where == "driver" else research).update(update)
-    path.write_text(json.dumps(stored))
-
-    with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        load_design_draft(path, topology=topology)
-    assert caught.value.code == code
-
-
-@pytest.mark.parametrize("author", ["driver_research", "manual_settings"])
-def test_a_stored_cabinet_key_the_reader_does_not_know_refuses_on_load(tmp_path: Path, author) -> None:
-    """A driver's size is its own radiating_diameter_mm, so a cabinet key the reader
-    does not know refuses by its name, never dropped unseen (ADR-0384, #2902)."""
-    from tests.test_active_speaker_driver_safety import _manual_settings, _operator_inputs, _research_result
-    from jasper.active_speaker.driver_safety import build_driver_research_context
-
-    path = tmp_path / "draft.json"
-    topology = _topology()
-    research = _research_result(build_driver_research_context(topology, _operator_inputs()))
+    topology, research, inputs = _researched_topology()
     save_design_draft(topology, driver_research=research, manual_settings=_manual_settings(),
-                      operator_inputs=_operator_inputs(), path=path)
+                      operator_inputs=inputs, path=path)
     stored = json.loads(path.read_text())
-    stored[author]["drivers"][0]["cabinet"]["radiator_diameter_mm"] = 132
+    node(stored).update(update)
     path.write_text(json.dumps(stored))
 
     with pytest.raises(CodedFieldError) as caught:
         load_design_draft(path, topology=topology)
-    assert caught.value.code == "unknown_driver_fields"
+    assert caught.value.code == code
 
 
-def test_design_draft_revision_is_informational(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "active_speaker_design_draft.json"
-    first = save_design_draft(
-        _topology(),
-        operator_inputs={"notes": "first"},
-        path=path,
-        created_at="2026-07-13T12:00:00Z",
-    )
-    second = save_design_draft(
-        _topology(),
-        operator_inputs={"notes": "second"},
-        path=path,
-        created_at="2026-07-13T12:01:00Z",
-    )
-
-    assert first["revision"] == 1
-    assert second["revision"] == 2
-    assert load_design_draft(path)["operator_inputs"]["notes"] == "second"
+def test_manual_driver_fields_are_saved_as_numbers():
+    saved = _saved_driver(nominal_impedance_ohm=8, radiating_diameter_mm=114, pad=L_PAD)
+    assert (saved["nominal_impedance_ohm"], saved["radiating_diameter_mm"]) == (8, 114.0)
+    assert saved["pad"] == L_PAD_SAVED
+    assert "driver_class" not in saved
+    for value in DRIVER_CLASSES:
+        assert _saved_driver(driver_class=value)["driver_class"] == value
 
 
-@pytest.mark.parametrize("revision", [True, "3"])
-def test_legacy_draft_loads_as_revision_zero_and_invalid_revision_fails_soft(
-    tmp_path: Path, revision,
-) -> None:
-    path = tmp_path / "active_speaker_design_draft.json"
-    path.write_text(
-        json.dumps(
-            {
-                "artifact_schema_version": 1,
-                "kind": DESIGN_DRAFT_KIND,
-                "status": "ready_for_review",
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert load_design_draft(path)["revision"] == 0
-
-    path.write_text(
-        json.dumps(
-            {
-                "artifact_schema_version": 1,
-                "kind": DESIGN_DRAFT_KIND,
-                "status": "ready_for_review",
-                "revision": revision,
-                "topology": _topology().to_dict(),
-                "manual_settings": {"drivers": "nope"},
-            }
-        ),
-        encoding="utf-8",
-    )
-    invalid = load_design_draft(path, topology=_topology())
-    assert invalid["status"] == "unreadable"
-    assert invalid["issues"][0]["code"] == "design_draft_revision_invalid"
-    assert "driver_safety_profile" not in invalid
-
-
-def test_two_manual_rows_for_one_target_are_rejected() -> None:
-    duplicate = {
-        "drivers": [
-            {"target_id": "mono:woofer", "role": "woofer", "model": "A"},
-            {"target_id": "mono:woofer", "role": "woofer", "model": "B"},
-        ],
-        "crossover_candidates": [],
-    }
-    with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        build_design_draft(_topology(), manual_settings=duplicate)
-    assert caught.value.code == "duplicate_target_id"
-
-
-def test_boolean_in_a_numeric_driver_field_is_rejected() -> None:
-    manual_settings = {
-        "drivers": [
-            {
-                "target_id": "mono:woofer",
-                "role": "woofer",
-                "model": "A",
-                "nominal_impedance_ohm": 8,
-            }
-        ],
-        "crossover_candidates": [],
-    }
-    payload = build_design_draft(_topology(), manual_settings=manual_settings)
-    assert payload["manual_settings"]["drivers"][0]["nominal_impedance_ohm"] == 8
-
-    manual_settings["drivers"][0]["nominal_impedance_ohm"] = True
-    with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        build_design_draft(_topology(), manual_settings=manual_settings)
-    assert caught.value.code == "field_not_numeric"
+@pytest.mark.parametrize(("drivers", "error", "code"), [
+    ([{"model": "A"}, {"model": "B"}], ActiveSpeakerDesignDraftError, "duplicate_target_id"),
+    ([{"nominal_impedance_ohm": True}], ActiveSpeakerDesignDraftError, "field_not_numeric"),
+    ([{"driver_class": "ceramic"}], ActiveSpeakerDesignDraftError, "unsupported_driver_class"),
+    ([{"radiating_diameter_mm": 0}], ActiveSpeakerDesignDraftError, "field_not_positive"),
+    # An L-pad needs the impedance it loads.
+    ([{"pad": L_PAD}], DriverPadError, "field_required"),
+], ids=["duplicate", "boolean", "driver-class", "diameter", "pad"])
+def test_a_manual_driver_the_draft_cannot_use_is_refused(drivers, error, code) -> None:
+    with pytest.raises(error) as caught:
+        _manual(*(_driver(**fields) for fields in drivers))
+    assert caught.value.code == code
 
 
 @pytest.mark.parametrize("inputs", [
@@ -582,10 +410,6 @@ def test_operator_target_bindings_are_checked(inputs) -> None:
         build_design_draft(_topology(), operator_inputs=inputs)
 
 
-# --- Persisted working-crossover values (Slice 0): polarity/delay on a
-# crossover candidate -----------------------------------------------------
-
-
 def _candidate(**overrides) -> dict:
     base = {
         "between_roles": ["woofer", "tweeter"],
@@ -595,62 +419,28 @@ def _candidate(**overrides) -> dict:
     return base
 
 
-def test_normalise_candidate_accepts_polarity_and_delay():
-    out = _normalise_candidate(
-        _candidate(
-            lower_polarity="inverted",
-            upper_polarity="non-inverted",
-            delay_ms=0.35,
-            delay_target_role="woofer",
-        )
-    )
-
-    assert out["lower_polarity"] == "inverted"
-    assert out["upper_polarity"] == "non-inverted"
-    assert out["delay_ms"] == 0.35
-    assert out["delay_target_role"] == "woofer"
+# A crossover the compiler cannot build is refused at the entry, where whoever
+# named it can still see the field. The accepted set is the compiler's own.
 
 
-def test_normalise_candidate_polarity_delay_omitted_fields_stay_absent():
-    out = _normalise_candidate(_candidate())
-
-    assert "lower_polarity" not in out
-    assert "upper_polarity" not in out
-    assert "delay_ms" not in out
-    assert "delay_target_role" not in out
-
-
-def test_normalise_candidate_zero_delay_ms_is_not_dropped():
-    out = _normalise_candidate(_candidate(delay_ms=0.0, delay_target_role="tweeter"))
-
-    assert out["delay_ms"] == 0.0
-    assert out["delay_target_role"] == "tweeter"
-
-
-# --- Entry-time crossover vocabulary ---------------------------------------
-#
-# A crossover the compiler cannot build is refused HERE, where whoever named it
-# can still see the field, instead of reaching staging's
-# ``crossover_preview_filter_unsupported`` blocker several screens later. The
-# accepted set is the compiler's own, so it cannot drift from what compiles.
-
-
-def test_normalise_candidate_accepts_every_offered_filter_type_and_slope():
-    for filter_type in supported_declaration_filter_types():
-        for slope in supported_declaration_slopes_db_per_octave():
-            out = _normalise_candidate(
-                _candidate(filter_type=filter_type, slope_db_per_octave=slope)
-            )
-            assert out["filter_type"] == filter_type
-            assert out["slope_db_per_octave"] == slope
-
-
-def test_normalise_candidate_accepts_a_household_spelling_the_compiler_reads():
-    # Acceptance is wider than the OFFER on purpose — the offer is the
-    # canonical spellings, a hand-written or researched declaration may not be.
-    out = _normalise_candidate(_candidate(filter_type="LR", slope_db_per_octave=24))
-
-    assert out["filter_type"] == "LR"
+@pytest.mark.parametrize("declared", [
+    {"lower_polarity": "inverted", "upper_polarity": "non-inverted", "delay_ms": 0.35,
+     "delay_target_role": "woofer"},
+    # Zero is a declared delay; an undeclared field stays absent, and the
+    # preview fills its own default.
+    {"delay_ms": 0.0, "delay_target_role": "tweeter"},
+    {},
+    # Acceptance is wider than the offer: a hand-written spelling reads too.
+    {"filter_type": "LR", "slope_db_per_octave": 24},
+    *({"filter_type": filter_type, "slope_db_per_octave": slope}
+      for filter_type in supported_declaration_filter_types()
+      for slope in supported_declaration_slopes_db_per_octave()),
+])
+def test_normalise_candidate_keeps_what_is_declared_and_adds_nothing(declared):
+    out = _normalise_candidate(_candidate(**declared))
+    optional = {"lower_polarity", "upper_polarity", "delay_ms", "delay_target_role", "filter_type",
+                "slope_db_per_octave"}
+    assert {key: value for key, value in out.items() if key in optional} == declared
 
 
 @pytest.mark.parametrize("overrides,code", [
@@ -670,79 +460,11 @@ def test_normalise_candidate_refuses_values_outside_the_vocabulary(overrides, co
     assert caught.value.code == code
 
 
-def test_normalise_candidate_leaves_an_undeclared_filter_and_slope_absent():
-    # Absent-in -> absent-out: the preview fills its own default, and that
-    # default is pinned to the offer in tests/test_crossover_declaration.py.
-    out = _normalise_candidate(_candidate())
-
-    assert "filter_type" not in out
-    assert "slope_db_per_octave" not in out
-
-
-def test_driver_research_crossover_vocabulary_is_refused_at_the_same_door():
-    # The preview may choose a RESEARCH candidate over the operator's, so a
-    # packet validated only for shape would walk the same value past the same
-    # entry and into the same late blocker.
-    research = _research()
-    research["crossover_candidates"][0]["slope_db_per_octave"] = 18
-
-    with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        research_design_draft(_topology(), research)
-    assert caught.value.code == "unsupported_slope"
-
-
-def test_manual_crossover_settings_carry_polarity_and_delay_through_draft():
-    payload = build_design_draft(
-        _topology(),
-        manual_settings={
-            "drivers": [],
-            "crossover_candidates": [
-                {
-                    "between_roles": ["woofer", "tweeter"],
-                    "frequency_hz": 2200,
-                    "filter_type": "Linkwitz-Riley",
-                    "slope_db_per_octave": 24,
-                    "confidence": "medium",
-                    "lower_polarity": "non-inverted",
-                    "upper_polarity": "inverted",
-                    "delay_ms": 0.4,
-                    "delay_target_role": "tweeter",
-                }
-            ],
-        },
-    )
-
-    candidate = payload["manual_settings"]["crossover_candidates"][0]
-    assert candidate["upper_polarity"] == "inverted"
-    assert candidate["delay_ms"] == 0.4
-    assert candidate["delay_target_role"] == "tweeter"
-
-
-def test_existing_draft_fixtures_stay_byte_identical_without_polarity_delay():
-    # Every pre-existing crossover-candidate fixture in this file omits the
-    # new fields; confirm normalisation doesn't inject them.
-    payload = research_design_draft(_topology(), _research())
-
-    candidate = payload["driver_research"]["crossover_candidates"][0]
-    assert "lower_polarity" not in candidate
-    assert "upper_polarity" not in candidate
-    assert "delay_ms" not in candidate
-    assert "delay_target_role" not in candidate
-
-
-# --- declared acoustic-center spacing (#1864) ----------------------
-
-
 def test_declared_driver_spacing_m_fails_soft_on_absent_or_malformed():
-    # Absent means UNDECLARED, never a manufactured physical default (#1864).
-    assert declared_driver_spacing_m(None) is None
-    assert declared_driver_spacing_m({}) is None
-    assert declared_driver_spacing_m({"manual_settings": None}) is None
-    assert declared_driver_spacing_m({"manual_settings": {}}) is None
-    for bad in ("far", True, float("nan"), 0, -10):
-        assert declared_driver_spacing_m(
-            {"manual_settings": {"driver_spacing_mm": bad}}
-        ) is None
+    """Absent means UNDECLARED, never a manufactured physical default (#1864)."""
+    for draft in (None, {}, {"manual_settings": None}, {"manual_settings": {}},
+                  *({"manual_settings": {"driver_spacing_mm": bad}} for bad in ("far", True, float("nan"), 0, -10))):
+        assert declared_driver_spacing_m(draft) is None
 
 
 def test_declared_driver_spacing_mm_must_be_positive():
@@ -753,64 +475,6 @@ def test_declared_driver_spacing_mm_must_be_positive():
     with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
         build_design_draft(cardioid, manual_settings={"driver_spacing_mm": 0})
     assert caught.value.code == "field_not_positive"
-
-
-def test_build_design_draft_does_not_raise_with_driver_class_set():
-    payload = build_design_draft(
-        _topology(),
-        manual_settings={
-            "drivers": [
-                {"role": "woofer", "target_id": "mono:woofer", "model": "A", "radiating_diameter_mm": 114},
-                {
-                    "role": "tweeter", "target_id": "mono:tweeter",
-                    "model": "B",
-                    "driver_class": "compression_horn",
-                    "nominal_impedance_ohm": 8,
-                    "sensitivity_db_2v83_1m": 108.0,
-                    "pad": {"kind": "l_pad", "series_ohm": 6.8, "shunt_ohm": 2.0},
-                },
-            ],
-            "crossover_candidates": [],
-        },
-    )
-    woofer, tweeter = payload["manual_settings"]["drivers"]
-    assert woofer["radiating_diameter_mm"] == 114.0
-    assert "driver_class" not in woofer
-    assert tweeter["driver_class"] == "compression_horn"
-    assert tweeter["pad"] == {
-        "kind": "l_pad",
-        "series_ohm": 6.8,
-        "shunt_ohm": 2.0,
-        "attenuation_db": -14.4,
-        "effective_impedance_ohm": 8.4,
-    }
-    assert design_draft_view(payload)["driver_safety_profile"] is not None
-
-
-def test_driver_class_rejects_unsupported_value():
-    with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        build_design_draft(
-            _topology(),
-            manual_settings={
-                "drivers": [{"role": "woofer", "model": "A", "driver_class": "ceramic"}],
-                "crossover_candidates": [],
-            },
-        )
-    assert caught.value.code == "unsupported_driver_class"
-
-
-def test_driver_class_accepts_every_hoisted_value():
-    from jasper.active_speaker._common import DRIVER_CLASSES
-
-    for value in DRIVER_CLASSES:
-        payload = build_design_draft(
-            _topology(),
-            manual_settings={
-                "drivers": [{"role": "woofer", "target_id": "mono:woofer", "model": "A", "driver_class": value}],
-                "crossover_candidates": [],
-            },
-        )
-        assert payload["manual_settings"]["drivers"][0]["driver_class"] == value
 
 
 @pytest.mark.parametrize("shape", ["document", "driver", "candidate"])
@@ -846,131 +510,20 @@ def test_extra_manual_keys_are_ignored(tmp_path):
     assert "typo" not in saved["manual_settings"]["crossover_candidates"][0]
 
 
-def test_radiating_diameter_mm_must_be_positive():
-    payload = build_design_draft(
-        _topology(),
-        manual_settings={
-            "drivers": [
-                {"role": "woofer", "target_id": "mono:woofer", "model": "A", "radiating_diameter_mm": 114}
-            ],
-            "crossover_candidates": [],
-        },
-    )
-    assert payload["manual_settings"]["drivers"][0]["radiating_diameter_mm"] == 114
-
-    with pytest.raises(ActiveSpeakerDesignDraftError) as caught:
-        build_design_draft(
-            _topology(),
-            manual_settings={
-                "drivers": [
-                    {"role": "woofer", "target_id": "mono:woofer", "model": "A", "radiating_diameter_mm": 0}
-                ],
-                "crossover_candidates": [],
-            },
-        )
-    assert caught.value.code == "field_not_positive"
-
-
-def test_pad_error_propagates_through_design_draft():
-    driver = {
-        "role": "tweeter", "target_id": "mono:tweeter",
-        "model": "B",
-        "nominal_impedance_ohm": 8,
-        "pad": {"kind": "l_pad", "series_ohm": 6.8, "shunt_ohm": 2.0},
-    }
-    payload = build_design_draft(
-        _topology(), manual_settings={"drivers": [driver], "crossover_candidates": []},
-    )
-    assert payload["manual_settings"]["drivers"][0]["pad"]["attenuation_db"] == -14.4
-
-    del driver["nominal_impedance_ohm"]
-    with pytest.raises(DriverPadError) as caught:
-        build_design_draft(
-            _topology(), manual_settings={"drivers": [driver], "crossover_candidates": []},
-        )
-    assert caught.value.code == "field_required"
-
-
-def test_regenerate_crossover_preview_path_re_normalises_a_saved_pad_without_raising():
-    # #1665 follow-up bug + fix: normalise_pad wrote attenuation_db /
-    # effective_impedance_ohm into the pad record it returned, then rejected
-    # those same fields as unknown input when that returned record was fed
-    # back in as fresh input. This reproduces the exact live JTS3 failure
-    # shape: crossover-v2 session-start reloads the saved design draft and
-    # rebuilds it via (read verbatim from that code path, ~line 276-284 as
-    # of #1665):
-    #
-    #     draft = build_design_draft(
-    #         topology,
-    #         driver_research=draft.get("driver_research"),
-    #         manual_settings=draft.get("manual_settings"),
-    #         operator_inputs=draft.get("operator_inputs"),
-    #         created_at=draft.get("created_at"),
-    #     )
-    #
-    # -- feeding the ALREADY-NORMALISED manual_settings (derived pad fields
-    # included) straight back in. Mirrored here exactly rather than
-    # re-derived, per AGENTS.md on verifying at the user's surface: on the
-    # pre-fix code this call raises ActiveSpeakerDesignDraftError(
-    # "manual_settings.driver.pad has unknown fields: effective_impedance_ohm").
-    topology = _topology()
-
-    saved = build_design_draft(
-        topology,
-        manual_settings={
-            "drivers": [
-                {"role": "woofer", "target_id": "mono:woofer", "model": "A"},
-                {
-                    "role": "tweeter", "target_id": "mono:tweeter",
-                    "model": "B",
-                    "nominal_impedance_ohm": 8,
-                    "sensitivity_db_2v83_1m": 108.0,
-                    "pad": {"kind": "l_pad", "series_ohm": 6.8, "shunt_ohm": 2.0},
-                },
-            ],
-            "crossover_candidates": [],
-        },
-    )
-    _woofer, tweeter = saved["manual_settings"]["drivers"]
-    expected_pad = {
-        "kind": "l_pad",
-        "series_ohm": 6.8,
-        "shunt_ohm": 2.0,
-        "attenuation_db": -14.4,
-        "effective_impedance_ohm": 8.4,
-    }
-    assert tweeter["pad"] == expected_pad
-
-    # The regenerate-path rebuild call, verbatim in argument shape.
-    regenerated = build_design_draft(
-        topology,
-        driver_research=saved.get("driver_research"),
-        manual_settings=saved.get("manual_settings"),
-        operator_inputs=saved.get("operator_inputs"),
-        created_at=saved.get("created_at"),
-    )
-    _woofer2, tweeter2 = regenerated["manual_settings"]["drivers"]
-    assert tweeter2["pad"] == expected_pad
-
-
-def test_research_and_manual_drivers_share_the_new_fields_too():
-    common = {
-        "role": "tweeter",
-        "model": "Shared Dome",
-        "driver_class": "soft_dome",
-        "radiating_diameter_mm": 25,
-    }
-    research_driver = _one_research_driver(common)
-    manual_driver = normalise_manual_settings({"drivers": [common]})["drivers"][0]
-
-    for field in ("driver_class", "radiating_diameter_mm"):
-        assert research_driver[field] == manual_driver[field] == common[field]
+def test_a_saved_draft_builds_again_from_its_own_normalised_fields():
+    """A session start rebuilds the saved draft, so the derived pad fields come
+    back in as input (#1665)."""
+    draft = _manual(_driver(model="A"), _driver("tweeter", nominal_impedance_ohm=8, pad=L_PAD))
+    for _ in range(2):
+        assert draft["manual_settings"]["drivers"][1]["pad"] == L_PAD_SAVED
+        draft = build_design_draft(_topology(), **{key: draft[key] for key in (
+            "driver_research", "manual_settings", "operator_inputs", "created_at")})
 
 
 @pytest.mark.parametrize("tweeter, effective", [
     ({"sensitivity_db_2v83_1m": 108.0, "pad": {"kind": "direct_db", "attenuation_db": -14.4}}, 93.6),
     ({"sensitivity_db_2v83_1m": 108.0, "nominal_impedance_ohm": 8,
-      "pad": {"kind": "l_pad", "series_ohm": 6.8, "shunt_ohm": 2.0}}, 93.6),
+      "pad": L_PAD}, 93.6),
     ({}, None),
 ], ids=["direct_db", "l_pad", "undeclared"])
 def test_each_computed_target_carries_its_declared_sensitivity_with_its_pad_folded_in(tweeter, effective):

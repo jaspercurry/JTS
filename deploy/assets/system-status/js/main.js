@@ -30,8 +30,6 @@ const handlers = {
      "Are you sure? You will lose audio for about a minute."],
     { statusEl: activeEntry.refs.actionsStatus, danger: true,
       sentMessage: "Rebooting — this page will be unreachable for ~60 s, then it should reconnect on its own." }),
-  // Stronger double-confirm than reboot: power off stays off until someone
-  // physically re-plugs the cord.
   poweroff: (e) => postAction("poweroff", e.target,
     ["Power off the speaker? It will stay off until you physically re-plug power.",
      "Are you absolutely sure? You will need physical access to turn the speaker back on."],
@@ -128,8 +126,8 @@ async function poll() {
     applyCurrentState();
     return;
   }
-  // Fetch succeeded: a render failure is isolated + logged per-section inside
-  // update(), so it can't masquerade as a disconnect here.
+  // A render failure is isolated per section inside update(), so it can't masquerade as a
+  // disconnect here.
   latestSnapshot = snap;
   disconnectMessage = null;
   document.body.classList.remove("stale");

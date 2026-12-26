@@ -4,22 +4,13 @@
 
 """Home Assistant connection wizard at /assistant/ha/.
 
-Three states: no URL configured (mDNS browse of `_home-assistant._tcp.local.`
-next to a manual URL field; cross-subnet networks return zero mDNS hits, so the
-manual path is first-class), URL set but no/invalid token (paste a Long-Lived
-Access Token), and connected.
+Three states: no URL configured (mDNS browse next to a manual URL field;
+cross-subnet networks return zero mDNS hits, so the manual path is
+first-class), URL set but no/invalid token (paste a Long-Lived Access Token),
+and connected.
 
 Token validation hits `GET /api/` (cheap), NOT `/api/conversation/process`,
-which could cost real money on LLM-backed HA agents. `POST /ready` is one HA
-call, used by the connected-state JS while polling after a save-restart so HA
-is not hit 3 times a second for 15 s; `POST /verify` is the full 3-call
-validation (`/api/`, `/api/config`, `/api/states`).
-
-Persistence: /var/lib/jasper-intsecrets/home_assistant.env (mode 0640 group
-jasper-intsecrets), sourced into jasper-voice via the EnvironmentFile= chain
-in deploy/systemd/jasper-voice.service. Keys: `JASPER_HA_URL`,
-`JASPER_HA_TOKEN`, `JASPER_HA_AGENT_ID` (optional conversation.* entity),
-`JASPER_HA_RECENT_URLS` (JSON list of the last 3 used URLs).
+which could cost real money on LLM-backed HA agents.
 
 No OAuth: HA's IndieAuth requires the client_id to be a publicly reachable URL
 with a `<link rel="redirect_uri">` tag, so the wizard uses a pasted token.
@@ -67,24 +58,17 @@ logger = logging.getLogger(__name__)
 HA_ENV_FILE = _ha_mod.HA_ENV_FILE
 HA_ENV_OWNER = "JTS /assistant/ha wizard"
 
-# mDNS service the official HA zeroconf integration advertises. Always
-# fully-qualified with the trailing `.local.` per the python-zeroconf
-# contract.
+# What the official HA zeroconf integration advertises; python-zeroconf needs the
+# trailing `.local.`.
 HA_SERVICE_TYPE = "_home-assistant._tcp.local."
 
-# How long to browse for HA instances on the LAN. python-zeroconf
-# re-broadcasts queries with backoff (1s, 2s, 4s); 4s captures the
-# common PTR → SRV → TXT roundtrip on most home networks. Longer
-# rarely surfaces new instances — past 5s you're paying latency for
-# nothing.
+# python-zeroconf re-broadcasts queries with backoff (1s, 2s, 4s); 4s captures the
+# common PTR → SRV → TXT roundtrip on most home networks, and longer rarely
+# surfaces new instances.
 DISCOVERY_TIMEOUT_SEC = 4.0
 
-# How many recent URLs to keep. Three is enough for a multi-network
-# household ("home", "office", "parents' house") without UI clutter.
 RECENT_URLS_MAX = 3
 
-# Env keys — re-exported from jasper.tools.home_assistant_client so the wizard's
-# state-file shape stays in sync with the daemon's config loader.
 ENV_URL = _ha_mod.ENV_URL
 ENV_TOKEN = _ha_mod.ENV_TOKEN
 ENV_AGENT_ID = _ha_mod.ENV_AGENT_ID
@@ -92,39 +76,24 @@ ENV_VERIFY_SSL = _ha_mod.ENV_VERIFY_SSL
 ENV_RECENT_URLS = _ha_mod.ENV_RECENT_URLS
 
 
-# ---- URL normalization ------------------------------------------------------
-
 def _bracket_ipv6(host: str) -> str:
-    """Wrap an IPv6 literal in brackets for RFC 3986 URL embedding.
-
-    `http://fe80::1:8123` is not a valid URL — the colons in the v6
-    literal collide with the host:port separator. The bracketed form
-    `http://[fe80::1]:8123` is unambiguous. Pass IPv4 or mDNS hostnames
-    through unchanged. Pass already-bracketed literals through too
-    (idempotent).
-    """
+    """Wrap an IPv6 literal in brackets: in `http://fe80::1:8123` the colons of
+    the literal collide with the host:port separator. Anything else is
+    unchanged."""
     s = str(host)
     if not s or s.startswith("["):
         return s
-    # IPv6 literals always contain `:`; v4 dotted-quads never do; mDNS
-    # hostnames ("uuid.local.") never do. So a colon in `s` means v6.
+    # Only an IPv6 literal has a colon; IPv4 and mDNS hostnames never do.
     if ":" in s:
         return f"[{s}]"
     return s
 
 
 def _normalize_url(raw: str) -> str:
-    """Accept any of: 'homeassistant.local', 'homeassistant.local:8123',
-    'http://homeassistant.local:8123', 'http://homeassistant.local:8123/',
-    'http://homeassistant.local:8123/api', '192.168.1.42:8123', etc.
-    Return a normalized base URL with scheme + host + port, no trailing
-    slash, no /api suffix. Empty input, or a scheme other than http and
-    https, returns ''.
-
-    Default scheme is http (LAN-typical stock HA install). Default port
-    8123 (HA's default) is appended ONLY when no port is present AND
-    the URL looks like a bare hostname or IP — paste of an https URL
-    keeps whatever port was there or none.
+    """The base URL of what the user typed or pasted, with no trailing slash and
+    no /api suffix. Empty input, or a scheme other than http and https, returns
+    ''. The default scheme is http, and HA's default port 8123 is appended to an
+    http URL without a port; an https URL keeps its port or none.
     """
     s = (raw or "").strip()
     if not s:
@@ -138,22 +107,21 @@ def _normalize_url(raw: str) -> str:
     if parsed.scheme not in ("http", "https"):
         return ""
     netloc = parsed.netloc
-    # Reject obvious garbage: netloc must start with an alphanumeric or
-    # an IPv6 bracket. "://not-a-url" parses through to a netloc that
-    # looks like ":" which isn't a real host.
-    host_part = netloc.split("@")[-1]  # strip any user@
+    # Reject obvious garbage: "://not-a-url" parses to a netloc that is not a
+    # real host.
+    host_part = netloc.split("@")[-1]
     bare_host = host_part.split(":")[0].lstrip("[").rstrip("]")
     if not bare_host or not bare_host[0].isalnum():
         return ""
-    # Add the default port when missing. urllib.parse.urlsplit doesn't
-    # give us "port absent" cleanly — check the netloc for a colon.
-    if ":" not in host_part.split("]")[-1]:  # not [ipv6]
+    # A DNS label holds 63 characters at most. A pasted access token has longer
+    # parts; saved as an address, it would show on the page.
+    if max(map(len, bare_host.split("."))) > 63:
+        return ""
+    if ":" not in host_part.split("]")[-1]:  # a colon inside [ipv6] is no port
         if parsed.scheme == "http":
             netloc = netloc + ":8123"
     return f"{parsed.scheme}://{netloc}".rstrip("/").removesuffix("/api").rstrip("/")
 
-
-# ---- Recent-URLs persistence ------------------------------------------------
 
 def _recent_urls(state: dict[str, str]) -> list[str]:
     raw = state.get(ENV_RECENT_URLS, "").strip()
@@ -169,7 +137,6 @@ def _recent_urls(state: dict[str, str]) -> list[str]:
 
 
 def _push_recent_url(existing: list[str], url: str) -> list[str]:
-    """Move-to-front. Most-recent first, deduped, capped at RECENT_URLS_MAX."""
     out = [u for u in existing if u != url]
     out.insert(0, url)
     return out[:RECENT_URLS_MAX]
@@ -194,30 +161,17 @@ def _write_url(
     write_env_file(path, values, mode=SECRET_ENV_MODE, owner=HA_ENV_OWNER)
 
 
-# ---- mDNS discovery ---------------------------------------------------------
-
 def discover_sync(timeout: float = DISCOVERY_TIMEOUT_SEC) -> list[dict[str, str]]:
-    """Browse the LAN for `_home-assistant._tcp.local.` instances and map
-    each to {name, host, port, location_name, version, url}.
-
-    `jasper.net.mdns.browse_once` browses over IPv4 mDNS; a resolved address
-    may still be an IPv6 literal (AAAA record). This
-    function applies HA policy: SRV host as `host`, port defaulting to 8123,
-    the first resolved address in the URL, and location/version from TXT.
-
-    Returns at most one entry per mDNS service name (browse_once de-dupes by
-    instance name). Cross-subnet households return [] (mDNS is link-local).
-    Synchronous: browse_once runs its own event loop internally."""
+    """Browse the LAN for Home Assistant, at most one entry per mDNS service name;
+    [] across subnets (mDNS is link-local)."""
     try:
         out: list[dict[str, str]] = []
         for svc in mdns.browse_once(HA_SERVICE_TYPE, timeout=timeout):
-            # SRV record is the reliable source for host:port — TXT fields
-            # like internal_url / external_url / base_url are often empty
-            # strings in practice.
+            # The SRV record is the reliable source for host:port: TXT fields like
+            # internal_url / external_url / base_url are often empty in practice.
             host = (svc.server or "").rstrip(".")
             port = svc.port or 8123
-            # The mDNS transport is IPv4-only, but a responder may still
-            # advertise AAAA records, so an address can be an IPv6 literal.
+            # Over IPv4 mDNS a responder may still advertise AAAA records.
             target_host = _bracket_ipv6(svc.addresses[0]) if svc.addresses else host
             if not target_host:
                 continue
@@ -236,20 +190,12 @@ def discover_sync(timeout: float = DISCOVERY_TIMEOUT_SEC) -> list[dict[str, str]
         return []
 
 
-# ---- Validation against HA --------------------------------------------------
-
 async def _verify_async(
     url: str, token: str, *, verify_ssl: bool = True,
 ) -> dict[str, Any]:
-    """Probe GET /api/ to confirm URL + token combo. Returns a dict the
-    handler ships back as JSON:
-        {ok: bool, instance_name: str, version: str, error: str|null,
-         agents: [{entity_id, name}, ...]}
-
-    On success also pulls /api/config (for location_name + version) and
-    /api/states (for the conversation.* agent list). Every HA REST
-    detail — headers, TLS, timeouts, the `conversation.` filter — is
-    HAClient's; this function only maps failures to user-facing strings.
+    """The answer of ./verify: {ok, error}, and on success also instance_name,
+    version and the agents. HAClient owns every HA REST detail; this function only
+    maps failures to user-facing strings.
     """
     url = _normalize_url(url)
     if not url:
@@ -275,9 +221,6 @@ async def _verify_async(
 
 
 def _health_error(url: str, outcome: str) -> str:
-    """User-facing text for a failed `GET /api/` probe, keyed on the
-    outcome bucket alone — HAClient owns which HTTP answer lands in
-    which bucket."""
     if outcome == _ha_mod.OUTCOME_TIMEOUT:
         return (
             f"Connection to {url} timed out. "
@@ -304,7 +247,6 @@ def _health_error(url: str, outcome: str) -> str:
 def verify_sync(
     url: str, token: str, *, verify_ssl: bool = True,
 ) -> dict[str, Any]:
-    """Sync wrapper around _verify_async — handler-side entry point."""
     try:
         return asyncio.run(_verify_async(url, token, verify_ssl=verify_ssl))
     except Exception as e:  # noqa: BLE001
@@ -315,14 +257,8 @@ def verify_sync(
 def ready_sync(
     url: str, token: str, *, verify_ssl: bool = True,
 ) -> dict[str, Any]:
-    """Lightweight readiness probe — one HTTP call to GET /api/.
-
-    Used by the connected-state JS during the post-save restart-poll
-    window (up to 15 polls, 1 per second). Compared to verify_sync
-    which makes 3 calls per invocation, this drops the worst-case HA
-    request rate during the restart-poll from ~45 calls to ~15.
-
-    The caller uses /verify to populate the agent picker and instance name."""
+    """One HTTP call to GET /api/, where `verify_sync` makes 3: the page polls it
+    once a second for up to 15 s after a save."""
     if not url or not token.strip():
         return {"ok": False}
 
@@ -340,21 +276,16 @@ def ready_sync(
         return {"ok": False}
 
 
-# ---- Page rendering ---------------------------------------------------------
-
 def _profile_link(url: str) -> str:
-    """Deep link to HA's Profile → Security tab where LLATs live. Built
-    from the configured URL so the link Just Works for the household's
-    actual install."""
+    """HA's Profile → Security tab, where Long-Lived Access Tokens live."""
     if not url:
         return ""
     return f"{url}/profile/security"
 
 
 def _state_machine(state: dict[str, str]) -> str:
-    """Return 'none' / 'partial' / 'connected' based on what's in the env file.
-    Verified connectivity is NOT tested here (that's expensive); the
-    'connected' state means both URL + token are set."""
+    """'none' / 'partial' / 'connected', from the env file alone: 'connected' means
+    that URL + token are set, not that HA answers."""
     url = state.get(ENV_URL, "").strip()
     token = state.get(ENV_TOKEN, "").strip()
     if url and token:
@@ -391,14 +322,9 @@ def _state_none_html(
     state: dict[str, str], csrf_token: str = "",
     submitted: Mapping[str, str] | None = None,
 ) -> str:
-    """Render state 1: no URL set. Discover + manual entry side-by-side
-    plus any recent URLs the user previously connected to.
-
-    Behaviour (discover scan, recent-chip + result-row click-to-fill)
-    lives in /assets/home-assistant/js/main.js — this function only
-    renders static markup. Recent URLs ride in escaped data-url
-    attributes; discovered-instance names/URLs are untrusted (mDNS-
-    advertised) and the module builds those rows via DOM/text APIs."""
+    """State 1: no URL set. Recent URLs ride in escaped data-url attributes;
+    discovered instance names/URLs are untrusted (mDNS-advertised), and the page's
+    module builds those rows with DOM text APIs."""
     recent = _recent_urls(state)
     recent_html = ""
     if recent:
@@ -451,23 +377,15 @@ scenes, scripts, automations).</p>
 
 
 def _state_partial_html(state: dict[str, str], csrf_token: str = "") -> str:
-    """Render state 2: URL set, token missing or invalid. Paste field
-    with deep link to HA's profile page."""
+    """State 2: URL set, token missing or invalid."""
     url = state.get(ENV_URL, "")
     profile_url = _profile_link(url)
     is_https = url.startswith("https://")
     verify_ssl = _ha_mod.verify_ssl_from_state(state)
-    # HTTPS-only: show the self-signed-cert opt-in checkbox. Plain HTTP
-    # has no TLS to verify. The form field is named `accept_self_signed`
-    # to match the label semantics — checked means "yes, accept a
-    # self-signed cert" (i.e. relax verify_ssl). Naming the field
-    # `verify_ssl` would be backwards: a checked box would post the
-    # opposite of what the user intends. See the _handle_save parser.
+    # HTTPS only: plain HTTP has no TLS to verify. The field is named for the
+    # user's action, so checked means verify_ssl=False.
     ssl_block = ""
     if is_https:
-        # Default state: checkbox UNCHECKED (verify_ssl=True is safe).
-        # Pre-checked when the env file says verify_ssl is off so a
-        # state-2 re-render preserves the user's prior choice.
         checked_attr = "checked" if not verify_ssl else ""
         ssl_block = f"""
   <label class="check-field">
@@ -515,15 +433,9 @@ Home Assistant.</p>
 """
 
 
-# Self-contained prompt the user pastes into their coding agent
-# (Claude Code, Cursor, Aider, ChatGPT with tool use, etc.) to audit
-# their actual HA usage and build a personalized pack of sentence-
-# trigger automations. Generic — assumes nothing about which agent
-# runs it. Two placeholders ({HA_URL_PLACEHOLDER},
-# {HA_TOKEN_PLACEHOLDER}) are filled client-side with fill-in-yourself
-# text, never the stored values. Methodology mirrors what we learned
-# pairing through this manually: classify firings by source so the
-# proposal targets real voice intent, not every entity in HA.
+# A self-contained prompt that the user pastes into any coding agent. Its two
+# placeholders ({HA_URL_PLACEHOLDER}, {HA_TOKEN_PLACEHOLDER}) are filled in the
+# browser with fill-in-yourself text, never the stored values.
 VOICE_PACK_PROMPT = """\
 # JTS smart speaker — Home Assistant voice setup
 
@@ -770,25 +682,14 @@ def _state_connected_html(
     state: dict[str, str], csrf_token: str = "",
     submitted: Mapping[str, str] | None = None,
 ) -> str:
-    """Render state 3: URL + token both set. We optimistically display
-    the connection as healthy; the user can hit "Test connection" to
-    verify against the live HA. Includes an advanced agent picker
-    and a Disconnect button.
-
-    Behaviour (Test connection, agent-picker populate, post-save
-    restart-poll, and the voice-pack copy button) lives in
-    /assets/home-assistant/js/main.js. The current agent id and the
-    voice-pack prompt template ride in the #ha-page-data JSON block so
-    the cacheable module carries no page-specific data. The token is
-    shown masked only; no route returns it."""
+    """State 3: URL + token both set, shown as healthy without a check; the user
+    can hit "Test connection". The token is shown masked only; no route returns
+    it."""
     url = state.get(ENV_URL, "")
     token = state.get(ENV_TOKEN, "")
     agent_id = state.get(ENV_AGENT_ID, "")
-    # agent_id is registry-free user text; the voice-pack prompt is a
-    # trusted in-repo constant. Both are JSON-encoded into a typed data
-    # island the module reads — never interpolated into executable JS.
-    # json_island() owns the dumps + `<`/`>`/`&` escaping that keeps a
-    # stored `</script>` payload from closing the island early.
+    # agent_id is free user text: it reaches the module through the escaped data
+    # island, never interpolated into executable JS.
     page_data_island = json_island("ha-page-data", {
         "currentAgent": (submitted or {}).get("agent_id", agent_id),
         "voicePackPrompt": VOICE_PACK_PROMPT,
@@ -888,13 +789,9 @@ to this Home Assistant instance.</p>
 """
 
 
-# ---- Handler ----------------------------------------------------------------
-
 def _forget_connection(path: str) -> None:
     """Drop URL, token and agent but keep the recent URLs, so the user can
-    reconnect quickly from state 1 — same as wifi_setup's "Forget but
-    remember". With no recent URLs the file goes. Raises OSError when the
-    kept file can't be written."""
+    reconnect quickly from state 1. With no recent URLs the file goes."""
     recent = _recent_urls(read_env_file(path))
     if recent:
         write_env_file(
@@ -915,8 +812,7 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
 
 
 def _get_reset(cfg: dict[str, Any], _handler: BaseHTTPRequestHandler) -> Flash:
-    # A GET that mutates — hence read_guarded on its table entry. The
-    # "different URL" link.
+    # A GET that mutates, hence read_guarded on its table entry.
     with saving("Could not reset"):
         _forget_connection(cfg["state_path"])
     return Flash()
@@ -925,9 +821,8 @@ def _get_reset(cfg: dict[str, Any], _handler: BaseHTTPRequestHandler) -> Flash:
 def _post_discover(
     cfg: dict[str, Any], _handler: BaseHTTPRequestHandler,
 ) -> dict[str, Any]:
-    # Read-only network probe — no CSRF. `read_guarded` still refuses a
-    # DNS-rebinding or cross-site origin, so neither can trigger the LAN
-    # scan.
+    # Read-only network probe, so no CSRF token. `read_guarded` still keeps a
+    # DNS-rebinding or cross-site origin from triggering the LAN scan.
     instances = discover_sync(
         cfg.get("discovery_timeout", DISCOVERY_TIMEOUT_SEC),
     )
@@ -937,11 +832,6 @@ def _post_discover(
 def _post_ready(
     cfg: dict[str, Any], _handler: BaseHTTPRequestHandler,
 ) -> dict[str, Any]:
-    # Lightweight readiness — one HA call. Used by the connected-state
-    # JS to poll for "is the daemon back up + HA still reachable"
-    # without re-fetching the agent list on every iteration. Read-only;
-    # `read_guarded` keeps a DNS-rebinding or cross-site origin from
-    # probing HA state.
     state = read_env_file(cfg["state_path"])
     return ready_sync(
         state.get(ENV_URL, ""), state.get(ENV_TOKEN, ""),
@@ -952,12 +842,9 @@ def _post_ready(
 def _post_verify(
     cfg: dict[str, Any], _handler: BaseHTTPRequestHandler,
 ) -> dict[str, Any]:
-    # /verify uses whatever URL+token are saved (no form body) — the
-    # "Test connection" button and the agent picker's on-load fetch
-    # both call this against the persisted state. Read-only, so no CSRF
-    # token; the response leaks the configured HA URL, instance name,
-    # version, and agent list, so `read_guarded` is what keeps a
-    # DNS-rebinding or cross-site origin from fetching it.
+    # Uses the saved URL + token. Read-only, so no CSRF token; the response leaks
+    # the configured HA URL, instance name, version and agent list, so
+    # `read_guarded` keeps a DNS-rebinding or cross-site origin from fetching it.
     state = read_env_file(cfg["state_path"])
     return verify_sync(
         state.get(ENV_URL, ""), state.get(ENV_TOKEN, ""),
@@ -971,21 +858,10 @@ def _post_save(
     raw_url = (form.get("url") or "").strip()
     raw_token = (form.get("token") or "").strip()
     agent_id = (form.get("agent_id") or "").strip()
-    # Read existing state once, reuse below for both the
-    # ssl-flag-preservation case and the token-preservation
-    # case.
     existing = read_env_file(cfg["state_path"])
-    # The "Accept self-signed certificate" checkbox renders in
-    # state 2 (the token-paste page) when the URL is https://.
-    # Browser convention: absent = unchecked, "on" or any
-    # non-empty value = checked. Semantics: checked means the
-    # user opted into accepting a self-signed cert (i.e.
-    # relax TLS verification → verify_ssl=False). Inverted
-    # because the field is named after the user's action, not
-    # the resulting verify_ssl value. When the form omits the
-    # marker entirely (e.g. state 1's URL-only submit),
-    # preserve whatever the env file already says — don't
-    # silently re-enable verification.
+    # An unchecked box posts nothing, so the hidden marker tells "unchecked" from
+    # "not on this form" (state 1): there the saved choice stays, and
+    # verification is not silently re-enabled.
     if "accept_self_signed_present" in form:
         verify_ssl = not bool(form.get("accept_self_signed"))
     else:
@@ -1006,10 +882,9 @@ def _post_save(
 
     write = functools.partial(_write_url, cfg["state_path"], normalized_url, existing)
     existing_token = existing.get(ENV_TOKEN, "").strip()
-    # No token pasted: persist the URL alone and bounce to state 2 for the
-    # token paste. That is state 1's URL-only submit (the token field is an
-    # empty hidden input), or a URL change, which drops the saved token —
-    # it belongs to a different HA instance, so the user has to re-paste.
+    # No token pasted: persist the URL alone and go to state 2 for the token. That
+    # is state 1's URL-only submit, or a URL change, which drops the saved token:
+    # it belongs to a different HA instance.
     if not raw_token and (
         not existing_token or existing.get(ENV_URL, "") != normalized_url
     ):
@@ -1018,14 +893,11 @@ def _post_save(
         return Flash()
 
     token = raw_token or existing_token
-    # We have URL + token. Validate against the live HA before
-    # persisting so we never write a broken config that would
-    # leave the daemon talking to a dead URL.
+    # Validate before persisting: a broken config would leave the daemon talking to
+    # a dead URL.
     result = verify_sync(normalized_url, token, verify_ssl=verify_ssl)
     if not result.get("ok"):
-        # Keep the URL in the env file so the user lands in state
-        # 2 with a still-valid URL on the next render — only the
-        # token gets dropped.
+        # Keep the URL so the user lands in state 2; only the token gets dropped.
         with saving(render=page):
             write(verify_ssl=verify_ssl)
         raise Refused(
@@ -1038,17 +910,14 @@ def _post_save(
         write(token=token, agent_id=agent_id, verify_ssl=verify_ssl)
 
     outcome = restart_voice_daemon().outcome
-    # URL + token were validated against the live HA above; log the
-    # connect. No URL/token in the line — the token is a secret and the
-    # URL is mild network topology.
+    # No URL/token in the line: the token is a secret and the URL is network
+    # topology.
     log_event(logger, "ha.connect", client=handler.address_string())
     instance = result.get("instance_name") or "Home Assistant"
     version = result.get("version")
     label = f"{instance}" + (f" ({version})" if version else "")
-    # restarting=1 is read by the connected-state page's JS — it shows a
-    # "Configuring…" banner that auto-clears once /verify returns OK
-    # (daemon back up + HA still reachable). Only set it when a restart
-    # actually happened, or the banner polls for one that never comes.
+    # restarting=1 makes the page poll ./ready behind a "Configuring…" banner. Only
+    # when a restart happened, or the banner names one that never comes.
     target = "./?restarting=1" if outcome is RestartOutcome.RAN else "./"
     return Flash(f"Connected to {label}.", to=target, restart=outcome)
 
@@ -1065,8 +934,6 @@ def _post_disconnect(
 
 def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
     cfg = {"state_path": HA_ENV_FILE, **(overrides or {})}
-    # The tables live in this closure because they bind each route body to
-    # `cfg`. Two POST guards sit side by side, so each entry wears its own.
     _GET_ROUTES: RouteTable = {
         "/": functools.partial(_get_index, cfg),
         "/reset": read_guarded(flash_refusals(functools.partial(_get_reset, cfg))),

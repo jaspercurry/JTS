@@ -45,6 +45,7 @@ from jasper.active_speaker.measurement_emit import load_tuning_declaration, Meas
 from jasper.active_speaker.test_signal_plan import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
+from tests.output_topology_fixtures import saved_group, saved_topology
 
 
 _RETIRED_CABINET_FIELDS = {
@@ -159,37 +160,10 @@ def _research_result(request: dict) -> dict:
 
 
 def _stereo_topology() -> OutputTopology:
-    raw = mono_output_topology(card_id=None).to_dict()
-    raw["topology_id"] = "bench_stereo"
-    raw["name"] = "Bench stereo pair"
-    raw["speaker_groups"] = [
-        {
-            "id": group_id,
-            "label": f"{group_id.title()} cabinet",
-            "kind": group_id,
-            "mode": "active_2_way",
-            "channels": [
-                {
-                    "role": "woofer",
-                    "physical_output_index": output_base,
-                    "identity_verified": True,
-                },
-                {
-                    "role": "tweeter",
-                    "physical_output_index": output_base + 1,
-                    "identity_verified": True,
-                    "startup_muted": True,
-                    "protection_required": True,
-                },
-            ],
-        }
-        for group_id, output_base in (("left", 0), ("right", 2))
-    ]
-    raw["routing"] = {
-        "main_left_group_id": "left",
-        "main_right_group_id": "right",
-    }
-    return OutputTopology.from_mapping(raw)
+    return saved_topology(
+        saved_group("left", "active_2_way"), saved_group("right", "active_2_way", 2),
+        topology_id="bench_stereo", name="Bench stereo pair",
+    )
 
 
 def _topology_with_tweeter_style(style: str) -> OutputTopology:
@@ -227,8 +201,6 @@ def _stereo_operator_inputs() -> dict:
 
 
 def _prompt_targets_block(prompt: str) -> str:
-    """Return the compact request projection the prompt embeds."""
-
     head, _, rest = prompt.partition("\nTARGETS\n")
     assert head, "prompt has no TARGETS section"
     block, _, _ = rest.partition("\n\nACCURACY\n")
@@ -237,8 +209,6 @@ def _prompt_targets_block(prompt: str) -> str:
 
 
 def _prompt_result_shape(prompt: str) -> str:
-    """Return the fenced result-shape template the assistant must fill in."""
-
     _, _, rest = prompt.partition("\nRESULT SHAPE\n```json\n")
     assert rest, "prompt has no fenced RESULT SHAPE block"
     block, _, _ = rest.partition("\n```\n")
@@ -281,9 +251,7 @@ def test_prompt_contains_drivers_and_build_notes_without_typed_limits() -> None:
 
 
 def test_prompt_demands_one_fenced_json_object_and_exact_driver_count() -> None:
-    """The paste box parses JSON, so the ask is one fenced object and nothing
-    else — and one drivers[] entry per physical target, counted for THIS
-    topology rather than left to the model to infer from an example."""
+    """The paste box parses JSON, so the ask is one fenced object and nothing else."""
 
     two_way = mono_output_topology(card_id=None)
     prompt = build_driver_research_prompt(
@@ -295,8 +263,7 @@ def test_prompt_demands_one_fenced_json_object_and_exact_driver_count() -> None:
     assert "Begin the ```json block now." in prompt
     assert "nothing after the closing fence" in prompt
     assert "Do not ask clarifying questions" in prompt
-    # The pasted-back position-340 failures were junk after a value (a unit
-    # suffix or a trailing comment), which the old prompt never forbade.
+    # A unit suffix or a comment after a value breaks the parse of the reply.
     assert "All numbers are bare JSON numbers. No units, no comments, no text after a value." in prompt
     assert "Return exactly 2 entries in drivers[]" in prompt
 
@@ -322,7 +289,6 @@ def test_prompt_projects_driver_identity_installation_and_build_notes() -> None:
 
 
 def test_prompt_states_the_crossover_vocabulary_the_saver_accepts() -> None:
-    """The ask and the refusal read the same sets."""
     from jasper.active_speaker.declaration_vocabulary import (
         supported_declaration_filter_types,
         supported_declaration_slopes_db_per_octave,
@@ -342,15 +308,12 @@ def test_prompt_states_the_crossover_vocabulary_the_saver_accepts() -> None:
     assert (
         f"crossover_candidates[].slope_db_per_octave is one of: {slopes}." in prompt
     )
-    # The neighbouring order-to-slope instruction teaches 18 dB/octave for a
-    # DIFFERENT key (a datasheet's protection-slope condition). The new line
-    # must say which question it answers, or it reads as a contradiction.
+    # The order-to-slope instruction teaches 18 dB/octave for a different key (a
+    # datasheet's protection slope), so this line must name the key it answers.
     assert "recommended_highpass_slope_db_per_octave above" in prompt
 
 
 def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
-    """The ask is a strict subset of what the parser accepts."""
-
     topology = mono_output_topology(card_id=None)
     prompt = build_driver_research_prompt(
         build_driver_research_context(topology, _operator_inputs())
@@ -360,7 +323,7 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
     for dropped in (
         "recommended_lowpass_hz",
         "gain_offset_db",
-        # #2872: deleted; a reply that still carries it is refused (#2902).
+        # A reply that still carries it is refused (#2902).
         "horn_coverage_deg",
         *_RETIRED_ROW_FIELDS,
         *_RETIRED_CABINET_FIELDS,
@@ -368,8 +331,7 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         '"cabinet"',
     ):
         assert dropped not in prompt
-    # "manufacturer_and_model" is the request-side key and stays; the standalone
-    # result-side "manufacturer" field is what was dropped.
+    # The first is the result-side key, the second the request-side key.
     assert '"manufacturer"' not in prompt
     assert '"manufacturer_and_model"' in prompt
 
@@ -378,9 +340,7 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         "sensitivity_db_2v83_1m",
         "usable_frequency_range_hz",
         "recommended_highpass_hz",
-        # #2603: the owner's slope condition, asked separately because that is
-        # how manufacturers publish it -- a footnote to the frequency, and not
-        # universal.
+        # Makers publish it as a footnote to the frequency, so it is asked separately.
         "recommended_highpass_slope_db_per_octave",
         "hard_excitation_band_hz",
         "measurement_band_hz",
@@ -392,12 +352,8 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
     ):
         assert f'"{kept}"' in result_shape
     assert "max_sweep_duration_s" in result_shape
-    # `max_effective_peak_dbfs` is deliberately NOT in the result shape. It is
-    # the one datasheet fact in that object, and the template's own number was
-    # the class default -- so the shape taught the assistant to send a figure
-    # this file had injected, which everything downstream then read as a
-    # declaration (owner ruling, 2026-08-23). It is still ACCEPTED, and the
-    # prose above the shape still asks for it where a maker publishes one.
+    # A level in the shape teaches the assistant to send it, and a level in a reply
+    # reads as a declaration. The prose still asks for a published one.
     assert "max_effective_peak_dbfs" not in result_shape
     assert "max_effective_peak_dbfs is the one key" in prompt
     for candidate_key in (
@@ -434,8 +390,7 @@ def test_passive_full_range_component_has_research_only_physical_target() -> Non
         "crossover_candidates": [],
     }
 
-    # Measurement remains active-only; research gets its own passive component
-    # target rather than broadening the commissioning contract.
+    # Measurement is active-only; research gets its own passive target.
     assert active_driver_targets(topology) == []
     targets = driver_research_targets(topology)
     assert [target["target_id"] for target in targets] == ["mono:full_range"]
@@ -464,9 +419,7 @@ def test_passive_full_range_component_has_research_only_physical_target() -> Non
 
 
 def test_prompt_asks_for_driver_class_and_geometry_but_never_pad() -> None:
-    """#1665: driver_class/radiating_diameter_mm are AI-researchable and must
-    appear in the result-shape JSON; pad is operator-only and must never be
-    prompted for."""
+    """The operator wired the pad's resistors, so research can never discover it."""
     topology = mono_output_topology(card_id=None)
     request = build_driver_research_context(topology, _operator_inputs())
     prompt = build_driver_research_prompt(request)
@@ -475,16 +428,12 @@ def test_prompt_asks_for_driver_class_and_geometry_but_never_pad() -> None:
     assert '"driver_class"' in result_shape
     assert '"radiating_diameter_mm"' in result_shape
     assert "compression_horn" in result_shape
-    # Never prompted: pad is an operator-only fact (they wired the resistors),
-    # never something research can discover.
     assert '"pad"' not in result_shape
     assert "in-line" not in prompt.lower()
     assert "l-pad" not in prompt.lower()
 
 
 def test_dropped_ask_fields_are_still_accepted_and_normalised() -> None:
-    """The ask shrank; acceptance did not."""
-
     topology = mono_output_topology(card_id=None)
     request = build_driver_research_context(
         topology,
@@ -638,7 +587,7 @@ def _de250_manual() -> dict:
 
 def test_a_computed_target_carries_the_declared_pair_beside_its_projections(
 ) -> None:
-    """The un-fusing (#2897). Two slopes, both on the record, distinguishable."""
+    """The declared slope and the derived slope are both on the record."""
 
     topology = mono_output_topology(card_id=None)
     profile = compute_driver_safety_profile(
@@ -655,14 +604,12 @@ def test_a_computed_target_carries_the_declared_pair_beside_its_projections(
         for item in tweeter["required_protection_filters"]
         if item["kind"] == "highpass"
     )
-    # The derived figure is UNCHANGED: it is still what this build emits and
-    # later proves it emitted, so every already-legal graph stays legal.
+    # The build emits this figure and later proves that it did.
     assert highpass["cutoff_hz"] == 1600.0
     assert highpass["minimum_slope_db_per_octave"] == 24.0
 
 
 def test_a_style_default_low_limit_stores_no_declared_pair() -> None:
-    """Only a declared limit is stored as the owner pair; the style default is a code figure."""
     manual = _manual_settings()
     for key in ("recommended_highpass_hz", "recommended_highpass_slope_db_per_octave"):
         manual["drivers"][1].pop(key)
@@ -750,13 +697,8 @@ def test_v2_research_refuses_a_missing_target() -> None:
 
 
 def test_code_policy_refuses_unsafe_peak_and_highpass() -> None:
-    # The 2026-08-23 ruling REVERSED the first half of this test, for the same
-    # reason #2603 and #2874 reversed the rest of it one layer down: a class
-    # figure may not refuse a declaration. A declared peak LOUDER than the
-    # tweeter class default used to land `max_effective_peak_above_code_policy`
-    # and hold the profile `incomplete`; it now has no blocker, and
-    # `resolve_driver_excitation_ceilings` honours -64.0 verbatim rather than
-    # clamping it back to -65.
+    # A class figure may not refuse a declaration: a declared peak louder than the
+    # tweeter class default (-65 dBFS) has no blocker.
     topology = mono_output_topology(card_id=None)
     louder_than_class_default = _manual_settings()
     louder_than_class_default["drivers"][1]["level_duration_limits"][
@@ -770,9 +712,7 @@ def test_code_policy_refuses_unsafe_peak_and_highpass() -> None:
     assert not any(i["severity"] == "blocker" for i in saved["issues"])
     assert _issue_codes(saved) == set()
 
-    # And a target that declares NO level limit at all is confirmable too --
-    # the ordinary shape now that the ask requests one only where a maker
-    # publishes it.
+    # A target that declares no level limit is confirmable too.
     undeclared = _manual_settings()
     undeclared["drivers"][1]["level_duration_limits"].pop("max_effective_peak_dbfs")
     no_level = compute_driver_safety_profile(
@@ -783,11 +723,8 @@ def test_code_policy_refuses_unsafe_peak_and_highpass() -> None:
     assert not any(i["severity"] == "blocker" for i in no_level["issues"])
     assert _issue_codes(no_level) == set()
 
-    # #2603 REVERSED the second half of this test. A declared low limit below
-    # the class default used to be refused (`highpass_below_code_policy`);
-    # since the 2026-08-17 ruling a sourced manufacturer figure WINS, because
-    # the 2 kHz compression-driver default was rejecting B&C's own published
-    # 1.6 kHz for the DE250. 1800 Hz is now accepted...
+    # #2603: a sourced manufacturer figure wins over the class default. B&C publish
+    # 1.6 kHz for the DE250; the compression-driver default is 2 kHz.
     compression = _topology_with_tweeter_style("compression_driver")
     below_default = _manual_settings()
     tweeter = below_default["drivers"][1]
@@ -802,11 +739,8 @@ def test_code_policy_refuses_unsafe_peak_and_highpass() -> None:
     assert not any(i["severity"] == "blocker" for i in accepted["issues"])
     assert _issue_codes(accepted) == set()
 
-    # ...and #2874 reversed what stood in its place. A plausibility BLOCKER
-    # over a saved declaration is the same class-over-declaration inversion one
-    # layer down, so 200 Hz on a compression driver now SAVES with a loud
-    # warning naming the number, the band it missed and the anchor. The
-    # refusing arm moved to the research-reply intake.
+    # #2874: an implausible saved declaration warns. Only the research-reply intake
+    # refuses it.
     unsafe_highpass = _manual_settings()
     tweeter = unsafe_highpass["drivers"][1]
     tweeter["recommended_highpass_hz"] = 200.0
@@ -829,11 +763,11 @@ def test_code_policy_refuses_unsafe_peak_and_highpass() -> None:
     assert warning["severity"] == "warning"
 
 
-def test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typist(
-) -> None:
-    """#2874's author split, both arms, on the same number."""
+@pytest.mark.parametrize("style", [None, "dome_tweeter"])
+def test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typist(style) -> None:
+    """#2874: the same number from both authors."""
 
-    topology = mono_output_topology(card_id=None)
+    topology = _topology_with_tweeter_style(style) if style else mono_output_topology(card_id=None)
     request = build_driver_research_context(topology, _operator_inputs())
 
     implausible_reply = _research_result(request)
@@ -850,9 +784,7 @@ def test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typis
         )
     assert refused.value.code == "research_low_limit_implausible"
 
-    # A published figure INSIDE the band passes the intake screen untouched,
-    # including one below the class default -- that is the #2603 ruling and it
-    # is not reopened here.
+    # A published figure inside the band passes, also below the class default.
     from jasper.active_speaker.driver_safety import (
         validate_research_low_limit_plausibility,
     )
@@ -863,10 +795,10 @@ def test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typis
         if driver["role"] == "tweeter"
     )["recommended_highpass_hz"] = 1600
     validate_research_low_limit_plausibility(plausible_reply, request)
-    # ...and a reply that declares nothing is not judged at all.
+    # A reply that declares nothing is not judged.
     validate_research_low_limit_plausibility(_research_result(request), request)
 
-    # The other arm: the same 700 Hz, typed.
+    # The same 700 Hz, typed.
     typed = _manual_settings()
     tweeter = typed["drivers"][1]
     tweeter["recommended_highpass_hz"] = 700.0
@@ -915,9 +847,7 @@ def test_an_unknown_driver_type_is_disclosed_on_the_computed_profile() -> None:
 
 
 def test_declared_compression_driver_style_clears_jts3_shaped_plan() -> None:
-    """JTS3 hardware punch #14: a B&C DE250-8 compression tweeter with a real
-    ~1.8-2.5 kHz crossover plan.
-    """
+    """A B&C DE250-8 compression tweeter with a real ~1.8-2.5 kHz crossover plan."""
     jts3_manual = _manual_settings()
     tweeter = jts3_manual["drivers"][1]
     tweeter["recommended_highpass_hz"] = 1600.0
@@ -927,9 +857,8 @@ def test_declared_compression_driver_style_clears_jts3_shaped_plan() -> None:
         {"kind": "highpass", "cutoff_hz": 2000.0, "minimum_slope_db_per_octave": 24.0},
     ]
 
-    # Undeclared style is no longer a deadlock: the plausibility band for an
-    # unknown-style tweeter is [1250, 20000], and a published 1600 sits inside
-    # it, so the plan is believed rather than vetoed.
+    # An unknown-style tweeter's plausibility band is [1250, 20000], so the
+    # published 1600 is believed.
     undeclared = mono_output_topology(card_id=None)
     undeclared_profile = compute_driver_safety_profile(
         undeclared,
@@ -940,8 +869,8 @@ def test_declared_compression_driver_style_clears_jts3_shaped_plan() -> None:
     undeclared_tweeter = next(
         t for t in undeclared_profile["targets"] if t["role"] == "tweeter"
     )
-    # The stale second declaration (2000) lost; the owner (1600) won, and every
-    # derived field followed it.
+    # The owner (1600) beats the second declaration (2000), and every derived field
+    # follows it.
     assert undeclared_tweeter["hard_excitation_band_hz"] == [1600.0, 22000.0]
     assert (
         undeclared_tweeter["required_protection_filters"][0]["cutoff_hz"] == 1600.0
@@ -1076,17 +1005,11 @@ def test_direct_builder_rejects_boolean_and_unknown_manual_fields() -> None:
     assert caught.value.code == "unknown_driver_fields"
 
 
-# --- #2186: the estimate-friendly research contract -------------------------
-#
-# Owner ruling 2026-08-06: "anyone can do this ... give us your best guess and
-# start from there. There's some risk, but this is an experimental tinker box,
-# not a Bose product."  What moved is where a proposed number may COME FROM;
-# what did not move is the bound it must clear.  These tests pin both halves.
+# The research contract (#2186): a proposed number may be an estimate, but the
+# bound it must clear does not move.
 
 
 def _prompt_json_example(prompt: str) -> dict:
-    """Return the RESULT SHAPE template parsed as JSON."""
-
     return json.loads(_prompt_result_shape(prompt))
 
 
@@ -1097,12 +1020,8 @@ def _mono_prompt(tweeter_style: str = "dome_tweeter") -> str:
     )
 
 
-# A hand-maintained mirror of driver_protection._STYLE_HIGH_PASS_HZ, plus the
-# undeclared-style case that falls back to _UNKNOWN_HF_STYLE. Kept honest by
-# test_tweeter_style_floor_mirror_covers_every_registered_style below: a mirror
-# that silently omits a registered style would quietly narrow every test
-# parametrized over it. Each pair's floor is asserted against the real policy
-# by those same parametrized tests.
+# Mirrors driver_protection._STYLE_HIGH_PASS_HZ, plus the undeclared style, which
+# falls back to _UNKNOWN_HF_STYLE.
 _TWEETER_STYLE_FLOORS = [
     ("compression_driver", 2000.0),
     ("horn_compression_driver", 2000.0),
@@ -1117,8 +1036,6 @@ _TWEETER_STYLE_FLOORS = [
 
 
 def test_tweeter_style_floor_mirror_covers_every_registered_style() -> None:
-    """The mirror above must not silently omit a style the policy registers."""
-
     from jasper.active_speaker.driver_protection import _STYLE_HIGH_PASS_HZ
 
     missing = sorted(set(_STYLE_HIGH_PASS_HZ) - {style for style, _ in _TWEETER_STYLE_FLOORS})
@@ -1134,13 +1051,12 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
     style: str,
     expected_floor: float,
 ) -> None:
-    """The template taught shapes the gate then refused (#2186 leg 1)."""
+    """#2186: the gate must not refuse a shape that the template teaches."""
 
     prompt = _mono_prompt(style)
     driver = _prompt_json_example(prompt)["drivers"][0]
 
-    # Feed the template's own values through the real normalise + gate path,
-    # standing in as the tweeter of a live two-way.
+    # The template's own values, through the real normalise and gate path.
     topology = _topology_with_tweeter_style(style)
     raw_drivers = [
         {
@@ -1157,10 +1073,8 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
             "role": "tweeter",
             "model": "Example T1",
             "hard_excitation_band_hz": driver["hard_excitation_band_hz"],
-            # #2603: the template no longer STATES a protective high-pass for a
-            # tweeter -- it declares the driver's minimum recommended crossover
-            # and the requirement derives from it. Copying the owner is what
-            # makes this test prove the template is storable.
+            # The template declares the minimum crossover, and the protective
+            # high-pass derives from it.
             "recommended_highpass_hz": driver["recommended_highpass_hz"],
             "recommended_highpass_slope_db_per_octave": driver[
                 "recommended_highpass_slope_db_per_octave"
@@ -1180,9 +1094,8 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
         f"the worked example is refused for driver_style={style}: "
         f"{[issue['code'] for issue in profile['issues']]}"
     )
-    # The example's low limit tracks this style's figure rather than a
-    # constant, and the protective high-pass it DERIVES lands on the same
-    # number -- the template teaches one declaration, not two (#2603).
+    # The template teaches one declaration, not two: the derived high-pass lands on
+    # the same number.
     assert float(driver["recommended_highpass_hz"]) >= expected_floor
     tweeter_target = next(
         t for t in profile["targets"] if t["role"] == "tweeter"
@@ -1193,26 +1106,19 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
         if item["kind"] == "highpass"
     )
     assert highpass["cutoff_hz"] == float(driver["recommended_highpass_hz"])
-    # The protocol limit field survives normalisation (the original null
-    # defect). Its sibling `max_effective_peak_dbfs` is absent by design since
-    # the 2026-08-23 ruling -- and the computed profile has no blocker, which is
-    # the half of that ruling this test is the guard for.
+    # A level limit is asked for only where a maker publishes one.
     assert driver["level_duration_limits"].get("max_sweep_duration_s") is not None
     assert "max_effective_peak_dbfs" not in driver["level_duration_limits"]
 
 
 def test_prompt_asks_for_a_best_estimate_declared_as_one() -> None:
-    """The ask ranks its own answers instead of stonewalling on null."""
-
     prompt = _mono_prompt()
 
-    # The retired absolute. Its removal is the whole ruling; a re-added ban
-    # would deadlock every driver whose protection numbers are unpublished.
+    # A ban on estimates would deadlock every driver whose protection numbers are
+    # unpublished.
     assert "Never estimate from a similar model" not in prompt
     assert "null is a correct answer, not a failure" not in prompt
 
-    # The retired #2186 posture. Both sentences are gone, not reworded:
-    # "conservative" must not survive anywhere in the ask.
     assert "conservative" not in prompt.lower()
 
     assert "best reality-grounded engineering estimate" in prompt
@@ -1221,8 +1127,7 @@ def test_prompt_asks_for_a_best_estimate_declared_as_one() -> None:
     assert "Declare every estimate as an estimate" in prompt
     assert "Use null only for a field with no engineering basis at all" in prompt
 
-    # Operator authority over installation choices is NOT part of the ruling
-    # and must survive it intact.
+    # The operator keeps authority over installation choices.
     assert "Never infer physical installation choices" in prompt
 
     # A constraint the researcher was never told about cannot be satisfied.
@@ -1234,8 +1139,6 @@ def test_prompt_limits_are_read_from_code_policy_not_restated(
     style: str,
     expected_floor: float,
 ) -> None:
-    """The bounds in the ask come from the one owner of that policy."""
-
     from jasper.active_speaker.driver_protection import driver_protection_profile
 
     policy = driver_protection_profile("tweeter", driver_style=style)
@@ -1246,10 +1149,8 @@ def test_prompt_limits_are_read_from_code_policy_not_restated(
     _, _, limits_block = limits_block.partition("\nLIMITS\n")
     assert limits_block, "prompt has no LIMITS section"
 
-    # #2603: the style figure is no longer stated as a required MINIMUM -- a
-    # published manufacturer number below it now wins. What the ask states is
-    # the PLAUSIBILITY band derived from that same figure, so the bound still
-    # cannot drift from the policy it is read out of.
+    # A published number below the style figure wins, so the ask states the
+    # plausibility band derived from it, not a required minimum.
     band = driver_low_limit_plausibility_band_hz("tweeter", driver_style=style)
     assert band == (
         expected_floor / LOW_LIMIT_PLAUSIBILITY_FACTOR,
@@ -1260,33 +1161,27 @@ def test_prompt_limits_are_read_from_code_policy_not_restated(
         f"{band[1]:g} if published, else null"
         in limits_block
     )
-    # A floor read as a target would talk a researcher DOWN from a stricter
+    # A floor read as a target would talk a researcher down from a stricter
     # published requirement.
     assert "not recommended values" in limits_block
     assert "the published one wins" in limits_block
 
-    # No level bound is stated, for either driver. The section carried
-    # `max_effective_peak_dbfs at or below <class default>` until 2026-08-23 --
-    # a code figure a researcher had to clear, whose reply this build then read
-    # as a declaration. The owner struck it.
+    # A level bound here would come back in the reply and read as a declaration.
     assert "max_effective_peak_dbfs" not in limits_block
     assert f"at or below {policy.max_auto_level_dbfs:g}" not in limits_block
-    # The woofer has no high-pass floor and no level bound, so it contributes
-    # no LIMITS line at all rather than an invented one.
+    # The woofer has no high-pass floor and no level bound.
     assert "mono:woofer:" not in limits_block
 
 
 @pytest.mark.parametrize("declared", [
-    # "Required, numbers unpublished" is unstorable (#2186 leg 2): under the
-    # best-estimate contract (#2195) the honest answer to an unpublished
-    # protective cutoff is the researcher's best estimate, never null.
+    # An unpublished cutoff takes the researcher's best estimate, never null.
     [{
         "kind": "highpass",
         "cutoff_hz": None,
         "minimum_slope_db_per_octave": None,
         "family_or_equivalent": "equivalent_or_steeper",
     }],
-    # Half a filter is refused for the same reason, not quietly half-stored.
+    # Half a filter is refused, not half-stored.
     [{"kind": "highpass", "cutoff_hz": 3000}],
 ])
 def test_protection_filter_without_numbers_is_refused(declared) -> None:
@@ -1297,18 +1192,12 @@ def test_protection_filter_without_numbers_is_refused(declared) -> None:
     assert excinfo.value.code == "protection_filter_numbers_missing"
 
 
-# --- The field case: Dayton CX120-8 on jts5, 2026-08-06 ---------------------
-#
-# A real coax whose datasheet publishes usable ranges (90-8500 / 4500-20000)
-# and sensitivities (88.5 / 89.2) and nothing else the safety profile needs.
-# Under the old ask this driver could not be commissioned without nine
-# hand-typed numbers; under the estimate contract it commissions from the
-# published facts plus conservative estimates the operator reviews.
+# Dayton CX120-8: a real coax whose datasheet publishes usable ranges (90-8500 and
+# 4500-20000 Hz) and sensitivities (88.5 and 89.2), and nothing else that the
+# safety profile needs.
 
 
 def _cx120_safety(role: str, *, tweeter_peak_dbfs: float = -65) -> dict:
-    """The safety block an estimating researcher returns for one CX120 section."""
-
     if role == "woofer":
         return {
             # Published usable range.
@@ -1329,14 +1218,13 @@ def _cx120_safety(role: str, *, tweeter_peak_dbfs: float = -65) -> dict:
         }
     return {
         "hard_excitation_band_hz": [4500, 20000],
-        # Estimated from a 25 mm dome with no published Fs. Clears the
-        # dome_tweeter code-policy floor of 3000 Hz with room to spare.
+        # Estimated from a 25 mm dome with no published Fs. The dome_tweeter
+        # code-policy floor is 3000 Hz.
         "recommended_highpass_hz": 4500,
         "recommended_highpass_slope_db_per_octave": 24,
         "measurement_band_hz": [4500, 18000],
         "level_duration_limits": {
-            # ``None`` omits the key entirely -- the ordinary reply since the
-            # 2026-08-23 ruling, since Dayton publish no level limit.
+            # ``None`` omits the key: Dayton publish no level limit.
             **(
                 {}
                 if tweeter_peak_dbfs is None
@@ -1384,15 +1272,12 @@ def _cx120_manual_settings(*, tweeter_peak_dbfs: float = -65) -> dict:
 
 
 def _cx120_research(request: dict, *, estimating: bool) -> dict:
-    """The reply, either estimating (new contract) or honest-null (old one)."""
-
     drivers = []
     for target in request["targets"]:
         role = target["role"]
         safety = deepcopy(_cx120_safety(role))
         if not estimating:
-            # Exactly what the retired "null is a correct answer" rule produced:
-            # the requirement is asserted, its numbers are not.
+            # The requirement is asserted, its numbers are not.
             safety["required_protection_filters"] = [{
                 "kind": "lowpass" if role == "woofer" else "highpass",
                 "cutoff_hz": None,
@@ -1429,8 +1314,6 @@ def _cx120_setup() -> tuple[OutputTopology, dict, dict]:
 
 
 def test_cx120_honest_null_reply_is_refused_loudly_never_dropped() -> None:
-    """Direction 1: the artifact that deadlocked jts5 fails LOUDLY."""
-
     topology, manual, request = _cx120_setup()
 
     with pytest.raises(DriverSafetyProfileError) as excinfo:
@@ -1478,14 +1361,13 @@ def _cx120_profile(*, tweeter_peak_dbfs: float | None) -> dict:
 
 
 def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
-    """The retired round trip, pinned as its own absence."""
+    """A level that the prompt states would come back and read as a declaration."""
 
     from jasper.active_speaker.driver_protection import driver_protection_profile
 
     policy = driver_protection_profile("tweeter", driver_style="dome_tweeter")
     prompt = _mono_prompt()
 
-    # No injected number, in the template or in the prose.
     assert (
         "max_effective_peak_dbfs"
         not in _prompt_json_example(prompt)["drivers"][0]["level_duration_limits"]
@@ -1505,9 +1387,7 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
     assert derived == pytest.approx(-20.7)
     assert derived != policy.max_auto_level_dbfs
 
-    # A declared value is honoured literally, in BOTH directions from the class
-    # figure. Louder used to be clamped back to it (and refused at save); that
-    # was a code figure overruling a declaration, and it is gone.
+    # A declared value is honoured literally, on both sides of the class figure.
     for declared in (policy.max_auto_level_dbfs - 1, policy.max_auto_level_dbfs + 1):
         profile = _cx120_profile(tweeter_peak_dbfs=declared)
         _band, literal = resolve_driver_excitation_ceilings(
@@ -1522,20 +1402,15 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
 
 
 def test_prompt_asks_for_a_published_level_limit_or_none_at_all() -> None:
-    """The guidance has to survive being read literally."""
-
     prompt = _mono_prompt()
     assert "a ceiling is not a recommendation" not in prompt
     assert "send exactly the ceiling" not in prompt
     assert "use -20 for a woofer" not in prompt
-    # One rule: publish it or omit it.
     assert "ONLY when the manufacturer publishes a level limit" in prompt
     assert "Omit the key entirely when they publish none" in prompt
-    # Omission is not a gap to be filled with an estimate, which is exactly
-    # what the general estimate contract would otherwise tell it to do.
+    # The general estimate contract would otherwise have it estimated.
     assert "Never estimate it, and never send a protocol default" in prompt
-    # And what fills the silence is named, so the omission does not read as a
-    # missing safety bound.
+    # Named, so the omission does not read as a missing safety bound.
     assert (
         "declared sensitivity against its low-frequency sibling's own limit"
         in prompt
@@ -1545,38 +1420,17 @@ def test_prompt_asks_for_a_published_level_limit_or_none_at_all() -> None:
 @pytest.mark.parametrize(
     "field,mutation,expected_code",
     [
-        # An implausible low limit used to be a case here. It moved out with
-        # #2874: a SAVED declaration is operator-authored, and refusing one on
-        # a class anchor is the class-over-declaration inversion that ruling
-        # ends. It is now a warning that saves, and the refusing arm sits at
-        # the research-reply intake -- both pinned in
-        # ``test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typist``.
-        # An estimate louder than the high-frequency class default used to be
-        # the level case here. It left with the 2026-08-23 ruling for the same
-        # reason the low limit left with #2874: a class figure is not entitled
-        # to refuse a declaration. A declared peak is now honoured verbatim,
-        # and the only bound left on it is digital full scale -- a real
-        # no-headroom bound, refused at the parse
-        # (``_normalise_level_duration_limits``: "must be <= 0"), which is why
-        # it cannot be expressed as an issue code here. What remains in this
-        # object is the one protocol number, and a reply that omits it is still
-        # incomplete however well sourced it is.
+        # A class figure may not refuse a declaration, so no low limit and no peak is
+        # a case here. The one bound on a declared peak is digital full scale,
+        # refused at the parse. The protocol number stays mandatory.
         (
             "level_duration_limits",
             {"max_effective_peak_dbfs": -20},
             "tweeter:max_sweep_duration_s_missing",
         ),
-        # Nesting: a measurement band reaching outside the hard excitation
-        # band. Since #2870 deleted the crossover search band this is the ONLY
-        # nesting relationship left, so it carries the whole clamp on its own.
-        #
-        # The UPPER edge, since #2603: the analysis window's LOWER edge is now
-        # DERIVED (clamped up into the allowed band by
-        # ``apply_driver_low_limit``), so a below-the-floor analysis window is
-        # structurally impossible rather than merely refused. The upper edge is
-        # still declared, still unnested-able, and still refused by name.
-        # Deleting this clamp left every test in the suite green before #2186,
-        # so it is pinned here rather than assumed.
+        # The only nesting relationship. ``apply_driver_low_limit`` derives the
+        # window's lower edge, so only the upper edge can reach outside the hard
+        # excitation band.
         (
             "measurement_band_hz",
             [4500, 25000],
@@ -1589,7 +1443,7 @@ def test_estimate_provenance_never_buys_past_a_code_policy_clamp(
     mutation: object,
     expected_code: str,
 ) -> None:
-    """The non-negotiable half of the ruling."""
+    """An estimate must still clear the code-policy bound."""
 
     topology = _topology_with_tweeter_style("dome_tweeter")
     raw_drivers = [
@@ -1617,8 +1471,7 @@ def test_estimate_provenance_never_buys_past_a_code_policy_clamp(
     assert expected_code in codes, codes
     assert any(i["severity"] == "blocker" for i in profile["issues"])
 
-    # Nothing was rewritten behind the operator's back: the refused value is
-    # still exactly what was entered.
+    # The refused value is still exactly what was entered.
     assert next(t for t in profile["targets"] if t["role"] == "tweeter")[field] == mutation
 
 
@@ -1658,6 +1511,7 @@ def test_apply_requires_only_the_floor_but_measurement_requires_its_inputs(missi
         load_tuning_declaration(topology, design_draft=draft)
     assert refused.value.code == "tweeter:required_highpass_missing"
     assert refused.value.detail["target_id"] == "mono:tweeter"
+    assert str(refused.value) == refused.value.detail["message"]
     manual["drivers"][1]["recommended_highpass_hz"] = 5000
     draft = build_design_draft(topology, manual_settings=manual)
     applied = load_tuning_declaration(topology, design_draft=draft)

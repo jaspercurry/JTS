@@ -16,10 +16,10 @@ from jasper.cli.doctor import active_speaker
 from jasper.cli.doctor._evidence import StatusRead, evidence
 from jasper.multiroom.active_leader_config import CROSSOVER_CONFIG_PATH, LEADER_BAKE_CONFIG_PATH
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 from .test_doctor_audio_runtime_camilla import _point_at_config
 from jasper.output.topology_store import save_output_topology
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from jasper.sound.profile import SimpleEq
 
 
@@ -273,40 +273,10 @@ def test_active_speaker_runtime_graph_exits_are_capability_aware(monkeypatch, tm
     from tests.active_speaker_fixtures import register_passive_only_dac
 
     profile = register_passive_only_dac(monkeypatch)
-    topology = OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench",
-        "name": "Bench speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": profile.id,
-            "device_label": profile.label,
-            "physical_output_count": profile.physical_output_count,
-        },
-        "speaker_groups": [{
-            "id": "mono",
-            "label": "Mono",
-            "kind": "mono",
-            "mode": "active_2_way",
-            "channels": [
-                {
-                    "role": "woofer",
-                    "physical_output_index": 0,
-                    "identity_verified": True,
-                },
-                {
-                    # Unassigned -> the topology-level blocker this row names.
-                    "role": "tweeter",
-                    "physical_output_index": None,
-                    "identity_verified": True,
-                    "startup_muted": True,
-                    "protection_required": True,
-                },
-            ],
-        }],
-        "routing": {"mono_group_id": "mono"},
-    })
+    group = saved_group("mono", "active_2_way")
+    # Unassigned -> the topology-level blocker this row names.
+    group["channels"][1]["physical_output_index"] = None
+    topology = saved_topology(group, hardware=saved_hardware(profile.id))
     # The fixture is only meaningful if the helper and the constant DISAGREE.
     assert parked_muted_exits(topology) != PARKED_MUTED_EXITS
     _stage_parked(monkeypatch, tmp_path, topology)

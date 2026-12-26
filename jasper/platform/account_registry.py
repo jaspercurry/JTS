@@ -14,7 +14,7 @@ from typing import Any, ClassVar, Generic, Protocol, Self, TypeVar
 
 from jasper.platform.atomic_io import atomic_write_text
 
-logger = logging.getLogger("jasper.accounts")
+logger = logging.getLogger(__name__)
 
 
 # `\-`, not a bare `-`: browsers compile an input's `pattern=` with the `v`
@@ -74,7 +74,7 @@ class RecordRegistry(Generic[RecordT]):
                 data = json.load(f)
         except FileNotFoundError:
             return cls(path=path)
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, ValueError) as e:
             logger.warning("%s %s unreadable (%s); starting empty", cls.__name__, path, e)
             return cls(path=path)
         accounts = [cls._record_from_dict(a) for a in data.get("accounts", [])]

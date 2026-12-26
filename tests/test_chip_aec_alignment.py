@@ -48,11 +48,8 @@ def _identity() -> AlignmentIdentity:
     )
 
 
-# K = commissioned SYS_DELAY + commissioned median, so K - live median is what
-# compensates a reference queue that re-opened at a different fill. jts.local's
-# four commissioning runs: K held within 3 frames (248, 245, 247, 248) while
-# the queue moved, and the armed run converged on the delay that move resolved
-# (ADR-0223).
+# K = commissioned SYS_DELAY + commissioned median, so K - live median corrects for a reference
+# queue that opened again at a different fill (ADR-0223).
 @pytest.mark.parametrize(
     ("window", "expected"),
     [
@@ -70,25 +67,18 @@ def test_runtime_delay_rejects_an_unstable_queue() -> None:
 
 
 def test_the_reference_window_is_the_precision_every_cadence_is_held_to() -> None:
-    # The pre-#2253 rule was a literal pair — eight readings, spread 16 — and it
-    # is now the reference point the rule is expressed in, so the fine-cadence
-    # answer has to come out unchanged.
     assert alignment.required_queue_samples(alignment.QUEUE_MAX_SPREAD) == (
         alignment.QUEUE_SAMPLE_COUNT
     )
     assert alignment.required_queue_samples(0) == alignment.QUEUE_SAMPLE_COUNT
-    # One frame past the reference spread already costs readings.
     assert alignment.required_queue_samples(alignment.QUEUE_MAX_SPREAD + 1) > (
         alignment.QUEUE_SAMPLE_COUNT
     )
 
 
 def test_a_wider_spread_buys_its_precision_back_with_readings() -> None:
-    # The median's sampling error scales as spread / sqrt(readings), so the
-    # required count is the smallest one holding spread / sqrt(count) at or under
-    # the reference window's ratio. Anything shallower would let a coarse cadence
-    # publish a K measured less precisely than the one it has to agree with at
-    # boot, so pin both directions: the count is sufficient, and one fewer is not.
+    # The median's sampling error scales as spread / sqrt(readings). The count must hold it at the
+    # reference window's ratio, and one reading fewer must not.
     for spread in (17, 20, 43, 86, 172):
         needed = alignment.required_queue_samples(spread)
         assert spread**2 * alignment.QUEUE_SAMPLE_COUNT <= (
@@ -99,8 +89,8 @@ def test_a_wider_spread_buys_its_precision_back_with_readings() -> None:
         )
         # Quadratic, not linear: a linear rule would only double.
         assert alignment.required_queue_samples(2 * spread) > 3 * needed
-    # jts3's measured spread, and what it costs: about five seconds of readings
-    # at one per 21.3 ms mix period, inside the 30 s collection budget.
+    # jts3's measured spread: about 5 s of readings at one per 21.3 ms mix period, inside the 30 s
+    # collection budget.
     assert alignment.required_queue_samples(86) == 232
 
 
@@ -111,8 +101,7 @@ def test_a_window_is_stable_only_once_it_has_bought_that_precision() -> None:
     assert alignment.queue_window_is_stable(jts3_window)
     assert not alignment.queue_window_is_stable(jts3_window[:231])
     assert not alignment.queue_window_is_stable([])
-    # The same readings are what boot feeds back in, so the re-validation has to
-    # accept exactly what the collector accepted — one rule, two callers.
+    # Boot feeds in the same readings, so it must accept what the collector accepted.
     assert runtime_sys_delay(400, jts3_window) == 400 - alignment.median_samples(
         jts3_window
     )
@@ -121,16 +110,13 @@ def test_a_window_is_stable_only_once_it_has_bought_that_precision() -> None:
 
 
 def test_precision_and_drift_are_independent_conditions() -> None:
-    # Neither implies the other, so a window has to clear both. A tight window
-    # that stepped is precise and wrong; a wide still one is imprecise and
-    # honest. Pinned because collapsing the two would leave the survivor
-    # looking like it guards both.
+    # A tight window that stepped is precise and wrong; a wide still one is imprecise. Neither
+    # check covers the other.
     stepped = tuple([300] * 200 + [300 + alignment.QUEUE_MAX_MEDIAN_DRIFT + 1] * 200)
     assert len(stepped) >= alignment.required_queue_samples(max(stepped) - min(stepped))
     assert not alignment.queue_window_is_stable(stepped)
 
-    # Two identical halves: the readings cover the whole 86-frame spread and
-    # the median provably did not move.
+    # Two identical halves: 86 frames of spread and no median drift.
     sweep = [362 + (index * 86) // 57 for index in range(58)]
     wide_but_still = tuple(sweep + sweep)
     assert max(wide_but_still) - min(wide_but_still) == 86
@@ -139,9 +125,8 @@ def test_precision_and_drift_are_independent_conditions() -> None:
 
 
 def test_the_driver_cap_refuses_a_delay_no_register_can_hold() -> None:
-    # CHIP_AEC_SYS_DELAY_MIN..MAX is the declared driver cap: a live median that
-    # resolves outside it is refused outright rather than clamped, so boot
-    # leaves the chip bypassed instead of writing a delay it cannot honour.
+    # CHIP_AEC_SYS_DELAY_MIN..MAX is the declared driver cap. A delay outside it is refused, not
+    # clamped, so boot leaves the chip bypassed.
     for k_samples, live in (
         (283 + xvf3800.CHIP_AEC_SYS_DELAY_MAX + 1, 283),
         (283 + xvf3800.CHIP_AEC_SYS_DELAY_MIN - 1, 283),
@@ -158,8 +143,7 @@ def _class_fields() -> dict[str, object]:
 
 
 def test_the_class_key_is_the_identity_minus_the_unit_it_was_measured_on() -> None:
-    # What makes a proof transferable: the key is everything K was measured
-    # against, and nothing that names one physical box.
+    # A proof transfers because its key names nothing that belongs to one physical box.
     identity = _identity()
     key = alignment.hardware_class_key(identity)
     assert set(alignment.HARDWARE_CLASS_IDENTITY_FIELDS) == (
@@ -178,8 +162,7 @@ def test_the_class_key_is_the_identity_minus_the_unit_it_was_measured_on() -> No
         )
         assert alignment.hardware_class_key(moved) != key
 
-    # A shipped row carries the same fields as a mapping, and is held to the
-    # identity's own rules: nothing per-unit, nothing missing, no zero geometry.
+    # A shipped row has the same fields as a mapping, under the same rules.
     assert alignment.hardware_class_key(_class_fields()) == key
     for broken in (
         _class_fields() | {"xvf_serial": identity.xvf_serial},
@@ -192,22 +175,16 @@ def test_the_class_key_is_the_identity_minus_the_unit_it_was_measured_on() -> No
 
 
 def test_hardware_class_identity_placeholder_is_pinned_not_just_nonempty() -> None:
-    # AlignmentIdentity's per-unit and recorded-only fields currently clear
-    # the same rule as every other text field ("non-empty"), so "unkeyed"
-    # passes today by accident of that rule being generic. Nothing stops a
-    # later rule from tightening one of them to a real serial's or hardware
-    # key's shape — the placeholder would then fail it, and the first place
-    # that would show up is a pasted REGISTRY row, not a test. Pin the
-    # literal so that change breaks here, by name, instead.
+    # A later rule may demand the shape of a real serial. The placeholder would then fail in a
+    # pasted REGISTRY row, not in a test, so this pins the literal.
     resolved = alignment.hardware_class_identity(_class_fields())
     for name in alignment.PER_UNIT_IDENTITY_FIELDS | alignment.RECORDED_ONLY_IDENTITY_FIELDS:
         assert getattr(resolved, name) == "unkeyed"
 
 
 def test_a_shipped_row_meets_the_same_driver_cap_a_commissioned_one_does() -> None:
-    # Non-negotiable #2: CHIP_AEC_SYS_DELAY_MIN..MAX is the chip's declared
-    # cap. A shipped row is hand-pasted rather than measured here, so it fails
-    # where it is declared instead of reaching the chip.
+    # Non-negotiable 2: the chip's declared cap. A shipped row is pasted by hand, so it must fail
+    # where it is declared, before it reaches the chip.
     row = shipped.ShippedAlignment(
         label="lab", identity=_class_fields(), k_samples=245, sys_delay=-38
     )
@@ -229,8 +206,7 @@ def test_a_shipped_row_meets_the_same_driver_cap_a_commissioned_one_does() -> No
 def test_a_harvested_entry_round_trips_into_the_registry_it_is_pasted_into(
     monkeypatch,
 ) -> None:
-    # The harvest helper's output is source: it has to parse, carry the same
-    # class key the artifact it came from does, and be found by the lookup.
+    # The harvest helper's output is source code for the registry.
     artifact = AlignmentArtifact(_identity(), 245, -38)
     rendered = shipped.render_entry(
         artifact.identity, artifact.k_samples, artifact.sys_delay
@@ -240,16 +216,13 @@ def test_a_harvested_entry_round_trips_into_the_registry_it_is_pasted_into(
     assert (row.k_samples, row.sys_delay) == (245, -38)
     assert row.label.strip()
     monkeypatch.setattr(shipped, "REGISTRY", (row,))
-    # A sibling box — same class, different serial — is what the row is for.
+    # A sibling box has the same class and a different serial.
     assert shipped.for_identity(replace(_identity(), xvf_serial="sibling")) is row
     assert shipped.for_identity(replace(_identity(), output_id="different_dac")) is None
 
 
 def test_the_apple_dongle_shipped_row_is_found_by_class_and_only_by_class() -> None:
-    # Pins the row pasted into shipped.REGISTRY for
-    # xvf3800_legacy_square_6ch on apple_usb_c_dongle (jts.local,
-    # 2026-09-02) — looked up against the real registry, not a
-    # monkeypatched stand-in.
+    # Against the real registry, not a stand-in.
     identity = replace(
         _identity(),
         xvf_firmware="a1f70651e992d6f0bcff655b26925d33999b9c2d",
@@ -273,8 +246,6 @@ def test_the_apple_dongle_shipped_row_is_found_by_class_and_only_by_class() -> N
 
 
 def test_a_malformed_artifact_is_rejected() -> None:
-    # The exact-field-set check rejects an artifact missing the commissioned
-    # SYS_DELAY.
     artifact = AlignmentArtifact(_identity(), 245, -38)
     older = artifact.to_dict()
     del older["sys_delay"]
@@ -290,22 +261,17 @@ def test_artifact_is_strict_identity_plus_k_only() -> None:
     artifact = AlignmentArtifact(_identity(), 245, -38)
     assert artifact_from_dict(artifact.to_dict()) == artifact
 
-    # An older schema predates a key this build requires to compare the
-    # commissioned identity, so it is refused like any other unreadable
-    # artifact — `resolve_banked_alignment` falls back to the shipped table.
+    # An older schema lacks a key that the identity comparison needs, so
+    # `resolve_banked_alignment` falls back to the shipped table.
     legacy = artifact.to_dict() | {"schema": 1}
     with pytest.raises(ValueError):
         artifact_from_dict(legacy)
 
-    # A schema from the FUTURE is what a rollback leaves behind
-    # (JASPER_DEPLOY_ALLOW_DOWNGRADE), and a non-integer schema is not an
-    # ordering at all — both are refused the same way.
+    # A rollback (JASPER_DEPLOY_ALLOW_DOWNGRADE) leaves a schema from the future.
     for schema in (alignment.ARTIFACT_SCHEMA + 1, "3", 3.0, None):
         with pytest.raises(ValueError):
             artifact_from_dict(artifact.to_dict() | {"schema": schema})
 
-    # Same schema, mangled identity field-set: a shape this build DOES claim to
-    # read but cannot, so it stays a hard refusal too.
     mangled = artifact.to_dict()
     mangled["identity"] = {
         name: v for name, v in mangled["identity"].items() if name != "output_format"
@@ -332,8 +298,7 @@ def test_artifact_is_strict_identity_plus_k_only() -> None:
             {"output_id": "other_dac", "xvf_serial": "XVF3800-002"},
             ("xvf_serial", "output_id"),
         ),
-        # xvf_variant/beam_plan/output_format carry no timing story (ADR-0190):
-        # moving all three alone produces no divergence at all.
+        # These three fields carry no timing story, so they never diverge (ADR-0190).
         (
             {
                 "xvf_variant": "other_variant",
@@ -342,8 +307,6 @@ def test_artifact_is_strict_identity_plus_k_only() -> None:
             },
             (),
         ),
-        # ...even layered under a real physics-field move, which still
-        # diverges and reports only itself.
         (
             {
                 "xvf_variant": "other_variant",
@@ -356,9 +319,8 @@ def test_artifact_is_strict_identity_plus_k_only() -> None:
     ],
 )
 def test_identity_divergence_reports_every_moved_field(changes, expected) -> None:
-    # The field names ARE the disclosure, and the caller splits them against
-    # PER_UNIT_IDENTITY_FIELDS to decide how loud it is — so both the set and
-    # its declaration order are the contract.
+    # The caller splits the field names against PER_UNIT_IDENTITY_FIELDS, so both the set and its
+    # order are the contract.
     commissioned = _identity()
     assert (
         alignment.identity_divergence(commissioned, replace(commissioned, **changes))
@@ -385,7 +347,7 @@ def test_global_delay_centers_all_four_mics_with_strong_edge_margin() -> None:
 def _timing_capture(
     arrivals: Sequence[tuple[int, float]],
 ) -> tuple[np.ndarray, np.ndarray]:
-    """A six-channel timing capture carrying ``(lag, gain)`` copies of the sweep."""
+    """``arrivals`` holds ``(lag, gain)`` copies of the sweep, lag in samples."""
 
     _stereo, reference, active = commissioning_stimulus()
     capture = np.zeros((32_000, 6), dtype="<i2")
@@ -408,8 +370,8 @@ def _timing_capture(
         (((20, 1.0), (121, 1.0)), 20),
         (((20, 1.0), (121, 1.05)), 20),
         (((20, 1.0), (121, 1.2)), 20),
-        # A side-lobe-shaped bump 9 samples early: inside
-        # DISTINCT_ARRIVAL_MIN_SAMPLES no gain can turn it into the answer.
+        # A bump 9 samples early is inside DISTINCT_ARRIVAL_MIN_SAMPLES, so no gain can make it
+        # the answer.
         (((11, 0.5), (20, 1.0)), 20),
         (((11, 0.7), (20, 1.0)), 20),
         (((11, 0.8), (20, 1.0)), 20),
@@ -425,15 +387,13 @@ def test_the_arrival_is_the_first_distinct_candidate(arrivals, expected_lag) -> 
     assert result.lag == expected_lag
     assert result.peak > (0.99 if len(arrivals) == 1 else alignment.MIN_TIMING_PEAK)
     assert result.clipped_samples == 0
-    # What was skipped travels with the verdict, and is always behind it.
     assert result.competitor_offset_ms > 0
     for later in (lag for lag, _gain in arrivals if lag > expected_lag):
         assert (result.competitor_lag, result.competitor_height > 0) == (later, True)
 
 
 def test_an_earlier_peak_too_close_to_separate_is_refused() -> None:
-    # A near-equal earlier peak inside the window is not evidence of an earlier
-    # arrival, but it is evidence the capture cannot say which came first.
+    # The capture cannot say which of the two came first.
     capture, reference = _timing_capture(((5, 0.95), (20, 1.0)))
 
     with pytest.raises(TimingRejected) as rejected:
@@ -467,8 +427,6 @@ def test_timing_correlation_removes_filtered_window_mean(monkeypatch) -> None:
 
 
 def _product_captures(*, clipped: bool = False) -> tuple[np.ndarray, ...]:
-    """An AEC-on/off pair that clears every product threshold it is held to."""
-
     _stereo, _reference, active = commissioning_stimulus()
     rng = np.random.default_rng(7)
     on = rng.integers(-10, 11, size=(32_000, 6), dtype=np.int16)
@@ -483,8 +441,7 @@ def _product_captures(*, clipped: bool = False) -> tuple[np.ndarray, ...]:
             np.int16
         )
     if clipped:
-        # Same samples in both captures, so the ratio the other four
-        # thresholds are measured from does not move with the clip count.
+        # The same samples in both captures, so the clip count does not move the other ratios.
         on[start + 50 : start + 55, 2] = alignment.CLIP
         off[start + 50 : start + 55, 2] = alignment.CLIP
     return on, off, active
@@ -513,9 +470,8 @@ def test_product_analyzer_requires_both_beams_and_all_raw_mics() -> None:
 def test_a_rejected_product_capture_carries_each_metric_beside_its_threshold(
     constant, impossible, measured, monkeypatch
 ) -> None:
-    # The refusal IS the evidence: jts.local refused on the five-threshold
-    # block with a bare message, so the measurement that failed and the number
-    # it was held to both had to be re-derived by hand (#3271).
+    # The refusal must carry the measurement and its limit, or both have to be derived again by
+    # hand (#3271).
     on, off, active = _product_captures()
     expected = analyze_product(on, off, active).evidence()[measured]
     monkeypatch.setattr(alignment, constant, impossible)

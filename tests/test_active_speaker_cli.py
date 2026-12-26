@@ -61,7 +61,7 @@ def test_persisted_candidate_source_is_owned_only_by_safe_graph_host() -> None:
 
 
 from jasper.output.topology_store import save_output_topology
-from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 
 def test_environment_probe_cli_json_reports_payload(monkeypatch, capsys):
@@ -308,39 +308,8 @@ def test_runtime_safe_graph_cli_names_capability_aware_exits(
     from tests.test_active_speaker_runtime_contract import _flat_yaml
 
     profile = register_passive_only_dac(monkeypatch)
-    topology = OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench",
-        "name": "Bench speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": profile.id,
-            "device_label": profile.label,
-            "physical_output_count": profile.physical_output_count,
-        },
-        "speaker_groups": [{
-            "id": "mono",
-            "label": "Mono",
-            "kind": "mono",
-            "mode": "active_2_way",
-            "channels": [
-                {
-                    "role": "woofer",
-                    "physical_output_index": 0,
-                    "identity_verified": True,
-                },
-                {
-                    "role": "tweeter",
-                    "physical_output_index": 1,
-                    "identity_verified": True,
-                    "startup_muted": True,
-                    "protection_required": True,
-                },
-            ],
-        }],
-        "routing": {"mono_group_id": "mono"},
-    })
+    topology = saved_topology(
+        saved_group("mono", "active_2_way"), hardware=saved_hardware(profile.id))
     # The fixture is only meaningful if the helper and the constant DISAGREE.
     assert parked_muted_exits(topology) != PARKED_MUTED_EXITS
 

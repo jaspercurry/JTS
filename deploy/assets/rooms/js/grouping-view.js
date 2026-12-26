@@ -34,21 +34,14 @@ export function balanceTrimRequest(value) {
   return { target: "pair", balance_db: clampBalanceDb(value) };
 }
 
-// The bonded-leader "AirPlay lip-sync" row's presentation, or null when no row
-// should render. `fit` is /rooms.json's self.grouping.airplay_latency_fit
-// (shape from jasper/multiroom/airplay_latency.py):
-// {applicable, tight?, residual_lag_sec?} — null on a fail-soft read error,
-// {applicable:false} on solo/follower.
-//
-// Returns null unless this speaker is an active bonded leader. Otherwise
-// {tight, tone, label, note}: a quiet "Synced" (status-ok) when the offset
-// fits, an amber "Lagging ~N ms" (status-warn) + an explanatory note when the
-// sender's budget can't absorb the bonded round-trip.
+// The bonded-leader "AirPlay lip-sync" row, or null when no row should render. `fit` is
+// /rooms.json's self.grouping.airplay_latency_fit (jasper/multiroom/airplay_latency.py): null on
+// a read error, {applicable:false} on solo/follower. Amber when the sender's budget can't absorb
+// the bonded round-trip.
 export function airplayLipSyncRow(fit) {
   if (!fit || typeof fit !== "object" || !fit.applicable) return null;
   const tight = fit.tight === true;
-  // Number(...) || 0 hardens against a missing / non-numeric residual (the
-  // producer always sends a rounded float, but a NaN must never reach the UI).
+  // A NaN must never reach the UI.
   const lagMs = Math.round((Number(fit.residual_lag_sec) || 0) * 1000);
   return {
     tight,
@@ -63,14 +56,9 @@ export function airplayLipSyncRow(fit) {
   };
 }
 
-// Snapcast provisioning notice. `g` is /rooms.json's self.grouping. While
-// the reconciler installs the snapcast binaries on the grouping opt-in
-// (the household's "set up multi-room" click —
-// provision.state === "installing"), show a quiet
-// "Installing Snapcast…" progress notice; on a failed install, show the error
-// + the apt remediation. Returns {tone, label, note} or null when there is
-// nothing to show (already present / installed / no status). PURE (no DOM);
-// main.js renders it. Mirrors airplayLipSyncRow's shape.
+// Snapcast provisioning: a progress notice while the reconciler installs the binaries on the
+// grouping opt-in (provision.state === "installing"), or the error and its apt remediation.
+// null when there is nothing to show.
 export function snapcastProvisionRow(g) {
   const grouping = g && typeof g === "object" ? g : {};
   const prov =
@@ -97,5 +85,5 @@ export function snapcastProvisionRow(g) {
         + "sudo apt install snapserver snapclient.",
     };
   }
-  return null; // present / installed / unknown → nothing to show
+  return null;
 }

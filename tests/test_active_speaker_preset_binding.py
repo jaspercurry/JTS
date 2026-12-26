@@ -31,6 +31,7 @@ from jasper.active_speaker.declaration_vocabulary import (
 )
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology, research_design_draft
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 
 def _topology() -> OutputTopology:
@@ -40,41 +41,12 @@ def _topology() -> OutputTopology:
 def _stereo_topology(*, way_count: int) -> OutputTopology:
     """The mono fixture's stereo twin: one group per side, lanes contiguous."""
 
-    roles = ["woofer", "mid", "tweeter"] if way_count == 3 else ["woofer", "tweeter"]
-    raw = _topology().to_dict()
-    raw["topology_id"] = f"bench_stereo_{way_count}way"
-    raw["speaker_groups"] = [
-        {
-            "id": side,
-            "label": f"{side.capitalize()} speaker",
-            "kind": side,
-            "mode": f"active_{way_count}_way",
-            "channels": [
-                {
-                    "role": role,
-                    "physical_output_index": index * way_count + offset,
-                    "identity_verified": True,
-                }
-                | (
-                    {
-                        "startup_muted": True,
-                        "protection_required": True,
-                    }
-                    if role == "tweeter"
-                    else {}
-                )
-                for offset, role in enumerate(roles)
-            ],
-        }
-        for index, side in enumerate(("left", "right"))
-    ]
-    raw["routing"] = {
-        "main_left_group_id": "left",
-        "main_right_group_id": "right",
-        "mono_group_id": None,
-        "subwoofer_group_ids": [],
-    }
-    return OutputTopology.from_mapping(raw)
+    mode = f"active_{way_count}_way"
+    return saved_topology(
+        saved_group("left", mode), saved_group("right", mode, way_count),
+        hardware=saved_hardware(card_id="DAC8"),
+        topology_id=f"bench_stereo_{way_count}way", name="Bench mono cabinet",
+    )
 
 
 def _driver_research(

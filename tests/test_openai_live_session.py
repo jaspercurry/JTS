@@ -276,8 +276,7 @@ async def test_live_opens_on_wake_dispatches_local_tools_and_finalizes_usage():
         await turn.on_event({"type": "session.usage.updated", "usage": {"seconds": 4}})
         await turn.on_event({"type": "session.usage.updated", "usage": {"seconds": 10}})
 
-        # A malformed item (missing `name`) must not crash the reader, and
-        # must not block a well-formed item ahead of it in the same round.
+        # An item without a ``name`` must not stop the reader or block the good item before it.
         await turn.on_event(backend("d1", "response.created", response={"id": "r2"}))
         await turn.on_event(backend("d1", "response.output_item.done", item={
             "type": "function_call", "call_id": "r2_call", "name": "timer", "arguments": json.dumps({"seconds": 5}),
@@ -297,10 +296,7 @@ async def test_live_opens_on_wake_dispatches_local_tools_and_finalizes_usage():
         assert outputs["r2_bad_call"] == {"error": "unknown tool "}
         assert not turn.turn_lost()
 
-        # A tool result that can't be JSON-encoded must not raise out of
-        # the round (which would otherwise kill the reader) — the wire
-        # carries a synthetic error output for that call_id instead, and
-        # the round still finishes.
+        # A result that is not JSON must not kill the reader either.
         before = len(socket.sent)
         await turn.on_event(backend("d1", "response.created", response={"id": "r3"}))
         await turn.on_event(backend("d1", "response.output_item.done", item={
@@ -414,11 +410,10 @@ async def test_silence_does_not_count_as_an_answer_and_mute_discards_buffered_in
 async def test_speech_buffered_during_the_dial_catches_up_and_live_input_stays_paced(
     monkeypatch, caplog,
 ):
-    """The dial costs seconds the room does not wait through."""
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(openai_live_session, "time", FrozenClock())
     frame = b"\xff\x7f" * 1280  # 80 ms at 16 kHz: one pacing quantum
-    backlog = 16  # the sender's whole input queue, 1.28 s of speech
+    backlog = 16  # the sender's whole input queue: 1.28 s
     socket = LiveSocket()
     conn = OpenAILiveConnection(api_key="test", connect=lambda: socket)
     await conn.start(ToolRegistry(), "Be brief.")
@@ -443,9 +438,9 @@ async def test_speech_buffered_during_the_dial_catches_up_and_live_input_stays_p
         await turn.release()
         await conn.stop()
 
-    # A quantum each would cost the 15 stale frames 1.2 s.
+    # At 80 ms each, the 15 old frames would cost 1.2 s.
     assert caught_up < 0.4
-    # 0.25 s of synthesized quiet at 1x is ~3 appends, never a free run.
+    # 0.25 s of synthesized quiet at 1x is ~3 appends.
     assert 1 <= after_catch_up <= 6
     assert int(event_fields(caplog, "provider.turn_ended")["input_catchup_ms"]) == 1200
 
@@ -488,7 +483,6 @@ async def test_new_capture_reaches_the_wire_in_order_without_waiting_for_a_pacin
 
 
 async def test_a_mid_burst_discard_does_not_crash_the_sender():
-    """A mid-burst mute must not be reported as a lost connection."""
     frame = b"\xff\x7f" * 1280  # 80 ms at 16 kHz
     backlog = 16  # the sender's whole input queue
 
@@ -518,7 +512,6 @@ async def test_a_mid_burst_discard_does_not_crash_the_sender():
 
 
 async def test_jitter_around_the_mic_cadence_never_splices_a_synthesized_frame(monkeypatch):
-    """Ordinary capture jitter must not insert silence inside speech."""
     clock = FrozenClock()
     monkeypatch.setattr(openai_live_session, "time", clock)
     monkeypatch.setattr(asyncio.get_running_loop(), "time", clock.monotonic)
@@ -541,9 +534,7 @@ async def test_jitter_around_the_mic_cadence_never_splices_a_synthesized_frame(m
         await conn.stop()
 
     def is_real(event):
-        # A synthesized frame right after a real one carries the
-        # resampler's ring-down, so classify on level, not
-        # on whether any byte is nonzero.
+        # The resampler rings down into the first synthesized frame, so its bytes are not zero.
         return np.abs(np.frombuffer(base64.b64decode(event["audio"]), dtype=np.int16)).mean() > 16000
 
     appends = [e for e in socket.sent if e["type"] == "session.input_audio.append"]
@@ -553,13 +544,7 @@ async def test_jitter_around_the_mic_cadence_never_splices_a_synthesized_frame(m
 
 
 async def test_a_terminal_connect_failure_reports_the_outage_and_its_remedy():
-    """A wake that cannot open a session tells the household why.
-
-    Live holds no socket between conversations, so the acquire is where
-    its outage is observed: the redacted cause reaches `/state` through
-    `last_failure_detail()`, the remedy cue is announced once, and the
-    connection stays takeable so the next wake still dials.
-    """
+    """Live holds no socket between conversations, so a wake is where an outage shows."""
     key = "private-test-credential"
     attempts = 0
 
@@ -587,17 +572,14 @@ async def test_a_terminal_connect_failure_reports_the_outage_and_its_remedy():
     assert isinstance(detail, str) and key not in detail
     assert conn.wake_cue() == OUT_OF_CREDIT_CUE_SLUG
     await wait_until(lambda: cues == [OUT_OF_CREDIT_CUE_SLUG])
-    # Retrying a rejected account cannot help, so the wake pays for one dial.
+    # A second dial cannot help a rejected account.
     assert attempts == 1
-    # Live has no supervisor to clear a pause, so a paused connection would
-    # refuse every later wake without dialling — `WakeLoop._await_connection`
-    # waits out its bound and cues instead of opening a turn.
+    # Live has no supervisor to clear a pause, so a pause would refuse every later wake.
     assert not conn.is_paused()
     await conn.stop()
 
 
 async def test_one_transient_failure_then_success_still_gets_the_turn(monkeypatch):
-    """The wake's own acquire is the only retry Live has."""
     monkeypatch.setattr(openai_live_session, "reconnect_delay", lambda *a, **k: 0.0)
     socket = LiveSocket()
     attempts = 0
@@ -616,7 +598,6 @@ async def test_one_transient_failure_then_success_still_gets_the_turn(monkeypatc
         turn = await conn.acquire_turn()
         assert attempts == 2
         assert not turn.turn_lost()
-        # The open that took clears the outage the failed one recorded.
         assert conn.last_failure_detail() is None
     finally:
         if turn is not None:
@@ -628,12 +609,8 @@ async def test_one_transient_failure_then_success_still_gets_the_turn(monkeypatc
 async def test_a_handshake_404_is_retried_once_before_it_reads_as_terminal(
     monkeypatch, caplog, retry_succeeds,
 ):
-    """Live's upgrade URL names no model, so a 404 can be an upstream blip.
-
-    `retry_succeeds` picks what the second attempt meets: an open, which
-    the wake must be told nothing about, or another 404, which is the
-    terminal remedy ADR-0215 describes.
-    """
+    """Live's upgrade URL names no model, so a 404 can be an upstream blip. A second 404 is the
+    terminal remedy of ADR-0215."""
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(openai_live_session, "reconnect_delay", lambda *a, **k: 0.0)
     socket = LiveSocket()
@@ -667,7 +644,6 @@ async def test_a_handshake_404_is_retried_once_before_it_reads_as_terminal(
         if retry_succeeds:
             assert not turn.turn_lost()
             assert conn._state is ConnectionState.IN_TURN
-            # A retry that took is silent: nothing recorded, nothing said.
             assert event_records(caplog, "voice.connection.outage") == []
             assert cues == []
             assert conn.last_failure_detail() is None
@@ -681,13 +657,8 @@ async def test_a_handshake_404_is_retried_once_before_it_reads_as_terminal(
 
 
 async def test_a_downed_link_still_counts_every_attempt_it_failed(monkeypatch):
-    """`network_down` escalates on consecutive failures, so a retried
-    attempt stays on the tracker even though the 404/409 retries do not.
-
-    Two attempts per wake reach `NETWORK_DOWN_ATTEMPTS` in two wakes.
-    Counting only the attempt the loop gave up on would double that, and
-    the household would hear "check the Wi-Fi" twice as late.
-    """
+    """Two attempts per wake reach ``NETWORK_DOWN_ATTEMPTS`` in two wakes. To count one per wake
+    would make the household hear "check the Wi-Fi" twice as late."""
     monkeypatch.setattr(openai_live_session, "reconnect_delay", lambda *a, **k: 0.0)
     attempts = 0
 
@@ -756,12 +727,7 @@ async def test_the_billable_meter_spans_the_conversation_and_takes_its_final_sec
 
 
 class HangingDial(LiveSocket):
-    """A socket whose dial parks until `release` fires — a wake that is
-    still opening its session when something else stops the connection.
-
-    `close_sec` slows the transport unwind the teardown runs before the
-    release reaches the turn lock.
-    """
+    """The dial waits for ``release``; ``close_sec`` slows the transport unwind."""
 
     def __init__(
         self,
@@ -787,13 +753,8 @@ class HangingDial(LiveSocket):
 
 
 async def test_a_stop_racing_an_in_flight_open_is_not_an_outage(monkeypatch):
-    """The open owns its turn, so a concurrent stop is not a local defect.
-
-    `stop()` nulls the shared active-turn field; an open reading it back
-    after its own await used to raise an AttributeError, which classifies
-    TERMINAL and latched the needs-attention remedy — suppressing the
-    announcement of a real one later.
-    """
+    """``stop()`` nulls the shared active turn. An open that read it back would raise an
+    AttributeError, which classifies as terminal and would hide a later real outage."""
     monkeypatch.setattr(openai_live_session, "SESSION_CLOSE_TIMEOUT_SEC", 0.2)
     dialling, release = asyncio.Event(), asyncio.Event()
     socket = HangingDial(dialling, release)
@@ -815,7 +776,6 @@ async def test_a_stop_racing_an_in_flight_open_is_not_an_outage(monkeypatch):
         await acquire
 
     assert conn.wake_cue() == CANT_CONNECT_CUE_SLUG
-    # A stop is not the transient the second attempt exists for.
     assert dials == 1
     assert socket.closed
 
@@ -824,24 +784,14 @@ async def test_a_stop_racing_an_in_flight_open_is_not_an_outage(monkeypatch):
 async def test_stop_does_not_wait_out_a_dial_that_is_still_hanging(
     monkeypatch, caplog, close_sec,
 ):
-    """`stop()` returns inside the close bound, whatever the dial does.
-
-    The release ends by taking the turn lock the acquire holds for its
-    whole open budget — longer than the unit's `TimeoutStopSec`, so an
-    unbounded release means SIGKILL on a restart mid-dial. `stop()`
-    spends one cancel on the release, so the bound has to hold wherever
-    that cancel lands: on the lock itself, or — with a transport whose
-    unwind is slow — inside the close the release runs first.
-
-    The cancellation that produces `provider.close_failed phase=release`
-    must not also swallow `provider.turn_ended`: `_log_release()` runs
-    synchronously before the awaited `_on_turn_released`, so the turn
-    still leaves a record even when that await is where the cancel lands.
+    """The release waits for the turn lock, which the acquire holds for its whole open budget:
+    longer than the unit's ``TimeoutStopSec``, so without a bound a restart ends in SIGKILL.
+    ``stop()`` has one cancel to spend. It lands on the lock, or with a slow unwind in the close;
+    the turn's own record must survive both.
     """
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(openai_live_session, "SESSION_OPEN_BUDGET_SEC", 5.0)
-    # The release bound fires inside the slow unwind; the base bound is
-    # both the close's own ceiling and the release's wait for the lock.
+    # The base bound is the ceiling of the close and of the release's wait for the lock.
     monkeypatch.setattr(openai_live_session, "SESSION_CLOSE_TIMEOUT_SEC", 0.1)
     monkeypatch.setattr(_base, "SESSION_CLOSE_TIMEOUT_SEC", 0.5)
     dialling, release = asyncio.Event(), asyncio.Event()
@@ -857,7 +807,6 @@ async def test_stop_does_not_wait_out_a_dial_that_is_still_hanging(
 
     assert elapsed < 2.0
     assert conn._state is ConnectionState.CLOSED
-    # The socket is still handed to its own unwind on the way out.
     assert socket.exits == 1
     assert event_fields(caplog, "provider.close_failed")["phase"] == "release"
     assert event_fields(caplog, "provider.turn_ended")["provider"] == "openai_live"
@@ -901,7 +850,6 @@ async def test_quiet_deltas_play_only_while_the_answer_is_running(
         clock.now += gap_sec
         await turn.on_event(output_audio(QUIET_PCM))
         assert turn.audio_chunks_pending() == 1 + played
-        # Quiet never counts as an answer, whether it is played or not.
         assert turn.chunks_received() == 1
         assert turn.last_chunk_at() == audible_at
     fields = event_fields(caplog, "provider.turn_ended")
@@ -941,7 +889,7 @@ async def test_playout_reserve_is_bounded_and_rearms_after_interrupt(monkeypatch
     monkeypatch.setattr(openai_live_session, "time", clock)
     if finish in {"cancel", "release", "lost"}:
         monkeypatch.setattr(openai_live_session, "PLAYOUT_RESERVE_SEC", 1.0)
-    pcm = AUDIBLE_PCM * 30  # 150 ms: two deltas cross the 250 ms reserve.
+    pcm = AUDIBLE_PCM * 30  # 150 ms: two deltas cross the 250 ms reserve
     async with live_turn() as turn:
         audio = turn.audio_out_chunks()
         pending = asyncio.create_task(anext(audio))
@@ -992,7 +940,7 @@ async def test_playout_reserve_is_bounded_and_rearms_after_interrupt(monkeypatch
                 if finish == "interrupt":
                     turn.drop_pending_audio()
                 else:
-                    # A short trailing clause must arrive without a second fill wait.
+                    # A short last clause must not wait for a second fill.
                     monkeypatch.setattr(openai_live_session, "PLAYOUT_RESERVE_SEC", 10.0)
                 pending = asyncio.create_task(anext(audio))
                 await asyncio.sleep(0)

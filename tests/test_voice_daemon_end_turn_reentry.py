@@ -337,7 +337,7 @@ async def test_turn_ownership_covers_final_chirp_physical_tail(
 ) -> None:
     """PAUSE cannot open while the final chirp is still physically audible."""
     wl = _make_wakeloop()
-    wl._cfg.tts_outputd_socket = tts_socket
+    wl._cfg.tts_socket = tts_socket
     wl._turns.output_episode = await wl._output_gate.begin_turn()
     drain_started = asyncio.Event()
     release_drain = asyncio.Event()

@@ -71,14 +71,9 @@ class Page:
     idle_hold: bool = False
 
     def available_for(self, role: str) -> bool:
-        """Whether this tier hosts the page.
-
-        ``requires`` has no default on purpose: ``None`` (every valid tier
-        hosts it) must be chosen, not inherited. The membership guard is what
-        fails an unreadable marker closed (``_active_install_role`` hands us a
-        non-profile token), and it keeps ``install_profile_has_capability`` off
-        its raising paths.
-        """
+        """``requires`` has no default on purpose: ``None`` (every valid tier hosts it)
+        must be chosen. The membership guard fails an unreadable marker closed, and
+        ``install_profile_has_capability`` raises on one."""
         if role not in VALID_INSTALL_PROFILES:
             return False
         if self.requires is None:

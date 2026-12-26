@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor network domain."""
 from __future__ import annotations
 
 import shutil
@@ -29,8 +28,6 @@ from .doctor_test_support import _registered_check_names, _write_identity_env
 
 
 def _seed_unit_states(**by_unit):
-    """Seed the batched-roster evidence read so `evidence.unit_state(unit)`
-    answers from these fields without spawning `systemctl`."""
     fields = ("unit", "load_state", "active_state", "sub_state",
               "unit_file_state", "result", "n_restarts", "main_pid")
     states = {
@@ -38,8 +35,6 @@ def _seed_unit_states(**by_unit):
         for unit, overrides in by_unit.items()
     }
     _evidence.evidence.seed("units", states)
-
-# -------------------------------------------------- active WiFi connection
 
 
 def _completed(
@@ -58,7 +53,6 @@ def _completed(
 
 
 def _nmcli_active_run(stdout: str):
-    """Build a fake `run` returning ``stdout`` for any nmcli invocation."""
     calls: list[list[str]] = []
 
     def fake_run(argv, *a, **kw):
@@ -70,9 +64,7 @@ def _nmcli_active_run(stdout: str):
 
 
 def test_active_wifi_connection_requests_the_colon_safe_field_order(monkeypatch):
-    """The variable-content NAME field must be requested LAST, so the
-    fixed-format TYPE/DEVICE tokens parse unambiguously ahead of an SSID that
-    contains its own colon."""
+    """NAME must come LAST, because an SSID can hold a colon of its own."""
     fake_run = _nmcli_active_run("802-11-wireless:wlan0:Home\\:2.4G\n")
     monkeypatch.setattr(doctor_network, "run", fake_run)
 
@@ -81,16 +73,11 @@ def test_active_wifi_connection_requests_the_colon_safe_field_order(monkeypatch)
 
 
 def test_active_wifi_connection_nonzero_returncode(monkeypatch):
-    """nmcli failure → (None, None), not a crash."""
-
     def fake_run(argv, *a, **kw):
         return _completed(argv, returncode=1)
 
     monkeypatch.setattr(doctor_network, "run", fake_run)
     assert doctor_network._active_wifi_connection("nmcli") == (None, None)
-
-
-# ---------------------------------------------------- check_wifi_regdom
 
 
 def _patch_doctor_iw_reg_get(monkeypatch, stdout: str, returncode: int = 0):
@@ -106,21 +93,7 @@ def _patch_doctor_iw_reg_get(monkeypatch, stdout: str, returncode: int = 0):
     monkeypatch.setattr(doctor_network, "run", fake_run)
 
 
-# ---------------------------------------------------- check_wifi_guardian
-#
-# The check has four happy/warn paths to cover (matches the design
-# doc §3.7 (F)):
-#   - ok: stash present, active SSID matches
-#   - ok: no stash and no active WiFi (Ethernet-only Pi)
-#   - warn: WiFi up, no stash -> wizard never saved
-#   - warn: stash present, active WiFi on a different SSID -> drift
-#   - warn: stash present, no active WiFi -> last guardian failed
-# Skip path:
-#   - ok with detail "skipped" when nmcli isn't on PATH
-
-
 def _mock_nmcli_proc(stdout: str = "", returncode: int = 0):
-    """Synthesize a CompletedProcess for `run` to return."""
     return _completed(
         ["nmcli"],
         returncode=returncode,
@@ -129,9 +102,6 @@ def _mock_nmcli_proc(stdout: str = "", returncode: int = 0):
 
 
 def _patch_doctor_nmcli(monkeypatch, response_stack):
-    """Patch shutil.which to return a path and doctor_network.run to return
-    the next CompletedProcess in response_stack for each call.
-    """
     monkeypatch.setattr(
         shutil,
         "which",
@@ -152,9 +122,6 @@ def _patch_doctor_nmcli(monkeypatch, response_stack):
 
 
 def test_check_wifi_guardian_registered_in_sync_checks():
-    """Make sure the check is actually registered to run (not just
-    defined). Mirrors the spirit of the `check_wifi_regdom` registration
-    this check sits next to."""
     assert "check_wifi_guardian" in _registered_check_names()
 
 
@@ -163,9 +130,8 @@ def test_check_wifi_link_local_ipv6_registered_in_sync_checks():
 
 
 def test_check_avahi_jasper_control_ok_on_partial_timeout(monkeypatch):
-    """Resolved avahi-browse can hang on stale sibling records after seeing
-    the local service. That is still evidence that jasper-control is
-    advertised; it should not crash the whole doctor run."""
+    """avahi-browse can hang on old records of other speakers after it saw the
+    local service. That still proves the advertisement."""
     monkeypatch.setattr(
         doctor_network.shutil,
         "which",
@@ -190,8 +156,7 @@ def test_check_avahi_jasper_control_ok_on_partial_timeout(monkeypatch):
 
 
 def test_check_avahi_jasper_control_skips_without_avahi_browse(monkeypatch):
-    """No avahi-browse means the advertisement was never observed; the three
-    fail arms below all rest on a probe that actually ran."""
+    """Without the tool nothing was observed, so this is not a failure."""
     monkeypatch.setattr(doctor_network.shutil, "which", lambda _name: None)
 
     r = doctor_network.check_avahi_jasper_control()
@@ -220,19 +185,11 @@ def test_check_avahi_jasper_control_fails_on_timeout_without_service(
     assert r.reason == doctor_network.REASON_AVAHI_BROWSE_TIMEOUT
 
 
-# ------------------------------------------------- check_identity_coherence
-#
-# The reconciler writes identity.env; the check reads it via
-# jasper.identity.identity_state and reports whether the advertised name still matches
-# what the operator configured.
-
-
 @pytest.mark.parametrize(
     "kwargs, status, reason",
     [
         ({}, "ok", ""),
-        # A collision means avahi renamed us: discovery is broken for the
-        # household until the name is unique, so a fresh snapshot fails.
+        # avahi renamed this speaker, so the household cannot find it by name.
         (
             {"collision": "1", "drift": "1", "avahi": "jts3-2.local"},
             "fail",
@@ -268,8 +225,7 @@ def test_check_identity_coherence_discloses_a_stale_snapshot(
 
 
 def test_check_identity_coherence_stale_collision_warns(monkeypatch, tmp_path):
-    """A collision on a stale snapshot (the reconciler timer may be dead)
-    can't be asserted live, so it warns instead of failing."""
+    """An old snapshot cannot prove a collision now."""
     _write_identity_env(
         tmp_path, monkeypatch,
         collision="1", avahi="jts3-2.local", checked_age_sec=7200.0,
@@ -292,8 +248,6 @@ def test_check_identity_coherence_stale_collision_warns(monkeypatch, tmp_path):
 def test_check_identity_coherence_absent_file(
     monkeypatch, tmp_path, reconciler_installed, status, reason
 ):
-    """No identity.env off a Pi is nothing to say; with the reconciler
-    installed it means the reconcile never ran."""
     monkeypatch.setenv("JASPER_IDENTITY_FILE", str(tmp_path / "absent.env"))
     monkeypatch.setattr(
         doctor_network.os.path,
@@ -307,8 +261,6 @@ def test_check_identity_coherence_absent_file(
     assert r.status == status
     assert r.reason == reason
 
-
-# ---------------------------------------------------- USB management network
 
 PLAN = derive_plan("10000000abcdef01")
 
@@ -344,11 +296,6 @@ def _available_usb_role(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor_network, "DEFAULT_PENDING_PATH", pending)
     monkeypatch.setattr(doctor_network, "DEFAULT_NM_PATH", nm)
     monkeypatch.setattr(doctor_network, "DEFAULT_DNSMASQ_PATH", dnsmasq)
-
-
-# ----------------------------------------------------------------------
-# _usbnet_address_plan
-# ----------------------------------------------------------------------
 
 
 def test_usbnet_address_plan_valid_and_consistent_is_ok():
@@ -409,9 +356,7 @@ def test_usbnet_address_plan_pending_migration_is_ok(monkeypatch, tmp_path):
 
 
 def _stub_run(monkeypatch, table):
-    """Route doctor_network.run calls through a {tuple(cmd_prefix): CompletedProcess}
-    lookup by first-two-args prefix match, falling back to a returncode=1
-    failure for anything unexpected (so a missing stub fails loudly)."""
+    """Match a call by the start of its command; any other call fails."""
 
     def run(cmd, timeout=5.0):
         for prefix, result in table.items():
@@ -420,11 +365,6 @@ def _stub_run(monkeypatch, table):
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="unstubbed call")
 
     monkeypatch.setattr(doctor_network, "run", run)
-
-
-# ----------------------------------------------------------------------
-# _usbnet_interface
-# ----------------------------------------------------------------------
 
 
 def test_usbnet_interface_kill_switched_no_iface_is_ok(monkeypatch, tmp_path):
@@ -438,8 +378,6 @@ def test_usbnet_interface_kill_switched_no_iface_is_ok(monkeypatch, tmp_path):
 
 
 def test_usbnet_interface_kill_switched_but_iface_present_is_warn(monkeypatch, tmp_path):
-    """Belt-and-suspenders: if usb0 is somehow still up while the kill
-    switch is set, that's drift worth a nudge to recompose, not silence."""
     monkeypatch.setenv("JASPER_USB_NETWORK", "disabled")
     net_root = tmp_path / "sys-class-net"
     (net_root / "usb0").mkdir(parents=True)
@@ -450,14 +388,13 @@ def test_usbnet_interface_kill_switched_but_iface_present_is_warn(monkeypatch, t
 
 
 def test_usbnet_interface_no_udc_pre_reboot_is_ok(monkeypatch, tmp_path):
-    """usb0 absent and no UDC on a gadget-capable pre-reboot install: the
-    gadget cannot bind, so usb0's absence is expected, not a failure.
-    check_usb_data_role owns the reboot prompt."""
+    """Without a UDC the gadget cannot bind, so usb0 cannot exist yet.
+    check_usb_data_role asks for the reboot."""
     monkeypatch.setenv("JASPER_USB_NETWORK", "enabled")
     monkeypatch.setattr(
         doctor_network, "USBNET_SYS_CLASS_NET", tmp_path / "sys-class-net",
     )
-    # Empty UDC dir (exists but no controller) → no UDC present.
+    # The directory exists but holds no controller.
     udc_dir = tmp_path / "udc"
     udc_dir.mkdir()
     monkeypatch.setenv("JASPER_UDC_CLASS_DIR", str(udc_dir))
@@ -467,9 +404,8 @@ def test_usbnet_interface_no_udc_pre_reboot_is_ok(monkeypatch, tmp_path):
 
 
 def test_usbnet_interface_absent_with_udc_is_fail(monkeypatch, tmp_path):
-    """usb0 absent while a UDC IS present and the network is wanted means the
-    gadget composed+bind FAILED — u_ether registers usb0 at bind time, so a
-    bound NCM gadget always has usb0."""
+    """u_ether registers usb0 when the gadget binds, so a bound gadget always has
+    usb0."""
     monkeypatch.setenv("JASPER_USB_NETWORK", "enabled")
     monkeypatch.setattr(
         doctor_network, "USBNET_SYS_CLASS_NET", tmp_path / "sys-class-net",
@@ -544,9 +480,7 @@ def test_usbnet_interface_pending_rows_are_ok(
     monkeypatch, tmp_path, ip_stdout, pending_exists, role_reboot_required,
     expected_reason,
 ):
-    """Both are boot-order artifacts of a change already applied — the
-    preserved legacy generation or an addressed usb0 awaiting a host-role
-    reboot — not faults (ADR-0233)."""
+    """Both rows wait for a reboot after a change that is already applied (ADR-0233)."""
     monkeypatch.setenv("JASPER_USB_NETWORK", "enabled")
     net_root = tmp_path / "sys-class-net"
     (net_root / "usb0").mkdir(parents=True)
@@ -617,9 +551,8 @@ def test_usbnet_interface_present_missing_address_is_fail(monkeypatch, tmp_path)
 
 
 def test_usbnet_interface_ip_command_failure_is_warn(monkeypatch, tmp_path):
-    """sysfs already confirmed usb0 exists; `ip addr show` failing on it is
-    the interface vanishing mid-probe — the same event the sibling
-    management-probe row keeps as warn, not a missing evidence channel."""
+    """sysfs says that usb0 exists, so `ip` failed because usb0 went away during the
+    probe."""
     monkeypatch.setenv("JASPER_USB_NETWORK", "enabled")
     net_root = tmp_path / "sys-class-net"
     (net_root / "usb0").mkdir(parents=True)
@@ -632,11 +565,6 @@ def test_usbnet_interface_ip_command_failure_is_warn(monkeypatch, tmp_path):
     r = doctor_network._usbnet_interface()
     assert r.status == "warn"
     assert r.reason == doctor_network.REASON_USBNET_ADDR_PROBE_FAILED
-
-
-# ----------------------------------------------------------------------
-# _usbnet_nm_profile
-# ----------------------------------------------------------------------
 
 
 def test_usbnet_nm_profile_skips_no_iface(monkeypatch, tmp_path):
@@ -694,8 +622,6 @@ def test_usbnet_nm_profile_no_active_connection_on_usb0_is_fail(monkeypatch, tmp
 
 
 def test_usbnet_nm_profile_wrong_profile_on_usb0_is_fail(monkeypatch, tmp_path):
-    """A manual nmcli override or install regression bound something
-    other than the shipped jts-usb profile to usb0."""
     _with_usb0_and_nmcli(monkeypatch, tmp_path)
     _stub_run(monkeypatch, {
         ("/usr/bin/nmcli", "-t", "-f", "TYPE,DEVICE,NAME"): subprocess.CompletedProcess(
@@ -729,11 +655,6 @@ def test_usbnet_nm_profile_colon_bearing_name_mismatches(monkeypatch, tmp_path):
     r = doctor_network._usbnet_nm_profile()
     assert r.status == "fail"
     assert r.reason == doctor_network.REASON_USBNET_NM_PROFILE_MISMATCH
-
-
-# ----------------------------------------------------------------------
-# _usbnet_dhcp_unit
-# ----------------------------------------------------------------------
 
 
 def test_usbnet_dhcp_unit_skips_no_systemctl(monkeypatch):
@@ -773,8 +694,7 @@ def test_usbnet_dhcp_unit_active_with_iface_present_is_ok(monkeypatch, tmp_path)
 
 
 def test_usbnet_dhcp_unit_inactive_with_iface_absent_is_ok(monkeypatch, tmp_path):
-    """Zero-cost: usb0 absent (the NCM gadget is not composed — kill-switched
-    or no UDC), dnsmasq correctly not started by the device activation."""
+    """With no usb0 the unit is correctly not started."""
     monkeypatch.setattr(
         doctor_network.shutil, "which", lambda name: "/bin/systemctl",
     )
@@ -792,8 +712,6 @@ def test_usbnet_dhcp_unit_inactive_with_iface_absent_is_ok(monkeypatch, tmp_path
 
 
 def test_usbnet_dhcp_unit_iface_present_but_unit_inactive_is_fail(monkeypatch, tmp_path):
-    """usb0 exists because NCM is composed, but dnsmasq never started, so a
-    host that connects will not get a DHCP lease."""
     monkeypatch.setattr(
         doctor_network.shutil, "which", lambda name: "/bin/systemctl",
     )
@@ -811,9 +729,7 @@ def test_usbnet_dhcp_unit_iface_present_but_unit_inactive_is_fail(monkeypatch, t
 
 
 def test_usbnet_dhcp_unit_iface_absent_but_unit_active_is_warn(monkeypatch, tmp_path):
-    """The mirror case: the unit is still active after usb0 disappeared. This
-    is device-activation teardown drift, not a live link failure because no USB
-    network interface remains to serve."""
+    """The unit outlived usb0. No link is broken, because no interface is left."""
     monkeypatch.setattr(
         doctor_network.shutil, "which", lambda name: "/bin/systemctl",
     )
@@ -828,11 +744,6 @@ def test_usbnet_dhcp_unit_iface_absent_but_unit_active_is_warn(monkeypatch, tmp_
     r = doctor_network._usbnet_dhcp_unit()
     assert r.status == "warn"
     assert r.reason == doctor_network.REASON_USBNET_DHCP_TEARDOWN_DRIFT
-
-
-# ----------------------------------------------------------------------
-# _usbnet_management_probe
-# ----------------------------------------------------------------------
 
 
 def test_usbnet_probe_skips_no_iface(monkeypatch, tmp_path):
@@ -946,16 +857,6 @@ def test_usbnet_probe_existing_interface_without_ipv4_fails(monkeypatch, tmp_pat
     assert result.reason == doctor_network.REASON_USBNET_PROBE_NO_ADDRESS
 
 
-# ===========================================================================
-# check_wifi_regdom / check_wifi_guardian / check_wifi_link_local_ipv6 —
-# one seed/patch setup per behavior, returning the
-# CheckResult, with one status+reason (/ detail substring) assertion tail
-# (AGENTS.md: one altitude per behavior, prefer one parametrized test over an
-# example cluster). Test ids equal the old per-behavior function names so
-# `pytest -k` and CI history keep working.
-# ===========================================================================
-
-
 def _wifi_case_regdom_ok_unlabeled_phy(monkeypatch, tmp_path):
     _patch_doctor_iw_reg_get(
         monkeypatch,
@@ -1046,9 +947,9 @@ def _wifi_case_guardian_matches_colon_ssid(monkeypatch, tmp_path):
     _patch_doctor_nmcli(
         monkeypatch,
         [
-            # active connection NAME "Home:5G" arrives colon-escaped from nmcli -t
+            # nmcli -t escapes the colon.
             "802-11-wireless:wlan0:Home\\:5G\n",
-            # ssid value lookup fails -> fall back to the unescaped profile name
+            # The SSID lookup fails, so the check uses the profile name.
             _mock_nmcli_proc(returncode=1),
         ],
     )

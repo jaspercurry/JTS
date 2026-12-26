@@ -34,7 +34,7 @@ from jasper.output.topology import (
 from jasper.platform.paths import OUTPUT_TOPOLOGY_PATH as DEFAULT_TOPOLOGY_PATH
 from jasper.platform.transition_log import TransitionLog
 
-logger = logging.getLogger("jasper.output_topology_store")
+logger = logging.getLogger(__name__)
 
 OUTPUT_TOPOLOGY_LOCK_TIMEOUT_SEC = 15.0
 

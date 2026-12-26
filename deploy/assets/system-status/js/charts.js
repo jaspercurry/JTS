@@ -2,10 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// charts.js — tiny inline-SVG charts: sparkline + per-core CPU bars.
-//
-// Tone is the single colour knob. A chart sets `--tone` on its root and
-// the CSS (app.css --status-*) reads it.
+// Inline-SVG charts. A chart sets `--tone` on its root and the CSS reads it.
 
 import { svg, h } from "/assets/shared/js/dom.js";
 import { toneForPercent } from "./format.js";
@@ -14,10 +11,8 @@ function toneVar(tone) {
   return `var(--status-${tone})`;
 }
 
-// Sparkline over `values`. `opts.min`/`opts.max` pin the vertical scale
-// (the dashboard fixes each metric's range — memory to total RAM, load to
-// core count, etc.); omit them to auto-scale. `opts.tone` colours the
-// stroke/fill; `opts.fill` draws the area beneath the line.
+// `opts.min`/`opts.max` pin the vertical scale; omit them to auto-scale. `opts.fill` draws the
+// area beneath the line.
 export function sparkline(values, opts = {}) {
   const W = 100, H = 32;
   const root = svg("svg.sparkline", {
@@ -46,8 +41,7 @@ export function sparkline(values, opts = {}) {
   return root;
 }
 
-// Per-core CPU bars — one column per logical CPU, coloured by load.
-// Thresholds (warn 75%, danger 90%) match the previous page.
+// One column per logical CPU, coloured by load.
 export function cpuBars(values) {
   return h("div.cpu-bars", null,
     (values || []).map((v) => {

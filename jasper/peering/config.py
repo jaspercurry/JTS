@@ -110,7 +110,7 @@ def _ensure_peer_id(path: str = PEER_ID_FILE) -> str:
         existing = open(path).read().strip()
         if existing:
             return existing
-    except FileNotFoundError:
+    except (FileNotFoundError, UnicodeDecodeError):
         pass
     except OSError as e:
         # An ephemeral id rather than a crash of the daemon at startup.

@@ -13,11 +13,11 @@ A hand-set `JASPER_WAKE_MODEL=/abs/path/to/foo.onnx` in `/etc/jasper/jasper.env`
 still loads; the wizard shows it as a `Custom` row so it is never silently
 overwritten.
 
-Adding a model: add a `WakeModelEntry`. A stock name (`hey_mycroft`) sets
-`bundled=True` with no `download_url`, and needs its ONNX asset in
-`OPENWAKEWORD_ASSETS`. An external `.onnx` sets `download_url`,
-`download_sha256` and `model` to the absolute path under
-`/var/lib/jasper/wake/`; install.sh fetches and verifies it on the next deploy.
+Adding a model: add a `WakeModelEntry`. A stock name sets `bundled=True` with no
+`download_url`, and needs its ONNX asset in `OPENWAKEWORD_ASSETS`. An external
+`.onnx` sets `download_url`, `download_sha256` and `model` to the absolute path
+under `/var/lib/jasper/wake/`; install.sh fetches and verifies it on the next
+deploy.
 """
 from __future__ import annotations
 
@@ -42,14 +42,12 @@ from jasper.platform.log_event import log_event
 if TYPE_CHECKING:
     from jasper.voice.model_downloads import StageAsset
 
-logger = logging.getLogger("jasper.voice.wake_models")
+logger = logging.getLogger(__name__)
 
 
 # The jasper-voice unit sources this AFTER /etc/jasper/jasper.env, so
 # wizard-written values win over operator-managed defaults.
 WAKE_MODEL_FILE = WAKE_MODEL_ENV_PATH
-#: Also the header of jasper-control's sensitivity-slider write
-#: (JASPER_WAKE_THRESHOLD), which the /assistant/wake/ page drives too.
 WAKE_MODEL_ENV_OWNER = "jasper.voice.wake_models; change it at /assistant/wake/ or with jasper-settings"
 
 # Under /var/lib so the files survive a reinstall, which rewrites /opt/jasper.
@@ -340,15 +338,6 @@ class WakeModelRefused(ValueError):
         self.reason = reason
 
 
-@dataclass(frozen=True)
-class WakeSelection:
-    """``threshold`` is the sensitivity the file still carries (``""`` when
-    unset)."""
-
-    entry: WakeModelEntry
-    threshold: str
-
-
 def read_wake_threshold() -> float:
     value = merged_env_files((env_file_path(), WAKE_MODEL_FILE)).get("JASPER_WAKE_THRESHOLD", "")
     try:
@@ -369,8 +358,8 @@ def select_wake_threshold(value: float, *, via: str, client: str | None = None) 
 
 
 def select_wake_model(
-    key: str, *, via: str, client: str | None = None, path: str | None = None, threshold: float | None = None,
-) -> WakeSelection:
+    key: str, *, via: str, client: str | None = None, threshold: float | None = None,
+) -> WakeModelEntry:
     """Select the registry entry ``key`` names.
 
     Refuses a key outside the registry and a model not on this speaker. The
@@ -390,8 +379,8 @@ def select_wake_model(
             f"{entry.label} isn't downloaded yet on this speaker. Re-run "
             "`bash scripts/deploy-to-pi.sh` to fetch it, then try again.",
         )
-    state = locked_update_env_file(
-        path or WAKE_MODEL_FILE,
+    locked_update_env_file(
+        WAKE_MODEL_FILE,
         {"JASPER_WAKE_MODEL": entry.model, **(_threshold_update(threshold) if threshold is not None else {})},
         mode=0o644,
         owner=WAKE_MODEL_ENV_OWNER,
@@ -399,7 +388,7 @@ def select_wake_model(
     if threshold is not None:
         log_event(logger, "wake.threshold", value=f"{threshold:.2f}", via=via, client=client)
     log_event(logger, "wake.model", model=entry.model, via=via, client=client)
-    return WakeSelection(entry, state.get("JASPER_WAKE_THRESHOLD", ""))
+    return entry
 
 
 # jasper.voice.model_downloads is a leaf, so this registry builds its own

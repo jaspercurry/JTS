@@ -17,7 +17,7 @@ from jasper.volume.volume_scales import listening_level_to_spotify_percent
 if TYPE_CHECKING:
     from jasper.local_sources.spotify_router import Router
 
-logger = logging.getLogger("jasper.volume_push_sources")
+logger = logging.getLogger(__name__)
 
 
 async def push_spotify_volume(

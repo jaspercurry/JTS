@@ -50,7 +50,7 @@ from jasper.active_speaker.output_contract import (
     classify_output_contract,
 )
 from jasper.route.outputd_lane import OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS
-from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block, flat_program_graph_blocked_reason
+from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED, FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block
 from jasper.active_speaker.graph_types import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
@@ -160,7 +160,6 @@ def _active_baseline_yaml(
 
 
 def _unproved_split_yaml() -> str:
-    """An active split graph from no emitter that a proof covers."""
     return _from_source(_active_baseline_yaml("mono", 2), "jasper.unknown.emitter")
 
 
@@ -237,7 +236,7 @@ async def test_compare_trim_cannot_become_durable_headroom_proof(tmp_path, monke
     applied_db, compare_db = (yaml.safe_load(text)["filters"]["active_baseline_headroom"]["parameters"]["gain"]
                               for text in (applied, compare))
     assert applied_db - compare_db == pytest.approx(MAX_COMPARE_TRIM_DB)
-    cam = _controller(_FakeClient(), tmp_path)
+    cam = _controller(_FakeClient())
     for text in (applied, compare):
         assert cam._admit_graph(text, source="test", best_effort=False)
     authority = _persisted_boundary(tmp_path, topology=topology, graph_text=applied)
@@ -777,425 +776,136 @@ def test_persisted_boundary_refuses_embedded_nul_locator_without_raising(
     assert graph.issues[0]["code"] == "bass_extension_snapshot_unstable"
 
 
-async def test_live_boundary_keeps_readback_inside_whole_snapshot_sandwich(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    callback_count = 0
+_LIVE_UNSTABLE = "bass_extension_active_snapshot_unstable"
 
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        authority["statefile_path"].write_text(
-            f"config_path: {authority['config']}\nvolume: -21.0\nmute: false\n",
-            encoding="utf-8",
-        )
-        return camilla_default_filled(text)
+
+def _select(box: dict, path: object, *, volume: float = -18.0) -> None:
+    box["statefile_path"].write_text(
+        f"config_path: {path}\nvolume: {volume}\nmute: false\n", encoding="utf-8")
+
+
+async def _classify_live(tmp_path: Path, live, *, graph_text=None, before=None, canonicalize=camilla_canonicalize):
+    topology = _active_topology("mono", "active_2_way")
+    text = graph_text or _active_baseline_yaml("mono", 2)
+    box = _persisted_boundary(tmp_path, topology=topology, graph_text=text)
+    box.update(text=text, alternate=tmp_path / "alternate-active-speaker-baseline.yml")
+    box["alternate"].write_text(text, encoding="utf-8")
+    if before:
+        before(box)
+    reads = 0
+
+    async def read_live():
+        nonlocal reads
+        reads += 1
+        return live(box, reads)
 
     graph = await classify_active_bass_extension_graph(
         topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
+        statefile_path=box["statefile_path"],
+        read_active_graph_text=read_live,
+        canonicalize_graph_text=canonicalize,
+        applied_baseline_path=box["applied_baseline_path"],
     )
-
-    assert callback_count == 1
-    assert graph.allowed is True
+    return graph, reads, box
 
 
-async def test_live_boundary_refuses_an_authority_mutation_across_await(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    alternate = tmp_path / "alternate-active-speaker-baseline.yml"
-    alternate.write_text(text, encoding="utf-8")
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        applied = dict(authority["applied"])
-        applied["config"] = {
-            "path": str(alternate if callback_count % 2 else authority["config"])
-        }
-        authority["applied_baseline_path"].write_text(json.dumps(applied), encoding="utf-8")
-        return camilla_default_filled(text)
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_same(box, _read):
+    return camilla_default_filled(box["text"])
 
 
-async def test_live_boundary_refuses_mismatched_live_yaml_as_unstable(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    live_payload = yaml.safe_load(text)
-    live_payload["devices"]["samplerate"] += 1
-    mismatched_live = yaml.safe_dump(live_payload, sort_keys=False)
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        return mismatched_live
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
-    # The code is coarse — every way of declining reports the same one — so the
-    # MESSAGE is the only thing that says which way. Reporting "unstable" for a
-    # mismatch is what cost a hardware debugging session.
-    assert "does not match" in graph.issues[0]["message"]
+def _live_while_the_volume_moves(box, _read):
+    _select(box, box["config"], volume=-21.0)
+    return camilla_default_filled(box["text"])
 
 
-@pytest.mark.parametrize(
-    "live_result",
-    [None, b"not-text", "filters: [\n"],
-    ids=["none", "non-text", "malformed-yaml"],
-)
-async def test_live_boundary_refuses_invalid_live_result_with_stable_selected_file(
-    tmp_path: Path,
-    live_result,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-    callback_count = 0
-
-    async def active_readback():
-        nonlocal callback_count
-        callback_count += 1
-        return live_result
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_while_the_applied_record_moves(box, read):
+    config = {"path": str(box["alternate"] if read % 2 else box["config"])}
+    box["applied_baseline_path"].write_text(json.dumps({**box["applied"], "config": config}), encoding="utf-8")
+    return camilla_default_filled(box["text"])
 
 
-async def test_live_boundary_refuses_changed_selector_as_unstable(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    alternate = tmp_path / "alternate-active-speaker-baseline.yml"
-    alternate.write_text(text, encoding="utf-8")
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        selected = alternate if callback_count % 2 else authority["config"]
-        authority["statefile_path"].write_text(
-            f"config_path: {selected}\nvolume: -18.0\nmute: false\n",
-            encoding="utf-8",
-        )
-        return camilla_default_filled(text)
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_while_the_selector_moves(box, read):
+    _select(box, box["alternate"] if read % 2 else box["config"])
+    return camilla_default_filled(box["text"])
 
 
-async def test_live_boundary_refuses_changed_selected_file_as_unstable(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    selected_path = authority["config"]
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        before = selected_path.read_text(encoding="utf-8")
-        after = text if before != text else text + "# snapshot churn\n"
-        selected_path.write_text(after, encoding="utf-8")
-        return before
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_while_the_selected_file_moves(box, _read):
+    before = box["config"].read_text(encoding="utf-8")
+    after = box["text"] if before != box["text"] else box["text"] + "# snapshot churn\n"
+    box["config"].write_text(after, encoding="utf-8")
+    return before
 
 
-async def test_live_boundary_refuses_unparseable_selected_file_as_unstable(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-    broken = "filters: [\n"
-    authority["config"].write_text(broken, encoding="utf-8")
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        return broken
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_at_another_rate(box, _read):
+    payload = yaml.safe_load(box["text"])
+    payload["devices"]["samplerate"] += 1
+    return yaml.safe_dump(payload, sort_keys=False)
 
 
-async def test_live_boundary_refuses_embedded_nul_locator_without_raising(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-    authority["statefile_path"].write_text(
-        "config_path: bad\x00path\nvolume: -18.0\nmute: false\n",
-        encoding="utf-8",
-    )
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        return _active_baseline_yaml("mono", 2)
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 0
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_reader_fails(_box, _read):
+    raise LookupError("untrusted live-reader failure")
 
 
-async def test_live_boundary_refuses_recursive_yaml_without_raising(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    recursive = "graph: &graph [*graph]\n"
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=recursive,
-    )
-    callback_count = 0
+@pytest.mark.parametrize(("live", "case", "reads", "mismatch"), [
+    pytest.param(_live_while_the_applied_record_moves, {}, 2, False, id="applied_record_moves"),
+    pytest.param(_live_at_another_rate, {}, 2, True, id="another_graph"),
+    pytest.param(lambda _box, _read: None, {}, 2, False, id="none"),
+    pytest.param(lambda _box, _read: b"not-text", {}, 2, False, id="non_text"),
+    pytest.param(lambda _box, _read: "filters: [\n", {}, 2, True, id="malformed_yaml"),
+    pytest.param(_live_while_the_selector_moves, {}, 2, False, id="selector_moves"),
+    pytest.param(_live_while_the_selected_file_moves, {}, 2, False, id="selected_file_moves"),
+    pytest.param(
+        lambda _box, _read: "filters: [\n",
+        {"before": lambda box: box["config"].write_text("filters: [\n", encoding="utf-8")},
+        2, False, id="unparseable_selected_file"),
+    pytest.param(
+        lambda box, _read: box["text"], {"before": lambda box: _select(box, "bad\x00path")},
+        0, False, id="embedded_nul_locator"),
+    pytest.param(
+        lambda box, _read: box["text"], {"graph_text": "graph: &graph [*graph]\n"}, 2, True, id="recursive_yaml"),
+    pytest.param(_live_reader_fails, {}, 2, False, id="reader_error"),
+])
+async def test_live_boundary_refuses_what_it_cannot_hold_still(tmp_path: Path, live, case, reads, mismatch) -> None:
+    graph, seen, _box = await _classify_live(tmp_path, live, **case)
 
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        return recursive
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+    assert (graph.allowed, graph.issues[0]["code"], seen) == (False, _LIVE_UNSTABLE, reads)
+    # Every refusal has the one code, so only the message tells a mismatch from a moving snapshot.
+    assert ("does not match" in graph.issues[0]["message"]) is mismatch
 
 
-async def test_live_boundary_preserves_stable_selected_classifier_issue(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    selected_text = "\n".join(
-        line
-        for line in _active_baseline_yaml("mono", 2).splitlines()
-        if not line.startswith("# Source:")
-    ) + "\n"
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=selected_text,
-    )
+async def test_live_boundary_keeps_readback_inside_whole_snapshot_sandwich(tmp_path: Path) -> None:
+    graph, reads, _box = await _classify_live(tmp_path, _live_while_the_volume_moves)
 
+    assert (graph.allowed, reads) == (True, 1)
+
+
+async def test_live_boundary_preserves_stable_selected_classifier_issue(tmp_path: Path) -> None:
+    active, _reads, box = await _classify_live(
+        tmp_path, _live_same, graph_text=_from_source(_active_baseline_yaml("mono", 2), None))
     synchronous = classify_bass_extension_graph(
-        topology,
+        _active_topology("mono", "active_2_way"),
         evidence_source="persisted_boot",
-        statefile_path=authority["statefile_path"],
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-    active = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=lambda: asyncio.sleep(
-            0, result=camilla_default_filled(selected_text)
-        ),
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
+        statefile_path=box["statefile_path"],
+        applied_baseline_path=box["applied_baseline_path"],
     )
 
-    assert synchronous.allowed is False
-    assert active.allowed is False
-    assert active.issues[0]["code"] == synchronous.issues[0]["code"]
-    assert active.issues[0]["code"] != "bass_extension_active_snapshot_unstable"
+    assert (synchronous.allowed, active.allowed) == (False, False)
+    assert active.issues[0]["code"] == synchronous.issues[0]["code"] != _LIVE_UNSTABLE
 
 
-async def test_live_boundary_fails_closed_on_arbitrary_reader_error(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        raise LookupError("untrusted live-reader failure")
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
-
-
-async def test_live_boundary_propagates_reader_cancellation(tmp_path: Path) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-
-    async def active_readback() -> str:
+@pytest.mark.parametrize("cancelled", ["reader", "canonicalizer"])
+async def test_live_boundary_propagates_a_cancellation(tmp_path: Path, cancelled: str) -> None:
+    def cancel(*_args):
         raise asyncio.CancelledError
-
-    with pytest.raises(asyncio.CancelledError):
-        await classify_active_bass_extension_graph(
-            topology,
-            statefile_path=authority["statefile_path"],
-            read_active_graph_text=active_readback,
-            canonicalize_graph_text=camilla_canonicalize,
-            applied_baseline_path=authority["applied_baseline_path"],
-        )
-
-
-async def test_live_boundary_propagates_canonicalizer_cancellation(
-    tmp_path: Path,
-) -> None:
-    """A cancelled canonicalizer must cancel, not be swallowed into a refusal."""
-
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
 
     async def canonicalize(_text: str) -> str:
-        raise asyncio.CancelledError
+        cancel()
 
     with pytest.raises(asyncio.CancelledError):
-        await classify_active_bass_extension_graph(
-            topology,
-            statefile_path=authority["statefile_path"],
-            read_active_graph_text=lambda: asyncio.sleep(
-                0, result=_active_baseline_yaml("mono", 2)
-            ),
-            canonicalize_graph_text=canonicalize,
-            applied_baseline_path=authority["applied_baseline_path"],
-        )
+        if cancelled == "reader":
+            await _classify_live(tmp_path, cancel)
+        else:
+            await _classify_live(tmp_path, _live_same, canonicalize=canonicalize)
 
 
 def test_no_topology_refuses_flat_outputd_cutover() -> None:
@@ -1236,16 +946,8 @@ def test_full_range_mono_rejects_wider_flat_outputd_cutover(tmp_path: Path) -> N
     }
 
 
-# --- width-matched flat cutover ----------------------------------------------
-#
-# The mono deploy blocker (field occurrence 2026-08-06, jts4): a mono
-# full-range topology assigns one physical output, the stereo-pinned flat graph
-# carries two, and the second one puts full-range program on an output the
-# household never declared. The refusal was RIGHT; what was missing was a graph
-# that does not do that. The emitter now hard-mutes the unclaimed channel, and
-# this checker re-proves the mute STRUCTURALLY off the YAML — it never trusts
-# the emitter's intent, so an unmuted surplus channel is refused exactly as
-# before (the test above).
+# A mono layout claims one of the two flat outputs. The other must be hard muted, and the
+# checker proves the mute from the YAML, not from the emitter's intent.
 
 
 def _mono_flat_yaml(
@@ -1255,7 +957,6 @@ def _mono_flat_yaml(
     fold: int | None = None,
     fold_sources: list[tuple[int, float]] | None = None,
 ) -> str:
-    """A flat 2-channel graph, optionally hard-muting one channel."""
     chains = {0: ["flat"], 1: ["flat"]}
     filters = [
         "  flat:",
@@ -1361,7 +1062,6 @@ def test_full_range_mono_allows_flat_cutover_with_unclaimed_channel_muted(
 def test_rendered_mono_cutover_passes_the_statefile_guard_end_to_end(
     tmp_path: Path,
 ) -> None:
-    """The field case, emitter through checker (jts4, 2026-08-06)."""
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     topology = _full_range_mono_on(0)
@@ -1385,8 +1085,6 @@ def test_rendered_mono_cutover_passes_the_statefile_guard_end_to_end(
 def test_muting_the_CLAIMED_channel_does_not_buy_a_mono_topology_anything(
     tmp_path: Path,
 ) -> None:
-    """Mute credit is per-channel, not a token: silencing the wrong one still
-    leaves a live channel with no output to land on."""
     topology = _full_range_mono_on(0)
     flat = tmp_path / "outputd-cutover.yml"
     flat.write_text(_mono_flat_yaml(muted=0), encoding="utf-8")
@@ -1399,12 +1097,8 @@ def test_muting_the_CLAIMED_channel_does_not_buy_a_mono_topology_anything(
     }
 
 
-# The mutes answer "does this graph emit where the household never declared?".
-# They do NOT answer "does the declared output carry the whole record?" — a
-# muted-but-unfolded mono graph passes the first question while playing the
-# program's left channel only. The renderer already refuses to emit one; these
-# pin the checker's INDEPENDENT proof off the emitted YAML, so a hand-edited or
-# stale config cannot reach a mono cabinet through the verifier.
+# A muted but unfolded mono graph plays only the left program channel. The checker proves
+# the fold from the YAML, so it also refuses a hand-edited or stale config.
 
 
 @pytest.mark.parametrize("assigned", [0, 1])
@@ -1416,22 +1110,19 @@ def test_mono_topology_refuses_a_muted_but_unfolded_graph(assigned: int) -> None
 
     assert graph.allowed is False
     assert graph.details["mono_fold_output"] == assigned
-    # The ONLY blocker: the saved layout is complete and correct, so the
-    # layout ladder must not also fire and send the owner to re-save it.
+    # No layout code: the saved layout is correct, so the owner must not be told to save it again.
     assert [issue["code"] for issue in graph.issues] == [
         "flat_full_range_graph_mono_fold_missing"
     ]
 
 
 @pytest.mark.parametrize("sources", [
-    # Unity feeds sum 6 dB hotter than the clip-safe recipe: a mono track then
-    # clips against `volume_limit: 0.0`.
+    # Unity feeds sum 6 dB hotter than the clip-safe recipe.
     [(0, 0.0), (1, 0.0)],
-    # A rounded -6.0 dB is the drift MONO_SUM_GAIN_DB's own comment warns about.
+    # -6.0 dB is a rounded MONO_SUM_GAIN_DB.
     [(0, -6.0), (1, -6.0)],
     # One program channel fed twice is still half the record.
     [(0, MONO_SUM_GAIN_DB), (0, MONO_SUM_GAIN_DB)],
-    # A single feed, whatever its gain.
     [(0, MONO_SUM_GAIN_DB)],
 ])
 def test_a_fold_that_is_present_but_wrong_does_not_prove_the_fold(
@@ -1449,9 +1140,6 @@ def test_a_fold_that_is_present_but_wrong_does_not_prove_the_fold(
 
 
 def test_folding_onto_the_MUTED_channel_does_not_prove_the_fold() -> None:
-    """Fold credit is per-output, like mute credit: summing the program onto
-    the channel that is hard muted leaves the declared output carrying one raw
-    program channel and the cabinet playing half the record."""
     graph = classify_camilla_graph(
         topology=_full_range_mono_on(0), text=_mono_flat_yaml(muted=1, fold=1)
     )
@@ -1463,9 +1151,7 @@ def test_folding_onto_the_MUTED_channel_does_not_prove_the_fold() -> None:
 
 
 def test_a_defined_fold_the_pipeline_never_runs_does_not_prove_the_fold() -> None:
-    """A `mixers:` entry is a definition, not an act. CamillaDSP skips a
-    bypassed step entirely, and a mixer no pipeline step names never runs at
-    all — either way the sum the mapping attests does not happen."""
+    """CamillaDSP skips a bypassed step, and a mixer that no pipeline step names never runs."""
     folded = _mono_flat_yaml(muted=1, fold=0)
     unwired = folded.replace("  - type: Mixer\n    name: master_gain\n", "")
     bypassed = folded.replace(
@@ -1482,8 +1168,6 @@ def test_a_defined_fold_the_pipeline_never_runs_does_not_prove_the_fold() -> Non
 
 
 def test_stereo_flat_graph_verdict_is_untouched_by_the_fold_proof() -> None:
-    """A stereo topology declares both outputs, so nothing folds and nothing
-    new is demanded — the golden acceptance stays exactly as it was."""
     graph = classify_camilla_graph(topology=_full_range_stereo(), text=_flat_yaml())
 
     assert graph.allowed is True
@@ -1493,7 +1177,6 @@ def test_stereo_flat_graph_verdict_is_untouched_by_the_fold_proof() -> None:
 
 
 def test_bonded_leader_pipe_config_on_a_mono_box_stays_exempt() -> None:
-    """Bonding must not trip the fold demand."""
     from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
 
@@ -1519,16 +1202,13 @@ def test_mute_that_is_not_terminal_does_not_count_as_muted() -> None:
     assert graph.allowed is False
 
 
-# `True` / `true` are YAML booleans; the QUOTED forms parse to Python strings
-# and are the only ones that reach `truthy_bool`'s string branch. Writing the
-# unquoted forms alone (as the first draft of this test did) leaves that branch
-# unexercised while appearing to cover it — every value renders to `True`.
+# YAML parses `True` and `true` to booleans. Only the quoted forms reach the string branch
+# of `truthy_bool`.
 @pytest.mark.parametrize("flag", [True, "true", "'true'", "'True'"])
 def test_bypassed_step_does_not_count_as_muted(flag: object) -> None:
     """``bypassed: true`` forges the mute proof unless it is read."""
     muted = _mono_flat_yaml(muted=1)
-    # Bypass the mute's own step (the forgery), and — since the guard is
-    # deliberately wholesale — an unrelated step as well.
+    # The guard is wholesale: a bypass on an unrelated step also voids the proof.
     forged = muted.replace(
         "    channels: [1]\n", f"    bypassed: {flag}\n    channels: [1]\n"
     )
@@ -1536,8 +1216,6 @@ def test_bypassed_step_does_not_count_as_muted(flag: object) -> None:
         "    channels: [0]\n", f"    bypassed: {flag}\n    channels: [0]\n"
     )
 
-    # The quoted forms must really reach the parser as strings, or the string
-    # arm of `truthy_bool` is not what is being tested.
     expected_type = str if isinstance(flag, str) and flag.startswith("'") else bool
     assert type(yaml.safe_load(forged)["pipeline"][1]["bypassed"]) is expected_type
 
@@ -1551,7 +1229,6 @@ def test_bypassed_step_does_not_count_as_muted(flag: object) -> None:
 
 
 def test_step_after_the_mute_does_not_count_as_muted() -> None:
-    """A later pipeline step touching the channel can undo the mute."""
     muted = _mono_flat_yaml(muted=1)
     for suffix in (
         "  - type: Mixer\n    name: reinject\n",
@@ -1566,9 +1243,7 @@ def test_step_after_the_mute_does_not_count_as_muted() -> None:
 
 
 def test_a_hard_mute_never_makes_a_flat_graph_legal_for_a_roleful_topology() -> None:
-    """The roleful refusal is untouched. Muting a channel cannot buy a flat
-    graph a topology with a protected driver — that refusal is about roles, not
-    width, and issue #2145 owns making it park rather than abort."""
+    """This refusal is about a protected driver, not about width, so a mute cannot lift it."""
     topology = _active_topology("mono", "active_2_way")
 
     for text in (_flat_yaml(), _mono_flat_yaml(muted=1)):
@@ -1687,15 +1362,6 @@ def test_passive_tuning_graph_keeps_the_active_proof(layout, scope, path, value,
         assert graph.details["required_outputs"] == ([0] if layout == "mono" else [0, 1])
 
 
-# --- #1668 CD-horn linearization: Lowshelf-led + trailing-taper re-proof -----
-#
-# The emit<->re-proof keystone for the CD-horn stage's new shelf shapes. A
-# Lowshelf backbone at the shelf slot (with and without a trailing Highshelf
-# taper) must reprove as approved; a rising-slope Highshelf must still be
-# accepted at the shelf slot; and a wrong subtype or positive gain tampered
-# into either the shelf or taper slot must fail closed.
-
-
 def _cd_lowshelf() -> dict:
     return {"biquad_type": "Lowshelf", "freq": 8400.0, "q": 0.7071067811865476, "gain": -11.0}
 
@@ -1784,17 +1450,11 @@ def test_cd_horn_positive_gain_at_taper_slot_fails_closed() -> None:
     assert graph.allowed is False
 
 
-# --- #2758 migration: a graph whose headroom no longer proves --------------- #
-#
-# The grid widening made the re-proof read some already-emitted graphs higher
-# than the allowance baked into their own bytes. Two things have to be true for
-# that to be survivable, and both are pinned here: the refusal has to SAY it is
-# arithmetic (an operator sent after a chain-order defect looks in the wrong
-# place), and the selector must not silently park such a box on a green deploy.
+# A wider headroom grid can make an emitted graph fail its own headroom proof (#2758). The
+# refusal must name the arithmetic, not the chain order, and must not park the box silently.
 
 
 def _under_charged_boosted_baseline() -> str:
-    """A boosted baseline whose ``active_baseline_headroom`` is 3 dB short."""
     text = _cd_linearized_baseline({"tweeter": [_cd_peak(6245.0, 3.0)]})
     payload = yaml.safe_load(text)
     params = payload["filters"]["active_baseline_headroom"]["parameters"]
@@ -1803,8 +1463,6 @@ def _under_charged_boosted_baseline() -> str:
 
 
 def test_the_headroom_refusal_names_the_numbers_not_the_chain_order(caplog) -> None:
-    """SF-2/S5: the chain's ORDER is right and a NUMERIC comparison failed, a
-    different defect with a different remedy."""
     graph = _classify_baseline(_under_charged_boosted_baseline())
 
     assert graph.allowed is False
@@ -1818,7 +1476,6 @@ def test_the_headroom_refusal_names_the_numbers_not_the_chain_order(caplog) -> N
 def test_a_graph_that_stops_proving_its_headroom_blocks_instead_of_silencing(
     tmp_path: Path,
 ) -> None:
-    """**SF-1, the migration's load-bearing behaviour.**"""
     topology = _active_topology("mono", "active_2_way")
     current = tmp_path / "active_speaker_baseline.yml"
     current.write_text(_under_charged_boosted_baseline(), encoding="utf-8")
@@ -1828,10 +1485,8 @@ def test_a_graph_that_stops_proving_its_headroom_blocks_instead_of_silencing(
         current_config_path=current,
         **_write_authority(
             tmp_path,
-            # A COMMISSIONED box: the applied-baseline authority points at the
-            # same artifact the statefile loads, so both classifications carry
-            # the identical refusal. That is the shape a real regressed box has,
-            # and the shape where the transcript printed every blocker twice.
+            # A commissioned box: the applied baseline is the file that the statefile loads, so
+            # each blocker prints twice unless the selector removes the duplicate.
             applied_config=current,
         ),
     )
@@ -1840,8 +1495,6 @@ def test_a_graph_that_stops_proving_its_headroom_blocks_instead_of_silencing(
     assert decision.ok is False, "a green deploy onto a silent speaker"
     assert decision.selected_config_path is None
     assert "baseline-reemit" in decision.reason
-    # One line, not two: the current graph and the applied baseline are one
-    # file here, and an operator reading the transcript should be told once.
     assert decision.preferred_graph is not None
     assert [i["code"] for i in decision.issues] == [
         LINEARIZATION_HEADROOM_UNPROVEN_CODE
@@ -1893,7 +1546,6 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
     assert (graph.classification, graph.allowed) == (GRAPH_UNSAFE, False)
     assert _baseline_codes(graph) == {"active_graph_source_unproven"}
 
-    # The name does not refuse a proved one either.
     proved = classify_camilla_graph(
         "/etc/camilladsp/outputd-cutover.yml",
         _active_topology("mono", "active_2_way"),
@@ -1902,415 +1554,138 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
     assert (proved.classification, proved.allowed) == (GRAPH_APPROVED_ACTIVE_RUNTIME, True)
 
 
-@pytest.mark.parametrize(
-    "old,new,code",
-    [
-        pytest.param(
-            "names: [active_baseline_headroom]",
-            "names: []",
-            "active_baseline_headroom_unwired",
-            id="headroom_unwired",
-        ),
-        pytest.param(
-            "active_baseline_headroom:\n    type: Gain\n"
-            "    parameters: { gain: 0.0000,",
-            "active_baseline_headroom:\n    type: Gain\n"
-            "    parameters: { gain: 2.0000,",
-            "active_baseline_headroom_invalid",
-            id="positive_headroom_gain",
-        ),
-        pytest.param(
-            "names: [as_woofer_woofer_tweeter_lp, as_woofer_delay, "
-            "as_woofer_baseline_gain, as_woofer_baseline_limiter]",
-            "names: [as_woofer_woofer_tweeter_lp, as_woofer_delay]",
-            "active_output_driver_chain_unrecognized",
-            id="missing_driver_chain",
-        ),
-        pytest.param(
-            "as_woofer_baseline_gain:\n    type: Gain\n"
-            "    parameters: { gain: 0.0000,",
-            "as_woofer_baseline_gain:\n    type: Gain\n"
-            "    parameters: { gain: 3.0000,",
-            "active_output_driver_chain_unrecognized",
-            id="positive_driver_gain",
-        ),
-        pytest.param(
-            "as_woofer_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: false\n      clip_limit: -1.0000",
-            "as_woofer_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: false\n      clip_limit: 1.0000",
-            "active_output_driver_chain_unrecognized",
-            id="positive_limiter_clip",
-        ),
-        pytest.param(
-            "as_tweeter_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: false\n      clip_limit: -1.0000",
-            "as_tweeter_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: false\n      clip_limit: 6.0000",
-            "active_output_driver_chain_unrecognized",
-            id="positive_tweeter_limiter_clip",
-        ),
-        pytest.param(
-            "channels: { in: 2, out: 2 }",
-            "channels: { in: 2, out: 3 }",
-            "active_baseline_routes_unknown_outputs",
-            id="unknown_output_routed",
-        ),
-        pytest.param(
-            "as_woofer_baseline_limiter:\n    type: Limiter",
-            "as_woofer_baseline_limiter:\n    type: Gain",
-            "active_output_driver_chain_unrecognized",
-            id="non_limiter_drive_protection",
-        ),
-        pytest.param(
-            "names: [as_tweeter_woofer_tweeter_hp, as_tweeter_delay, "
-            "as_tweeter_baseline_gain, as_tweeter_baseline_limiter]",
-            "names: [as_tweeter_delay, as_tweeter_baseline_gain, "
-            "as_tweeter_baseline_limiter]",
-            "active_output_driver_chain_unrecognized",
-            id="tweeter_without_highpass",
-        ),
-    ],
-)
-def test_a_tampered_baseline_is_blocked(old: str, new: str, code: str) -> None:
-    base = _active_baseline_yaml("mono", 2)
-    tampered = base.replace(old, new)
-    assert tampered != base
-    graph = _classify_baseline(tampered)
+def _put(*path, to):
+    def edit(payload: dict) -> None:
+        node = payload
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = to
+    return edit
+
+
+def _tail(channels: list, *names: str, **filters: dict):
+    def edit(payload: dict) -> None:
+        payload["filters"].update(copy.deepcopy(filters))
+        payload["pipeline"].append({"type": "Filter", "channels": channels, "names": [*names, *filters]})
+    return edit
+
+
+def _before(name: str, step: int, forged: object, definition: dict | None = None):
+    def edit(payload: dict) -> None:
+        if definition:
+            payload["filters"][forged] = definition
+        names = payload["pipeline"][step]["names"]
+        names.insert(names.index(name), forged)
+    return edit
+
+
+def _limiter_before_the_split(payload: dict) -> None:
+    payload["pipeline"][2]["names"].remove("as_woofer_baseline_limiter")
+    payload["pipeline"].insert(1, {"type": "Filter", "channels": [0], "names": ["as_woofer_baseline_limiter"]})
+    _tail([0], forged=_peak(2000.0))(payload)
+
+
+def _delay_and_tail(payload: dict) -> None:
+    payload["filters"]["as_woofer_delay"]["parameters"]["delay"] = 10.0
+    _tail([0], forged=_delay(15.0))(payload)
+
+
+def _ungrouped_role(payload: dict) -> None:
+    woofer_step = payload["pipeline"][2]
+    assert woofer_step["channels"] == [0, 2]
+    woofer_step["channels"] = [0]
+    payload["pipeline"].insert(3, {**woofer_step, "channels": [2]})
+
+
+def _gain(gain: object, *, mute: bool = False) -> dict:
+    return {"type": "Gain", "parameters": {"gain": gain, "inverted": False, "mute": mute}}
+
+
+def _delay(ms: float) -> dict:
+    return {"type": "Delay", "parameters": {"delay": ms, "unit": "ms"}}
+
+
+def _peak(freq: float) -> dict:
+    return {"type": "Biquad", "parameters": {"type": "Peaking", "freq": freq, "q": 1.0, "gain": 60.0}}
+
+
+_CHAIN = "active_output_driver_chain_unrecognized"
+_TAIL = "active_output_post_limiter_filter_unsafe"
+_ORDER = "active_output_limiter_order_invalid"
+_CEILING = "active_output_delay_ceiling_exceeded"
+_SPLIT_AGAIN = {"type": "Mixer", "name": "split_active_2way"}
+
+
+@pytest.mark.parametrize(("edit", "code"), [
+    pytest.param(edit, code, id=name) for name, edit, code in [
+        ("headroom_unwired", _put("pipeline", 0, "names", to=[]), "active_baseline_headroom_unwired"),
+        ("positive_headroom_gain", _put("filters", "active_baseline_headroom", "parameters", "gain", to=2.0),
+         "active_baseline_headroom_invalid"),
+        ("missing_driver_chain",
+         _put("pipeline", 2, "names", to=["as_woofer_woofer_tweeter_lp", "as_woofer_delay"]), _CHAIN),
+        ("positive_driver_gain", _put("filters", "as_woofer_baseline_gain", "parameters", "gain", to=3.0), _CHAIN),
+        ("positive_limiter_clip",
+         _put("filters", "as_woofer_baseline_limiter", "parameters", "clip_limit", to=1.0), _CHAIN),
+        ("positive_tweeter_limiter_clip",
+         _put("filters", "as_tweeter_baseline_limiter", "parameters", "clip_limit", to=6.0), _CHAIN),
+        ("unknown_output_routed", _put("mixers", "split_active_2way", "channels", "out", to=3),
+         "active_baseline_routes_unknown_outputs"),
+        ("non_limiter_drive_protection", _put("filters", "as_woofer_baseline_limiter", "type", to="Gain"), _CHAIN),
+        ("tweeter_without_highpass", _put("pipeline", 3, "names", to=[
+            "as_tweeter_delay", "as_tweeter_baseline_gain", "as_tweeter_baseline_limiter"]), _CHAIN),
+        ("post_split_gain", _tail([0, 1], forged=_gain(60.0)), "active_output_gain_positive"),
+        ("post_split_nan_gain", _tail([0, 1], forged=_gain(float("nan"))), "active_output_gain_positive"),
+        ("post_limiter_peq", _tail([0, 1], forged=_peak(2000.0)), _TAIL),
+        ("post_limiter_peq_on_a_quoted_channel", _tail(["0"], forged=_peak(2000.0)), _TAIL),
+        ("rear_mute_gain_bool", _tail([0], as_out0_rear_pending_mute=_gain(False)), _TAIL),
+        ("rear_mute_gain_string", _tail([0], as_out0_rear_pending_mute=_gain("0")), _TAIL),
+        ("rear_mute_is_a_delay", _tail([0], as_out0_rear_pending_mute=_delay(1.0)), _TAIL),
+        ("rear_mute_of_another_output", _tail([0], as_out1_rear_pending_mute=_gain(0.0, mute=True)), _TAIL),
+        ("a_commission_trim", _tail([0], as_commission_trim=_gain(-3.0)), _TAIL),
+        ("tweeter_boost_before_limiter",
+         _before("as_tweeter_baseline_limiter", 3, "forged", _peak(100.0)), _CHAIN),
+        ("delay_of_the_wrong_type", _put("filters", "as_tweeter_delay", to=_gain(-3.0)), _CHAIN),
+        ("huge_integer_delay", _put("filters", "as_tweeter_delay", "parameters", "delay", to=10**400), _CHAIN),
+        ("non_string_chain_name", _before("as_tweeter_baseline_limiter", 3, 123), _CHAIN),
+        ("second_split_between", lambda payload: payload["pipeline"].insert(3, _SPLIT_AGAIN),
+         "active_graph_mixer_sequence_invalid"),
+        ("second_split_after", lambda payload: payload["pipeline"].append(_SPLIT_AGAIN),
+         "active_graph_mixer_sequence_invalid"),
+        ("limiter_before_the_split", _limiter_before_the_split, _ORDER),
+        ("second_limiter", _tail([0], "as_woofer_baseline_limiter"), _ORDER),
+        ("stacked_delays", _tail([0], forged_1=_delay(15.0), forged_2=_delay(15.0)), _CEILING),
+        ("delay_plus_tail", _delay_and_tail, _CEILING),
+        ("oversize_delay", _before("as_woofer_woofer_tweeter_lp", 2, "forged", _delay(30.0)), _CEILING),
+        ("mismatched_crossover_pair",
+         _put("filters", "as_tweeter_woofer_tweeter_hp", "parameters", "freq", to=1200.0),
+         "active_output_crossover_pair_mismatch"),
+    ]
+])
+def test_a_tampered_baseline_is_blocked(edit, code: str) -> None:
+    _assert_tamper_is_blocked("mono", edit, code)
+
+
+@pytest.mark.parametrize("edit", [
+    pytest.param(_ungrouped_role, id="ungrouped"),
+    pytest.param(_put("pipeline", 2, "channels", to=["0", "2"]), id="quoted"),
+    pytest.param(_put("pipeline", 2, "channels", to=[0.9, 2.9]), id="fractional"),
+    pytest.param(_put("pipeline", 2, "channels", to=[0, 0]), id="duplicate"),
+])
+def test_a_stereo_role_chain_must_stay_grouped_on_exact_channels(edit) -> None:
+    _assert_tamper_is_blocked("stereo", edit, "active_output_driver_chain_not_grouped")
+
+
+def _assert_tamper_is_blocked(layout: str, edit, code: str) -> None:
+    base = _active_baseline_yaml(layout, 2)
+    payload = yaml.safe_load(base)
+    edit(payload)
+    assert payload != yaml.safe_load(base)
+    graph = classify_camilla_graph(
+        topology=_active_topology(layout, "active_2_way"), text=_dump_baseline(base, payload))
 
     assert graph.allowed is False
     assert code in _baseline_codes(graph)
 
-
-@pytest.mark.parametrize("gain", [60.0, float("nan")], ids=["positive", "nan"])
-def test_baseline_appended_unsafe_post_split_gain_is_blocked(gain: float) -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_post_limiter_gain"] = {
-        "type": "Gain",
-        "parameters": {"gain": gain, "inverted": False, "mute": False},
-    }
-    payload["pipeline"].append(
-        {
-            "type": "Filter",
-            "channels": [0, 1],
-            "names": ["forged_post_limiter_gain"],
-        }
-    )
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_gain_positive" in _baseline_codes(graph)
-
-
-def test_baseline_appended_post_limiter_peq_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_post_limiter_peq"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 2000.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
-    }
-    payload["pipeline"].append(
-        {
-            "type": "Filter",
-            "channels": [0, 1],
-            "names": ["forged_post_limiter_peq"],
-        }
-    )
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_post_limiter_filter_unsafe" in _baseline_codes(graph)
-
-
-def test_baseline_tweeter_boost_inserted_before_limiter_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_tweeter_low_boost"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 100.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
-    }
-    tweeter_names = payload["pipeline"][3]["names"]
-    tweeter_names.insert(
-        tweeter_names.index("as_tweeter_baseline_limiter"),
-        "forged_tweeter_low_boost",
-    )
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in _baseline_codes(graph)
-
-
-def test_baseline_canonical_delay_with_wrong_filter_type_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["as_tweeter_delay"] = {
-        "type": "Gain",
-        "parameters": {"gain": -3.0, "inverted": False, "mute": False},
-    }
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in _baseline_codes(graph)
-
-
-def test_baseline_huge_integer_delay_is_blocked_without_raising() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["as_tweeter_delay"]["parameters"]["delay"] = 10**400
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in _baseline_codes(graph)
-
-
-def test_baseline_non_string_chain_name_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    tweeter_names = payload["pipeline"][3]["names"]
-    tweeter_names.insert(
-        tweeter_names.index("as_tweeter_baseline_limiter"),
-        123,
-    )
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in _baseline_codes(graph)
-
-
-@pytest.mark.parametrize("position", ["between", "after"])
-def test_baseline_second_active_split_mixer_is_blocked(position: str) -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    forged = {"type": "Mixer", "name": "split_active_2way"}
-    if position == "between":
-        payload["pipeline"].insert(3, forged)
-    else:
-        payload["pipeline"].append(forged)
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_graph_mixer_sequence_invalid" in _baseline_codes(graph)
-
-
-@pytest.mark.parametrize(("name", "definition"), [
-    ("as_out0_rear_pending_mute", {"type": "Gain", "parameters": {"gain": False, "inverted": False, "mute": False}}),
-    ("as_out0_rear_pending_mute", {"type": "Gain", "parameters": {"gain": "0", "inverted": False, "mute": False}}),
-    ("as_out0_rear_pending_mute", {"type": "Delay", "parameters": {"delay": 1.0, "unit": "ms"}}),
-    ("as_out1_rear_pending_mute", {"type": "Gain", "parameters": {"gain": 0.0, "inverted": False, "mute": True}}),
-    ("as_commission_trim", {"type": "Gain", "parameters": {"gain": -3.0, "inverted": False, "mute": False}}),
-], ids=["gain_bool", "gain_string", "a_delay", "another_output", "another_name"])
-def test_only_an_exact_rear_pending_mute_may_follow_the_limiter(name: str, definition: dict) -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"][name] = definition
-    payload["pipeline"].append({"type": "Filter", "channels": [0], "names": [name]})
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_post_limiter_filter_unsafe" in _baseline_codes(graph)
-
-
-def test_baseline_limiter_moved_before_split_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    limiter = "as_woofer_baseline_limiter"
-    payload["pipeline"][2]["names"].remove(limiter)
-    payload["pipeline"].insert(
-        1,
-        {"type": "Filter", "channels": [0], "names": [limiter]},
-    )
-    payload["filters"]["forged_post_split_peq"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 2000.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
-    }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [0],
-        "names": ["forged_post_split_peq"],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_limiter_order_invalid" in _baseline_codes(graph)
-
-
-def test_baseline_duplicate_post_split_limiter_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [0],
-        "names": ["as_woofer_baseline_limiter"],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_limiter_order_invalid" in _baseline_codes(graph)
-
-
-def test_baseline_stacked_post_split_delays_exceeding_ceiling_are_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    for index in (1, 2):
-        payload["filters"][f"forged_delay_{index}"] = {
-            "type": "Delay",
-            "parameters": {"delay": 15.0, "unit": "ms"},
-        }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [0],
-        "names": [
-            "forged_delay_1",
-            "forged_delay_2",
-        ],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_delay_ceiling_exceeded" in _baseline_codes(graph)
-
-
-def test_baseline_delay_plus_runtime_tail_exceeding_ceiling_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["as_woofer_delay"]["parameters"]["delay"] = 10.0
-    payload["filters"]["forged_delay"] = {
-        "type": "Delay",
-        "parameters": {"delay": 15.0, "unit": "ms"},
-    }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [0],
-        "names": ["forged_delay"],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_delay_ceiling_exceeded" in _baseline_codes(graph)
-
-
-def test_baseline_oversize_delay_before_limiter_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_pre_limiter_delay"] = {
-        "type": "Delay",
-        "parameters": {"delay": 30.0, "unit": "ms"},
-    }
-    payload["pipeline"][2]["names"].insert(0, "forged_pre_limiter_delay")
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_delay_ceiling_exceeded" in _baseline_codes(graph)
-
-
-def test_baseline_quoted_channel_cannot_evade_post_limiter_check() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_post_limiter_peq"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 2000.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
-    }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": ["0"],
-        "names": ["forged_post_limiter_peq"],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_post_limiter_filter_unsafe" in _baseline_codes(graph)
-
-
-def test_baseline_mismatched_crossover_pair_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["as_tweeter_woofer_tweeter_hp"]["parameters"][
-        "freq"
-    ] = 1200.0
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_crossover_pair_mismatch" in _baseline_codes(graph)
-
-
-def test_baseline_role_chain_must_remain_grouped() -> None:
-    base = _active_baseline_yaml("stereo", 2)
-    payload = yaml.safe_load(base)
-    woofer_step = payload["pipeline"][2]
-    assert woofer_step["channels"] == [0, 2]
-    woofer_step["channels"] = [0]
-    payload["pipeline"].insert(
-        3,
-        {
-            "type": "Filter",
-            "channels": [2],
-            "names": list(woofer_step["names"]),
-        },
-    )
-
-    graph = classify_camilla_graph(
-        topology=_active_topology("stereo", "active_2_way"),
-        text=_dump_baseline(base, payload),
-    )
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_not_grouped" in _baseline_codes(graph)
-
-
-@pytest.mark.parametrize(
-    "channels",
-    [["0", "2"], [0.9, 2.9], [0, 0]],
-    ids=["quoted", "fractional", "duplicate"],
-)
-def test_baseline_grouped_chain_requires_exact_integer_channels(channels) -> None:
-    base = _active_baseline_yaml("stereo", 2)
-    payload = yaml.safe_load(base)
-    payload["pipeline"][2]["channels"] = channels
-
-    graph = classify_camilla_graph(
-        topology=_active_topology("stereo", "active_2_way"),
-        text=_dump_baseline(base, payload),
-    )
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_not_grouped" in _baseline_codes(graph)
-
-
-# --- PR-3: preference EQ rides at unity in the active baseline, pre-split ---
 
 @pytest.mark.parametrize(
     "layout,mode,way",
@@ -2322,13 +1697,8 @@ def test_baseline_grouped_chain_requires_exact_integer_channels(channels) -> Non
     ],
 )
 def test_baseline_with_preference_eq_stays_approved(layout, mode, way) -> None:
-    # Keystone (invariant 2), emitter-level: emit the real active baseline with a
-    # preference SHELF inserted pre-split, feed it back through the SAME classifier
-    # for the SAME topology -> still GRAPH_APPROVED_ACTIVE_RUNTIME. Adding EQ
-    # never breaks the protection contract. Cover stereo + 3-way because the
-    # classifier's per-output name collection gathers the pre-split [0,1] pref
-    # names into outputs 0/1 but not the right-channel/higher outputs — an
-    # asymmetry that only manifests beyond mono-2-way.
+    # Stereo and 3-way matter: the classifier puts the pre-split preference names on outputs
+    # 0 and 1 only, and that asymmetry does not show in mono 2-way.
     topology = _active_topology(layout, mode)
     prefs = (
         FilterSpec(name="pref_hs", biquad_type="Highshelf", freq=9000.0, gain=5.0),
@@ -2345,11 +1715,7 @@ def test_baseline_with_preference_eq_stays_approved(layout, mode, way) -> None:
 
 
 def test_baseline_preference_boost_rides_at_unity() -> None:
-    # Invariant 4 (emitter-side): a +N dB preference boost does not add hidden
-    # program attenuation. It rides at unity just like the stereo /sound path,
-    # while the active graph keeps it safe by placing EQ pre-split and preserving
-    # volume_limit 0.0. Tested with a SHELF because that was the easy-to-get-wrong
-    # bass/treble boost case.
+    # A boost adds no hidden attenuation; volume_limit 0.0 stays the clip guard.
     import re
 
     flat = _active_baseline_yaml("mono", 2)
@@ -2409,11 +1775,6 @@ def test_baseline_room_peqs_pre_split_and_boost_headroom_folds() -> None:
 
 
 def test_baseline_output_trim_folds_into_headroom_with_eq() -> None:
-    # output_trim_db (manual headroom + loudness match) folds into the SAME
-    # active_baseline_headroom gain, so the active path honours the household's
-    # loudness setting exactly like emit_sound_config. It applies
-    # ONLY when the profile has EQ (mirrors the stereo path): a flat profile
-    # plays at unity and ignores the trim.
     import re
 
     def _headroom_db(text: str) -> float:
@@ -2427,7 +1788,6 @@ def test_baseline_output_trim_folds_into_headroom_with_eq() -> None:
     prefs = (
         FilterSpec(name="pref_pk", biquad_type="Peaking", freq=2000.0, gain=2.0, q=1.0),
     )
-    # With EQ: -(0 baseline + 4 trim) = -4. Preference boosts ride at unity.
     with_eq = _active_baseline_yaml("mono", 2, preference_filters=prefs, output_trim_db=4.0)
     assert _headroom_db(with_eq) == -4.0
     assert _headroom_db(with_eq) <= 0.0
@@ -2435,13 +1795,8 @@ def test_baseline_output_trim_folds_into_headroom_with_eq() -> None:
         topology=_active_topology("mono", "active_2_way"), text=with_eq
     ).allowed is True
 
-    # Flat profile: the trim STILL applies, folded into the same always-present
-    # headroom gain. It used to be gated on the profile having active filters,
-    # which made the gain step by the whole trim the moment a band crossed the
-    # ±0.05 dB flat window — un-ducked, full-spectrum, mid-drag. A number that
-    # is always applied cannot do that. The user-visible trade is that a
-    # configured headroom trim now attenuates even with EQ flat; volume_limit
-    # remains the hard clip guard.
+    # The trim also applies with EQ flat. A trim gated on active filters would step the gain
+    # when a band crosses the ±0.05 dB flat window. volume_limit stays the clip guard.
     flat_no_trim = _active_baseline_yaml("mono", 2)
     flat_with_trim = _active_baseline_yaml("mono", 2, output_trim_db=4.0)
     assert _headroom_db(flat_with_trim) == -4.0
@@ -2449,8 +1804,6 @@ def test_baseline_output_trim_folds_into_headroom_with_eq() -> None:
 
 
 def test_baseline_preference_step_is_before_split_mixer() -> None:
-    # Invariant 5: the preference filter step is wired on the program channels
-    # strictly BEFORE the split mixer (pipeline index of pref step < Mixer step).
     yaml = _active_baseline_yaml(
         "mono",
         2,
@@ -2463,15 +1816,12 @@ def test_baseline_preference_step_is_before_split_mixer() -> None:
 
 
 def test_baseline_without_preference_eq_is_byte_identical() -> None:
-    # A household with no preference EQ emits nothing extra: the baseline is
-    # byte-for-byte the pre-PR-3 config.
     base = _active_baseline_yaml("mono", 2)
 
     assert _active_baseline_yaml("mono", 2, preference_filters=()) == base
 
 
 def test_an_all_flat_profile_still_emits_the_byte_identical_baseline() -> None:
-    """The durable path drops neutral bands — at the CALLER, not in the emitter."""
     from jasper.sound.profile import ParametricBand, SoundProfile, build_sound_filters
 
     flat = SoundProfile(
@@ -2496,11 +1846,8 @@ def test_the_emitter_emits_the_bands_it_is_given() -> None:
 
 
 def test_unparseable_active_candidate_is_rejected() -> None:
-    # A config that classifies as an active-speaker candidate (it names the split
-    # mixer) but is not parseable YAML must fail closed — never read as "safe" —
-    # with the precise camilla_yaml_unparseable code. classify_camilla_config_text
-    # keys on the mixer name, not a full parse, so a malformed body still reaches
-    # the runtime contract's own parse.
+    # The classifier keys on the mixer name, not on a full parse, so a malformed body reaches
+    # this contract's own parse.
     topology = _active_topology("mono", "active_2_way")
     text = "mixers:\n  split_active_2way:\nfilters: {unterminated\n"
 
@@ -2511,9 +1858,6 @@ def test_unparseable_active_candidate_is_rejected() -> None:
 
 
 def test_non_object_active_candidate_is_rejected() -> None:
-    # A candidate that parses but to a non-mapping (here a YAML list) fails closed
-    # with camilla_yaml_not_object — kept DISTINCT from the unparseable code so the
-    # caller can report which one fired.
     topology = _active_topology("mono", "active_2_way")
     text = "# split_active_2way\n- a\n- b\n"
 
@@ -2627,9 +1971,7 @@ def test_safe_graph_decision_preserves_approved_active_baseline(
 def test_safe_graph_decision_parks_active_topology_without_an_approved_graph(
     tmp_path: Path,
 ) -> None:
-    # #2135: a declared-but-uncommissioned roleful topology PARKS: the deploy
-    # succeeds, the speaker holds silence, and the operator gets the two exits
-    # instead of a blocker wall.
+    # The deploy succeeds and the speaker holds silence (#2135).
     topology = _active_topology("mono", "active_2_way")
     flat_path = tmp_path / "outputd-cutover.yml"
     flat_path.write_text(_flat_yaml(), encoding="utf-8")
@@ -2646,11 +1988,9 @@ def test_safe_graph_decision_parks_active_topology_without_an_approved_graph(
     assert decision.status == PARKED_MUTED_STATUS
     assert decision.ok is True
     assert decision.selected_config_path == str(parked_path)
-    # The flat graph the box was running stays refused — parking is an added
-    # third option, never a relaxation of the roleful/flat refusal.
+    # Parking does not relax the refusal of a flat graph for a roleful topology.
     assert decision.current_graph is not None
     assert decision.current_graph.allowed is False
-    # No blocker wall on the parked path; the CLI prints the two exits instead.
     assert decision.issues == ()
 
 
@@ -2756,72 +2096,44 @@ def test_preserve_current_uses_exact_persisted_boot_snapshot(
     assert statefile.read_bytes() == statefile_after_proof
 
 
-# --------------------------------------------------------------------------- #
-# L0 verdict: a flat full-range *program* graph is illegal when the saved
-# topology assigns a protected tweeter role. This is the shared topology
-# predicate; the refuse POLICY lives at the callers (graph_carrier raises
-# CarrierCannotHostEq, correction raises CorrectionRuntimeSafetyError), pinned
-# by tests in test_sound_graph_carrier.py / test_correction_*.py /
-# test_multiroom_leader_config.py.
-# --------------------------------------------------------------------------- #
+# A flat full-range graph must not reach a protected tweeter. This is the shared predicate;
+# its callers own the refusal policy.
 
 
-def test_flat_program_graph_blocked_for_stereo_active_tweeter() -> None:
-    block = flat_program_graph_block(_active_topology("stereo", "active_2_way"))
+@pytest.mark.parametrize("layout", ["mono", "stereo"])
+def test_flat_program_graph_blocked_for_an_active_tweeter(layout: str) -> None:
+    block = flat_program_graph_block(_active_topology(layout, "active_2_way"))
     assert block is not None
     code, detail = block
     assert code == FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER
-    # The reason names the protected output(s) so callers surface an honest hint.
     assert "tweeter" in detail
 
 
-def test_flat_program_graph_blocked_for_mono_active_tweeter() -> None:
-    assert (
-        flat_program_graph_blocked_reason(_active_topology("mono", "active_2_way"))
-        is not None
-    )
-
-
 def test_flat_program_graph_allowed_for_full_range_stereo() -> None:
-    # The common passive-stereo speaker: no protected tweeter -> not blocked.
-    assert flat_program_graph_blocked_reason(_full_range_stereo()) is None
+    assert flat_program_graph_block(_full_range_stereo()) is None
 
 
 def test_flat_program_graph_is_blocked_for_unconfigured_topology() -> None:
-    assert flat_program_graph_block(_topology([])) == (
-        FLAT_PROGRAM_GRAPH_UNCONFIGURED,
-        "no speaker layout is configured",
-    )
-    assert flat_program_graph_blocked_reason(_topology([])) == (
-        "no speaker layout is configured"
-    )
+    block = flat_program_graph_block(_topology([]))
+    assert block is not None and block[0] == FLAT_PROGRAM_GRAPH_UNCONFIGURED
 
 
 def test_flat_program_graph_is_blocked_for_subwoofer_only_topology() -> None:
-    # Flat DAC playback requires an explicit passive main layout, not merely a
-    # topology without a protected tweeter.
-    assert flat_program_graph_blocked_reason(_subwoofer_topology()) is not None
+    # Flat playback needs an explicit passive main layout, not just no protected tweeter.
+    block = flat_program_graph_block(_subwoofer_topology())
+    assert block is not None and block[0] == FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED
 
 
 def test_flat_program_graph_fail_closed_on_corrupt_topology(
     tmp_path: Path, monkeypatch
 ) -> None:
-    # Fail-closed: an unreadable/corrupt saved topology blocks (returns a reason)
-    # rather than raising or reading "safe", so a caller can never emit a flat
-    # graph over a topology it could not load.
     corrupt = tmp_path / "output_topology.json"
     corrupt.write_text("{not valid json", encoding="utf-8")
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(corrupt))
 
-    assert flat_program_graph_blocked_reason() is not None
+    block = flat_program_graph_block()
+    assert block is not None and block[0] == FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED
 
-
-# --- Slice 2 keystone (invariant 3): the driver-domain-only follower graph ----
-# Relocating Layer A onto a follower (channel-select prefix instead of the
-# program-domain headroom/EQ) re-proves as its own allowed classification, and
-# the verifier still REJECTS the ways it can be made unsafe. emitter<->verifier
-# stay independent: the emitter writes the graph, the classifier re-derives the
-# verdict from the text.
 
 _DRIVER_DOMAIN_CASES = [
     (layout, way, channel)
@@ -2997,12 +2309,7 @@ def test_driver_domain_rejects_missing_channel_select() -> None:
 
 
 def test_driver_domain_not_persistable_as_solo_fallback(tmp_path: Path) -> None:
-    # Slice 2 does NOT wire the driver-domain graph into safe_graph_for_current_topology
-    # selection (that is Slice 3, gated by S0-sync). Even when a driver-domain graph is
-    # the current/preferred candidate for a roleful solo topology, the selector never
-    # persists it as a deploy/restart fallback — keeps invariant 7 (no new solo
-    # selection path). The box parks: whatever the selector picks, it is not the
-    # driver-domain config.
+    # A follower graph must never become the deploy or restart fallback of a solo speaker.
     config = tmp_path / "follower.yml"
     config.write_text(_driver_domain_yaml("mono", 2), encoding="utf-8")
     parked = tmp_path / "active_speaker_parked.yml"
@@ -3018,14 +2325,9 @@ def test_driver_domain_not_persistable_as_solo_fallback(tmp_path: Path) -> None:
     assert decision.selected_config_path == str(parked)
 
 
-# --- Stage B: camilla#1 program bake — File-sink verifier exemption -----------
-# The active-leader's program-domain bake (Layer B/C + headroom, File->SNAPFIFO,
-# no Layer A) is SAFE regardless of speaker topology — no DAC is attached, so no
-# driver can be over-driven. The exemption keys STRICTLY on devices.playback.type
-# == File (via the shared playback_is_pipe parser), never on the source marker;
-# the dangerous direction (a flat ALSA-sink graph reaching the DAC under a
-# roleful topology) stays blocked. emitter<->verifier stay independent: the
-# emitter writes the graph, the classifier re-derives the verdict from the text.
+# The program bake has no DAC attached, so no topology can make it over-drive a driver. The
+# exemption keys on the File sink, never on the source marker: a flat ALSA graph for a
+# roleful topology stays blocked.
 
 
 def _program_bake_yaml(**kw) -> str:
@@ -3050,9 +2352,7 @@ _ALSA_PLAYBACK_BLOCK = (
 
 
 def _swap_file_sink_for_alsa(text: str) -> str:
-    # The verifier re-derives its verdict from the text; flipping ONLY the
-    # playback sink (File -> Alsa) is the minimal mutation that turns the safe
-    # pipe bake into the dangerous full-range-to-DAC graph.
+    # The smallest change that turns the safe pipe bake into full range at the DAC.
     assert _FILE_PLAYBACK_BLOCK in text
     return text.replace(_FILE_PLAYBACK_BLOCK, _ALSA_PLAYBACK_BLOCK, 1)
 
@@ -3064,9 +2364,6 @@ def _swap_file_sink_for_alsa(text: str) -> str:
     ("stereo", "active_3_way"),
 ])
 def test_program_bake_allowed_even_under_tweeter_topology(layout, mode) -> None:
-    # POSITIVE round-trip: the emitted bake, fed back through the verifier,
-    # classifies allowed under a ROLEFUL tweeter topology — the File sink makes
-    # it safe by construction.
     topology = _active_topology(layout, mode)
     graph = classify_camilla_graph(topology=topology, text=_program_bake_yaml())
     assert graph.allowed, graph.issues
@@ -3075,10 +2372,7 @@ def test_program_bake_allowed_even_under_tweeter_topology(layout, mode) -> None:
 
 
 def test_program_bake_is_file_shaped_no_layer_a_rate_adjust_off() -> None:
-    # The bake the verifier exempts is a File/pipe sink, has NO Layer A, and runs
-    # rate_adjust off — the three properties that make the exemption sound. (Full
-    # parsed-shape coverage lives in test_active_speaker_program_bake.py; here we
-    # keep the file's no-yaml string idiom.)
+    # These properties make the File-sink exemption sound.
     text = _program_bake_yaml()
     assert "    type: File\n" in text
     assert "enable_rate_adjust: false" in text
@@ -3087,10 +2381,6 @@ def test_program_bake_is_file_shaped_no_layer_a_rate_adjust_off() -> None:
 
 
 def test_program_bake_alsa_sink_under_tweeter_topology_still_blocked() -> None:
-    # NEGATIVE: the dangerous direction stays blocked. A flat ALSA-sink graph
-    # (full-range to the DAC) under a tweeter topology is full-range-to-tweeter
-    # and the existing tweeter guard must still fire. The File-sink exemption is
-    # narrow and additive — it does NOT weaken the ALSA-sink block.
     topology = _active_topology("mono", "active_2_way")
     alsa_flat = _swap_file_sink_for_alsa(_program_bake_yaml())
     graph = classify_camilla_graph(topology=topology, text=alsa_flat)
@@ -3101,9 +2391,6 @@ def test_program_bake_alsa_sink_under_tweeter_topology_still_blocked() -> None:
 
 
 def test_program_bake_exemption_keys_on_file_not_marker() -> None:
-    # The exemption keys STRICTLY on playback.type == File, never on the source
-    # marker. An ALSA-sink graph still carrying the program-bake `# Source:`
-    # marker is NOT exempted — it stays blocked under a tweeter topology.
     topology = _active_topology("mono", "active_2_way")
     marker_but_alsa = _swap_file_sink_for_alsa(_program_bake_yaml())
     assert f"# Source: {ACTIVE_PROGRAM_BAKE_SOURCE}" in marker_but_alsa
@@ -3112,9 +2399,7 @@ def test_program_bake_exemption_keys_on_file_not_marker() -> None:
 
 
 def test_program_bake_source_marker_matches_verifier() -> None:
-    # The cross-module routing contract: the emitter's `# Source:` header must be
-    # the exact string the verifier (via classify_camilla_config_text) keys on to
-    # route the bake to the flat program lane, or the exemption never fires.
+    # The verifier routes on this exact header; with any other text the exemption never fires.
     text = _program_bake_yaml()
     source_line = next(
         line for line in text.splitlines() if line.startswith("# Source:")
@@ -3123,8 +2408,6 @@ def test_program_bake_source_marker_matches_verifier() -> None:
 
 
 def test_program_bake_safe_with_no_topology_configured() -> None:
-    # An unconfigured topology (no roleful outputs) is the common solo case; the
-    # bake is allowed there too (still a pipe, still no DAC).
     topology = OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
@@ -3146,12 +2429,8 @@ def test_program_bake_safe_with_no_topology_configured() -> None:
 
 
 def test_program_bake_not_selectable_as_solo_graph(tmp_path: Path) -> None:
-    # The exemption makes the bake SAFE (no DAC to over-drive) but it is NOT a
-    # selectable speaker output graph: its File sink feeds the snapserver FIFO,
-    # not the DAC, so the solo selector must never preserve it (that would leave a
-    # solo speaker silent). Wiring camilla#1 is a later Stage-B slice; this PR
-    # ships the emit + verifier only. The flat fallback points at a missing path
-    # so the ONLY way this could pass is the (wrong) preserve_current branch.
+    # The bake feeds the snapserver FIFO, not the DAC, so it would leave a solo speaker silent.
+    # The flat path is missing, so only a wrong preserve_current could select the bake.
     topology = _full_range_mono()
     config = tmp_path / "grouping_leader.yml"
     config.write_text(_program_bake_yaml(), encoding="utf-8")
@@ -3166,15 +2445,11 @@ def test_program_bake_not_selectable_as_solo_graph(tmp_path: Path) -> None:
     assert decision.status != "preserve_current"
 
 
-# --- #2135: the PARKED graph — the third statefile-seeding outcome ------------
-# A roleful/protected topology with no approved graph parks: a DAC-less,
-# all-muted graph that lets the deploy finish while the speaker holds silence.
-# These pin the two independent silence proofs (File sink, per-output hard mute)
-# and the decision matrix around it.
+# A roleful topology with no approved graph parks (#2135). The parked graph has two
+# independent proofs of silence: a File sink and a hard mute on each output.
 
 
 def _innomaker_active_2way() -> OutputTopology:
-    """The jts5 shape from #2135: mono active 2-way on the InnoMaker."""
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
@@ -3230,12 +2505,11 @@ def test_parked_graph_mutes_every_output_and_never_touches_a_dac(
     assert graph.classification == GRAPH_PARKED_ALL_MUTED
 
     payload = yaml.safe_load(text)
-    # Silence proof 1: no DAC is attached at all.
+    # Proof 1: no DAC is attached.
     assert payload["devices"]["playback"]["type"] == "File"
     assert payload["devices"]["playback"]["filename"] == "/dev/null"
     assert payload["devices"]["playback"]["channels"] == expected_outputs
-    # Silence proof 2: every output is a boolean hard mute, and the mixer feeds
-    # it at the -120 dB floor so a defeated mute is still inaudible.
+    # Proof 2: a hard mute, fed at the -120 dB floor so a defeated mute is still inaudible.
     filters = payload["filters"]
     assert len(filters) == expected_outputs
     for index in range(expected_outputs):
@@ -3245,20 +2519,18 @@ def test_parked_graph_mutes_every_output_and_never_touches_a_dac(
     for dest in payload["mixers"]["parked_silence"]["mapping"]:
         for source in dest["sources"]:
             assert source["gain"] == STARTUP_MUTE_GAIN_DB
-    # Nothing is claimed beyond silence: no crossover, no protective HP.
     assert not any("crossover" in name or "_hp" in name for name in filters)
     # The project volume ceiling is untouched.
     assert payload["devices"]["volume_limit"] == 0.0
 
 
 def _reserialise_parked(text: str, payload: dict) -> str:
-    """Re-serialise a mutated parked payload KEEPING the `# Source:` header."""
+    """``yaml.safe_dump`` drops the ``# Source:`` header that the classifier reads."""
     header = text.split("\ndevices:", 1)[0]
     return header + "\n" + yaml.safe_dump(payload, sort_keys=False)
 
 
 def test_parked_verifier_refuses_an_unmuted_route() -> None:
-    """MUTATION: unmute one output and the verifier must refuse the graph."""
     topology = _active_topology("mono", "active_2_way")
     text, graph = build_parked_muted_graph(topology)
     assert graph.allowed is True
@@ -3276,7 +2548,6 @@ def test_parked_verifier_refuses_an_unmuted_route() -> None:
 
 
 def test_parked_verifier_refuses_a_dac_sink() -> None:
-    """MUTATION: repoint the sink at a DAC and the verifier must refuse."""
     topology = _active_topology("mono", "active_2_way")
     text, _graph = build_parked_muted_graph(topology)
 
@@ -3297,7 +2568,6 @@ def test_parked_verifier_refuses_a_dac_sink() -> None:
 
 
 def test_parked_verifier_refuses_a_second_mixer_after_the_mutes() -> None:
-    """MUTATION: a trailing Mixer could re-route around the mutes — refuse it."""
     topology = _active_topology("mono", "active_2_way")
     text, _graph = build_parked_muted_graph(topology)
 
@@ -3313,7 +2583,6 @@ def test_parked_verifier_refuses_a_second_mixer_after_the_mutes() -> None:
 
 
 def test_parked_verifier_refuses_a_graph_narrower_than_the_topology() -> None:
-    """MUTATION: drop the tweeter's output and the declared driver is uncovered."""
     topology = _active_topology("mono", "active_2_way")
     text, _graph = build_parked_muted_graph(topology)
 
@@ -3331,11 +2600,10 @@ def test_parked_verifier_refuses_a_graph_narrower_than_the_topology() -> None:
 
 
 def test_parked_emitter_gate_refuses_before_the_graph_leaves_the_emitter() -> None:
-    """The emitter's own gate is the FIRST of the two independent proofs."""
     from jasper.active_speaker.camilla_yaml.gates import _assert_parked_outputs_muted
 
     text, _graph = build_parked_muted_graph(_active_topology("mono", "active_2_way"))
-    _assert_parked_outputs_muted(yaml.safe_load(text), 2)  # the real graph passes
+    _assert_parked_outputs_muted(yaml.safe_load(text), 2)
 
     with pytest.raises(ActiveSpeakerConfigError, match="left outputs unmuted"):
         _assert_parked_outputs_muted(yaml.safe_load(text.replace("mute: true", "mute: false")), 2)
@@ -3344,7 +2612,7 @@ def test_parked_emitter_gate_refuses_before_the_graph_leaves_the_emitter() -> No
 def test_parked_statefile_write_reproves_and_survives_volume_and_restart(
     tmp_path: Path,
 ) -> None:
-    """Invariant: the mute is STRUCTURAL — in the config, not in the statefile."""
+    """The mute is a filter in the config, not a volume slot in the statefile."""
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"
     statefile = tmp_path / "outputd-statefile.yml"
@@ -3367,11 +2635,9 @@ def test_parked_statefile_write_reproves_and_survives_volume_and_restart(
 
     persisted = yaml.safe_load(statefile.read_text(encoding="utf-8"))
     assert persisted["config_path"] == str(parked_path)
-    # The statefile is fully UNMUTED at 0 dB — the loudest state it can express.
+    # Unmuted at 0 dB: the loudest state that the statefile can express.
     assert persisted["mute"] == [False, False]
     assert persisted["volume"] == [0.0, 0.0]
-    # The graph CamillaDSP reloads from that statefile is still silent, because
-    # the mute is a pipeline filter parameter, not a runtime volume slot.
     reloaded = classify_camilla_graph(
         topology=topology,
         text=parked_path.read_text(encoding="utf-8"),
@@ -3384,7 +2650,6 @@ def test_parked_statefile_write_reproves_and_survives_volume_and_restart(
 def test_parked_statefile_write_repairs_a_missing_parked_config(
     tmp_path: Path,
 ) -> None:
-    """A statefile already pointing at a deleted parked config is repaired."""
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"
     statefile = tmp_path / "outputd-statefile.yml"
@@ -3396,11 +2661,9 @@ def test_parked_statefile_write_repairs_a_missing_parked_config(
         parked_config_path=parked_path,
         **_write_authority(tmp_path),
     )
-    # Statefile already correct, so nothing to rewrite there...
     assert apply_safe_graph_decision_to_statefile(
         decision, statefile_path=statefile, topology=topology
     ) is False
-    # ...but the config itself was materialised anyway.
     assert parked_path.exists()
 
 
@@ -3408,7 +2671,7 @@ def test_parked_write_refuses_a_config_camilladsp_rejects(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """An unloadable parked graph degrades back to BLOCKED, never to a crash loop."""
+    """A graph that CamillaDSP cannot load would put it in a crash loop."""
     from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
     import jasper.camilla.apply as dsp_apply_mod
 
@@ -3446,7 +2709,6 @@ def test_parked_write_refuses_a_config_camilladsp_rejects(
 def test_passive_topology_still_takes_the_flat_cutover_not_parked(
     tmp_path: Path,
 ) -> None:
-    """Decision matrix row 1 is unchanged: passive selects flat, never parked."""
     flat_path = tmp_path / "outputd-cutover.yml"
     flat_path.write_text(_flat_yaml(), encoding="utf-8")
 
@@ -3470,7 +2732,6 @@ def test_parked_graph_is_not_an_outputd_endpoint() -> None:
 def test_active_graph_is_parked_reads_provenance_not_the_filename(
     tmp_path: Path,
 ) -> None:
-    """The /state reporting predicate keys on content, not on the name."""
     text, _graph = build_parked_muted_graph(_active_topology("mono", "active_2_way"))
     renamed = tmp_path / "something_else.yml"
     renamed.write_text(text, encoding="utf-8")
@@ -3483,11 +2744,7 @@ def test_active_graph_is_parked_reads_provenance_not_the_filename(
     assert active_graph_is_parked(None) is False
 
 
-# --- #2135 panel round: exit B, and the pipeline exactness the panel escaped --
-
-
 def test_explicit_passive_layout_exits_the_parked_reset_state(tmp_path: Path) -> None:
-    """A later passive choice must exit reset's unconfigured parked state."""
     parked_path = tmp_path / "active_speaker_parked.yml"
     text, graph = build_parked_muted_graph(
         _active_topology("mono", "active_2_way"), config_path=parked_path
@@ -3497,8 +2754,6 @@ def test_explicit_passive_layout_exits_the_parked_reset_state(tmp_path: Path) ->
     flat_path = tmp_path / "outputd-cutover.yml"
     flat_path.write_text(_flat_yaml(), encoding="utf-8")
 
-    # Reset has already parked the box. The household now saves an explicit
-    # passive layout; the old parked graph must not be preserved.
     decision = safe_graph_for_current_topology(
         _full_range_stereo(),
         current_config_path=parked_path,
@@ -3514,7 +2769,6 @@ def test_explicit_passive_layout_exits_the_parked_reset_state(tmp_path: Path) ->
     ("label", "mutate", "code"),
     [
         (
-            # Panel M4: a +240 dB Gain appended as an extra pipeline step.
             "gain_appended_as_extra_step",
             lambda p: (
                 p["filters"].__setitem__(
@@ -3527,9 +2781,7 @@ def test_explicit_passive_layout_exits_the_parked_reset_state(tmp_path: Path) ->
             "parked_graph_pipeline_shape",
         ),
         (
-            # Panel M13: the same gain injected INTO the mute step's names list.
-            # CamillaDSP applies a step's filters in order, so a gain listed
-            # after the mute re-amplifies the muted channel.
+            # CamillaDSP runs a step's filters in order, so a gain after the mute re-amplifies it.
             "gain_injected_after_the_mute_in_one_step",
             lambda p: (
                 p["filters"].__setitem__(
@@ -3542,7 +2794,7 @@ def test_explicit_passive_layout_exits_the_parked_reset_state(tmp_path: Path) ->
             "parked_graph_pipeline_shape",
         ),
         (
-            # Panel M15: a Dither step GENERATES signal into a muted channel.
+            # A Dither step generates signal into a muted channel.
             "dither_appended_generates_signal",
             lambda p: (
                 p["filters"].__setitem__(
@@ -3573,7 +2825,6 @@ def test_parked_verifier_admits_nothing_after_the_mutes(
     mutate,
     code: str,
 ) -> None:
-    """F3: the pipeline must be EXHAUSTIVELY the parked shape."""
     topology = _active_topology("mono", "active_2_way")
     text, base = build_parked_muted_graph(topology)
     assert base.allowed is True
@@ -3592,7 +2843,6 @@ def test_parked_decision_emits_no_event_until_something_is_written(
     tmp_path: Path,
     caplog,
 ) -> None:
-    """n1: read-only callers must not log `decision=parked_muted`."""
     import logging
 
     topology = _active_topology("mono", "active_2_way")
@@ -3614,8 +2864,7 @@ def test_parked_decision_emits_no_event_until_something_is_written(
         apply_safe_graph_decision_to_statefile(
             decision, statefile_path=statefile, topology=topology
         )
-    # Asserted as a LITERAL, not derived from PARKED_MUTED_STATUS: see the
-    # comment on the same pin below.
+    # A literal, not PARKED_MUTED_STATUS: journal greps depend on this value.
     assert event_fields(caplog, "active_speaker.runtime_graph")["decision"] == "parked_muted"
 
 
@@ -3623,7 +2872,6 @@ def test_parked_materialise_is_a_noop_when_the_bytes_already_match(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """n2: no new inode and no `camilladsp --check` subprocess in steady state."""
     import jasper.camilla.apply as dsp_apply_mod
 
     topology = _active_topology("mono", "active_2_way")
@@ -3681,7 +2929,6 @@ def _topology_with_unmuted_tweeter() -> OutputTopology:
 def test_parked_path_reports_each_topology_issue_exactly_once(
     tmp_path: Path,
 ) -> None:
-    """n5, re-aimed by #2145: report the blocker ONCE, on the path now taken."""
     broken = _topology_with_unmuted_tweeter()
     decision = safe_graph_for_current_topology(
         broken,
@@ -3692,17 +2939,12 @@ def test_parked_path_reports_each_topology_issue_exactly_once(
 
     assert decision.status == PARKED_MUTED_STATUS
     codes = collections.Counter(issue["code"] for issue in decision.issues)
-    # Reported, because parking past a blocker must not be silent...
     assert codes["tweeter_must_start_muted"] == 1
-    # ...and reported ONCE: the parked verifier re-runs `classify_camilla_graph`,
-    # which re-prepends the identical `contract.issues`, so a naive union would
-    # print the blocker twice in the install transcript.
+    # Once: the parked verifier prepends the same contract issues a second time.
     assert len(decision.issues) == len(set(
         (issue["code"], issue["message"]) for issue in decision.issues
     ))
-    # The parked decision carries ONLY the topology blockers it declined to
-    # refuse on — not the "no candidate at this path" noise a parked box is
-    # expected to produce.
+    # A parked box is expected to have no candidate graph, so that issue is noise here.
     assert "bass_extension_snapshot_unstable" not in codes
 
 
@@ -3710,13 +2952,11 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The blocked branch's dedupe survives #2145 on the path that still reaches it."""
     from jasper.active_speaker import camilla_yaml
 
     real_emit = camilla_yaml.emit_active_speaker_parked_config
 
     def _too_narrow(*, output_count: int, topology_id: str) -> str:
-        # One output for a 2-way topology that assigns two.
         return real_emit(output_count=1, topology_id=topology_id)
 
     monkeypatch.setattr(
@@ -3733,23 +2973,18 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
 
     assert decision.status == "blocked"
     codes = collections.Counter(issue["code"] for issue in decision.issues)
-    # An unsafe parked graph is refused by its own structural blocker...
     assert codes["parked_graph_width_too_narrow"] == 1
-    # ...and the topology blocker it carries alongside is still printed ONCE.
     assert codes["tweeter_must_start_muted"] == 1
     assert not (tmp_path / "active_speaker_parked.yml").exists()
 
 
-# --- #2145: a topology blocker cannot make the PARKED graph unsafe -----------
-#
-# The four-shape matrix from the issue. Row 2 is the fix; the other three are
-# the guard that the exemption did not widen past it.
+# A topology blocker cannot make the parked graph unsafe (#2145). Each other graph class
+# still refuses it.
 
 
 def test_blocker_bearing_roleful_draft_parks_instead_of_blocking(
     tmp_path: Path,
 ) -> None:
-    """#2145 row 2: a savable mid-edit draft no longer aborts every deploy."""
     topology = _active_topology("mono", "active_2_way")
     draft = replace(
         topology,
@@ -3773,7 +3008,6 @@ def test_blocker_bearing_roleful_draft_parks_instead_of_blocking(
     ]
 
     _text, parked_graph = build_parked_muted_graph(draft)
-    # The structural proof passes: the blocker never touched it.
     assert parked_graph.classification == GRAPH_PARKED_ALL_MUTED
     assert parked_graph.allowed is True
 
@@ -3786,14 +3020,12 @@ def test_blocker_bearing_roleful_draft_parks_instead_of_blocking(
 
     assert decision.status == PARKED_MUTED_STATUS
     assert decision.ok is True
-    # Loud, not silent: the deploy proceeds AND the blocker is reported.
     assert [issue["code"] for issue in decision.issues] == [
         "physical_output_unassigned"
     ]
 
 
 def test_parked_exemption_is_scoped_to_the_parked_verdict(tmp_path: Path) -> None:
-    """#2145 rows 3+4: every other graph class still refuses a topology blocker."""
     broken = _topology_with_unmuted_tweeter()
 
     flat = classify_camilla_graph(topology=broken, text=_flat_yaml())
@@ -3809,7 +3041,6 @@ def test_parked_exemption_is_scoped_to_the_parked_verdict(tmp_path: Path) -> Non
     assert active.classification != GRAPH_PARKED_ALL_MUTED
     assert active.allowed is False
 
-    # And an unknown/custom graph stays refused too.
     unknown = classify_camilla_graph(
         topology=broken, text="devices:\n  volume_limit: 0.0\n"
     )
@@ -3819,7 +3050,7 @@ def test_parked_exemption_is_scoped_to_the_parked_verdict(tmp_path: Path) -> Non
 def test_parked_exemption_still_refuses_the_graphs_own_blockers(
     tmp_path: Path,
 ) -> None:
-    """#2145: only TOPOLOGY issues are exempt; the graph's own text still gates."""
+    """Only topology issues are exempt: a positive volume_limit still refuses the graph."""
     text, clean = build_parked_muted_graph(_active_topology("mono", "active_2_way"))
     assert clean.allowed is True
     assert text is not None
@@ -3827,14 +3058,12 @@ def test_parked_exemption_still_refuses_the_graphs_own_blockers(
     tampered = text.replace("volume_limit: 0.0", "volume_limit: 6.0")
     assert tampered != text
 
-    # Clean topology: refused by the graph's own blocker alone.
     graph = classify_camilla_graph(
         topology=_active_topology("mono", "active_2_way"), text=tampered
     )
     assert graph.allowed is False
     assert "volume_limit_positive" in {issue["code"] for issue in graph.issues}
 
-    # Blocker-bearing topology: still refused — the exemption never reaches it.
     graph = classify_camilla_graph(
         topology=_topology_with_unmuted_tweeter(), text=tampered
     )
@@ -3845,12 +3074,9 @@ def test_parked_exemption_still_refuses_the_graphs_own_blockers(
 def test_parked_graph_claiming_the_marker_but_failing_its_proof_is_refused(
     tmp_path: Path,
 ) -> None:
-    """#2145: the exemption keys on the PROOF, never on the claimed source marker."""
     text, _clean = build_parked_muted_graph(_active_topology("mono", "active_2_way"))
     assert text is not None
-    # Tampered as TEXT, not via a yaml round-trip: the source marker is a
-    # comment, and re-dumping the parsed document would drop it, so the graph
-    # would stop claiming to be parked and the test would prove nothing.
+    # Edited as text: a YAML round trip drops the source marker, which is a comment.
     tampered = text.replace(
         "\nmixers:",
         "\n  loud:\n"
@@ -3864,10 +3090,7 @@ def test_parked_graph_claiming_the_marker_but_failing_its_proof_is_refused(
         topology=_topology_with_unmuted_tweeter(), text=tampered
     )
 
-    # It still CLAIMS to be parked...
     assert graph.camilla_classification == CAMILLA_CLASS_ACTIVE_PARKED
-    # ...but the proof fails, so the verdict is UNSAFE and the exemption — which
-    # keys on the verdict — never applies.
     assert graph.classification == GRAPH_UNSAFE
     assert graph.allowed is False
 
@@ -3876,7 +3099,6 @@ def test_blocker_bearing_box_actually_writes_the_parked_statefile(
     tmp_path: Path,
     caplog,
 ) -> None:
-    """#2145 end to end: the write-time re-proof clears too, and it logs."""
     import logging
 
     draft = _topology_with_unmuted_tweeter()
@@ -3898,37 +3120,22 @@ def test_blocker_bearing_box_actually_writes_the_parked_statefile(
 
     assert parked_path.exists()
     assert read_camilla_statefile_config_path(statefile) == str(parked_path)
-    # The stable observability line still fires for the newly-reachable state.
-    # Asserted as a LITERAL, not f-string-composed from the constant: the point
-    # of a stable `event=` line is that operators and journal greps depend on
-    # the exact bytes, so renaming `PARKED_MUTED_STATUS` must break this test
-    # rather than silently rename the log contract along with it.
+    # A literal, not PARKED_MUTED_STATUS: journal greps depend on this value.
     assert event_fields(caplog, "active_speaker.runtime_graph")["decision"] == "parked_muted"
-    # The written graph is genuinely all-muted and DAC-less.
     written = yaml.safe_load(parked_path.read_text(encoding="utf-8"))
     assert written["devices"]["playback"]["type"] == "File"
 
 
-#: The exact canonicalizer expressions the six production call sites may pass,
-#: as ``ast.unparse`` renders them. An ALLOWLIST, not a substring match: the
-#: earlier "the expression mentions ``canonicalize_raw``" rule accepted any
-#: object at all that happened to have an attribute by that name, so wiring a
-#: site to ``_LegacyPort().canonicalize_raw`` returning its argument unchanged
-#: — the exact bug, restored on a production path — passed silently.
-#:
-#: Adding a call site therefore fails this test until its expression is added
-#: here. That friction is the point: a new caller of the live-graph boundary is
-#: exactly the change that should get a human read.
+#: The expressions that a boundary call site may pass, as ``ast.unparse`` renders them. A
+#: substring match on the method name would also accept an identity canonicalizer. A new
+#: call site needs a human read before it goes in here.
 _ALLOWED_CANONICALIZERS = frozenset({
-    # Bound straight to CamillaController.normalize_config_raw (ReadConfig).
     "lambda raw: controller.normalize_config_raw(raw, best_effort=False)",
     "lambda raw: cam.normalize_config_raw(raw, best_effort=False)",
 })
 
 
 def test_every_boundary_call_site_canonicalizes_through_camilladsp() -> None:
-    """No caller may pass an identity canonicalizer."""
-
     repo_root = Path(__file__).resolve().parent.parent
     call_sites: list[tuple[str, str]] = []
     for path in sorted((repo_root / "jasper").rglob("*.py")):
@@ -3966,20 +3173,9 @@ def test_every_boundary_call_site_canonicalizes_through_camilladsp() -> None:
         )
 
 
-# --------------------------------------------------------------------------
-# Fingerprint losslessness.
-#
-# Until this PR the live comparison never matched on hardware, so how faithful
-# `_normalized_graph_fingerprint` was gated nothing. Now it is the only thing
-# between a mis-loaded graph and the drivers: the boundary decides "running
-# graph == selected file" by comparing two of these digests and nothing else.
-# A digest that quietly ignores any part of the graph therefore declares a
-# graph safe that is not — a bypassed tweeter high-pass being the sharp case.
-#
-# Nothing pinned that. A reviewer made the digest drop `bypassed` and the
-# boundary suite stayed green, because both sides of every comparison lost the
-# same key. Sweeping ONE side is what makes the loss visible.
-# --------------------------------------------------------------------------
+# The boundary decides "running graph == selected file" from two of these digests and nothing
+# else. A key that the digest ignores can hide a bypassed tweeter high-pass. Change one side
+# only: a loss on both sides does not show.
 
 _READBACK_FIXTURE = (
     Path(__file__).parent
@@ -3990,8 +3186,6 @@ _READBACK_FIXTURE = (
 
 
 def _graph_key_paths(node: object, prefix: tuple = ()) -> list[tuple]:
-    """Every addressable path in a parsed graph, dict keys and list indices."""
-
     found: list[tuple] = []
     if isinstance(node, dict):
         for key, value in node.items():
@@ -4024,8 +3218,6 @@ def _replacing(node: object, path: tuple, value: object) -> object:
 
 
 def _perturbed(value: object) -> object:
-    """A definitely-different value of a shape the graph could really hold."""
-
     if value is None:
         return False
     if isinstance(value, bool):
@@ -4038,13 +3230,10 @@ def _perturbed(value: object) -> object:
 
 
 def test_graph_fingerprint_notices_every_dropped_key() -> None:
-    """Deleting ANY key from a real CamillaDSP readback changes the digest."""
-
     text = _READBACK_FIXTURE.read_text(encoding="utf-8")
     parsed = yaml.safe_load(text)
     baseline = _normalized_graph_fingerprint(text)
-    # Non-vacuity: the digest must exist and must be reproducible from the
-    # re-serialized parse, otherwise every assertion below compares None.
+    # Without this, each assertion below could compare None with None.
     assert baseline is not None
     assert _normalized_graph_fingerprint(yaml.safe_dump(parsed, sort_keys=True)) == (
         baseline
@@ -4068,8 +3257,6 @@ def test_graph_fingerprint_notices_every_dropped_key() -> None:
 
 
 def test_graph_fingerprint_notices_every_changed_leaf() -> None:
-    """Changing ANY leaf value in a real readback changes the digest."""
-
     text = _READBACK_FIXTURE.read_text(encoding="utf-8")
     parsed = yaml.safe_load(text)
     baseline = _normalized_graph_fingerprint(text)
@@ -4109,8 +3296,6 @@ async def test_live_boundary_refuses_a_lone_bypassed_divergence(
     bypass_the_running_graph: bool,
     expected_allowed: bool,
 ) -> None:
-    """One bypassed pipeline step is enough to make the boundary refuse."""
-
     topology = _active_topology("mono", "active_2_way")
     text = _active_baseline_yaml("mono", 2)
     authority = _persisted_boundary(tmp_path, topology=topology, graph_text=text)
@@ -4132,9 +3317,6 @@ async def test_live_boundary_refuses_a_lone_bypassed_divergence(
     assert graph.allowed is expected_allowed
     if not expected_allowed:
         assert "does not match" in graph.issues[0]["message"]
-
-
-# --- #2814: an approved graph needs confirmed roleful identity ---------------
 
 
 @pytest.mark.parametrize(
@@ -4169,7 +3351,7 @@ def test_applied_baseline_is_selected_without_channel_identity(
 def test_a_proved_statefile_is_stamped_with_the_topology_behind_it(
     tmp_path: Path,
 ) -> None:
-    """The statefile half of jasper-camilla's startup gate (#4416 R8)."""
+    """The statefile half of jasper-camilla's startup gate."""
 
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"
@@ -4222,9 +3404,8 @@ def test_a_statefile_write_that_fails_leaves_the_old_proof_in_place(
         decision, statefile_path=statefile, topology=first
     ) is True
 
-    # The pass that follows opens its stamp, then fails to write the pointer.
-    # The stamp beside it is an ordinary file in a writable directory, so a
-    # writer that stamps FIRST would succeed at it.
+    # The next pass opens its stamp, then fails to write the pointer. The stamp directory
+    # stays writable, so a writer that stamps first would succeed.
     stamp_statefile_convergence(statefile, moved, proved=False)
     elsewhere = replace(
         decision, selected_config_path=str(tmp_path / "some-other-graph.yml")
@@ -4246,9 +3427,6 @@ def test_a_statefile_write_that_fails_leaves_the_old_proof_in_place(
 
 
 def test_an_apply_that_writes_no_statefile_stamps_nothing(tmp_path: Path) -> None:
-    """A refused decision leaves no proof behind it — the gate would otherwise
-    read a stamp for a graph nobody wrote."""
-
     topology = _active_topology("mono", "active_2_way")
     statefile = tmp_path / "outputd-statefile.yml"
     decision = safe_graph_for_current_topology(
@@ -4268,15 +3446,11 @@ def test_an_apply_that_writes_no_statefile_stamps_nothing(tmp_path: Path) -> Non
 
 
 def test_parked_config_format_stays_pinned_regardless_of_playback_format():
-    """The parked graph's /dev/null File sink always emits
-    DEFAULT_PIPE_SINK_FORMAT — mirrors the bonded-leader pipe sink in
-    jasper.sound.camilla_yaml.emit_sound_config."""
+    """The /dev/null File sink always has DEFAULT_PIPE_SINK_FORMAT."""
     from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 
     yaml = emit_active_speaker_parked_config(output_count=2)
-    # Scope the assertion to the playback BLOCK — the capture block legitimately
-    # emits format: S32_LE always (DEFAULT_CAPTURE_FORMAT, unrelated to this
-    # axis), so a whole-document substring check would false-pass here.
+    # The playback block only: the capture block always has S32_LE.
     playback_block = yaml.split("playback:", 1)[1]
     assert "type: File" in playback_block
     assert "format: S16_LE" in playback_block
@@ -4285,13 +3459,9 @@ def test_parked_config_format_stays_pinned_regardless_of_playback_format():
 def test_parked_config_format_stays_pinned_after_the_default_rebinds(
     monkeypatch,
 ):
-    """The parked graph's ``playback_format`` argument was removed (it was
-    never accepted by the emitter's only production caller); this pins that
-    the emitted format still tracks ``DEFAULT_PIPE_SINK_FORMAT``, not
-    ``DEFAULT_PLAYBACK_FORMAT``, even if the latter is rebound."""
     import jasper.active_speaker.camilla_yaml as camilla_yaml
 
     monkeypatch.setattr("jasper.fanin.coupling.DEFAULT_PLAYBACK_FORMAT", "S32_LE")
     yaml = camilla_yaml.emit_active_speaker_parked_config(output_count=2)
     playback_block = yaml.split("playback:", 1)[1]
-    assert "format: S16_LE" in playback_block  # DEFAULT_PIPE_SINK_FORMAT, untouched
+    assert "format: S16_LE" in playback_block  # DEFAULT_PIPE_SINK_FORMAT

@@ -10,7 +10,6 @@ or a ``kill -9`` of the owner puts the applied graph back by doing nothing.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import math
 import os
@@ -21,14 +20,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 from jasper.active_speaker.restore_wait import attempt_graph_restore, resilient_restore
-from jasper.platform.atomic_io import atomic_write_json
+from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 from jasper.camilla.client import CamillaUnavailable
 from jasper.camilla.graph_yaml import dump_graph_yaml, load_graph_yaml
 from jasper.platform.log_event import log_event
 from jasper.sound.live_edit import plan_live_edit_for
 from jasper.active_speaker.rear_calibration import rear_output_gains
 from jasper.active_speaker.audition_claim import AUDITION_WRITE, clear_audition_state
-from jasper.active_speaker.state_paths import audition_state_path, baseline_config_path
+from jasper.active_speaker.state_paths import audition_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -85,12 +84,9 @@ def read_audition_state(path: str | Path | None = None) -> dict[str, Any] | None
     than to a parser.
     """
 
-    try:
-        payload = json.loads(audition_state_path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
+    payload = read_json_mapping(audition_state_path(path))
     if (
-        not isinstance(payload, dict)
+        payload is None
         or payload.get("kind") != AUDITION_STATE_KIND
         or payload.get("schema_version") != AUDITION_SCHEMA_VERSION
         or payload.get("layer") != AUDITION_LAYER_REAR_COMPARE
@@ -262,9 +258,7 @@ async def start_audition(
         )
 
     # The ordinary apply's own writer boundary, so an audition and a /sound save serialize against each other.
-    async with dsp_writer_lock(
-        baseline_config_path().parent, source="active_speaker_audition_start"
-    ):
+    async with dsp_writer_lock(source="active_speaker_audition_start"):
         _refuse_if_graph_is_claimed()
         anchor = await _durable_anchor(cam)
         anchor_text = Path(anchor).read_text(encoding="utf-8")
@@ -335,9 +329,7 @@ async def stop_audition(
 
     if not audition_state_path(state_path).exists():
         return {"status": "not_auditioning", "layer": AUDITION_LAYER_FULL}
-    async with dsp_writer_lock(
-        baseline_config_path().parent, source="active_speaker_audition_stop"
-    ):
+    async with dsp_writer_lock(source="active_speaker_audition_stop"):
         if expect_token is not None:
             live = read_audition_state(state_path)
             if live is None or live.get("token") != expect_token:

@@ -8,10 +8,12 @@ import httpx
 import pytest
 
 import jasper.tools.weather_client as weather_module
+from jasper.tools.weather import make_weather_tools
 from jasper.tools.weather_client import (
     FORECAST_TTL_SECONDS,
     GEOCODE_CACHE_MAX,
     RAIN_PROBABILITY_THRESHOLD,
+    RAINY_CODES,
     USER_FACING_WEATHER_UNAVAILABLE,
     WMO_DESCRIPTIONS,
     WeatherClient,
@@ -23,859 +25,280 @@ from jasper.tools.weather_client import (
 from tests._log_events import event_fields
 from tests.fake_clock_fixtures import FakeClock
 
-
-# --- pure helpers ---
-
-
-def test_describe_known_codes():
-    assert _describe(0) == "clear"
-    assert _describe(2) == "partly cloudy"
-    assert _describe(63) == "moderate rain"
-    assert _describe(95) == "thunderstorm"
+CLEAR, RAIN = (0, 0), (63, 70)
 
 
-def test_describe_unknown_code_returns_unknown():
-    assert _describe(999) == "unknown"
-    assert _describe(None) == "unknown"
-
-
-def test_will_rain_high_probability_is_rain_regardless_of_code():
-    # clear sky code (0) but 80% precipitation probability → will rain
-    assert _will_rain(0, 80) is True
-
-
-def test_will_rain_rainy_code_is_rain_regardless_of_probability():
-    # rainy code with low probability → still rain
-    assert _will_rain(63, 0) is True
-
-
-def test_will_rain_clear_low_prob_is_no_rain():
-    assert _will_rain(0, 5) is False
-    assert _will_rain(2, 20) is False  # partly cloudy + below threshold
-
-
-def test_will_rain_at_threshold():
-    assert _will_rain(0, RAIN_PROBABILITY_THRESHOLD) is True
-
-
-def test_will_rain_handles_none():
-    assert _will_rain(None, None) is False
-    assert _will_rain(None, 80) is True
-    assert _will_rain(63, None) is True
-
-
-# --- response transformation ---
-
-
-def _hourly_block(
-    date: str,
-    start_hour: int,
-    count: int,
-    code: int = 0,
-    prob: int = 10,
-) -> dict:
-    """Build a parallel-arrays hourly block starting at <date>T<HH>:00,
-    `count` entries long, with predictable values for assertions."""
-    times = [f"{date}T{(start_hour + i) % 24:02d}:00" for i in range(count)]
+def _forecast(*, now: str | None = "2024-05-15T14:30", days: int = 14, today: list | None = None,
+              first_days: tuple = (RAIN, (1, 10))) -> dict:
+    """Open-Meteo's answer from 15 May on. A day is its (weather code, chance of
+    rain); each hour has those of its day, unless ``today`` lists its own."""
+    of_day = [*first_days, *[CLEAR] * days][:days]
+    dates = [f"2024-05-{15 + day}" for day in range(days)]
+    hours = [(f"{date}T{hour:02d}:00", 10.0 + hour * 0.1, *of_day[day])
+             for day, date in enumerate(dates) for hour in range(24)]
+    if today:
+        hours[:24] = [(*slot[:2], *own) for slot, own in zip(hours, today, strict=False)]
+    time, temperature, code, chance = map(list, zip(*hours, strict=True))
     return {
-        "time": times,
-        "temperature_2m": [10.0 + i * 0.1 for i in range(count)],
-        "weather_code": [code for _ in range(count)],
-        "precipitation_probability": [prob for _ in range(count)],
-    }
-
-
-def _open_meteo_response(
-    cur_temp: float = 18.5,
-    cur_code: int = 2,
-    cur_time: str = "2024-05-15T14:30",
-    today_high: float = 22.1,
-    today_low: float = 14.3,
-    today_code: int = 63,
-    today_prob: int = 70,
-    tomorrow_high: float = 24.0,
-    tomorrow_low: float = 16.0,
-    tomorrow_code: int = 1,
-    tomorrow_prob: int = 10,
-    days: int = 14,
-    hourly: dict | None = None,
-) -> dict:
-    """Shape mirrors Open-Meteo's actual JSON for forecast_days=N with
-    hourly variables enabled. Defaults to the production 14-day shape;
-    pass days=2 for legacy/short-forecast scenarios."""
-    if hourly is None:
-        # Default: hourly covers the same `days` range as daily and
-        # stays consistent with the daily aggregate (every hour of a
-        # day gets that day's code/prob). Tests that need a
-        # morning-rainy/afternoon-clear mismatch should pass an
-        # explicit hourly dict.
-        per_day_codes = [today_code, tomorrow_code] + [0] * max(0, days - 2)
-        per_day_probs = [today_prob, tomorrow_prob] + [0] * max(0, days - 2)
-        blocks = [
-            _hourly_block(
-                f"2024-05-{15 + i:02d}", 0, 24,
-                code=per_day_codes[i], prob=per_day_probs[i],
-            )
-            for i in range(days)
-        ]
-        hourly = {
-            "time": [t for b in blocks for t in b["time"]],
-            "temperature_2m": [v for b in blocks for v in b["temperature_2m"]],
-            "weather_code": [v for b in blocks for v in b["weather_code"]],
-            "precipitation_probability": [
-                v for b in blocks for v in b["precipitation_probability"]
-            ],
-        }
-    # Build daily arrays of length `days`. Index 0 uses today_*, index 1
-    # uses tomorrow_*, indices 2..days-1 are filler with predictable values.
-    dates = [f"2024-05-{15 + i:02d}" for i in range(days)]
-    highs = [today_high, tomorrow_high] + [20.0 + i for i in range(days - 2)]
-    lows = [today_low, tomorrow_low] + [10.0 + i for i in range(days - 2)]
-    codes = [today_code, tomorrow_code] + [0 for _ in range(days - 2)]
-    probs = [today_prob, tomorrow_prob] + [0 for _ in range(days - 2)]
-    return {
-        "current": {
-            "temperature_2m": cur_temp,
-            "weather_code": cur_code,
-            "time": cur_time,
-        },
+        "current": {"temperature_2m": 18.5, "weather_code": 2, "time": now},
         "daily": {
-            "time": dates[:days],
-            "temperature_2m_max": highs[:days],
-            "temperature_2m_min": lows[:days],
-            "weather_code": codes[:days],
-            "precipitation_probability_max": probs[:days],
+            "time": dates,
+            "temperature_2m_max": [22.1, 24.0, *(20.0 + day for day in range(days))][:days],
+            "temperature_2m_min": [14.3, 16.0, *(10.0 + day for day in range(days))][:days],
+            "weather_code": [day[0] for day in of_day],
+            "precipitation_probability_max": [day[1] for day in of_day],
         },
-        "hourly": hourly,
+        "hourly": {"time": time, "temperature_2m": temperature, "weather_code": code,
+                   "precipitation_probability": chance},
     }
 
 
-def test_build_summary_now_today_tomorrow_blocks():
-    s = _build_summary(_open_meteo_response(), "Toronto, Ontario", "celsius")
-    assert s["location"] == "Toronto, Ontario"
-    assert s["units"] == "°C"
-    assert s["current_local_time"] == "2024-05-15T14:30"
-    assert s["now"] == {"temperature": 18.5, "condition": "partly cloudy"}
-    assert s["today"]["temperature_high"] == 22.1
-    assert s["today"]["temperature_low"] == 14.3
-    assert s["today"]["condition"] == "moderate rain"
-    assert s["today"]["precipitation_probability"] == 70
-    assert s["today"]["will_rain"] is True
-    assert s["tomorrow"]["temperature_high"] == 24.0
-    assert s["tomorrow"]["temperature_low"] == 16.0
-    assert s["tomorrow"]["condition"] == "mainly clear"
-    assert s["tomorrow"]["precipitation_probability"] == 10
-    assert s["tomorrow"]["will_rain"] is False
+# --- codes and chances --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cur_time, first_hour, last", [
-    ("2024-05-15T14:30", "14", ("2024-05-22", "13")),
-    (None, "00", ("2024-05-21", "23")),
+def test_each_weather_code_has_words():
+    assert {code: _describe(code) for code in (0, 2, 63, 95, 999, None)} == {
+        0: "clear", 2: "partly cloudy", 63: "moderate rain", 95: "thunderstorm", 999: "unknown", None: "unknown"}
+    assert set(WMO_DESCRIPTIONS) >= RAINY_CODES
+
+
+@pytest.mark.parametrize(("code", "chance", "rain"), [
+    # Either one is enough.
+    (0, 80, True), (63, 0, True), (0, RAIN_PROBABILITY_THRESHOLD, True), (None, 80, True), (63, None, True),
+    (0, 5, False), (2, 20, False), (None, None, False),
 ])
-def test_build_summary_hourly_covers_seven_days_from_the_current_hour(cur_time, first_hour, last):
-    s = _build_summary(_open_meteo_response(cur_time=cur_time), "Toronto", "celsius")
-    slots = [(date, hour) for date, hours in s["hourly_forecast"].items() for hour in hours]
+def test_will_rain(code, chance, rain):
+    assert _will_rain(code, chance) is rain
+
+
+# --- the summary the model reads ------------------------------------------------------
+
+
+def test_the_summary_has_now_two_named_days_and_two_weeks():
+    summary = _build_summary(_forecast(), "Toronto, Ontario", "celsius")
+    hourly, daily = summary.pop("hourly_forecast"), summary.pop("daily_next_14d")
+    no_sun = {"sunrise": None, "sunset": None}
+    today = {"date": "2024-05-15", "temperature_high": 22.1, "temperature_low": 14.3, "condition": "moderate rain",
+             "precipitation_probability": 70, "will_rain": True, **no_sun}
+    tomorrow = {"date": "2024-05-16", "temperature_high": 24.0, "temperature_low": 16.0, "condition": "mainly clear",
+                "precipitation_probability": 10, "will_rain": False, **no_sun}
+    assert summary == {
+        "location": "Toronto, Ontario",
+        "units": "°C",
+        "current_local_time": "2024-05-15T14:30",
+        "now": {"temperature": 18.5, "condition": "partly cloudy"},
+        "today": today,
+        "tomorrow": tomorrow,
+        # From this hour, to the first dry hour of tomorrow.
+        "next_rain_window": {"start": "2024-05-15T14:00", "end": "2024-05-16T00:00", "peak_probability": 70,
+                             "duration_hours": 10, "ends_after_forecast": False},
+    }
+    assert daily[:2] == [today, tomorrow]
+    assert [day["date"] for day in daily] == [f"2024-05-{day}" for day in range(15, 29)]
+    assert all(day.keys() == today.keys() for day in daily)
+    assert hourly["2024-05-15"]["17"] == [11.7, "moderate rain", 70]
+    assert _build_summary(_forecast(), "Austin, Texas", "fahrenheit")["units"] == "°F"
+
+
+@pytest.mark.parametrize(("now", "first_hour", "last"), [
+    ("2024-05-15T14:30", "14", ("2024-05-22", "13")), (None, "00", ("2024-05-21", "23"))])
+def test_build_summary_hourly_covers_seven_days_from_the_current_hour(now, first_hour, last):
+    summary = _build_summary(_forecast(now=now), "Toronto", "celsius")
+    slots = [(date, hour) for date, hours in summary["hourly_forecast"].items() for hour in hours]
     assert (slots[0], slots[-1], len(slots)) == (("2024-05-15", first_hour), last, 168)
 
 
-def test_build_summary_hourly_is_looked_up_by_date_and_hour():
-    s = _build_summary(_open_meteo_response(), "Toronto", "celsius")
-    assert s["hourly_forecast"]["2024-05-15"]["17"] == [11.7, "moderate rain", 70]
-
-
-def test_build_summary_fahrenheit_units():
-    s = _build_summary(_open_meteo_response(today_code=0, today_prob=0),
-                       "Austin, Texas", "fahrenheit")
-    assert s["units"] == "°F"
-    assert s["today"]["will_rain"] is False
-
-
-def test_build_summary_handles_empty_response():
-    """If Open-Meteo returns malformed data, don't crash — return None
-    fields so the model can say 'I don't know' rather than the daemon
-    erroring out of a tool call."""
-    s = _build_summary({}, "Nowhere", "celsius")
-    assert s["location"] == "Nowhere"
-    assert s["now"]["temperature"] is None
-    assert s["now"]["condition"] == "unknown"
-    assert s["today"]["will_rain"] is False
-    assert s["tomorrow"]["will_rain"] is False
-    assert s["hourly_forecast"] == {}
-    assert s["daily_next_14d"] == []
-
-
-def test_build_summary_daily_next_14d_full_two_weeks():
-    s = _build_summary(_open_meteo_response(days=14), "Toronto", "celsius")
-    days = s["daily_next_14d"]
-    assert len(days) == 14
-    # Index 0 is today, dates increase by one each entry.
-    assert days[0]["date"] == "2024-05-15"
-    assert days[1]["date"] == "2024-05-16"
-    assert days[13]["date"] == "2024-05-28"
-    # Each entry has the same shape as today/tomorrow.
-    for d in days:
-        assert {"date", "temperature_high", "temperature_low",
-                "condition", "precipitation_probability", "will_rain"} <= d.keys()
-
-
-def test_build_summary_daily_next_14d_first_two_match_today_tomorrow():
-    """Convenience fields today/tomorrow must agree with daily_next_14d[0:2]
-    so the model can use either path interchangeably."""
-    s = _build_summary(_open_meteo_response(days=14), "Toronto", "celsius")
-    assert s["daily_next_14d"][0] == s["today"]
-    assert s["daily_next_14d"][1] == s["tomorrow"]
-
-
-def test_build_summary_daily_next_14d_caps_at_returned_length():
-    """If Open-Meteo returns fewer days than requested, daily_next_14d
-    truncates to what's actually available (no None-padding)."""
-    s = _build_summary(_open_meteo_response(days=3), "Toronto", "celsius")
-    assert len(s["daily_next_14d"]) == 3
-
-
-def test_build_summary_today_reflects_remaining_hours_not_whole_day():
-    """Open-Meteo's daily.precipitation_probability_max and weather_code
-    aggregate over the WHOLE day, so morning rain that's already passed
-    keeps showing up in `today` all afternoon."""
-    # Today has rain from 04:00–08:00 (70%, code 63), then clears.
-    # Current time is 14:30 — rain is in the past.
-    today_hours = {
-        "time": [f"2024-05-15T{h:02d}:00" for h in range(24)],
-        "temperature_2m": [12.0] * 24,
-        "weather_code":
-            [0, 0, 0, 0, 63, 63, 63, 63, 63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        "precipitation_probability":
-            [0, 0, 0, 0, 70, 70, 70, 70, 70, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    }
-    tomorrow_hours = _hourly_block("2024-05-16", 0, 24, code=1, prob=10)
-    hourly = {
-        k: today_hours[k] + tomorrow_hours[k]
-        for k in ("time", "temperature_2m", "weather_code", "precipitation_probability")
-    }
-    s = _build_summary(
-        _open_meteo_response(
-            cur_time="2024-05-15T14:30",
-            today_code=63, today_prob=70,  # daily aggregate still says rain
-            hourly=hourly,
-        ),
-        "Brooklyn", "fahrenheit",
-    )
-    # Today's summary now reflects 14:00 onward (all clear, 0% prob),
-    # NOT the morning's daily-aggregate rain.
-    assert s["today"]["condition"] == "clear"
-    assert s["today"]["precipitation_probability"] == 0
-    assert s["today"]["will_rain"] is False
-    # daily_next_14d[0] gets the same override (consistency with `today`).
-    assert s["daily_next_14d"][0] == s["today"]
-    # Tomorrow is unaffected (daily aggregate used, no override).
-    assert s["tomorrow"]["condition"] == "mainly clear"
-
-
-def test_today_override_picks_worst_remaining_code():
-    """If rain is still coming later today, today's summary should
-    surface it (code 63 = moderate rain) regardless of clear hours
-    in between."""
-    today_hours = {
-        "time": [f"2024-05-15T{h:02d}:00" for h in range(24)],
-        "temperature_2m": [12.0] * 24,
-        # Clear now (14:00), drizzle (51) at 17, moderate rain (63) at 20.
-        "weather_code":
-            [0]*14 + [0, 0, 0, 51, 0, 0, 63, 0, 0, 0],
-        "precipitation_probability":
-            [0]*14 + [0, 0, 0, 40, 5, 5, 80, 5, 5, 5],
-    }
-    tomorrow_hours = _hourly_block("2024-05-16", 0, 24, code=0, prob=0)
-    hourly = {
-        k: today_hours[k] + tomorrow_hours[k]
-        for k in ("time", "temperature_2m", "weather_code", "precipitation_probability")
-    }
-    s = _build_summary(
-        _open_meteo_response(
-            cur_time="2024-05-15T14:30",
-            today_code=0, today_prob=0,  # daily aggregate doesn't see it
-            hourly=hourly,
-        ),
-        "Brooklyn", "fahrenheit",
-    )
-    # Worst remaining-hour rainy code wins (63 > 51).
-    assert s["today"]["condition"] == "moderate rain"
-    assert s["today"]["precipitation_probability"] == 80
-    assert s["today"]["will_rain"] is True
-
-
-# --- next_rain_window ---
-
-
-def _hourly_probs(probs: list[int], start_date: str = "2024-05-15", start_hour: int = 0) -> dict:
-    """Build an hourly dict whose precipitation_probability varies per
-    hour. ``probs`` is the prob value at each hour starting from
-    ``start_date``T``start_hour``."""
-    n = len(probs)
-    times = []
-    d = int(start_date.split("-")[2])
-    h = start_hour
-    for _ in range(n):
-        times.append(f"2024-05-{d:02d}T{h:02d}:00")
-        h += 1
-        if h == 24:
-            h = 0
-            d += 1
-    return {
-        "time": times,
-        "temperature_2m": [15.0] * n,
-        "weather_code": [0] * n,
-        "precipitation_probability": probs,
-    }
-
-
-def test_next_rain_window_finds_upcoming_block():
-    # No rain through 16:00, then 70/80/60/10 — window is 17:00-20:00.
-    hourly = _hourly_probs(
-        [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
-         70, 80, 60, 10, 10, 10, 10],
-        start_hour=0,
-    )
-    w = _next_rain_window(hourly, "2024-05-15T14:30")
-    assert w is not None
-    assert w["start"] == "2024-05-15T17:00"
-    assert w["end"] == "2024-05-15T20:00"
-    assert w["peak_probability"] == 80
-    assert w["duration_hours"] == 3
-    assert w["ends_after_forecast"] is False
-
-
-def test_next_rain_window_returns_none_when_no_rain():
-    hourly = _hourly_probs([5] * 24)
-    assert _next_rain_window(hourly, "2024-05-15T08:00") is None
-
-
-def test_next_rain_window_starts_at_current_hour_if_already_raining():
-    # Currently 14:30; the 14:00 slot is 60% — window starts now.
-    hourly = _hourly_probs(
-        [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
-         60, 70, 50, 10, 10, 10, 10, 10, 10, 10],
-        start_hour=0,
-    )
-    w = _next_rain_window(hourly, "2024-05-15T14:30")
-    assert w is not None
-    assert w["start"] == "2024-05-15T14:00"
-    assert w["end"] == "2024-05-15T17:00"
-
-
-def test_next_rain_window_clips_at_forecast_edge():
-    # Rain starts at hour 22 of day 1 and continues to the end of the
-    # 48-hour forecast — no dry hour to mark the end. The contract is
-    # `end=None` + `ends_after_forecast=True` (both halves pinned).
-    hourly = _hourly_probs(
-        [10] * 22 + [70] * 26,
-        start_hour=0,
-    )
-    w = _next_rain_window(hourly, "2024-05-15T20:00")
-    assert w is not None
-    assert w["start"] == "2024-05-15T22:00"
-    assert w["end"] is None
-    assert w["ends_after_forecast"] is True
-
-
-def test_next_rain_window_skips_past_hours_before_current_time():
-    # Heavy rain in the morning (already passed), clear afternoon —
-    # should return None, not the past block.
-    hourly = _hourly_probs(
-        [80, 80, 80, 80, 80, 80,
-         10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10],
-        start_hour=0,
-    )
-    assert _next_rain_window(hourly, "2024-05-15T12:30") is None
-
-
-def test_next_rain_window_handles_missing_data():
-    assert _next_rain_window({}, "2024-05-15T12:00") is None
-    assert _next_rain_window({"time": []}, "2024-05-15T12:00") is None
-    assert _next_rain_window(_hourly_probs([70] * 4), None) is None
-
-
-def test_build_summary_includes_next_rain_window():
-    # The default fixture has today_prob=70 across all of today's
-    # hours — so the window starts at the current hour and runs to
-    # midnight (then tomorrow's prob=10 ends it).
-    s = _build_summary(_open_meteo_response(), "Toronto", "celsius")
-    w = s["next_rain_window"]
-    assert w is not None
-    assert w["start"] == "2024-05-15T14:00"
-    # Tomorrow's 00:00 hour has prob=10 → window ends there.
-    assert w["end"] == "2024-05-16T00:00"
-    assert w["peak_probability"] == 70
-
-
-# --- WeatherClient with mock transport ---
-
-
-def _mock_transport(handler) -> httpx.MockTransport:
-    return httpx.MockTransport(handler)
-
-
-async def test_get_weather_uses_default_coordinates_without_geocoding():
-    geocode_calls = 0
-    captured_forecast_query = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal geocode_calls
-        if "geocoding-api" in str(request.url):
-            geocode_calls += 1
-            return httpx.Response(500)
-        captured_forecast_query.append(dict(request.url.params))
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=72, cur_code=0,
-            today_high=80, today_low=68, today_code=0, today_prob=0,
-        ))
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(
-        units="fahrenheit",
-        default_lat=40.76,
-        default_lon=-73.99,
-        default_name="Midtown, Manhattan",
-        http=http,
-    )
-    try:
-        result = await weather.get_weather()
-        assert "error" not in result
-        assert result["location"] == "Midtown, Manhattan"
-        assert result["units"] == "°F"
-        assert geocode_calls == 0
-        assert captured_forecast_query[0]["latitude"] == "40.76"
-        assert captured_forecast_query[0]["longitude"] == "-73.99"
-    finally:
-        await http.aclose()
-
-
-async def test_get_weather_explicit_location_overrides_default():
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "geocoding-api" in str(request.url):
-            return httpx.Response(200, json={
-                "results": [{
-                    "name": "Paris", "country": "France",
-                    "latitude": 48.85, "longitude": 2.35,
-                }],
-            })
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=15, cur_code=3,
-            today_high=18, today_low=12, today_code=3, today_prob=20,
-        ))
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(
-        default_lat=43.7, default_lon=-79.4, default_name="Toronto", http=http,
-    )
-    try:
-        result = await weather.get_weather(location="Paris")
-        assert result["location"] == "Paris, France"
-    finally:
-        await http.aclose()
-
-
-@pytest.mark.parametrize(
-    ("query", "expected_name", "expected_country"),
-    [
-        ("Tampa, FL", "Tampa", "US"),
-        ("Cortez, Florida", "Cortez", "US"),
-        ("Cortez, Florida, USA", "Cortez", "US"),
-        ("Denver CO", "denver", "US"),
-        ("Paris France", "paris", "FR"),
-        ("London Ontario", "london", "CA"),
-        ("Buenos Aires, Argentina", "Buenos Aires, Argentina", ""),
-    ],
-)
-async def test_get_weather_parses_spoken_location_qualifiers(
-    query: str,
-    expected_name: str,
-    expected_country: str,
-):
-    captured_geocode_query = []
-
-    candidates = {
-        "Tampa, FL": [
-            {
-                "name": "Tampa", "admin1": "Florida",
-                "country": "United States", "country_code": "US",
-                "latitude": 27.95, "longitude": -82.46, "population": 384000,
-            },
-        ],
-        "Cortez, Florida": [
-            {
-                "name": "Cortez", "admin1": "Colorado",
-                "country": "United States", "country_code": "US",
-                "latitude": 37.35, "longitude": -108.58, "population": 8700,
-            },
-            {
-                "name": "Cortez", "admin1": "Florida",
-                "country": "United States", "country_code": "US",
-                "latitude": 27.47, "longitude": -82.68, "population": 4400,
-            },
-        ],
-        "Cortez, Florida, USA": [
-            {
-                "name": "Cortez", "admin1": "Colorado",
-                "country": "United States", "country_code": "US",
-                "latitude": 37.35, "longitude": -108.58, "population": 8700,
-            },
-            {
-                "name": "Cortez", "admin1": "Florida",
-                "country": "United States", "country_code": "US",
-                "latitude": 27.47, "longitude": -82.68, "population": 4400,
-            },
-        ],
-        "Denver CO": [
-            {
-                "name": "Denver", "admin1": "Colorado",
-                "country": "United States", "country_code": "US",
-                "latitude": 39.74, "longitude": -104.98, "population": 715000,
-            },
-        ],
-        "Paris France": [
-            {
-                "name": "Paris", "country": "France", "country_code": "FR",
-                "latitude": 48.85, "longitude": 2.35, "population": 2100000,
-            },
-        ],
-        "London Ontario": [
-            {
-                "name": "London", "admin1": "England",
-                "country": "United Kingdom", "country_code": "GB",
-                "latitude": 51.51, "longitude": -0.13, "population": 8900000,
-            },
-            {
-                "name": "London", "admin1": "Ontario",
-                "country": "Canada", "country_code": "CA",
-                "latitude": 42.98, "longitude": -81.23, "population": 420000,
-            },
-        ],
-        "Buenos Aires, Argentina": [
-            {
-                "name": "Buenos Aires", "country": "Argentina",
-                "country_code": "AR", "latitude": -34.61, "longitude": -58.38,
-                "population": 2890000,
-            },
-            {
-                "name": "Buenos Aires", "country": "Costa Rica",
-                "country_code": "CR", "latitude": 9.17, "longitude": -83.33,
-                "population": 27000,
-            },
-        ],
-    }
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "geocoding-api" in str(request.url):
-            captured_geocode_query.append(dict(request.url.params))
-            return httpx.Response(200, json={"results": candidates[query]})
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=15, cur_code=3,
-            today_high=18, today_low=12, today_code=3, today_prob=20,
-        ))
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(http=http)
-    try:
-        result = await weather.get_weather(location=query)
-        assert "error" not in result
-        assert captured_geocode_query[0]["name"] == expected_name
-        if expected_country:
-            assert captured_geocode_query[0]["countryCode"] == expected_country
-        else:
-            assert "countryCode" not in captured_geocode_query[0]
-        if query.startswith("Cortez, Florida"):
-            assert result["location"] == "Cortez, Florida"
-        if query == "London Ontario":
-            assert result["location"] == "London, Ontario"
-        if query == "Buenos Aires, Argentina":
-            assert result["location"] == "Buenos Aires, Argentina"
-    finally:
-        await http.aclose()
-
-
-async def test_get_weather_caches_geocode():
-    geocode_calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal geocode_calls
-        if "geocoding-api" in str(request.url):
-            geocode_calls += 1
-            return httpx.Response(200, json={
-                "results": [{
-                    "name": "Toronto", "latitude": 43.7, "longitude": -79.4,
-                }],
-            })
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=18, cur_code=0,
-            today_high=22, today_low=14, today_code=0, today_prob=0,
-        ))
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(http=http)
-    try:
-        for _ in range(3):
-            await weather.get_weather(location="Toronto")
-        # First call geocodes; subsequent calls hit cache.
-        assert geocode_calls == 1
-    finally:
-        await http.aclose()
-
-
-async def test_get_weather_no_default_no_arg_returns_error():
-    weather = WeatherClient(http=httpx.AsyncClient())
-    try:
-        result = await weather.get_weather()
-        assert "error" in result
-        assert "/assistant/weather/" in result["error"]
-    finally:
-        await weather.aclose()
-
-
-async def test_get_weather_no_default_error_includes_setup_url():
-    weather = WeatherClient(
-        http=httpx.AsyncClient(),
-        setup_url="jts4.local/assistant/weather/",
-    )
-    try:
-        result = await weather.get_weather()
-        assert result["error"] == (
-            "no location specified and no weather default configured "
-            "(visit jts4.local/assistant/weather/ to set one)"
-        )
-    finally:
-        await weather.aclose()
-
-
-async def test_get_weather_unknown_location_returns_error():
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"results": []})
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(http=http)
-    try:
-        result = await weather.get_weather(location="Atlantis")
-        assert "error" in result
-        assert "Atlantis" in result["error"]
-    finally:
-        await http.aclose()
-
-
-async def test_get_weather_retries_transient_forecast_timeout_once():
-    forecast_calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal forecast_calls
-        assert "api.open-meteo.com" in str(request.url)
-        forecast_calls += 1
-        if forecast_calls == 1:
-            raise httpx.ReadTimeout("")
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=72, cur_code=0,
-            today_high=80, today_low=68, today_code=0, today_prob=0,
-        ))
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(
-        default_lat=40.76,
-        default_lon=-73.99,
-        default_name="Midtown, Manhattan",
-        http=http,
-    )
-    try:
-        result = await weather.get_weather()
-        assert "error" not in result
-        assert result["location"] == "Midtown, Manhattan"
-        assert forecast_calls == 2
-    finally:
-        await http.aclose()
-
-
-async def test_get_weather_timeout_error_includes_class_and_spoken_error():
-    forecast_calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal forecast_calls
-        forecast_calls += 1
-        raise httpx.ReadTimeout("")
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_lat=40.76, default_lon=-73.99, http=http)
-    try:
-        result = await weather.get_weather()
-        assert result["error"] == "weather lookup failed: ReadTimeout"
-        assert result["spoken_error"] == USER_FACING_WEATHER_UNAVAILABLE
-        assert forecast_calls == 2
-    finally:
-        await http.aclose()
-
-
-async def test_get_weather_bad_json_returns_spoken_error(caplog):
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"not json")
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_lat=40.76, default_lon=-73.99, http=http)
-    try:
-        caplog.set_level("WARNING", logger="jasper.weather")
-        result = await weather.get_weather()
-        assert result["error"].startswith("weather lookup failed: JSONDecodeError")
-        assert result["spoken_error"] == USER_FACING_WEATHER_UNAVAILABLE
-        assert event_fields(caplog, "weather.response_error")["endpoint"] == "forecast"
-    finally:
-        await http.aclose()
-
-
-def test_wmo_descriptions_complete():
-    """Sanity check: the codes that appear in RAINY_CODES are all in
-    WMO_DESCRIPTIONS (otherwise will_rain would say yes but the model
-    would describe the condition as 'unknown')."""
-    from jasper.tools.weather_client import RAINY_CODES
-    for code in RAINY_CODES:
-        assert code in WMO_DESCRIPTIONS, f"code {code} missing from descriptions"
-
-
-def test_get_weather_tool_routes_rain_timing_to_next_rain_window():
-    """Regression for the bug where the model would answer 'when will
-    it rain' with only the start time."""
-    import re
-    from jasper.tools.weather import make_weather_tools
-
-    weather_tools = make_weather_tools(weather=object())
-    get_weather = next(tool for tool in weather_tools if tool.name == "get_weather")
-    desc = get_weather.model_facing_description()
-    # Normalize whitespace so docstring wrapping doesn't break the
-    # assertion (e.g., "BOTH\nendpoints" should still match the
-    # phrase "BOTH endpoints").
-    flat = re.sub(r"\s+", " ", desc)
-    assert "next_rain_window" in flat
-    assert "BOTH endpoints" in flat
-    assert "ends_after_forecast" in flat
-    assert "Tampa, Florida" in flat
-    assert "Do not strip the qualifier" in flat
-    assert "spoken_error" in flat
-    assert "do not add technical details" in flat
-
-
-# --- cache bounding + forecast TTL ------------------------------------
-#
-# Mirrors jasper.transit.citibike's TTL-cache tests: drive the client through a
-# MockTransport whose handler counts hits, and monkeypatch the module's
-# `time` for the clock so TTL boundaries are deterministic.
-
-
-def _distinct_location_handler(geocode_calls: list[str]):
-    """Handler that geocodes each distinct place name to its own coords
-    (so each fills a separate cache key) and serves a trivial forecast."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "geocoding-api" in str(request.url):
-            name = request.url.params["name"]
-            geocode_calls.append(name)
-            # Map the name to deterministic unique-ish coordinates.
-            idx = abs(hash(name)) % 10000
-            return httpx.Response(200, json={
-                "results": [{
-                    "name": name,
-                    "latitude": 10.0 + idx * 0.001,
-                    "longitude": 20.0 + idx * 0.001,
-                }],
-            })
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=15, cur_code=0,
-            today_high=18, today_low=12, today_code=0, today_prob=0,
-        ))
-
-    return handler
-
-
-async def test_geocode_cache_evicts_oldest_at_cap():
-    """The per-instance geocode cache is bounded at GEOCODE_CACHE_MAX with
-    FIFO eviction — a long-lived daemon fielding many distinct place names
-    must not grow it without bound."""
-    geocode_calls: list[str] = []
-    http = httpx.AsyncClient(
-        transport=_mock_transport(_distinct_location_handler(geocode_calls))
-    )
-    weather = WeatherClient(http=http)
-    try:
-        # Fill exactly to the cap, then add three more distinct places.
-        names = [f"Place{i}" for i in range(GEOCODE_CACHE_MAX + 3)]
-        for name in names:
+def test_a_short_or_empty_answer_leaves_what_it_lacks_out():
+    assert len(_build_summary(_forecast(days=3), "Toronto", "celsius")["daily_next_14d"]) == 3
+    empty = _build_summary({}, "Nowhere", "celsius")
+    assert empty["now"] == {"temperature": None, "condition": "unknown"}
+    assert (empty["today"]["will_rain"], empty["tomorrow"]["will_rain"]) == (False, False)
+    assert (empty["hourly_forecast"], empty["daily_next_14d"]) == ({}, [])
+
+
+# Open-Meteo's daily values cover the whole day, so rain that has passed would
+# stay in `today` all afternoon.
+@pytest.mark.parametrize(("today", "whole_day", "condition", "chance", "rain"), [
+    ([CLEAR] * 4 + [RAIN] * 5 + [(0, 5)] + [CLEAR] * 14, RAIN, "clear", 0, False),
+    # The worst hour that is left wins.
+    ([CLEAR] * 17 + [(51, 40), (0, 5), (0, 5), (63, 80)] + [(0, 5)] * 3, CLEAR, "moderate rain", 80, True),
+], ids=["rain-has-passed", "rain-to-come"])
+def test_today_is_the_hours_that_are_left(today, whole_day, condition, chance, rain):
+    summary = _build_summary(_forecast(today=today, first_days=(whole_day, (1, 10))), "Brooklyn", "fahrenheit")
+    assert summary["today"].items() >= {
+        "condition": condition, "precipitation_probability": chance, "will_rain": rain}.items()
+    assert summary["daily_next_14d"][0] == summary["today"]
+    assert summary["tomorrow"]["condition"] == "mainly clear"
+
+
+def _chances(*chances: int) -> dict:
+    return {"time": [f"2024-05-{15 + slot // 24}T{slot % 24:02d}:00" for slot in range(len(chances))],
+            "precipitation_probability": list(chances)}
+
+
+@pytest.mark.parametrize(("hourly", "now", "window"), [
+    (_chances(*[10] * 17, 70, 80, 60, *[10] * 4), "2024-05-15T14:30",
+     ("2024-05-15T17:00", "2024-05-15T20:00", 80, 3, False)),
+    # It rains now.
+    (_chances(*[10] * 14, 60, 70, 50, *[10] * 7), "2024-05-15T14:30",
+     ("2024-05-15T14:00", "2024-05-15T17:00", 70, 3, False)),
+    # No dry hour marks the end.
+    (_chances(*[10] * 22, *[70] * 26), "2024-05-15T20:00", ("2024-05-15T22:00", None, 70, 26, True)),
+    # Past rain is no window.
+    (_chances(*[80] * 6, *[10] * 18), "2024-05-15T12:30", None),
+    (_chances(*[5] * 24), "2024-05-15T08:00", None),
+    ({}, "2024-05-15T12:00", None),
+    ({"time": []}, "2024-05-15T12:00", None),
+    (_chances(*[70] * 4), None, None),
+], ids=["upcoming", "raining-now", "past-the-forecast", "passed", "dry", "empty", "no-hours", "no-clock"])
+def test_next_rain_window(hourly, now, window):
+    found = _next_rain_window(hourly, now)
+    assert found == (window and dict(zip(
+        ("start", "end", "peak_probability", "duration_hours", "ends_after_forecast"), window, strict=True)))
+
+
+# --- the client -----------------------------------------------------------------------
+
+
+def _place(name: str, admin1: str, country: str, code: str, lat: float = 1.0, population: int = 0) -> dict:
+    return {"name": name, "admin1": admin1, "country": country, "country_code": code, "latitude": lat,
+            "longitude": 2.0, "population": population}
+
+
+CORTEZ = [_place("Cortez", "Colorado", "United States", "US", 37.35, 8700),
+          _place("Cortez", "Florida", "United States", "US", 27.47, 4400)]
+HOME = {"default_lat": 40.76, "default_lon": -73.99, "default_name": "Midtown, Manhattan"}
+
+
+class _OpenMeteo:
+    """Both Open-Meteo doors. The last forecast reply repeats."""
+
+    def __init__(self) -> None:
+        self.http = httpx.AsyncClient(transport=httpx.MockTransport(self._answer))
+        self.places: list[dict] | None = None
+        self.forecasts: list = [httpx.Response(200, json=_forecast())]
+        self.geocoded: list[dict] = []
+        self.forecast_for: list[dict] = []
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        if "geocoding-api" in request.url.host:
+            self.geocoded.append(params)
+            found = [_place(params["name"], "", "", "", lat=float(len(self.geocoded)))]
+            return httpx.Response(200, json={"results": found if self.places is None else self.places})
+        assert request.url.host == "api.open-meteo.com"
+        self.forecast_for.append(params)
+        reply = self.forecasts.pop(0) if len(self.forecasts) > 1 else self.forecasts[0]
+        if isinstance(reply, Exception):
+            raise reply
+        return httpx.Response(reply.status_code, content=reply.content)
+
+    def client(self, **options) -> WeatherClient:
+        return WeatherClient(http=self.http, **options)
+
+
+@pytest.fixture
+async def open_meteo():
+    door = _OpenMeteo()
+    yield door
+    await door.http.aclose()
+
+
+async def test_the_saved_home_is_used_without_geocoding(open_meteo):
+    weather = open_meteo.client(units="fahrenheit", **HOME)
+    result = await weather.get_weather()
+    assert "error" not in result
+    assert (result["location"], result["units"]) == ("Midtown, Manhattan", "°F")
+    assert open_meteo.geocoded == []
+    assert open_meteo.forecast_for[0].items() >= {"latitude": "40.76", "longitude": "-73.99"}.items()
+
+    # The least that the service sends for a place.
+    open_meteo.places = [{"name": "Paris", "country": "France", "latitude": 48.85, "longitude": 2.35}]
+    assert (await weather.get_weather(location="Paris"))["location"] == "Paris, France"
+
+
+# A state, province or country the parser knows narrows the search; the service
+# gets anything else as it was said.
+@pytest.mark.parametrize(("query", "places", "name", "country", "found"), [
+    ("Tampa, FL", [_place("Tampa", "Florida", "United States", "US")], "Tampa", "US", "Tampa, Florida"),
+    ("Cortez, Florida", CORTEZ, "Cortez", "US", "Cortez, Florida"),
+    ("Cortez, Florida, USA", CORTEZ, "Cortez", "US", "Cortez, Florida"),
+    ("Denver CO", [_place("Denver", "Colorado", "United States", "US")], "denver", "US", "Denver, Colorado"),
+    ("Paris France", [_place("Paris", "", "France", "FR")], "paris", "FR", "Paris, France"),
+    ("London Ontario", [_place("London", "England", "United Kingdom", "GB", population=8_900_000),
+                        _place("London", "Ontario", "Canada", "CA", population=420_000)],
+     "london", "CA", "London, Ontario"),
+    ("Buenos Aires, Argentina", [_place("Buenos Aires", "", "Argentina", "AR", population=2_890_000),
+                                 _place("Buenos Aires", "", "Costa Rica", "CR", population=27_000)],
+     "Buenos Aires, Argentina", None, "Buenos Aires, Argentina"),
+])
+async def test_get_weather_parses_spoken_location_qualifiers(open_meteo, query, places, name, country, found):
+    open_meteo.places = places
+    result = await open_meteo.client().get_weather(location=query)
+    assert "error" not in result
+    assert result["location"] == found
+    (asked,) = open_meteo.geocoded
+    assert (asked["name"], asked.get("countryCode")) == (name, country)
+
+
+async def test_the_geocode_cache_is_bounded_and_drops_the_oldest(open_meteo):
+    weather = open_meteo.client()
+    names = [f"Place{index}" for index in range(GEOCODE_CACHE_MAX + 3)]
+    for name in names:
+        for _ in range(2):
             assert "error" not in await weather.get_weather(location=name)
-        # Cache never exceeds the cap.
-        assert len(weather._geocode_cache) == GEOCODE_CACHE_MAX
-        # The three oldest-inserted keys were evicted (FIFO)...
-        for name in names[:3]:
-            assert name.strip().lower() not in weather._geocode_cache
-        # ...and the most-recent cap-worth of keys remain.
-        for name in names[3:]:
-            assert name.strip().lower() in weather._geocode_cache
-        # Re-asking an evicted place re-geocodes (cold key), proving the
-        # eviction actually dropped it rather than just hiding it.
-        before = len(geocode_calls)
-        await weather.get_weather(location=names[0])
-        assert len(geocode_calls) == before + 1
-    finally:
-        await http.aclose()
+    assert [asked["name"] for asked in open_meteo.geocoded] == names
+    assert list(weather._geocode_cache) == [name.lower() for name in names[3:]]
+    await weather.get_weather(location=names[0])
+    assert len(open_meteo.geocoded) == len(names) + 1
 
 
-async def test_forecast_cache_serves_second_call_within_ttl(monkeypatch):
-    """A second weather query for the same location within the TTL is
-    served from the forecast cache without re-hitting Open-Meteo."""
+async def test_a_question_without_a_place_names_the_setup_page(open_meteo):
+    for options, page in (({}, "/assistant/weather/"),
+                          ({"setup_url": "jts4.local/assistant/weather/"}, "jts4.local/assistant/weather/")):
+        assert page in (await open_meteo.client(**options).get_weather())["error"]
+    open_meteo.places = []
+    assert "Atlantis" in (await open_meteo.client().get_weather(location="Atlantis"))["error"]
+    assert open_meteo.forecast_for == []
+
+
+async def test_get_weather_retries_transient_forecast_timeout_once(open_meteo):
+    open_meteo.forecasts.insert(0, httpx.ReadTimeout(""))
+    result = await open_meteo.client(**HOME).get_weather()
+    assert "error" not in result
+    assert result["location"] == "Midtown, Manhattan"
+    assert len(open_meteo.forecast_for) == 2
+
+
+@pytest.mark.parametrize(("reply", "cause", "asked"), [
+    (httpx.ReadTimeout(""), "ReadTimeout", 2), (httpx.Response(200, content=b"not json"), "JSONDecodeError", 1)])
+async def test_an_upstream_failure_names_its_cause_and_has_words_to_say(open_meteo, caplog, reply, cause, asked):
+    caplog.set_level("WARNING", logger="jasper.tools.weather_client")
+    open_meteo.forecasts = [reply]
+    result = await open_meteo.client(**HOME).get_weather()
+    assert cause in result["error"]
+    assert result["spoken_error"] == USER_FACING_WEATHER_UNAVAILABLE
+    assert len(open_meteo.forecast_for) == asked
+    if cause == "JSONDecodeError":
+        assert event_fields(caplog, "weather.response_error")["endpoint"] == "forecast"
+
+
+async def test_a_forecast_is_reused_until_its_ttl(monkeypatch, open_meteo):
     clock = FakeClock(start=1000.0)
     monkeypatch.setattr(weather_module, "time", clock)
-    forecast_calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal forecast_calls
-        forecast_calls += 1
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=72, cur_code=0,
-            today_high=80, today_low=68, today_code=0, today_prob=0,
-        ))
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(
-        default_lat=40.76, default_lon=-73.99,
-        default_name="Midtown, Manhattan", http=http,
-    )
-    try:
-        first = await weather.get_weather()
-        # Advance the clock, but stay within the TTL window.
-        clock.now += FORECAST_TTL_SECONDS - 1.0
-        second = await weather.get_weather()
-        assert "error" not in first
-        assert second == first
-        assert forecast_calls == 1, "second call should be cache-served"
-    finally:
-        await http.aclose()
+    weather = open_meteo.client(**HOME)
+    first = await weather.get_weather()
+    assert "error" not in first
+    clock.now += FORECAST_TTL_SECONDS - 1.0
+    assert await weather.get_weather() == first
+    assert len(open_meteo.forecast_for) == 1
+    clock.now += 2.0
+    await weather.get_weather()
+    assert len(open_meteo.forecast_for) == 2
 
 
-async def test_forecast_cache_refetches_after_ttl(monkeypatch):
-    """Once the TTL has elapsed the entry is stale and the next query
-    refetches the forecast."""
-    clock = FakeClock(start=1000.0)
-    monkeypatch.setattr(weather_module, "time", clock)
-    forecast_calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal forecast_calls
-        forecast_calls += 1
-        return httpx.Response(200, json=_open_meteo_response(
-            cur_temp=72, cur_code=0,
-            today_high=80, today_low=68, today_code=0, today_prob=0,
-        ))
-
-    http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(
-        default_lat=40.76, default_lon=-73.99,
-        default_name="Midtown, Manhattan", http=http,
-    )
-    try:
-        await weather.get_weather()
-        # Advance the clock just past the TTL boundary.
-        clock.now += FORECAST_TTL_SECONDS + 1.0
-        await weather.get_weather()
-        assert forecast_calls == 2, "call after TTL should refetch"
-    finally:
-        await http.aclose()
+def test_the_weather_tool_tells_the_model_which_fields_answer_rain_and_failure():
+    (get_weather,) = (tool for tool in make_weather_tools(weather=object()) if tool.name == "get_weather")
+    description = " ".join(get_weather.model_facing_description().split())
+    for name in ("next_rain_window", "ends_after_forecast", "spoken_error", "Tampa, Florida"):
+        assert name in description

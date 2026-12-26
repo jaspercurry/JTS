@@ -29,7 +29,7 @@ from jasper.platform.uds import daemon_command
 from jasper.platform.uds import mux_socket_command as _mux_socket_command
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.measurement_window")
+logger = logging.getLogger(__name__)
 
 # How a round trip to mux, voice or jasper-control fails: a TimeoutError is an OSError, a
 # UnicodeError a ValueError, and control_client's ControlError a RuntimeError.

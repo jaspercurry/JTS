@@ -39,28 +39,19 @@ SEED_DELAY_US = APPLIED["delay_us"]
 ANCHOR_DELAY_US = APPLIED["anchor_delay_us"]
 TRIM_W_DB = APPLIED["trim_band_average_db"]["woofer"]
 TRIM_T_DB = APPLIED["trim_band_average_db"]["tweeter"]
-#: What the BOX computed for the pair it actually shipped, in the frame it
-#: shipped it. Both numbers are the pre-#2598 candidate's own semantics:
-#: ``alignment_seed_ripple_db`` was the summed ripple AT THE ANCHOR (zero
-#: residual) and ``flatness_improvement_db`` was ``anchor − selected``, so the
-#: difference is the ripple at the committed +96 us delay. Deriving it rather
-#: than reading ``predicted_ripple_db`` is the whole point: that field is the
-#: ZERO-RESIDUAL number, and comparing a model carrying +34.1 us of residual
-#: against it compares two different quantities (#2607 review C2).
+#: The ripple at the committed +96 us delay, in the frame that the box shipped:
+#: ``alignment_seed_ripple_db`` is the ripple AT THE ANCHOR, and
+#: ``flatness_improvement_db`` is ``anchor − selected``. ``predicted_ripple_db`` is the
+#: ZERO-RESIDUAL number, which is a different quantity.
 BOX_COMMITTED_RIPPLE_DB = (
     APPLIED["alignment_seed_ripple_db"] - APPLIED["flatness_improvement_db"]
 )
-#: How far an IDEAL filter model may sit from this speaker's measured branches
-#: at the same pair and the same frame, before the substitution stops being
-#: credible. Deliberately loose: the model is two textbook Linkwitz-Riley
-#: sections and the box measured two real drivers in a real room, so the two
-#: are expected to differ by dB, not by hundredths. What the fixture rests on
-#: is the SCALE of the finding — both say this pair leaves more than 10 dB of
-#: ripple where the declared polarity leaves under 1 — not on agreement to any
-#: precision.
+#: Loose on purpose: the model is two textbook Linkwitz-Riley sections, and the box
+#: measured two real drivers in a real room. Only the SCALE must agree: more than 10 dB
+#: of ripple here, against less than 1 dB with the declared polarity.
 MODEL_VS_BOX_TOLERANCE_DB = 5.0
-#: Declared |delay| search bound, margin-expanded exactly as
-#: ``crossover_v2_flow.alignment_delay_search_bounds_us`` does (0.1 ms).
+#: Declared |delay| search bound, expanded by the same 0.1 ms as in
+#: ``alignment_prescription.alignment_delay_search_bounds_us``.
 DELAY_BOUNDS_US = (
     max(0.0, REGION["delay_range_ms"][0] - 0.1) * 1000.0,
     (REGION["delay_range_ms"][1] + 0.1) * 1000.0,
@@ -95,9 +86,7 @@ def _summed_db(freqs, W, T, sign, delay_us, band):
 
 
 def test_the_fixture_is_the_incident_as_banked():
-    """Identity guard. If any of these move, the fixture is a different event
-    and every number below is about something else.
-    """
+    """If any of these move, the fixture is a different event."""
     for name in ("session_context", "measure_alignment", "verify_curves"):
         prov = _fixture(name)["_provenance"]
         assert prov["issue"] == 2598
@@ -106,39 +95,33 @@ def test_the_fixture_is_the_incident_as_banked():
         )
         assert prov["sources"], "a fixture with no cited source is not evidence"
 
-    # The declared design: a 4th-order Linkwitz-Riley pair, BOTH drivers
-    # non-inverted. This is the target VERIFY grades against.
+    # The target that VERIFY grades against: both drivers non-inverted.
     assert REGION["target_type"] == "LinkwitzRiley"
     assert REGION["order"] == 4
     assert REGION["lower_polarity"] == "non-inverted"
     assert REGION["upper_polarity"] == "non-inverted"
     assert FC_HZ == pytest.approx(1648.7)
 
-    # What shipped instead.
     assert APPLIED["polarity"] == "inverted"
     assert APPLIED["delay_us"] == pytest.approx(95.997, abs=1e-3)
-    # Correlation's own seed was 388 us away from the delay that shipped, and on
-    # the far side of zero — the sign this pair rested on was read at a lag the
-    # candidate itself did not believe.
+    # The sign was read at a lag on the far side of zero from the delay that shipped.
     assert APPLIED["alignment_seed_delay_us"] == pytest.approx(-291.996, abs=1e-3)
     assert APPLIED["delay_us"] - APPLIED["alignment_seed_delay_us"] > 380.0
 
-    # And the branch that sign was read from was not measurable.
+    # The branch that the sign was read from was not measurable.
     assert SESSION_CONTEXT["capture_snr"]["tweeter"]["verdict"] == "insufficient"
     assert SESSION_CONTEXT["capture_snr"]["tweeter"]["snr_db"] < 0.0
     assert SESSION_CONTEXT["capture_snr"]["woofer"]["verdict"] == "ok"
-    # Deterministic, not a one-off: a second MEASURE capture in the same
-    # session, same answer.
+    # A second MEASURE capture in the same session gave the same answer.
     assert MEASURE_ALIGNMENT["one_more_round"]["polarity"] == "inverted"
     assert MEASURE_ALIGNMENT["one_more_round"]["alignment_status"] == ALIGNMENT_OK
 
-    # The round ended honestly but empty-handed, which is the cost being paid.
     assert VERIFY_CURVES["adoption"]["outcome"] == "keep_for_iteration"
     assert VERIFY_CURVES["adoption"]["reason"] == "benefit_unproven"
 
 
 def test_the_declared_design_model_reproduces_the_incident_at_scale():
-    """The substitution this module rests on, stated at the precision it has."""
+    """The ideal model stands in for the box's branches, so both must agree on the scale."""
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
     band = (freqs >= lo) & (freqs <= hi)
@@ -146,22 +129,18 @@ def test_the_declared_design_model_reproduces_the_incident_at_scale():
     kept, _kept_db = _summed_db(freqs, W, T, +1, SEED_DELAY_US, band)
     modelled = _ripple_db(freqs[band], shipped, lo, hi)
 
-    # Same pair, same delay, same band: the model and the box agree on scale.
     assert modelled > 10.0
     assert BOX_COMMITTED_RIPPLE_DB > 10.0
     assert abs(modelled - BOX_COMMITTED_RIPPLE_DB) < MODEL_VS_BOX_TOLERANCE_DB
-    # And the gap that matters dwarfs the disagreement: the declared polarity
-    # at the same delay is more than 9 dB flatter than either number above, so
-    # no plausible model-vs-speaker error reverses the finding.
+    # The gap to the declared polarity dwarfs the model's error, so that error cannot
+    # reverse the finding.
     assert _ripple_db(freqs[band], kept, lo, hi) < 1.0
     assert min(modelled, BOX_COMMITTED_RIPPLE_DB) - 1.0 > 9.0
-    # The crossover region the box graded IS the nominal Fc-octave band, so the
-    # fixture's banked span and the shipped derivation agree.
+    # The region that the box graded IS the nominal Fc-octave band.
     assert (lo, hi) == pytest.approx(overlap_band_hz(FC_HZ))
 
 
 def test_the_committed_pair_is_a_commanded_null():
-    """The defect, in one comparison: same branches, same delay, one sign."""
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
     band = (freqs >= lo) & (freqs <= hi)
@@ -171,17 +150,14 @@ def test_the_committed_pair_is_a_commanded_null():
 
     null_hz = float(freqs[band][int(np.argmin(shipped_db))])
     assert shipped_db.min() < -12.0
-    # The null sits in the blend, within a half-octave of the corner it was
-    # ordered at — that is what makes it the crossover's and not the room's.
+    # Near the corner, so the null is the crossover's and not the room's.
     assert FC_HZ / 1.5 <= null_hz <= FC_HZ * 1.5
     assert _ripple_db(freqs[band], shipped, lo, hi) > 10.0
     assert _ripple_db(freqs[band], kept, lo, hi) < 1.0
 
 
 def test_a_delay_alone_cannot_rescue_the_inverted_pair():
-    """Why polarity and delay are ONE decision, and why the objective needs
-    both axes rather than a polarity fix bolted onto the old delay search.
-    """
+    """Why polarity and delay are ONE decision."""
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
     band = (freqs >= lo) & (freqs <= hi)
@@ -208,17 +184,13 @@ def test_a_delay_alone_cannot_rescue_the_inverted_pair():
     best_kept, at_kept = _best(+1)
     assert best_kept < 0.1
     assert best_inverted > 0.5
-    # The declared pair is flat AT the measured arrival gap; the inverted one
-    # has to walk most of a quarter period away from it to get close.
+    # The inverted pair must go more than a quarter period away to get close to flat.
     assert at_kept == pytest.approx(ANCHOR_DELAY_US, abs=0.5 * span_us / 120)
     assert abs(at_inverted - ANCHOR_DELAY_US) > 200.0
 
 
 def test_the_measured_round_dips_where_the_model_puts_the_null():
-    """The hardware half. The round's own retained VERIFY curves show the dip
-    the model predicts, inside the crossover region — so this is a replay of a
-    measured event, not a theory about one.
-    """
+    """The round's own VERIFY curves: a measured event, not a theory."""
     freqs = np.asarray(VERIFY_CURVES["freqs_hz"], dtype=float)
     measured = np.asarray(VERIFY_CURVES["measured_db"], dtype=float)
     predicted = np.asarray(VERIFY_CURVES["predicted_db"], dtype=float)
@@ -232,11 +204,8 @@ def test_the_measured_round_dips_where_the_model_puts_the_null():
 
     measured_depth, measured_hz = _worst_dip(measured)
     predicted_depth, predicted_hz = _worst_dip(predicted)
-    # A blend that should be flat by design is 4 dB down at its worst point.
     assert measured_depth < -3.0
     assert FC_HZ / 1.5 <= measured_hz <= FC_HZ * 1.5
-    # The round's OWN model already put a dip in the same half-octave: the
-    # prediction was not wrong about the speaker, the alignment it modelled was
-    # wrong about the design.
+    # The prediction was right about the speaker. The alignment that it modelled was wrong.
     assert predicted_depth < -3.0
     assert abs(np.log2(predicted_hz / measured_hz)) < 0.5

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""AEC and wake-threshold helpers behind jasper-control endpoints."""
+"""AEC helpers behind jasper-control endpoints."""
 from __future__ import annotations
 
 import contextlib
@@ -27,7 +27,7 @@ from jasper.usbsink.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
 )
-from jasper.voice.wake_models import WAKE_MODEL_FILE, read_wake_threshold
+from jasper.voice.wake_models import WAKE_MODEL_FILE
 from jasper.platform import env_load, systemd_probe
 from jasper.voice import wake_models
 from ..mics import xvf3800
@@ -177,7 +177,6 @@ def _build_aec_full_status() -> dict:
     payload = {
         "bridge_active": bridge_active,
         "legs": {"chip_aec": {"available": mic_probe.chip_aec_supported}},
-        "threshold": read_wake_threshold(),
         "wake_word": _read_wake_word_status(),
         "audio_profile": profile_status["audio_profile"],
         "microphone": profile_status["microphone"],

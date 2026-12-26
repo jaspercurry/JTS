@@ -25,8 +25,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from jasper.platform.log_event import log_event
+from jasper.platform.sqlite_store import open_or_replace
 
-logger = logging.getLogger("jasper.usage")
+logger = logging.getLogger(__name__)
 
 DEFAULT_DAILY_SPEND_CAP_USD = 1.0
 DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER = 1.25
@@ -198,7 +199,7 @@ DEFAULT_PRICING_FILE = "/var/lib/jasper/pricing.json"
 
 
 def sanitize_pricing_models(raw_models: object) -> dict[str, dict]:
-    """Drops models with no recognised numeric rate. Shared with the ``/voice``
+    """Drops models with no recognised numeric rate. Shared with the /assistant/voice/
     paste-import, so both apply identical rules."""
     if not isinstance(raw_models, dict):
         return {}
@@ -327,19 +328,10 @@ class UsageStore:
                 f"file:{db_path}?mode=ro", uri=True, isolation_level=None, timeout=timeout,
             )
         else:
-            if db_path != ":memory:":
-                Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(db_path, isolation_level=None, timeout=timeout)
+            self._conn = open_or_replace(db_path, self._create_tables, timeout=timeout)
         # Corrupt files fail on the first statement, after connect succeeds.
         # Close explicitly so exception tracebacks cannot retain their FDs.
         try:
-            if not read_only:
-                self._conn.execute(_SESSIONS_TABLE_DDL)
-                self._conn.execute(_CONNECTION_INTERVALS_TABLE_DDL)
-                self._conn.execute(_SESSIONS_STARTED_AT_INDEX_DDL)
-                self._conn.execute(_CONNECTION_INTERVALS_OPENED_AT_INDEX_DDL)
-                self._ensure_connection_interval_kind_column()
-                self._prune_rows(USAGE_RETENTION_DAYS)
             self._connection_intervals_have_kind = (
                 self._connection_interval_kind_column_exists()
             )
@@ -351,6 +343,15 @@ class UsageStore:
         )
         self._pricing_overrides = pricing_overrides or {}
         self._write_health = WriteHealth()
+
+    def _create_tables(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+        conn.execute(_SESSIONS_TABLE_DDL)
+        conn.execute(_CONNECTION_INTERVALS_TABLE_DDL)
+        conn.execute(_SESSIONS_STARTED_AT_INDEX_DDL)
+        conn.execute(_CONNECTION_INTERVALS_OPENED_AT_INDEX_DDL)
+        self._ensure_connection_interval_kind_column()
+        self._prune_rows(USAGE_RETENTION_DAYS)
 
     def close(self) -> None:
         try:

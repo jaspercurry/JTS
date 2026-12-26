@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from jasper.volume.volume_carrier import CamillaCarrier
     from jasper.volume.volume_measurement_gate import MeasurementGate
 
-logger = logging.getLogger("jasper.volume_reconcile")
+logger = logging.getLogger(__name__)
 
 
 # The hold is read inside the cross-daemon mutation lease that every user

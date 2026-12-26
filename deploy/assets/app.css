@@ -1,26 +1,9 @@
-/* ============================================================
-   JTS management UI — canonical design system
-   ------------------------------------------------------------
-   Single source of truth for the look shared by the landing page
-   and every wizard. Served static by nginx from
-   /usr/share/jasper-web/assets/app.css and linked (cache-busted by
-   build SHA) via jasper.web.chrome.canonical_page().
+/* JTS management UI: the canonical design system, for the landing page and every
+   wizard. It holds the design tokens, the @font-face rules, the base reset and the
+   component primitives: anything that more than one page uses.
 
-   Layering contract:
-     * THIS file = design TOKENS + base reset + fonts + shared
-       component PRIMITIVES (.page, .eyebrow, .segmented, .btn, …).
-       Anything used by more than one page belongs here.
-     * Page-specific components live in each page's own sheet,
-       /assets/<page>/<page>.css (canonical_page's page_css_href) —
-       e.g. the sound page's EQ graph and band editor. Don't add
-       single-page rules here.
-
-   This file is the single source of truth for the design tokens,
-   @font-face rules, and base reset. The landing page
-   (deploy/index.html) links it rather than carrying its own copy;
-   tests/test_web_design_system.py enforces that index.html never
-   re-declares the tokens or @font-face rules.
-   ============================================================ */
+   A single-page component goes into that page's own sheet,
+   /assets/<page>/<page>.css (canonical_page's page_css_href), never here. */
 
 @font-face {
   font-family: "Figtree";
@@ -88,9 +71,7 @@
   --primary-040: oklch(0.64 0.062 142 / 0.4);
   --primary-010: oklch(0.64 0.062 142 / 0.1);
 
-  /* Extra foreground opacity steps used by page-level components
-     (e.g. the sound page's slider tracks). Same hue as the verbatim
-     landing-page tokens above, just more steps. */
+  /* Extra foreground opacity steps for page-level components (slider tracks). */
   --foreground-010: oklch(0.22 0.005 80 / 0.1);
   --foreground-020: oklch(0.22 0.005 80 / 0.2);
 
@@ -99,12 +80,11 @@
   --surface-quiet: var(--foreground-005);
   --surface-hover: color-mix(in oklab, var(--foreground) 3%, transparent);
   --border-strong: var(--foreground-015);
-  /* Text ramp — exactly three tiers, in this order. Primary (--text) is
-     the thing you came to read; secondary (--muted) is supporting text;
-     tertiary (--muted-faint) is decoration that must not compete — row
-     chevrons, disclosure arrows. Derived from the tier above it so the
-     ramp has one hue owner. Pages use these; they do NOT mix their own
-     intermediate tiers with color-mix(). See docs/design-language.md. */
+  /* Text ramp: exactly three tiers. Primary (--text) is the thing you came to
+     read; secondary (--muted) is supporting text; tertiary (--muted-faint) is
+     decoration that must not compete (row chevrons, disclosure arrows). Pages use
+     these and do NOT mix their own tiers with color-mix(). See
+     docs/design-language.md. */
   --text: var(--foreground);
   --muted: var(--muted-foreground);
   --muted-faint: color-mix(in oklab, var(--muted) 60%, transparent);
@@ -113,18 +93,15 @@
   --success: var(--primary);
   --danger: oklch(0.46 0.16 28);
 
-  /* Status tones — the single source of truth for every health colour
-     on a dashboard (sparklines, dots, badges). A component sets
-     `--tone: var(--status-ok|warn|danger)` on its root and the CSS reads
-     it; re-skin the whole status vocabulary by changing these three. */
+  /* Status tones for every health colour. A component sets
+     `--tone: var(--status-ok|warn|danger)` on its root and the CSS reads it. */
   --status-ok: oklch(0.64 0.13 145);
   --status-warn: oklch(0.78 0.16 80);
   --status-danger: oklch(0.58 0.22 27);
   /* Neutral tone for "no judgment" states (e.g. AirPlay inactive). */
   --status-idle: oklch(0.6 0.005 80);
-  /* Destructive actions (reboot / power off / delete profile). Brighter
-     than --danger above, which predates the design system and is kept
-     for the legacy wizards. */
+  /* Destructive actions (reboot / power off / delete profile): brighter than
+     --danger, which colours error text. */
   --destructive: oklch(0.58 0.22 27);
   --destructive-foreground: oklch(0.985 0.005 80);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
@@ -134,7 +111,6 @@
     BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 
-/* ---------------- base reset ---------------- */
 * { box-sizing: border-box; }
 html { background: var(--bg); }
 [hidden] { display: none !important; }
@@ -157,11 +133,10 @@ button {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-/* NB: no global svg width/height here (unlike the landing page) —
-   pages render large SVGs (the EQ graph). Size icons via `.ico`. */
+/* No global svg width/height: pages render large SVGs (the EQ graph). Size icons via
+   `.ico`. */
 svg { display: block; }
 
-/* ---------------- layout shell ---------------- */
 .page {
   max-width: 48rem;
   margin: 0 auto;
@@ -171,7 +146,6 @@ svg { display: block; }
   .page { padding: 3rem 2.5rem 6rem; }
 }
 
-/* ---------------- shared primitives ---------------- */
 .eyebrow {
   margin: 0;
   color: var(--muted);
@@ -205,14 +179,12 @@ svg { display: block; }
   text-overflow: ellipsis;
 }
 
-/* Icon helper — pages put `class="ico"` on an inline <svg><use/></svg>.
-   The sprite symbols carry geometry only, so the wrapper owns the stroke
-   weight: a `<use>` shadow tree inherits it, and a symbol-level
-   `stroke-width` attribute would be unoverridable from here. */
+/* On an inline <svg><use/></svg>. The sprite symbols carry geometry only, so the
+   wrapper owns the stroke weight: a `<use>` shadow tree inherits it, and a
+   symbol-level `stroke-width` attribute would be unoverridable from here. */
 .ico { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 2; }
 
-/* Segmented control (tabs, mode pickers, on/off triads). Generic name;
-   matches the landing page's source-selector look via the same tokens. */
+/* Segmented control (tabs, mode pickers, on/off triads). */
 .segmented {
   display: flex;
   padding: 4px;
@@ -245,7 +217,6 @@ svg { display: block; }
 }
 .segmented__btn:disabled { opacity: 0.42; cursor: not-allowed; }
 
-/* Buttons. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -273,7 +244,7 @@ svg { display: block; }
   border: 1px solid var(--border);
 }
 .btn--ghost:hover { background: color-mix(in oklab, var(--foreground) 8%, transparent); }
-/* Solid neutral button (e.g. restart actions) — completes the set. */
+/* Solid neutral button (e.g. restart actions). */
 .btn--default {
   background: var(--foreground);
   color: var(--background);
@@ -287,9 +258,7 @@ svg { display: block; }
 .btn--danger:hover { background: color-mix(in oklab, var(--destructive) 90%, black); }
 .btn:disabled { opacity: 0.42; cursor: not-allowed; }
 
-/* Loading indicator. Pages may tune only the observed visual differences
-   through custom properties; the geometry, motion, and reduced-motion
-   contract stay shared here. */
+/* Pages tune the loading indicator through its custom properties only. */
 .spinner {
   display: inline-block;
   width: 1em;
@@ -320,10 +289,7 @@ svg { display: block; }
   .spinner { animation: none; }
 }
 
-/* ---------------- shared sub-page chrome ---------------- */
-/* Sticky top bar: back affordance on the left, centred title. Used by
-   the redesigned sub-pages (/sound/, /system/). The landing page (/) has
-   its own hero instead. */
+/* Sticky top bar of a sub-page. The landing page (/) has its own hero instead. */
 .app-header {
   position: sticky;
   top: 0;
@@ -350,8 +316,7 @@ svg { display: block; }
 @media (min-width: 768px) {
   .app-header__row { padding-left: 2.5rem; padding-right: 2.5rem; }
 }
-/* Optional segmented navigation below the canonical title row. /sound/
-   originated this strip; /system/ now reuses it for System / Audio views. */
+/* Optional segmented navigation below the title row. */
 .app-header__tabs { border-bottom: 1px solid var(--border); }
 .app-header__tabs > div {
   max-width: 48rem;
@@ -375,10 +340,9 @@ svg { display: block; }
   box-shadow: inset 0 0 0 1px var(--border);
   transition: background-color 150ms ease, color 150ms ease;
 }
-/* Tap target. The disc stays 32px — it is sized to the 56px header row, not
-   to the thumb — while an invisible overlay grows the HIT area to the 44px
-   floor (docs/design-language.md "Touch targets"). Absolutely positioned and
-   paint-free, so it cannot move layout or change the rendered button. */
+/* Tap target: the disc stays 32px, sized to the 56px header row, while an invisible
+   overlay grows the HIT area to the 44px floor (docs/design-language.md "Touch
+   targets"). Absolutely positioned and paint-free, so it cannot move layout. */
 .icon-button::after {
   content: "";
   position: absolute;
@@ -389,16 +353,12 @@ svg { display: block; }
   color: var(--text);
 }
 
-/* ---------------- shared cards / lists / pills ---------------- */
-/* A titled section: small eyebrow label above a card body. The reusable
-   "settings page" vocabulary — cards, key/value lists, and status pills
-   that any management sub-page can build on. */
+/* A titled section: small eyebrow label above a card body. */
 .section, .section > form { display: flex; flex-direction: column; gap: 12px; }
 .page > .section + .section { margin-top: 1.5rem; }
 .section__head { padding: 0 0.25rem; }
-/* Card title — names the panel. The middle tier of the typographic grammar:
-   region headers stay EYEBROW (.eyebrow), card titles are cased, row labels
-   (.deflist dt) are EYEBROW again, values (.deflist dd) are plain data. */
+/* Typographic grammar: region headers and row labels (.deflist dt) are EYEBROW, card
+   titles are cased, values (.deflist dd) are plain data. */
 .section__title {
   font-family: var(--font-display);
   font-size: 14px;
@@ -424,9 +384,7 @@ svg { display: block; }
   padding-left: 12px;
 }
 /* Progressive disclosure: <details class="disclosure"><summary>…</summary>
-   <div class="disclosure__body">…</div></details>. Chevron reads
-   --muted-faint per design-language.md §4 (decoration that must not
-   compete). */
+   <div class="disclosure__body">…</div></details>. */
 .disclosure {
   border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--secondary) 50%, transparent);
@@ -478,7 +436,6 @@ svg { display: block; }
   padding: 1px 5px;
 }
 .disclosure__body a { color: var(--primary); }
-/* Key/value description list. */
 .deflist {
   display: grid;
   grid-template-columns: minmax(120px, max-content) 1fr;
@@ -488,8 +445,7 @@ svg { display: block; }
   margin: 0;
   font-size: 13px;
 }
-/* Row label = EYEBROW tier (field label, like a form/table label); value =
-   plain data. tabular-nums keeps numeric values column-aligned. */
+/* tabular-nums keeps numeric values column-aligned. */
 .deflist dt {
   font-family: var(--font-display);
   font-size: 11px;
@@ -519,7 +475,7 @@ svg { display: block; }
 .badge--danger { --tone: var(--status-danger); }
 .badge--idle { --tone: var(--status-idle); }
 .badge-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
-/* Pulsing "Live · …" indicator, used by the redesigned poll-driven pages. */
+/* Pulsing "Live · …" indicator. */
 .live-pill { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
 .live-pill__dot {
   width: 6px; height: 6px; border-radius: 9999px;
@@ -618,10 +574,7 @@ svg { display: block; }
 }
 /* Step indicator: <ol class="wizard-steps"><li class="wizard-step">
    <span class="wizard-step__dot"></span><span class="wizard-step__label">
-   …</span></li></ol>, numbered by CSS counter. Done reads .done; the
-   current step reads .current (room correction) or .active (crossover) —
-   the split is each flow's own server envelope vocabulary, not drift — and
-   its dot colours from --tone (defaults to --primary). */
+   …</span></li></ol>, numbered by CSS counter. */
 .wizard-steps {
   list-style: none;
   margin: 0;
@@ -663,24 +616,20 @@ svg { display: block; }
   background: color-mix(in oklab, var(--status-ok) 24%, transparent);
   color: var(--text);
 }
-.wizard-step.current,
 .wizard-step.active {
   color: var(--text);
   font-weight: 600;
 }
-.wizard-step.current .wizard-step__dot,
 .wizard-step.active .wizard-step__dot {
   border-color: transparent;
   background: var(--tone, var(--primary));
   color: var(--primary-foreground);
 }
 
-/* ---------------- modal dialog (jtsConfirm / jtsAlert) ---------------- */
-/* Styled, accessible stand-in for the browser's native confirm()/alert().
-   Backed by <dialog>.showModal(): focus trap, ESC-to-cancel, inert backdrop,
-   aria-modal — and, unlike the native popups, the browser can't suppress it
-   ("prevent this page from creating more dialogs"), which silently defeated
-   the action guards. Markup is built by /assets/shared/js/dialog.js. */
+/* jtsConfirm / jtsAlert, built by /assets/shared/js/dialog.js on
+   <dialog>.showModal(): unlike a native confirm()/alert(), the browser can't suppress
+   it ("prevent this page from creating more dialogs"), which silently defeats an
+   action guard. */
 .jts-dialog {
   margin: auto;                 /* centred by the UA when shown via showModal() */
   width: min(28rem, calc(100vw - 2rem));
@@ -724,13 +673,8 @@ svg { display: block; }
   gap: 8px;
 }
 
-/* ---------------- forms ---------------- */
-/* The shared "settings form" vocabulary for migrated wizards: a stack of
-   labelled fields, themed text inputs, an action row, and a hint line.
-   Server-rendered forms keep their POST behaviour; only the classes change.
-   Field labels are the EYEBROW tier (font-display, uppercase) — the same
-   wayfinding treatment as `.deflist dt` row labels, per the three-tier
-   typographic grammar. */
+/* Settings form: a stack of labelled fields, themed text inputs, an action row and a
+   hint line. */
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > label {
   font-family: var(--font-display);
@@ -739,9 +683,9 @@ svg { display: block; }
   text-transform: uppercase;
   color: var(--muted);
 }
-/* Themed inputs. Enumerated text-ish types + select + textarea so we don't
-   accidentally restyle checkboxes/radios (the `.toggle` checkbox below is
-   visually-hidden and must keep its native box model). */
+/* Enumerated text-ish types + select + textarea, so checkboxes and radios are not
+   restyled (the `.toggle` checkbox below is visually hidden and must keep its native
+   box model). */
 .field input[type="text"],
 .field input[type="email"],
 .field input[type="password"],
@@ -773,14 +717,12 @@ svg { display: block; }
 .field select:disabled,
 .field textarea:disabled { opacity: 0.6; cursor: not-allowed; }
 .field textarea { min-height: 5rem; resize: vertical; }
-/* The action row at the bottom of a form (Save / Cancel). */
 .form-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
 }
-/* Helper / hint text under a field or form. */
 .form-hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .form-hint code {
   font-size: 0.95em;
@@ -804,9 +746,8 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
   font-size: 13px;
 }
 /* One line of live status text: <p class="status-line" role="status"
-   aria-live="polite">…</p>. --boot is the full-page "module hasn't rendered
-   yet" placeholder a client-rendered page shows until its ES module graph
-   replaces it. */
+   aria-live="polite">…</p>. --boot is the placeholder a client-rendered page shows
+   until its ES module graph replaces it. */
 .status-line {
   min-height: 1.3em;
   margin-top: 16px;
@@ -817,7 +758,6 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
 .status-line--err { color: var(--danger); }
 .status-line--boot { padding: 3rem 1.5rem; text-align: center; }
 
-/* ---------------- flash banner ---------------- */
 /* Built by jasper.web.chrome.canonical_banner(); the sender picks the tone. */
 .banner {
   padding: 12px 16px;
@@ -832,29 +772,17 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
 .banner--info { --tone: var(--status-idle); }
 .banner--danger { --tone: var(--status-danger); }
 
-/* ---------------- toggle switch ---------------- */
-/* Token-themed switch styling for the markup emitted by toggle_html()
-   (<label class="toggle"><input type="checkbox"><span class="track"></span>),
-   so every page reuses that helper unchanged. A native checkbox carries
-   the state (keyboard + a11y for free); the .track span is the visual switch.
-   The CSS lives here in app.css; the Python helper only emits markup. */
+/* The markup is toggle_html()'s. The native checkbox carries the state (keyboard and
+   a11y for free); the .track span is the visual switch. */
 .toggle { position: relative; display: inline-block; width: 44px; height: 24px; flex: none; }
-/* The transparent input IS the hit surface, so it — not the label — carries
-   the 44px tap-target floor (docs/design-language.md "Touch targets"). It is
-   absolutely positioned, so overflowing the 24px label adds no layout: the
-   switch still measures 44x24 and the track is untouched.
+/* The transparent input IS the hit surface, so it, not the label, carries the 44px
+   tap-target floor (docs/design-language.md "Touch targets"). It is absolutely
+   positioned, so overflowing the 24px label adds no layout.
 
-   Stacked toggles need >=44px between switch CENTRES, because the input
-   overflows its label by 10px top and bottom. Below that the overlap is not
-   cosmetic: at a 35px pitch two neighbours overlap by 9px and a tap below the
-   upper switch activates the LOWER toggle (later element wins the hit test).
-   Shipped rows clear it, but not by much: the tightest is /sources/ at 53.8px
-   centre-to-centre — 9.8px of clear space between the grown boxes — stable at
-   390/520/800/1280. /bluetooth/ is roomier, and its pitch moves with whether
-   the row hint wraps. Probes 1-8px outside each track resolve to the intended
-   switch. Keep new toggle rows at or above 44px.
-   Repro: render sources_setup._index_html() against deploy/assets/ and measure
-   consecutive `.toggle input` boxes. */
+   Stacked toggles need >=44px between switch CENTRES, because the input overflows its
+   label by 10px top and bottom: at a 35px pitch two neighbours overlap by 9px and a tap
+   below the upper switch activates the LOWER toggle (the later element wins the hit
+   test). The tightest shipped row is /sources/ at 53.8px centre-to-centre. */
 .toggle input {
   position: absolute;
   top: 50%;
@@ -893,7 +821,6 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
   .toggle .track::before { transition: none; }
 }
 
-/* ---------------- a11y ---------------- */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -905,8 +832,8 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
   white-space: nowrap;
   border: 0;
 }
-/* Appliance-style control surfaces on jts.local do not show browser focus
-   rings. Active/selected state is represented by component state instead. */
+/* No browser focus rings on these appliance-style control surfaces: component state
+   shows what is active or selected. */
 :where(a, button, input, select, textarea, [tabindex]):focus {
   outline: none;
 }

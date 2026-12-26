@@ -10,11 +10,9 @@ import logging
 import subprocess
 import threading
 import time
-from typing import Any, cast
+from typing import Any
 
-from jasper.voice import wake_models
 from jasper.platform.log_event import log_event
-from jasper.platform.service_units import JASPER_VOICE_SERVICE
 from jasper.usbsink.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
@@ -291,53 +289,6 @@ class AecRoutes(ControlHandlerMixin):
                 return
             _usb_mic_leg_apply_pending = (leg, time.monotonic())
         self._send_accepted(**aec_endpoints.aec_full_status())
-        return
-
-    def _post_aec_threshold(self) -> None:
-        # jasper-voice reads the threshold at startup, so it must restart. Not
-        # through the AEC reconciler: the bridge does not need a restart.
-        body = self._read_json()
-        try:
-            threshold = float(cast(Any, body.get("threshold")))
-        except (TypeError, ValueError):
-            self._send_json(
-                {"error": "threshold must be a number"},
-                status=400,
-            )
-            return
-        if not 0.0 <= threshold <= 1.0:
-            self._send_json(
-                {"error": "threshold must be between 0 and 1"},
-                status=400,
-            )
-            return
-        try:
-            wake_models.select_wake_threshold(threshold, via="control", client=self.address_string())
-        except (OSError, ValueError) as e:
-            self._send_json(
-                {"error": f"write wake_model.env failed: {e}"},
-                status=502,
-            )
-            return
-        restart = restart_broker.manage_units(
-            JASPER_VOICE_SERVICE,
-            verb="restart",
-            reason="wake_threshold",
-            no_block=True,
-            timeout=5.0,
-        )
-        if not restart.get("ok"):
-            self._send_refused(
-                error=(
-                    "Sensitivity was saved, but the assistant restart "
-                    "could not be scheduled."
-                ),
-                code="wake_threshold_restart_failed",
-                intent_saved=True,
-                threshold=threshold,
-            )
-            return
-        self._send_accepted(threshold=threshold)
         return
 
     def _post_aec_commission(self) -> None:

@@ -1,19 +1,6 @@
-/* google.css — page-specific styles for the /assistant/google/ OAuth wizard.
- *
- * App.css owns the shared design layer (tokens, .page, .info-card,
- * .deflist, .badge, .field, .form-actions, .form-hint, .btn--*, .eyebrow,
- * .section__title, .disclosure, .copy-row, .steps). This file adds only what is unique to this
- * wizard:
- *   - the linked-account list (state 3)
- *   - the multi-step setup walkthrough (state 1)
- *   - the callout box for in-step gotchas
- *   - the <h3> sub-headers inside the disclosure panels (Connection
- *     details, etc.)
- * All colours read the canonical oklch tokens so the page re-skins with the
- * rest of the design system; status tones use the --status-* knobs.
- */
+/* /assistant/google/ — page-specific styles. */
 
-/* ---- linked-account list (state 3) -------------------------------------- */
+/* linked-account list (state 3) */
 ul.accounts {
   list-style: none;
   padding: 0;
@@ -47,7 +34,7 @@ ul.accounts li .actions form {
   margin: 0;
 }
 
-/* ---- multi-step setup walkthrough (state 1) ----------------------------- */
+/* setup walkthrough (state 1) */
 ol.setup-steps {
   list-style: none;
   padding: 0;
@@ -177,8 +164,6 @@ li.setup-step.done button.mark-done {
   border-top: 1px dashed var(--border);
 }
 
-/* "Reset wizard progress" — subtle, top-right. .btn--ghost carries the
-   base look; this just floats it. */
 .wizard-progress-reset {
   float: right;
   font-size: 0.82em;
@@ -186,7 +171,6 @@ li.setup-step.done button.mark-done {
   margin-top: -0.4em;
 }
 
-/* ---- callout box for important in-step gotchas -------------------------- */
 .callout {
   background: color-mix(in oklch, var(--status-warn) 12%, var(--surface));
   border-left: 4px solid var(--status-warn);
@@ -196,8 +180,6 @@ li.setup-step.done button.mark-done {
   font-size: 0.96em;
 }
 
-/* Sub-headers inside the shared .disclosure__body (Connection details / OAuth
-   client settings panels). */
 .disclosure__body h3 {
   font-family: var(--font-display);
   font-size: 0.78em;
@@ -208,30 +190,24 @@ li.setup-step.done button.mark-done {
   font-weight: 600;
 }
 
-/* Step 4's redirect-URI widget (copy row when interactive, plain text when
-   read-only inside the management page's setup-guide disclosure). Scoped
-   under .step-body so it outranks .step-body p's margin for the read-only
-   <p> variant. */
+/* A copy row when interactive, plain text when read-only. Scoped under .step-body so it
+   outranks .step-body p's margin for the <p> variant. */
 .step-body .step4-redirect {
   margin-top: 0.3em;
 }
 
-/* "Why a github.io URL?" note under the redirect-URL re-reference block. */
 .redirect-hint {
   margin-top: 0.6em;
 }
 
-/* Client-ID reveal button — compact padding to match the inline <code>. */
 .reveal-btn {
   padding: 0.2em 0.7em;
 }
 
-/* "Reset Google credentials" destructive form, states 2 and 3. */
 .reset-credentials-form {
   margin-top: 2em;
 }
 
-/* "Add another household member" hint above the add-account form (state 3). */
 .add-account-hint {
   margin-top: 1.6em;
 }

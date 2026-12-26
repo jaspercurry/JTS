@@ -29,22 +29,13 @@ from jasper.output.topology_store import (
     topology_hardware_from_state,
 )
 from tests.output_topology_fixtures import (
-    _base_hardware,
     _fingerprint_topology,
-    _passive_main,
     _passive_sub_topology_raw,
     _topology,
+    saved_group,
+    saved_hardware,
+    saved_topology,
 )
-
-
-def _sub_group(index: int) -> dict:
-    return {
-        "id": "sub",
-        "label": "Subwoofer",
-        "kind": "subwoofer",
-        "mode": "subwoofer",
-        "channels": [{"role": "subwoofer", "physical_output_index": index}],
-    }
 
 
 @pytest.mark.parametrize("count", [float("inf"), float("-inf"), float("nan")])
@@ -86,25 +77,16 @@ def test_topology_accepts_omitted_or_empty_routing(omitted: bool) -> None:
 def test_passive_shape_predicates_separate_subless_from_with_sub() -> None:
     """The ONE owner of "these mains carry no inter-driver crossover"."""
 
-    mono = _topology(groups=[_passive_main("mono", "mono", 0)])
+    mono = _topology(groups=[saved_group("mono")])
     stereo = _topology(groups=[
-        _passive_main("left", "left", 0),
-        _passive_main("right", "right", 1),
+        saved_group("left"),
+        saved_group("right", first=1),
     ])
     with_sub = _topology(
-        groups=[_passive_main("mono", "mono", 0), _sub_group(1)],
+        groups=[saved_group("mono"), saved_group("subwoofer", first=1)],
         routing={"mono_group_id": "mono", "subwoofer_group_ids": ["sub"]},
     )
-    active = _topology(groups=[{
-        "id": "mono",
-        "label": "Mono",
-        "kind": "mono",
-        "mode": "active_2_way",
-        "channels": [
-            {"role": "woofer", "physical_output_index": 0},
-            {"role": "tweeter", "physical_output_index": 1},
-        ],
-    }])
+    active = _topology(groups=[saved_group("mono", "active_2_way")])
 
     assert topology_is_subless_passive_mains(mono) is True
     assert topology_is_subless_passive_mains(stereo) is True
@@ -115,17 +97,8 @@ def test_passive_shape_predicates_separate_subless_from_with_sub() -> None:
     assert topology_is_subless_passive_mains(active) is False
     # One passive main plus one active main is not a passive speaker.
     mixed = _topology(groups=[
-        _passive_main("left", "left", 0),
-        {
-            "id": "right",
-            "label": "Right",
-            "kind": "right",
-            "mode": "active_2_way",
-            "channels": [
-                {"role": "woofer", "physical_output_index": 1},
-                {"role": "tweeter", "physical_output_index": 2},
-            ],
-        },
+        saved_group("left"),
+        saved_group("right", "active_2_way", 1),
     ])
     assert topology_is_subless_passive_mains(mixed) is False
     # No mains at all is not a passive speaker either (fail-closed).
@@ -184,7 +157,7 @@ def test_persisted_status_hint_cannot_override_derived_status() -> None:
         "topology_id": "living_room",
         "name": "Living room",
         "status": "valid",
-        "hardware": _base_hardware(),
+        "hardware": saved_hardware(),
         "speaker_groups": [],
         "routing": {},
     })
@@ -193,34 +166,8 @@ def test_persisted_status_hint_cannot_override_derived_status() -> None:
     assert topology.to_dict()["status"] == "draft"
 
 
-def _verified_channel(role: str, index: int) -> dict:
-    channel = {
-        "role": role,
-        "physical_output_index": index,
-        "identity_verified": True,
-        "startup_muted": True,
-    }
-    if role == "tweeter":
-        channel["protection_required"] = True
-    return channel
-
-
 def test_posted_human_output_label_is_rederived_from_hardware() -> None:
-    topology = _topology(groups=[
-        {
-            "id": "left",
-            "label": "Left speaker",
-            "kind": "left",
-            "mode": "full_range_passive",
-            "channels": [
-                {
-                    "role": "full_range",
-                    "physical_output_index": 0,
-                    "human_output_label": "DAC output 8",
-                }
-            ],
-        }
-    ])
+    topology = _topology(groups=[saved_group("left", human_output_label="DAC output 8")])
 
     channel = topology.to_dict()["speaker_groups"][0]["channels"][0]
 
@@ -229,36 +176,8 @@ def test_posted_human_output_label_is_rederived_from_hardware() -> None:
 
 
 def test_stereo_plus_subwoofer_topology_tracks_sub_routes() -> None:
-    topology = _topology(
-        groups=[
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            },
-            {
-                "id": "right",
-                "label": "Right speaker",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 1}],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [{"role": "subwoofer", "physical_output_index": 4}],
-            },
-        ],
-        routing={
-            "main_left_group_id": "left",
-            "main_right_group_id": "right",
-            "subwoofer_group_ids": ["sub"],
-        },
-    )
+    topology = saved_topology(
+        saved_group("left"), saved_group("right", first=1), saved_group("subwoofer", first=4))
 
     payload = topology.to_dict(include_evaluation=True)
 
@@ -269,20 +188,8 @@ def test_stereo_plus_subwoofer_topology_tracks_sub_routes() -> None:
 
 def test_duplicate_physical_output_is_blocked_not_silently_reused() -> None:
     topology = _topology(groups=[
-        {
-            "id": "left",
-            "label": "Left speaker",
-            "kind": "left",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 0}],
-        },
-        {
-            "id": "right",
-            "label": "Right speaker",
-            "kind": "right",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 0}],
-        },
+        saved_group("left"),
+        saved_group("right"),
     ])
 
     evaluation = topology.evaluation()

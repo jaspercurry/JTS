@@ -12,11 +12,12 @@ from jasper.local_sources.source_state import (
     GNOME_DEST, GNOME_PATH, GNOME_REMOTE_IFACE, MPRIS_DEST, MPRIS_PATH, MPRIS_PLAYER_IFACE,
 )
 from ..identity.reader import resolve_hostname
+from ..identity.speaker_name import runtime_name as speaker_runtime_name
 from jasper.local_sources.music_sources import Source
 from ..bluetooth.avrcp import bluetooth_avrcp_call as _bluetooth_call
 from jasper.local_sources.renderer import airplay_now_playing, audible_source
 from .registry import tool
-from .spotify import ensure_clients, no_account_msg
+from .spotify import ensure_clients, no_account_msg, spotify_error
 from jasper.local_sources.spotify_router import airplay_client_name
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,11 @@ _PLAYER_METHODS = {
     "play": "Play",
     "toggle": "PlayPause",
 }
+
+# The Spotify Connect device types that can send AirPlay.
+_AIRPLAY_SENDER_TYPES = {"Computer", "Smartphone", "Tablet"}
+
+_NOTHING_PLAYING = {"error": "Nothing is playing.", "source": "none"}
 
 
 async def _airplay_remote_available() -> bool:
@@ -57,16 +63,39 @@ async def _detect_source(renderer) -> str:
     return "none" if source is Source.IDLE else source.value
 
 
-async def _spotify_active_device_id(sp) -> str | None:
+async def _spotify_active_device(sp) -> dict:
+    """The account's active Connect device, or {}."""
     try:
         devices = await asyncio.to_thread(sp.devices)
     except Exception as e:  # noqa: BLE001
         logger.warning("spotify devices fetch failed: %s", e)
-        return None
-    for d in devices.get("devices", []):
-        if d.get("is_active"):
-            return d.get("id")
-    return None
+        return {}
+    return next((d for d in devices.get("devices", []) if d.get("is_active")), {})
+
+
+async def _paused_spotify_session(router):
+    """(account, device id) of the Spotify session that this speaker paused, or
+    None. An account that has moved to another device is left alone."""
+    name = speaker_runtime_name()
+    session = fault = None
+    for ac in router.clients.values():
+        try:
+            devices = (await asyncio.to_thread(ac.sp.devices)).get("devices", [])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("spotify devices fetch failed for %s: %s", ac.account.name, e)
+            fault = e
+            continue
+        own = next((d for d in devices if d.get("name") == name), None)
+        if own is None:
+            continue
+        if own.get("is_active"):
+            return ac, own["id"]
+        # Spotify drops the active flag of a device some minutes after a pause.
+        if session is None and not any(d.get("is_active") for d in devices):
+            session = ac, own["id"]
+    if session is None and fault is not None:
+        raise fault
+    return session
 
 
 async def _resolve_airplay_account(router):
@@ -109,15 +138,21 @@ async def _spotify_call(sp, action: str, device_id: str | None) -> None:
 
 
 
-async def _dispatch_airplay(action: str, router, hostname: str) -> dict:
+async def _dispatch_airplay(action: str, router, hostname: str, *, paused: bool) -> dict:
     # Prefer Spotify's API: DACP silently no-ops on iOS 17.4+ Spotify (shairport-sync #1822).
     matched = await _resolve_airplay_account(router)
-    if matched is not None:
-        device_id = await _spotify_active_device_id(matched.sp)
-        await _spotify_call(matched.sp, action, device_id)
+    device = {} if matched is None else await _spotify_active_device(matched.sp)
+    # After a pause the account can have moved from the sender to a second speaker.
+    if matched is not None and (
+        not paused or device.get("type") in _AIRPLAY_SENDER_TYPES
+    ):
+        try:
+            await _spotify_call(matched.sp, action, device.get("id"))
+        except Exception as e:  # noqa: BLE001
+            return spotify_error(e)
         logger.info(
             "airplay+spotify: %s routed to account=%s device_id=%s",
-            action, matched.account.name, device_id,
+            action, matched.account.name, device.get("id"),
         )
         return {
             "ok": True,
@@ -126,6 +161,9 @@ async def _dispatch_airplay(action: str, router, hostname: str) -> dict:
         }
     # DACP, for non-Spotify senders that expose it.
     if not await _airplay_remote_available():
+        if paused:
+            # The sender can have left: mux keeps AirPlay as the last source.
+            return _NOTHING_PLAYING
         return {
             "error": "the airplay sender isn't playing a track "
             "from any configured spotify account, and the device "
@@ -138,13 +176,17 @@ async def _dispatch_airplay(action: str, router, hostname: str) -> dict:
     return {"ok": True, "source": "airplay"}
 
 
-async def _dispatch_spotify(action: str, router, hostname: str) -> dict:
-    active = None
-    if await ensure_clients(router):
-        active = await router.active(airplay_active=False)
-    if active is None:
+async def _dispatch_spotify(action: str, router, hostname: str, *, paused: bool) -> dict:
+    if not await ensure_clients(router):
         return {"error": no_account_msg(router, f"{hostname}/spotify")}
-    device_id = await _spotify_active_device_id(active.sp)
+    if paused:
+        session = await _paused_spotify_session(router)
+        if session is None:
+            return _NOTHING_PLAYING
+        active, device_id = session
+    else:
+        active = await router.active(airplay_active=False)
+        device_id = (await _spotify_active_device(active.sp)).get("id")
     await _spotify_call(active.sp, action, device_id)
     return {
         "ok": True,
@@ -157,32 +199,42 @@ def make_transport_dispatcher(renderer, router):
     """Shared transport routing for voice tools and jasper-control."""
     async def _dispatch(action: str) -> dict:
         source = await _detect_source(renderer)
-        logger.info("transport dispatch: action=%s source=%s", action, source)
+        paused = False
+        if source == "none" and action in ("play", "toggle"):
+            last = await renderer.paused_source()
+            if last is not None:
+                source, action, paused = last.value, "play", True
+        logger.info(
+            "transport dispatch: action=%s source=%s paused=%s", action, source, paused,
+        )
         hostname = resolve_hostname()
         try:
             if source == "airplay":
-                return await _dispatch_airplay(action, router, hostname)
+                return await _dispatch_airplay(action, router, hostname, paused=paused)
             if source == "spotify":
-                return await _dispatch_spotify(action, router, hostname)
+                return await _dispatch_spotify(action, router, hostname, paused=paused)
             if source == "bluetooth":
                 await _bluetooth_call(_PLAYER_METHODS[action])
                 return {"ok": True, "source": "bluetooth"}
             if source == "usbsink":
                 return {
                     "error": (
-                        "usb audio input is playing from the host computer; "
+                        "usb audio comes from the host computer; "
                         "control playback on the computer."
                     ),
                     "source": "usbsink",
                 }
-            return {
-                "error": "nothing is playing right now. "
-                "use spotify_play to start a track.",
-                "source": "none",
-            }
+            return _NOTHING_PLAYING
         except Exception as e:  # noqa: BLE001
+            if source == "spotify":
+                return spotify_error(e)
             logger.warning("transport %s/%s failed: %s", source, action, e)
-            return {"error": f"transport failed: {e}"}
+            return {
+                "error": (
+                    "The device that plays the music did not answer. "
+                    "Use the controls on that device."
+                ),
+            }
 
 
     return _dispatch
@@ -242,7 +294,10 @@ def make_transport_tools(renderer, router):
 
         Voice answer style: '<title> by <artist>.' or '<title> by
         <artist> from <album>' for richer queries. If `title` is
-        empty, say "Nothing is playing right now."
+        empty, `source` decides the answer. 'none': "Nothing is
+        playing right now." 'bluetooth': "I can't see the title over
+        Bluetooth." 'usbsink': "I can't see the title over USB." Any
+        other: "I can't see the title right now."
         """
         source = await _detect_source(renderer)
         try:
@@ -282,6 +337,9 @@ def make_transport_tools(renderer, router):
             return {"title": "", "artist": "", "album": "", "source": source}
         except Exception as e:  # noqa: BLE001
             logger.warning("get_now_playing(%s) failed: %s", source, e)
-            return {"title": "", "artist": "", "album": "", "source": source, "error": str(e)}
+            return {
+                "title": "", "artist": "", "album": "", "source": source,
+                "error": "I can't see the title right now. Try again in a moment.",
+            }
 
     return [next_track, previous_track, pause, resume, get_now_playing]

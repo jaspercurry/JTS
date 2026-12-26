@@ -37,7 +37,7 @@ from jasper.platform.env_file import remove as env_remove
 from jasper.platform.env_file import upsert as env_upsert
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.atomic_io")
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "CONFIG_FILE_MODE",
@@ -595,9 +595,16 @@ def _read_env_state_nofollow(
     redirect that peer to an arbitrary readable file.
     """
 
-    return parse_env_mapping(
-        read_regular_bytes_nofollow(path, max_bytes=max_bytes).decode("utf-8")
-    )
+    return parse_env_mapping(_decode_env(
+        read_regular_bytes_nofollow(path, max_bytes=max_bytes)
+    ))
+
+
+def _decode_env(data: bytes) -> str:
+    """For the writers. systemd ignores a whole file with one byte that is not
+    UTF-8, so every write must repair it. The damaged value stays, marked, and is
+    not dropped: a missing key can mean its default, such as a source that is on."""
+    return data.decode("utf-8", errors="replace")
 
 
 def locked_update_env_file(
@@ -718,8 +725,7 @@ def locked_upsert_env_file(
     left too narrow to read.
 
     Returns ``(text, changed)``. Raises ``OSError`` when the lock, the read or
-    the write failed, and also for a file that is not valid UTF-8, so bit rot
-    reaches the caller's write-failure path.
+    the write failed.
     """
     fspath = os.fspath(path)
     parent = os.path.dirname(fspath) or "."
@@ -730,14 +736,11 @@ def locked_upsert_env_file(
         env_lock_path(fspath), timeout_sec=ENV_FILE_LOCK_TIMEOUT_SECONDS
     ):
         try:
-            text = read_regular_bytes_nofollow(fspath).decode("utf-8")
+            data = read_regular_bytes_nofollow(fspath)
         except FileNotFoundError:
-            text = ""
-        except UnicodeError as exc:
-            raise OSError(
-                errno.EILSEQ, f"env file is not valid UTF-8: {exc}", fspath
-            ) from exc
-        changed = False
+            data = b""
+        text = _decode_env(data)
+        changed = text.encode() != data
         for key, value in build_actions(text):
             text, moved = (
                 env_remove(text, key)

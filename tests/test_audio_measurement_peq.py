@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""PEQ designer: greedy peak-fit on synthetic frequency responses."""
 from __future__ import annotations
 
 import math
@@ -15,26 +14,21 @@ from jasper.platform.biquad import total_positive_boost_db
 
 
 def _flat_target(freqs: np.ndarray) -> np.ndarray:
-    """0 dB at every frequency — the reference the designer fits against."""
     return np.zeros_like(freqs)
 
 
 def _log_freqs(n: int = 480) -> np.ndarray:
-    """480 log-spaced points 20 Hz – 20 kHz."""
     return np.geomspace(20.0, 20000.0, n)
 
 
 def _bell(freqs: np.ndarray, fc: float, q: float, gain_db: float) -> np.ndarray:
-    """Synthetic bell-shape used to construct test responses with
-    known peaks."""
     return peq._bell_response_db(freqs, fc, q, gain_db)
 
 
 def _rbj_peaking_db(
     freqs: np.ndarray, fc: float, q: float, gain_db: float, fs: float = 48000.0,
 ) -> np.ndarray:
-    """TRUE RBJ peaking-EQ biquad magnitude in dB — the actual shape
-    CamillaDSP realizes from (freq, q, gain)."""
+    """The shape that CamillaDSP realizes from (freq, q, gain)."""
     A = 10.0 ** (gain_db / 40.0)
     w0 = 2.0 * np.pi * fc / fs
     alpha = np.sin(w0) / (2.0 * q)
@@ -56,55 +50,42 @@ def test_flat_response_yields_no_peqs():
 
 
 def test_single_peak_identified():
-    """Synthetic response with a single +6 dB bell at 80 Hz, Q=4.
-    The designer should pick a filter near 80 Hz, negative gain."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = _bell(freqs, fc=80.0, q=4.0, gain_db=6.0)
     peqs = peq.design_peq(measured, target_db, freqs)
     assert len(peqs) >= 1
     p = peqs[0]
-    # Picked center frequency should be close to 80 Hz (within an
-    # eighth-octave on the log-spaced grid).
+    # Within an eighth of an octave.
     assert abs(np.log2(p.freq / 80.0)) < 0.125
-    # Cuts only ⇒ negative gain.
     assert p.gain < 0
-    # Magnitude near the synthetic peak height (clamped to max_cut).
     assert -8 < p.gain < -3
 
 
 def test_cuts_only_skips_dips():
-    """A response with a -6 dB dip and no peaks should yield zero
-    PEQs when cuts_only=True (default)."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
-    measured = -_bell(freqs, fc=120.0, q=3.0, gain_db=6.0)  # dip
+    measured = -_bell(freqs, fc=120.0, q=3.0, gain_db=6.0)
     peqs = peq.design_peq(measured, target_db, freqs)
     assert peqs == []
 
 
 def test_cuts_and_boosts_handles_dip():
-    """With cuts_only=False, the designer is allowed to fill a dip
-    with a boost."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
-    measured = -_bell(freqs, fc=120.0, q=3.0, gain_db=6.0)  # dip
+    measured = -_bell(freqs, fc=120.0, q=3.0, gain_db=6.0)
     peqs = peq.design_peq(
         measured, target_db, freqs,
         cuts_only=False, max_boost_db=3.0,
     )
     assert 1 <= len(peqs) <= 2
-    # All filters should be boosts (non-negative gain).
     assert all(p.gain > 0 for p in peqs)
-    # Picked frequencies cluster around the dip center.
     for p in peqs:
         assert abs(np.log2(p.freq / 120.0)) < 0.125
-    # Per-filter cap respected.
     assert all(p.gain <= 3.0 + 1e-3 for p in peqs)
 
 
 def test_max_filters_cap_respected():
-    """Multiple peaks shouldn't blow past max_filters."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = (
@@ -123,22 +104,16 @@ def test_max_filters_cap_respected():
 
 
 def test_band_limited_to_modal_range():
-    """A peak above the f_high cutoff should be ignored. We don't
-    correct above ~Schroeder by default — that's the whole 20-350 Hz
-    rule from Toole."""
+    """No correction above about Schroeder by default: the 20-350 Hz rule from Toole."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
-    # +6 dB peak at 1500 Hz — above the default f_high=350.
     measured = _bell(freqs, fc=1500.0, q=4.0, gain_db=6.0)
     peqs = peq.design_peq(measured, target_db, freqs)
-    # No PEQs should be placed for this peak.
     assert peqs == []
 
 
 def test_max_cut_db_clamps():
-    """A 30 dB peak should be clamped to the max_cut limit (-10 dB
-    by default). Bigger cuts than that are a sign the room needs
-    acoustic treatment, not EQ."""
+    """A room that needs more than the default -10 dB needs treatment, not EQ."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = _bell(freqs, fc=100.0, q=4.0, gain_db=30.0)
@@ -149,8 +124,6 @@ def test_max_cut_db_clamps():
 
 
 def test_q_clamped_to_range():
-    """Q outside [q_min, q_max] should be clamped. A very narrow
-    peak (Q=20) should land at q_max=8.0."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = _bell(freqs, fc=100.0, q=20.0, gain_db=6.0)
@@ -161,21 +134,11 @@ def test_q_clamped_to_range():
     assert all(1.0 <= p.q <= 8.0 for p in peqs)
 
 
-# ---------- max_cut_db per-bin array (#1668 PR-C) --------------------------
-#
-# jasper.active_speaker.linearization_fit's peaking loop needs a per-bin cut
-# ceiling (the correction envelope's allowed_depth_db), not one scalar floor
-# for the whole design band. These tests pin two things: every existing
-# SCALAR caller stays byte-identical, and the new array path actually
-# applies a LOCAL (interpolated-at-the-peak) cap rather than one shared
-# number.
+# jasper.active_speaker.linearization_fit needs a per-bin cut ceiling: the correction
+# envelope's allowed_depth_db.
 
 
 def test_max_cut_db_array_of_uniform_scalar_is_byte_identical_to_scalar():
-    """A per-bin array that is the SAME value everywhere must produce
-    EXACTLY the same result as passing that value as the plain scalar —
-    proves the new array machinery doesn't perturb the pre-existing scalar
-    code path at all."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = (
@@ -199,17 +162,12 @@ def test_max_cut_db_array_of_uniform_scalar_is_byte_identical_to_scalar():
 
 
 def test_max_cut_db_array_applies_a_local_cap_not_a_shared_one():
-    """Two equal-height peaks, but the per-bin cap array is much tighter
-    around the SECOND peak than the first (and than the scalar default) —
-    the first peak's cut should land near its natural (uncapped) depth,
-    the second must clamp to its own local ceiling."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = (
         _bell(freqs, fc=60.0, q=4.0, gain_db=8.0)
         + _bell(freqs, fc=250.0, q=4.0, gain_db=8.0)
     )
-    # -12 dB everywhere except a tight -2 dB ceiling around 250 Hz.
     cap = np.full_like(freqs, -12.0)
     cap[np.abs(np.log2(freqs / 250.0)) < 0.3] = -2.0
     peqs = peq.design_peq(
@@ -218,21 +176,15 @@ def test_max_cut_db_array_applies_a_local_cap_not_a_shared_one():
     near_60 = [p for p in peqs if abs(np.log2(p.freq / 60.0)) < 0.2]
     near_250 = [p for p in peqs if abs(np.log2(p.freq / 250.0)) < 0.2]
     assert near_60 and near_250
-    assert near_60[0].gain < -3.0  # not locally capped — free to cut deep
-    assert near_250[0].gain >= -2.0 - 1e-6  # clamped to the tight local ceiling
+    assert near_60[0].gain < -3.0
+    assert near_250[0].gain >= -2.0 - 1e-6
 
 
 def test_max_cut_db_array_interpolated_between_breakpoints():
-    """The per-bin cap is np.interp'd at each candidate peak's OWN
-    frequency, so a coarse cap array (far fewer points than the design
-    grid) still applies the correctly-interpolated value at a peak that
-    doesn't land exactly on one of the cap array's own samples."""
+    """At the peak's own frequency, which is not one of the cap array's samples."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = _bell(freqs, fc=100.0, q=4.0, gain_db=20.0)
-    # A cap that is -1 dB at 20 Hz and -20 dB at 20 kHz, linear in this
-    # array's own (non-design) domain -- interpolated onto `freqs` at
-    # whatever frequency the greedy loop actually proposes.
     coarse_freqs = np.array([20.0, 20000.0])
     coarse_cap = np.array([-1.0, -20.0])
     cap_on_design_grid = np.interp(freqs, coarse_freqs, coarse_cap)
@@ -254,16 +206,11 @@ def test_max_cut_db_array_shape_mismatch_raises():
         )
 
 
-# ---------- max_boost_db per-bin array ------------------------------------
-#
 # The room layer's boost ceiling tapers to zero below the correction ceiling
-# (jasper.audio_measurement.room_limits.boost_cap_db), so the boost bound is
-# per-bin for the same reason max_cut_db is.
+# (jasper.audio_measurement.room_limits.boost_cap_db).
 
 
 def test_max_boost_db_array_of_uniform_scalar_is_byte_identical_to_scalar():
-    """A uniform per-bin boost ceiling must produce EXACTLY the scalar
-    result, so the array machinery cannot perturb the scalar path."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = -(
@@ -287,8 +234,6 @@ def test_max_boost_db_array_of_uniform_scalar_is_byte_identical_to_scalar():
 
 
 def test_max_boost_db_array_applies_a_local_cap_not_a_shared_one():
-    """Two equal dips, but the per-bin ceiling is tight only around the
-    second: the first fills to its natural depth, the second clamps."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = -(
@@ -304,7 +249,7 @@ def test_max_boost_db_array_applies_a_local_cap_not_a_shared_one():
     near_60 = [p for p in peqs if abs(np.log2(p.freq / 60.0)) < 0.2]
     near_250 = [p for p in peqs if abs(np.log2(p.freq / 250.0)) < 0.2]
     assert near_60 and near_250
-    assert near_60[0].gain > 3.0  # not locally capped — free to fill the dip
+    assert near_60[0].gain > 3.0
     assert all(p.gain <= 2.0 + 1e-6 for p in near_250)
 
 
@@ -326,33 +271,25 @@ def test_predicted_response_zero_for_empty_peqs():
 
 
 def test_predicted_response_negates_measured_peak_approximately():
-    """If we synthesize a response with a +6 dB peak and run the
-    designer, applying its predicted response back should mostly
-    cancel the peak (residual within ~2 dB at the peak)."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = _bell(freqs, fc=80.0, q=4.0, gain_db=6.0)
     peqs = peq.design_peq(measured, target_db, freqs)
     pred_shift = peq.predicted_response(peqs, freqs)
     corrected = measured + pred_shift
-    # Corrected response should be flatter — peak < 2 dB residual.
     band_mask = (freqs >= 40.0) & (freqs <= 200.0)
     assert float(np.max(np.abs(corrected[band_mask]))) < 2.0
 
 
 def test_bell_half_gain_width_matches_rbj_q():
-    """The model bell's half-gain octave half-width now equals the RBJ
-    peaking half-bandwidth asinh(1/(2Q))/ln2, not the old (~1.4x too wide)
-    1/Q. Pins the prediction-bell fix; fails on the pre-fix bw = 1/Q form."""
+    """The RBJ peaking half-bandwidth is asinh(1/(2Q))/ln2 octaves, not 1/Q."""
     fc, gain = 80.0, -6.0
     for q in (1.0, 2.0, 4.0):
         bw_oct = math.asinh(1.0 / (2.0 * q)) / math.log(2.0)
         f_half = fc * 2.0 ** bw_oct
         resp = float(peq._bell_response_db(np.array([f_half]), fc, q, gain)[0])
-        # Response is exactly half the peak gain at the RBJ half-bandwidth.
         assert abs(resp - gain / 2.0) < 1e-6
-        # ...and strictly narrower than the old 1/Q half-width: at the OLD
-        # half-width point the new bell has already dropped past half-gain.
+        # At the 1/Q half-width the bell is already under half gain.
         f_half_old = fc * 2.0 ** (1.0 / q)
         resp_old_pt = float(
             peq._bell_response_db(np.array([f_half_old]), fc, q, gain)[0]
@@ -361,10 +298,7 @@ def test_bell_half_gain_width_matches_rbj_q():
 
 
 def test_design_peq_flattens_a_true_rbj_room():
-    """Real validation (NOT self-referential with the model bell): synthesize
-    a room from TRUE RBJ peaking responses, design PEQs, realize the chosen
-    (freq,q,gain) as RBJ biquads, and confirm the ACTUAL corrected residual
-    flattens in-band."""
+    """Judged on true RBJ biquads, not on the model bell that the designer fits with."""
     freqs = _log_freqs()
     fs = 48000.0
     target_db = _flat_target(freqs)
@@ -373,7 +307,7 @@ def test_design_peq_flattens_a_true_rbj_room():
         + _rbj_peaking_db(freqs, 160.0, 5.0, 5.0, fs)
     )
     band = (freqs >= 50.0) & (freqs <= 200.0)
-    assert float(np.max(np.abs(measured[band]))) > 4.0  # uncorrected room
+    assert float(np.max(np.abs(measured[band]))) > 4.0
 
     peqs = peq.design_peq(measured, target_db, freqs)
     assert len(peqs) >= 2

@@ -1,18 +1,5 @@
-/* /sound/pair/ — page-specific styling for the read-only speaker directory.
- *
- * Only what app.css does not already cover. The "this speaker" card and the
- * grouping-status rows reuse the shared .info-card / .section / .deflist /
- * .badge vocabulary; this sheet styles the per-peer click-through rows (a
- * small list layout that is genuinely single-page) and the empty / forward-
- * note states.
- *
- * Loaded via canonical_page(page_css_href="/assets/rooms/rooms.css"). nginx
- * serves /assets/ immutable; the ?v=<build-sha> cache-bust is added by
- * canonical_page. Tokens (--surface, --border, --muted, --radius-sm,
- * --primary, --status-ok, etc.) come from app.css :root — do not redefine
- * them here; the var() fallbacks below are belt-and-suspenders only. */
+/* /sound/pair/ — page-specific styling. */
 
-/* The directory: a stack of peer rows, one per discovered sibling speaker. */
 .room-list {
   display: flex;
   flex-direction: column;
@@ -22,9 +9,8 @@
   list-style: none;
 }
 
-/* One peer = a full-row anchor that click-throughs to its /system/ page on
- * its own address. An <a> (not a button) so it's a real link: middle-click /
- * open-in-new-tab / copy-link-address all work, and there is no inline JS. */
+/* One peer = a full-row anchor to its /system/ page on its own address. An <a>, not a
+ * button, so middle-click, open-in-new-tab and copy-link-address all work. */
 .room-row {
   display: flex;
   align-items: center;
@@ -41,7 +27,6 @@ a.room-row:hover {
   border-color: var(--border-strong, var(--foreground-015));
 }
 
-/* Name + address stack on the left, grows to fill. */
 .room-row__main {
   display: flex;
   flex-direction: column;
@@ -61,8 +46,6 @@ a.room-row:hover {
   word-break: break-all;
 }
 
-/* Chevron at the right edge — the affordance that this row is a click-through.
- * Uses the shared #icon-chevron sprite that canonical_page() injects. */
 .room-row__go {
   flex: 0 0 auto;
   color: var(--muted, #888);
@@ -78,7 +61,7 @@ a.room-row:hover .room-row__go {
   a.room-row:hover .room-row__go { transform: none; }
 }
 
-/* Empty state — no siblings found on the LAN yet. */
+/* No siblings found on the LAN yet. */
 .room-empty {
   color: var(--muted, #666);
   font-style: italic;
@@ -88,19 +71,14 @@ a.room-row:hover .room-row__go {
   border-radius: var(--radius-sm, 6px);
 }
 
-/* The honest forward-looking note about bond setup (stereo pair).
- * Reuses the .info-card__hint left-rule treatment from app.css; this only
- * adds the link styling so the docs pointer reads as a link without a focus
- * ring (the design system suppresses those globally). */
+/* The note about bond setup (stereo pair). */
 .room-note a {
   color: var(--accent-strong, var(--primary));
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-/* "Change in Speaker settings" link beside the self-card Room value — room is
- * shown here but edited in the identity home (/speaker/). Same link treatment
- * as the forward note; the value + link sit on one line. */
+/* Room is shown here but edited in the identity home (/speaker/). */
 .room-self__edit {
   color: var(--accent-strong, var(--primary));
   text-decoration: underline;
@@ -110,9 +88,8 @@ a.room-row:hover .room-row__go {
   white-space: nowrap;
 }
 
-/* Wake-response card rows: a control on the left, a label (+ optional hint)
- * filling the rest. The toggle/checkbox come from app.css (.toggle / native
- * checkbox); this only lays out the row. */
+/* Wake-response card rows: a control on the left, a label (+ optional hint) filling the
+ * rest. */
 .wake-row {
   display: flex;
   align-items: flex-start;
@@ -121,8 +98,6 @@ a.room-row:hover .room-row__go {
   cursor: pointer;
 }
 .wake-row--sub {
-  /* The Primary sub-row indents slightly under the main toggle and is hidden
-   * by inline style when arbitration is off. */
   margin-left: 0.2rem;
 }
 .wake-row__text {
@@ -140,8 +115,7 @@ a.room-row:hover .room-row__go {
   font-size: 0.85em;
 }
 
-/* Save status line ("Saving…" / "Saved. Restarting…" / "Couldn't save: …").
- * aria-live=polite (set in JS) so a screen reader announces the outcome. */
+/* Save status line ("Saving…" / "Saved. Restarting…" / "Couldn't save: …"). */
 .wake-status:empty {
   display: none;
 }
@@ -149,8 +123,7 @@ a.room-row:hover .room-row__go {
   margin-top: 0.7rem;
 }
 
-/* Bond-forming row: "This speaker is Left — pair with [select] [Create]".
- * Wraps on narrow screens; the select grows, the button stays its size. */
+/* Bond-forming row: "This speaker is Left — pair with [select] [Create]". */
 .bond-row {
   display: flex;
   align-items: center;
@@ -171,7 +144,6 @@ a.room-row:hover .room-row__go {
 .bond-select:disabled {
   opacity: 0.6;
 }
-/* Bond save status — aria-live=polite (set in JS); hidden until it has text. */
 .bond-status:empty {
   display: none;
 }
@@ -179,17 +151,12 @@ a.room-row:hover .room-row__go {
   margin-top: 0.7rem;
 }
 
-/* Dissolve face — shown (in place of the create picker) when this speaker is
- * already in a bond. A one-line legible summary of the current pairing plus a
- * danger button to dissolve it. Reuses the shared --status-danger token; the
- * button itself is the shared app.css .btn--danger. */
+/* The current pairing and its Dissolve button, shown in place of the create picker. */
 .bond-current {
   margin-top: 0.9rem;
   font-weight: 600;
   word-break: break-word;
 }
-/* The leader address inside the follower summary — same monospace treatment as
- * the peer-row address, but inline. */
 .bond-current__addr {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.9em;

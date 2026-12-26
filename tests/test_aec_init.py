@@ -179,8 +179,6 @@ def test_production_chip_profile_uses_chip_flag_and_delay(
     assert writes["AUDIO_MGR_OP_L"] == [7, 0]
     assert writes["AUDIO_MGR_OP_R"] == [7, 1]
     assert dev.dev.closed is True
-    # An alignment that matched has nothing to disclose, so the record the
-    # reconciler copies into jasper.env is `ready`.
     assert _published(alignment_record) == alignment_health(chip_aec_health.APPLIED)
 
 
@@ -214,13 +212,9 @@ def _arm_chip_aec(monkeypatch, dev, *, artifact, live=None) -> None:
     [
         ({"xvf_serial": "replacement"}, True),
         ({"output_hardware_key": "usb-serial:replacement"}, True),
-        # The DAC identity is part of the hardware class K was measured
-        # against, so it is hardware-class divergence — the loud kind, still
-        # not a park.
+        # The DAC is part of the hardware class K was measured on.
         ({"output_id": "different_dac"}, True),
-        # xvf_variant/beam_plan/output_format carry no timing story
-        # (ADR-0190): moving all three produces no divergence, so nothing is
-        # disclosed at all — the chip arms clean.
+        # These fields carry no timing (ADR-0190), so nothing is disclosed.
         (
             {
                 "xvf_variant": "other_variant",
@@ -234,10 +228,7 @@ def _arm_chip_aec(monkeypatch, dev, *, artifact, live=None) -> None:
 def test_a_commissioned_identity_that_moved_is_applied_and_disclosed(
     monkeypatch, alignment_record, changes, discloses
 ) -> None:
-    # ADR-0101: the proof stopped describing this box, nothing observably
-    # broke. The banked K is applied and the chip armed; what the household
-    # gets is a disclosure naming the field, not a deaf speaker — or nothing
-    # at all, when every moved field is recorded-only.
+    # ADR-0101: apply the banked K and disclose; never park the chip.
     dev = _FakeXvfDevice()
     commissioned = replace(_live_identity(), **changes)
     _arm_chip_aec(
@@ -249,9 +240,6 @@ def test_a_commissioned_identity_that_moved_is_applied_and_disclosed(
     writes = _write_map(dev)
     assert writes["SHF_BYPASS"] == [0]
     assert writes["AUDIO_MGR_SYS_DELAY"] == [-38]
-    # What the disclosure SAYS is pinned once, on the judge
-    # (tests/test_chip_aec_health.py); this altitude owns only whether one was
-    # published at all.
     assert (
         _published(alignment_record).status
         == chip_aec_health.STATUS_DISCLOSED_STALE
@@ -261,9 +249,6 @@ def test_a_commissioned_identity_that_moved_is_applied_and_disclosed(
 def test_an_older_schema_artifact_is_treated_as_nothing_banked(
     monkeypatch, alignment_record, tmp_path
 ) -> None:
-    # An artifact predating the current schema cannot be compared against
-    # this box, so the reader refuses it like any other invalid artifact and
-    # boot falls back to the shipped hardware-class alignment.
     banked = AlignmentArtifact(_live_identity(), 245, -38).to_dict() | {"schema": 1}
     path = tmp_path / "chip-aec-alignment.json"
     path.write_text(json.dumps(banked), encoding="utf-8")
@@ -299,9 +284,7 @@ def _shipped_row(
 def test_a_fresh_install_on_a_shipped_hardware_class_arms_and_discloses(
     monkeypatch, alignment_record
 ) -> None:
-    # ADR-0101 / #2984 Q1: an XVF that is there gets chip AEC. A box that has
-    # never been commissioned runs from the proof its hardware class ships and
-    # discloses that it is doing so, instead of waiting deaf for a commission.
+    # ADR-0101: a box that was never commissioned runs on its hardware class's proof.
     dev = _FakeXvfDevice()
     _arm_chip_aec(
         monkeypatch, dev, artifact=lambda: (_ for _ in ()).throw(ValueError("missing"))
@@ -330,20 +313,16 @@ def _queue_raises(exc):
 @pytest.mark.parametrize(
     "registry, collect, exit_code, sys_delay, disposition",
     [
-        # Nothing banked and nothing shipped: the chip arms on the default delay
-        # without spending the queue budget on a table with no rows.
         (
             lambda: (),
             lambda _pcm: pytest.fail("collected the queue with nothing to match"),
             0, xvf3800.CHIP_AEC_SYS_DELAY_DEFAULT, chip_aec_health.COMMISSION_REQUIRED,
         ),
-        # The shipped row is for another DAC.
         (
             lambda: (_shipped_row(output_id="different_dac"),),
             None,
             0, xvf3800.CHIP_AEC_SYS_DELAY_DEFAULT, chip_aec_health.COMMISSION_REQUIRED,
         ),
-        # A queue that will not settle leaves nothing to resolve a shipped K with.
         (
             lambda: (_shipped_row(),),
             _queue_raises(aec_init.ChipInitError("queue never settled")),
@@ -360,8 +339,7 @@ def _queue_raises(exc):
             None,
             0, xvf3800.CHIP_AEC_SYS_DELAY_DEFAULT, chip_aec_health.COMMISSION_REQUIRED,
         ),
-        # An outputd that predates its declaration keeps its own exit and
-        # leaves the chip bypassed; the reconciler keeps the beam lane.
+        # The chip stays bypassed; the reconciler keeps the beam lane.
         (
             lambda: (_shipped_row(),),
             _queue_raises(aec_init.OutputdEnvStale("declaration not loaded")),
@@ -373,8 +351,7 @@ def _queue_raises(exc):
 def test_an_unproven_delay_arms_the_chip_on_the_default_and_discloses(
     monkeypatch, alignment_record, registry, collect, exit_code, sys_delay, disposition
 ) -> None:
-    # ADR-0450: with no banked or shipped K the chip still arms, on the
-    # default SYS_DELAY, and the record says `disclosed_stale`.
+    # See ADR-0450.
     dev = _FakeXvfDevice()
     _arm_chip_aec(monkeypatch, dev, artifact=_no_artifact)
     monkeypatch.setattr(shipped_alignment, "REGISTRY", registry())
@@ -397,8 +374,6 @@ def test_an_unproven_delay_arms_the_chip_on_the_default_and_discloses(
 def test_a_commissioned_artifact_outranks_the_row_shipped_for_its_class(
     monkeypatch, alignment_record
 ) -> None:
-    # Commissioning personalizes: once this unit has measured its own K, the
-    # class default is never consulted again.
     dev = _FakeXvfDevice()
     _arm_chip_aec(
         monkeypatch,
@@ -446,9 +421,7 @@ def test_build_identity_binds_physical_xvf_and_usb_output() -> None:
 
 
 def test_the_chip_aec_class_identity_is_one_across_the_dac8x_overlays() -> None:
-    """A proof banked on either DAC8x driver stack holds on the other
-    (ADR-0448): the class identity K is measured against, and a shipped row
-    matches, is the same; only a per-unit field may move."""
+    """See ADR-0448."""
 
     def identity(dac_id: str, card_id: str) -> AlignmentIdentity:
         dev = _FakeXvfDevice()
@@ -486,8 +459,7 @@ def test_the_chip_aec_class_identity_is_one_across_the_dac8x_overlays() -> None:
 
 
 def test_build_identity_refuses_status_without_a_final_edge_format() -> None:
-    # An outputd too old to report dac.format must block, not be guessed
-    # around: a default would certify an artifact against an unverified edge.
+    # A default would certify an artifact against an unverified edge.
     dev = _FakeXvfDevice()
     dev.values["BLD_REPO_HASH"] = (ord("f"), ord("w"), 0)
     with pytest.raises(aec_init.ChipInitError) as excinfo:
@@ -513,9 +485,7 @@ def test_build_identity_refuses_status_without_a_final_edge_format() -> None:
     assert "dac.format" in str(excinfo.value)
 
 
-# A fixed epoch instant for the declaration's mtime. Absolute instants on ONE
-# clock is the whole point of the guard's comparison, so the tests use literal
-# instants rather than "N seconds ago" — nothing here reads a live clock.
+# A literal instant: the guard compares two recorded instants, never an age.
 _ENV_WRITTEN_AT = 1_786_127_844.0
 
 
@@ -549,21 +519,10 @@ def _stub_systemctl_show(monkeypatch, stdout: str, *, returncode: int = 0):
 def test_outputd_start_instant_is_read_from_the_realtime_systemd_property(
     monkeypatch,
 ) -> None:
-    # The property and the --timestamp=unix rendering are both load-bearing: the
-    # REALTIME sibling is what shares a clock with the env file's mtime (the
-    # monotonic one does not, and mixing them fails open under an NTP step), and
-    # without --timestamp=unix systemd emits a locale-formatted string. Pin the
-    # argv so either change cannot pass silently.
-    #
-    # Hardware ground truth for the rendering, probed on jts3 (full tier) and
-    # jts4 (streambox tier), both systemd 257 (257.13-1~deb13u1):
-    #
-    #   RUNNING unit:
-    #     systemctl show --timestamp=unix -p ExecMainStartTimestamp --value \
-    #         jasper-outputd.service
-    #     -> `@1786127844`, rc=0
-    #   NEVER-RUN-THIS-BOOT unit: same command
-    #     -> EMPTY output, rc=0
+    # Pin the argv: the REALTIME property shares a clock with the env file's mtime
+    # (the monotonic one does not), and without --timestamp=unix systemd prints a
+    # locale string. On systemd 257 a running unit prints `@1786127844`; a unit
+    # that never ran this boot prints nothing. Both exit 0.
     seen: list[tuple[list[str], dict]] = []
 
     def fake_run(args, **kwargs):
@@ -593,21 +552,16 @@ def test_outputd_start_instant_is_read_from_the_realtime_systemd_property(
 @pytest.mark.parametrize(
     ("answer", "expected", "warning"),
     [
-        # The probed never-run rendering on systemd 257: empty, rc=0. The
-        # legitimate case stays out of the journal.
         (("", 0), None, None),
-        # A literal `@0` parses like any other numeric timestamp.
         (("@0\n", 0), 0.0, None),
-        # Failing open is defensible; failing open SILENTLY is not.
+        # The guard fails open here, so it must warn.
         (("[not set]\n", 0), None, {"outcome": "unparseable", "returncode": "0"}),
         (("@1786127844\n", 1), None,
          {"outcome": "systemctl_failed", "returncode": "1"}),
         (("Unit not loaded.\n", 1), None,
          {"outcome": "systemctl_failed", "returncode": "1"}),
-        # Not a systemd host at all: the daemon could never run here.
+        # Not a systemd host: nothing to warn about.
         (FileNotFoundError("systemctl"), None, None),
-        # systemctl IS present but exec failed (EACCES here; also ENOEXEC,
-        # EAGAIN, ENOMEM): worth surfacing like the other anomalies.
         (PermissionError("systemctl"), None, {"outcome": "systemctl_oserror"}),
     ],
     ids=("never-ran", "literal-zero", "unparseable", "failed-with-a-value",
@@ -638,9 +592,7 @@ def test_outputd_start_instant_is_unknown_rather_than_guessed(
 def test_staleness_fails_closed_when_the_systemctl_probe_times_out(
     tmp_path, monkeypatch
 ) -> None:
-    # A wedged systemd is not evidence that outputd is current, so the verdict is
-    # stale — with its own reason naming the timeout rather than pretending to
-    # know the process instant.
+    # A wedged systemd is no evidence that outputd is current.
     _outputd_env(tmp_path, monkeypatch)
 
     def fake_run(args, **_kwargs):
@@ -686,14 +638,8 @@ def test_staleness_reports_an_outputd_older_than_its_own_declaration(
 def test_staleness_verdict_from_start_instant(
     tmp_path, monkeypatch, start_offset_sec, expect_stale
 ) -> None:
-    """`outputd_env_staleness` compares the recorded outputd start instant
-    against the env-declaration mtime: an absent start (never ran this boot)
-    is inert, a start strictly after the declaration is accepted, and a
-    start at or before the declaration — including a tie (systemd reads
-    EnvironmentFile= just before forking, so a tie is not proof of loading
-    either way, and --timestamp=unix truncation makes ties reachable in the
-    field) and a stopped unit's instant retained from before the write —
-    fails closed as stale."""
+    """systemd reads EnvironmentFile= just before it forks, and
+    --timestamp=unix truncates to seconds, so a tie counts as stale."""
     _outputd_env(tmp_path, monkeypatch)
     start_instant = (
         None if start_offset_sec is None else _ENV_WRITTEN_AT + start_offset_sec
@@ -711,25 +657,19 @@ def test_staleness_verdict_from_start_instant(
 @pytest.mark.parametrize(
     "now_realtime,now_monotonic",
     [
-        (_ENV_WRITTEN_AT + 1.0, 1_000.0),        # moments later
-        (_ENV_WRITTEN_AT + 86_400.0, 2_000.0),   # a day of uptime
-        (_ENV_WRITTEN_AT + 3_600.0, 5.0),        # forward NTP step: realtime
-        (1_000.0, 900.0),                        # jumped ahead of monotonic
+        (_ENV_WRITTEN_AT + 1.0, 1_000.0),
+        (_ENV_WRITTEN_AT + 86_400.0, 2_000.0),
+        (_ENV_WRITTEN_AT + 3_600.0, 5.0),        # forward NTP step
+        (1_000.0, 900.0),
         (_ENV_WRITTEN_AT - 3_600.0, 900.0),      # backward step
-        # Declaration written after outputd started, THEN NTP steps forward:
-        # neither recorded instant moves, so the stale verdict survives.
         (_ENV_WRITTEN_AT + 30 * 86_400.0, 12.0),
     ],
 )
 def test_staleness_verdict_never_depends_on_the_current_clock(
     tmp_path, monkeypatch, now_realtime: float, now_monotonic: float
 ) -> None:
-    # The SF2 regression. The first implementation compared a CLOCK_REALTIME age
-    # against a CLOCK_MONOTONIC age, so a forward realtime step — routine on an
-    # RTC-less Pi at boot — made the guard FAIL OPEN and certify exactly the
-    # stale outputd the invariant forbids. Comparing recorded INSTANTS on one
-    # clock means "now" is not an input at all: the same (start, mtime) pair must
-    # yield the same verdict no matter what either clock currently says.
+    # The Pi has no RTC, so a forward NTP step at boot is routine. A comparison of
+    # a realtime age with a monotonic age fails open on it.
     _outputd_env(tmp_path, monkeypatch)
     _stub_start_instant(monkeypatch, _ENV_WRITTEN_AT - 10.0)
     monkeypatch.setattr(
@@ -750,8 +690,6 @@ def test_staleness_verdict_never_depends_on_the_current_clock(
 def test_staleness_is_inert_without_a_declaration_on_this_box(
     tmp_path, monkeypatch
 ) -> None:
-    # A box with no outputd.env has nothing to be stale against, and the check
-    # must cost nothing there — no subprocess at all.
     monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(tmp_path / "absent.env"))
     calls = _stub_systemctl_show(monkeypatch, "@1786127844\n")
 
@@ -762,9 +700,7 @@ def test_staleness_is_inert_without_a_declaration_on_this_box(
 def test_require_outputd_env_loaded_hands_the_staleness_reason_to_the_caller(
     monkeypatch,
 ) -> None:
-    # main() logs str(exc) as the park reason and the reconciler surfaces it on
-    # /state, so the diagnosis must survive the raise rather than be replaced by
-    # a generic message.
+    # main() logs this text as the park reason, and /state shows it.
     monkeypatch.setattr(
         aec_init,
         "outputd_env_staleness",
@@ -782,8 +718,6 @@ def test_require_outputd_env_loaded_hands_the_staleness_reason_to_the_caller(
 def test_require_outputd_env_loaded_returns_when_the_restart_lands(
     monkeypatch,
 ) -> None:
-    # The bounded wait exists so the ordinary race — a queued outputd restart
-    # that has not run yet — resolves itself instead of parking the speaker.
     verdicts = ["outputd is stale", "outputd is stale", ""]
     monkeypatch.setattr(
         aec_init, "outputd_env_staleness", lambda _env=None: verdicts.pop(0)
@@ -815,9 +749,8 @@ def test_require_outputd_env_loaded_is_bounded_and_does_not_spin_forever(
 def test_collect_reference_queue_checks_ordering_before_reading_status(
     monkeypatch,
 ) -> None:
-    # The guard has to run before the poll: raised from inside it, an
-    # OutputdEnvStale would be swallowed into last_error by the loop's own
-    # ChipInitError handler and surface as a generic fault.
+    # Raised inside the poll, an OutputdEnvStale would be swallowed by the loop's
+    # own ChipInitError handler.
     reads: list[str] = []
     monkeypatch.setattr(
         aec_init, "read_status_socket", lambda path: reads.append(path) or {}
@@ -837,8 +770,6 @@ def test_collect_reference_queue_checks_ordering_before_reading_status(
 def test_production_chip_profile_defers_when_outputd_predates_its_declaration(
     tmp_path, monkeypatch, caplog
 ) -> None:
-    # End to end through main() with the REAL guard: stat, comparison, raise,
-    # propagation out of collect_reference_queue, exit code, and event line.
     dev = _FakeXvfDevice()
     _install_fake_xvf(monkeypatch, dev)
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
@@ -868,21 +799,17 @@ def test_production_chip_profile_defers_when_outputd_predates_its_declaration(
 
     assert aec_init.main() == aec_init.OUTPUTD_ENV_STALE_EXIT
 
-    # Chip left bypassed, no profile armed, and STATUS never consulted.
     assert _write_map(dev) == {"SHF_BYPASS": [1]}
     assert reads == []
     fields = event_fields(caplog, "chip_aec_init.result")
-    # `deferred`, not `parked`: the remedy names the outputd unit to wait on
-    # rather than sending a household at the commissioner.
+    # `deferred`: the remedy is to wait for outputd, not to commission.
     assert fields["outcome"] == "deferred"
     assert aec_init.OUTPUTD_UNIT in fields["action"]
 
 
 def test_guard_watches_the_same_env_file_the_outputd_unit_loads() -> None:
-    # The guard fails OPEN on an unreadable path (a box with no declaration has
-    # nothing to be stale against), so a drift between the path it stats and the
-    # one systemd actually loads would silently disable it with every test still
-    # green. Pin the pair.
+    # The guard fails open on an unreadable path, so a drift between these two
+    # paths would disable it in silence.
     unit = (
         ROOT / "deploy" / "systemd" / "jasper-outputd.service"
     ).read_text(encoding="utf-8")
@@ -891,11 +818,9 @@ def test_guard_watches_the_same_env_file_the_outputd_unit_loads() -> None:
 
 
 def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
-    # activate_chip restarts aec-init blocking, and after an outputd_env_stale
-    # exit the bridge restart runs it once more, so both runs are spent inside
-    # jasper-aec-reconcile.service's TimeoutStartSec. A SIGTERM there leaves
-    # voice stopped behind the validating marker. Pin the derivation, not just
-    # the numbers, so raising either bound forces a re-derivation.
+    # After an outputd_env_stale exit the bridge restart runs aec-init once more,
+    # so two runs must fit inside the reconciler's TimeoutStartSec. A SIGTERM there
+    # leaves voice stopped behind the validating marker.
     systemd = ROOT / "deploy" / "systemd"
     budget = seconds_for(
         (systemd / "jasper-aec-reconcile.service").read_text(encoding="utf-8"),
@@ -916,8 +841,7 @@ def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
     assert inner_worst == 55.0, "re-derive the budget comment if this moves"
     assert init_timeout > inner_worst
     # Run 1 exits within inner_worst; the re-run may hang to init's timeout.
-    # Real headroom for the rest of the reconciler (mic-profile and chip-AEC
-    # policy subprocesses, env writes, outputd/bridge restarts).
+    # 60 s is the headroom for the rest of the reconciler.
     assert budget - (inner_worst + init_timeout) >= 60.0
     # The installer runs the reconciler directly under its own bound.
     install = (ROOT / "deploy" / "lib" / "install" / "systemd-units.sh").read_text(
@@ -930,10 +854,8 @@ def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
 
 
 def test_a_parked_init_hands_the_box_to_the_reconciler() -> None:
-    # Every exit above 0 leaves this oneshot failed. When it fails outside a
-    # reconcile pass (a boot or bridge start pulled it in), this starts the
-    # reconciler, which publishes the disposition. Inside a pass the start
-    # merges into the running job and adds nothing (ADR-0450).
+    # A failure outside a reconcile pass must start the reconciler, which
+    # publishes the disposition (ADR-0450).
     unit = (
         ROOT / "deploy" / "systemd" / "jasper-aec-init.service"
     ).read_text(encoding="utf-8")
@@ -1000,24 +922,9 @@ def test_init_reports_missing_xvf_control_dependency(monkeypatch, caplog) -> Non
     assert event_fields(caplog, "chip_aec_init.result")["outcome"] == "failed"
 
 
-# ---------------------------------------------------------------------------
-# Chip-reference queue collection over outputd's per-write ring (#2253)
-#
-# The pre-#2253 rule — eight consecutive STATUS reads, every one at
-# reference_sequence_lag == 0, spread <= 16 — encoded a 128-frame mix period's
-# timing as if it were universal.  jts.local (period 128, 2.7 ms cadence) met
-# it; jts3 (period 1024, 21.3 ms cadence, identical chip-ref geometry) could
-# not, so commissioning AND every boot of jasper-aec-init parked the box.
-#
-# Neither can a poll assemble the window: outputd's state server is one thread
-# answering one command per connection, so a sequential reader's rate is bounded
-# by its own round trips (measured on jts3 at ~2 reads/s, when the accept still
-# paid a blind 500 ms sleep; it polls for readiness now).
-# outputd therefore publishes the writer's own recent observations and this
-# collector folds them into a sliding window.  The fixtures below are built to
-# the spread, cadence, and geometry each box measured on 2026-08-08 — that shape
-# is the measurement; the individual readings inside it carry it.
-# ---------------------------------------------------------------------------
+# Chip-reference queue collection (#2253). A STATUS poll is too slow to assemble
+# a window, so outputd publishes a ring of its recent writes and the collector
+# folds them in. The fixtures carry each box's measured spread and cadence.
 
 REFERENCE_PCM = "hw:CARD=Array,DEV=0"
 DAC_RATE = 48_000
@@ -1063,10 +970,6 @@ class _WriterStream:
         self.accept_wait = accept_wait
         self.reply_latency = reply_latency
         self.reads = 0
-        # When each reply's snapshot was taken, so a test can compare the
-        # instant the collector placed an observation at against the truth,
-        # and how many writes the writer had completed by then, so a test can
-        # bound the window without reasoning about elapsed time.
         self.snapshot_instants: list[float] = []
         self.writes_at_snapshot: list[int] = []
         self.counters = dict.fromkeys(aec_init.REFERENCE_WRITER_COUNTER_NAMES, 0)
@@ -1091,7 +994,7 @@ class _WriterStream:
 
     def __call__(self, _path: str) -> dict:
         self.reads += 1
-        # The server's accept poll runs BEFORE the snapshot is taken...
+        # The server's accept poll runs before the snapshot is taken.
         self.clock.now += self.accept_wait
         self.snapshot_instants.append(self.clock.now)
         writes = self._writes_completed()
@@ -1110,8 +1013,7 @@ class _WriterStream:
             "recent_writes": self._recent_writes(writes),
         }
         writer.update(self.counters)
-        # ...and building, writing and reading the reply happens after it. This
-        # is the only gap between the snapshot and the collector's `now`.
+        # The reply comes after it: the only gap between the snapshot and `now`.
         self.clock.now += self.reply_latency
         return {
             "backend": "alsa",
@@ -1138,13 +1040,10 @@ class _WriterStream:
         }
 
 
-# jts.local measured: 128-frame mix period, lag 0 on 24 of 24 reads, readings
-# spanning 11 frames around the commissioned median of 285.
+# jts.local: 128-frame mix period, 11-frame spread, commissioned median 285.
 FINE_CADENCE_DELAYS = (285, 284, 286, 290, 279, 288, 283, 287, 281, 285)
-# jts3 measured: 1024-frame mix period, lag 1 on 10 of 24 reads, readings
-# spanning 86 frames (362..448).  A 342-frame burst does not fit the writer's
-# 256-frame ALSA ring, so every write blocks and completes wherever scheduling
-# slack leaves it — which is why the readings sit near the top with a tail.
+# jts3: 1024-frame mix period, 86-frame spread (362..448). A 342-frame burst does
+# not fit the writer's 256-frame ALSA ring, so every write blocks.
 COARSE_CADENCE_DELAYS = (448, 445, 448, 362, 447, 401, 448, 430, 448, 419)
 
 
@@ -1164,9 +1063,7 @@ def _install_queue_stream(monkeypatch, stream, clock: _FakeClock) -> None:
 
 
 def test_fine_cadence_box_still_settles_in_the_reference_window(monkeypatch) -> None:
-    # jts.local's numbers. Widening the rule for coarse cadences must not make
-    # the fine one slower or looser than the window K was originally measured
-    # with: same holding-still span, same spread, more readings inside it.
+    # K was measured with this window, so the coarse-cadence rule must not loosen it.
     clock = _FakeClock()
     stream = _WriterStream(clock, mix_period_frames=128, delays=FINE_CADENCE_DELAYS)
     _install_queue_stream(monkeypatch, stream, clock)
@@ -1179,11 +1076,8 @@ def test_fine_cadence_box_still_settles_in_the_reference_window(monkeypatch) -> 
 
 
 def test_coarse_cadence_box_settles_inside_the_collection_budget(monkeypatch) -> None:
-    # The #2253 regression, as measured on jts3: two commission attempts and
-    # every boot failed here. A spread the blocking write cannot avoid must be
-    # admissible, and the window has to close well inside the 30 s budget
-    # aec-init's caller allows for it — which it can only do because one read
-    # carries the writer's history rather than one reading.
+    # #2253. The blocking write makes this spread unavoidable, and aec-init's caller
+    # allows 30 s.
     clock = _FakeClock()
     stream = _WriterStream(
         clock, mix_period_frames=1024, delays=COARSE_CADENCE_DELAYS, lag=1
@@ -1198,17 +1092,12 @@ def test_coarse_cadence_box_settles_inside_the_collection_budget(monkeypatch) ->
     assert stream.lag == 1, "the old rule rejected a lag of one outright"
     assert len(queue) >= alignment.required_queue_samples(spread)
     assert clock.now < 30.0
-    # The whole window came out of the ring, so the collector needed a handful
-    # of reads rather than one per reading — the throughput the panel measured.
     assert stream.reads < len(queue)
 
 
 def test_the_collected_window_is_one_runtime_sys_delay_accepts(monkeypatch) -> None:
-    # Two consumers, one definition of a usable window: whatever the collector
-    # hands back at boot goes straight into runtime_sys_delay, so an acceptance
-    # rule looser than the re-validation would park every coarse-cadence box
-    # with "queue is unstable" immediately after the poll passed. The assertion
-    # is that runtime_sys_delay RETURNS — a window it rejects raises.
+    # An acceptance rule looser than runtime_sys_delay's would park every
+    # coarse-cadence box after the poll passed. A window it rejects raises.
     clock = _FakeClock()
     stream = _WriterStream(
         clock, mix_period_frames=1024, delays=COARSE_CADENCE_DELAYS, lag=1
@@ -1225,10 +1114,7 @@ def test_the_collected_window_is_one_runtime_sys_delay_accepts(monkeypatch) -> N
 def test_an_outputd_without_the_sample_ring_is_named_not_guessed(
     monkeypatch, caplog
 ) -> None:
-    # An outputd too old to publish the ring cannot be worked around: at ~2
-    # STATUS reads a second the single latest reading assembles no window on any
-    # box, so guessing would trade a loud refusal for a boot that burns its
-    # budget and then blames the queue.
+    # One reading per STATUS read cannot assemble a window inside the budget.
     caplog.set_level("WARNING", logger="jasper.aec_init")
     clock = _FakeClock()
     stream = _WriterStream(clock, mix_period_frames=1024, delays=(448,))
@@ -1243,28 +1129,21 @@ def test_an_outputd_without_the_sample_ring_is_named_not_guessed(
     with pytest.raises(aec_init.ChipInitError) as excinfo:
         aec_init.collect_reference_queue(REFERENCE_PCM)
 
-    # `ChipInitError` carries no code or structured attribute, so the refusal
-    # itself can only be told apart by its message.
+    # ChipInitError carries no code, so only the message tells refusals apart.
     reason = str(excinfo.value)
     assert "no chip-ref sample ring" in reason
     assert "deploy an outputd that reports it" in reason
-    # Every numeric field of this refusal is zero, so without the reason the
-    # event cannot be told from any other empty-window failure.
     fields = event_fields(caplog, "chip_aec_init.reference_queue")
     assert fields["outcome"] == "unstable"
     assert int(fields["samples"]) == 0
     assert int(fields["spread"]) == 0
-    # The refusal's own last error travels into the event verbatim, rather
-    # than the event restating it.
     assert fields["reason"] and reason.endswith(fields["reason"])
 
 
 def test_an_empty_sample_ring_is_a_writer_that_has_not_written_yet(
     monkeypatch,
 ) -> None:
-    # Absent and empty are different states. A writer that has just opened its
-    # PCM has nothing to report and the next read will, so an empty ring must
-    # not be read as an outputd too old to have one.
+    # A writer that has just opened its PCM has nothing to report yet.
     clock = _FakeClock()
     stream = _WriterStream(clock, mix_period_frames=1024, delays=(448,))
     status = stream(REFERENCE_PCM)
@@ -1277,9 +1156,8 @@ def test_an_empty_sample_ring_is_a_writer_that_has_not_written_yet(
 
 
 def test_a_stalled_writer_still_fails_loudly(monkeypatch) -> None:
-    # A writer that stops writing keeps publishing the same ring forever. The
-    # ring cannot say so — its entries do not know they are stale — so the
-    # writer-level wall-clock ages are what have to fail it.
+    # A stalled writer publishes the same ring forever; only the writer-level ages
+    # show it.
     clock = _FakeClock()
     stream = _WriterStream(
         clock,
@@ -1300,18 +1178,11 @@ def test_a_stalled_writer_still_fails_loudly(monkeypatch) -> None:
 def test_a_queue_that_never_holds_still_fails_with_its_own_numbers(
     monkeypatch, caplog
 ) -> None:
-    # A reference queue whose median walks away from its start cannot carry K at
-    # any sample count, and the operator needs the shortfall — plus the covariate
-    # that separates "would not hold still" from "could not be sampled fast
-    # enough" — rather than "not current and active".
     caplog.set_level("WARNING", logger="jasper.aec_init")
     clock = _FakeClock()
-    # A median walking 22 frames a second — past the 17 f/s the bound admits
-    # at the minimum window, but slow enough that the spread it opens is one
-    # this cadence can still answer for, so the DRIFT bound is what refuses it
-    # rather than the count rule or the retention ceiling. A walking queue
-    # widens without limit, so the budget is trimmed to end while that is still
-    # the live reason.
+    # The median walks 22 frames a second: past the 17 that the drift bound admits,
+    # slow enough that the count rule and the retention ceiling do not refuse it
+    # first. The spread grows without limit, so the budget is trimmed.
     stream = _WriterStream(
         clock,
         mix_period_frames=1024,
@@ -1329,8 +1200,6 @@ def test_a_queue_that_never_holds_still_fails_with_its_own_numbers(
         "a closable-looking shortfall and an unclosable ceiling must stay "
         "distinguishable in the message"
     )
-    # Every field by value against the window that was actually refused —
-    # a label-only assertion cannot tell a live covariate from a constant.
     fields = event_fields(caplog, "chip_aec_init.reference_queue")
     assert fields["outcome"] == "unstable"
     assert stream.reads > 1
@@ -1349,20 +1218,14 @@ def test_a_queue_that_never_holds_still_fails_with_its_own_numbers(
         "say so"
     )
     assert float(fields["held_sec"]) >= aec_init.QUEUE_MIN_WINDOW_SEC
-    # The reason travels into the event verbatim rather than being restated
-    # there — it is what tells two all-zero refusals apart.
     assert fields["reason"] and reason.endswith(fields["reason"])
 
 
 def test_a_window_whose_median_walked_is_rejected_on_both_sides_of_the_edge() -> None:
-    # The count rule alone cannot see drift: a walking queue satisfies any count
-    # you like if you sample long enough. Pin the acceptance boundary itself —
-    # at the limit the window is usable, one frame past it is not.
+    # The count rule cannot see drift: a walking queue satisfies any count in time.
     def window(step: int) -> tuple[int, ...]:
-        # Two halves of 200 readings each carrying jts3's measured 86-frame
-        # spread, the second offset by `step`, so the half-medians differ by
-        # exactly `step`. 400 readings clear the count rule at both steps, which
-        # is what leaves drift as the only difference between the two windows.
+        # 400 readings at jts3's 86-frame spread clear the count rule at both
+        # steps, so only drift differs.
         half = [362 + (index * 86) // 199 for index in range(200)]
         return tuple(half + [value + step for value in half])
 
@@ -1382,9 +1245,7 @@ def test_a_window_whose_median_walked_is_rejected_on_both_sides_of_the_edge() ->
 
 
 def test_an_unperturbed_stream_closes_a_window(monkeypatch) -> None:
-    # The control for the perturbation tests below: everything they hold
-    # constant is already enough to close a window, so the perturbation is the
-    # only thing their failure can be attributed to.
+    # The control for the perturbation tests below.
     clock = _FakeClock()
     stream = _WriterStream(clock, mix_period_frames=1024, delays=(448,))
     _install_queue_stream(monkeypatch, stream, clock)
@@ -1395,10 +1256,8 @@ def test_an_unperturbed_stream_closes_a_window(monkeypatch) -> None:
 
 
 def test_moving_error_counters_are_not_one_window(monkeypatch) -> None:
-    # An xrun, a reopen, or a dropped period splits the readings on either side
-    # of it into two different pipeline states; a median taken across the seam
-    # is one no instant ever held. A counter moving on every read means no
-    # stretch is ever seam-free, so no window can close.
+    # A median taken across an xrun, a reopen or a dropped period mixes two
+    # pipeline states.
     clock = _FakeClock()
     stream = _WriterStream(clock, mix_period_frames=1024, delays=(448,))
 
@@ -1416,10 +1275,8 @@ def test_moving_error_counters_are_not_one_window(monkeypatch) -> None:
 
 
 def test_the_ring_cannot_rebuild_a_window_across_a_seam(monkeypatch) -> None:
-    # The ring is history, so clearing the window at a seam is not enough on its
-    # own: the very next read hands the discarded pre-seam observations straight
-    # back. Without the admission floor this closes a window that spans the xrun
-    # — which is the check going quietly inert, not passing.
+    # The next read hands the discarded pre-seam readings straight back, so the
+    # window also needs an admission floor.
     clock = _FakeClock()
     stream = _WriterStream(clock, mix_period_frames=1024, delays=(448,))
     clock.now = 6.0  # a full ring of history exists before the seam
@@ -1435,8 +1292,7 @@ def test_the_ring_cannot_rebuild_a_window_across_a_seam(monkeypatch) -> None:
 
     _status, queue = aec_init.collect_reference_queue(REFERENCE_PCM)
 
-    # Every reading in the accepted window was written after the seam: the
-    # window spans at least the minimum, and it could only start after it.
+    # Every reading in the accepted window was written after the seam.
     assert clock.now - seam_at >= aec_init.QUEUE_MIN_WINDOW_SEC
     assert len(queue) <= (clock.now - seam_at) / (1024 / DAC_RATE) + 1
 
@@ -1444,9 +1300,6 @@ def test_the_ring_cannot_rebuild_a_window_across_a_seam(monkeypatch) -> None:
 def test_an_intermittent_counter_tick_still_closes_inside_the_budget(
     monkeypatch,
 ) -> None:
-    # One xrun is not a broken box. It restarts the window — readings either
-    # side of it belong to different pipeline states — and the collector has to
-    # rebuild and close inside the same budget rather than spending it.
     clock = _FakeClock()
     stream = _WriterStream(
         clock, mix_period_frames=1024, delays=COARSE_CADENCE_DELAYS, lag=1
@@ -1467,10 +1320,8 @@ def test_an_intermittent_counter_tick_still_closes_inside_the_budget(
 
 
 def test_a_rewound_write_counter_splits_the_window(monkeypatch) -> None:
-    # outputd restarting under the poll builds a new state object, so the
-    # writer's cumulative frame counter — the ring entries' own identity —
-    # restarts too. Saying so beats letting the window quietly stop growing
-    # because every incoming entry looks like one already folded in.
+    # An outputd restart resets the writer's cumulative frame counter, which is the
+    # ring entries' identity.
     held = [aec_init.ReferenceWrite(delay=448, frames=4_096, sequence=9, age_ms=0)]
     window = aec_init._merge_writes([], held, now=10.0, floor=0.0)
     assert len(window) == 1, "the control: an ordinary fold keeps the reading"
@@ -1479,15 +1330,12 @@ def test_a_rewound_write_counter_splits_the_window(monkeypatch) -> None:
     assert len(aec_init._merge_writes(window, forward, now=10.5, floor=0.0)) == 2
 
     restarted = [aec_init.ReferenceWrite(delay=448, frames=341, sequence=1, age_ms=0)]
-    # `match=` stands: ChipInitError carries no code or structured attribute.
     with pytest.raises(aec_init.ChipInitError, match="did not progress cleanly"):
         aec_init._merge_writes(window, restarted, now=10.5, floor=0.0)
 
 
 def test_a_ring_out_of_write_order_is_refused(monkeypatch) -> None:
-    # The entries' identity IS their cumulative frame count, so a ring that is
-    # not strictly increasing is not the writer's history and cannot be deduped
-    # against.
+    # Entries are deduplicated by their cumulative frame count.
     clock = _FakeClock()
     stream = _WriterStream(clock, mix_period_frames=1024, delays=(448, 449, 450))
     clock.now = 1.0
@@ -1496,22 +1344,13 @@ def test_a_ring_out_of_write_order_is_refused(monkeypatch) -> None:
     assert len(writes) >= 3
     writes[1]["frames_written"] = writes[0]["frames_written"]
 
-    # `match=` stands: ChipInitError carries no code or structured attribute.
     with pytest.raises(aec_init.ChipInitError, match="not in write order"):
         aec_init.validate_reference_status(status, expected_pcm=REFERENCE_PCM)
 
 
 def test_overlapping_reads_are_folded_in_once(monkeypatch) -> None:
-    # Consecutive reads return overlapping rings by design — that overlap is
-    # what makes a slow reader lossless. Counting an entry twice would let a
-    # window "stabilise" on more readings than the writer ever produced, and so
-    # on less precision than the count it reports claims to have bought.
-    #
-    # Asserted on the window's OWN contents, not on elapsed time. An
-    # elapsed-time proxy is not this property: duplicates scale with the number
-    # of READS while the time headroom scales with the clock, so charging a
-    # realistic cost per read silently dissolves the margin and the assertion
-    # stops discriminating.
+    # Consecutive reads overlap by design. Assert on the window's contents, not on
+    # elapsed time: duplicates scale with the number of reads, not with the clock.
     clock = _FakeClock()
     stream = _WriterStream(clock, mix_period_frames=1024, delays=(400,))
     _install_queue_stream(monkeypatch, stream, clock)
@@ -1527,32 +1366,23 @@ def test_overlapping_reads_are_folded_in_once(monkeypatch) -> None:
 
     _status, queue = aec_init.collect_reference_queue(REFERENCE_PCM)
 
-    # `frames_written` is cumulative and strictly increasing across the ring —
-    # it IS an observation's identity — so a window holding the same write
-    # twice is exactly what a broken dedup produces.
     frames = [write.frames for _at, write in placed[-1]]
     assert len(frames) == len(queue)
     assert len(set(frames)) == len(frames), "the same write was folded in twice"
     assert frames == sorted(frames)
-    # Independently: the writer cannot have produced more readings than it
-    # completed writes between the baseline snapshot and the last one.
     produced = stream.writes_at_snapshot[-1] - stream.writes_at_snapshot[0]
     assert len(queue) <= produced, (
         f"{len(queue)} readings from {produced} writes the writer made"
     )
-    # The reads really did overlap, or nothing above is exercised.
+    # The reads did overlap, or nothing above is exercised.
     assert stream.reads * RING_CAPACITY > len(queue)
 
 
 def test_the_window_slides_so_one_outlier_ages_out(monkeypatch) -> None:
-    # Grow-only was the defect: a single wild write inflates the spread, the
-    # spread inflates the required count, and the run is doomed for as long as
-    # that reading stays in the window. It has to leave.
+    # One wild write inflates the spread, and the spread inflates the required count.
     clock = _FakeClock()
-    # One reading 4000 frames off, then a still queue forever after. It sits
-    # past write 12 so it lands AFTER the counter baseline — a wild reading
-    # before the baseline is excluded by the floor and would never test the
-    # horizon at all.
+    # The outlier sits past write 12, after the counter baseline; before it, the
+    # floor would exclude it and the horizon would go untested.
     delays = (448,) * 14 + (4_400,) + (448,) * 4_095
     stream = _WriterStream(clock, mix_period_frames=1024, delays=delays)
     _install_queue_stream(monkeypatch, stream, clock)
@@ -1560,17 +1390,13 @@ def test_the_window_slides_so_one_outlier_ages_out(monkeypatch) -> None:
     _status, queue = aec_init.collect_reference_queue(REFERENCE_PCM)
 
     assert max(queue) - min(queue) == 0, "the outlier left the window"
-    # A spread of 3952 needs more readings than exist, so the window cannot
-    # close until the horizon evicts the outlier — which is the point.
+    # A spread of 3952 needs more readings than the window retains.
     assert clock.now > aec_init.QUEUE_WINDOW_MAX_SEC
     assert clock.now < 30.0
 
 
 def test_a_writer_further_behind_than_the_pipelining_ceiling_is_rejected() -> None:
-    # Two periods is the ceiling: one being written, one published before the
-    # writer dequeued it. Deeper means the writer is losing ground on a producer
-    # it is rate-locked to. Pinned on both sides of the edge because this cap is
-    # the first-line liveness check on the writer feeding the ring.
+    # Two periods: one being written, one published before the writer dequeued it.
     clock = _FakeClock()
     behind = _WriterStream(
         clock,
@@ -1579,7 +1405,6 @@ def test_a_writer_further_behind_than_the_pipelining_ceiling_is_rejected() -> No
         lag=aec_init.MAX_REFERENCE_PERIODS_IN_FLIGHT + 1,
     )(REFERENCE_PCM)
 
-    # `match=` stands: ChipInitError carries no code or structured attribute.
     with pytest.raises(aec_init.ChipInitError, match="mix periods behind"):
         aec_init.validate_reference_status(behind, expected_pcm=REFERENCE_PCM)
 
@@ -1596,14 +1421,8 @@ def test_a_writer_further_behind_than_the_pipelining_ceiling_is_rejected() -> No
 
 
 def test_the_placement_bias_is_the_reply_not_the_accept_wait(monkeypatch) -> None:
-    # Two mechanisms were proposed for how late an observation gets placed.
-    # (1) `now` is sampled after the read, so the whole read latency (measured
-    # 243-510 ms against a live outputd) biases the placement. (2) outputd's
-    # state server sleeps its accept poll BEFORE it takes the snapshot, so that
-    # wait precedes the observation and only the reply separates the snapshot
-    # from `now`. This measures which is real against a fixture that spends
-    # time in the server's actual order — and it is (2): the bias equals the
-    # reply latency, and adding a HALF-SECOND accept wait does not move it.
+    # outputd's state server waits in its accept poll before it takes the snapshot,
+    # so only the reply separates the snapshot from the collector's `now`.
     biases: list[float] = []
     for accept_wait in (0.25, 0.5):
         clock = _FakeClock()
@@ -1628,9 +1447,7 @@ def test_the_placement_bias_is_the_reply_not_the_accept_wait(monkeypatch) -> Non
         aec_init.collect_reference_queue(REFERENCE_PCM)
         monkeypatch.setattr(aec_init, "_merge_writes", real_merge)
 
-        # The newest reading of the last read: its true instant is that read's
-        # snapshot minus its own age, and the collector placed it at
-        # `now - age`. The gap between the two IS the bias.
+        # The true instant is that read's snapshot minus the reading's own age.
         window = placed[-1]
         newest_at, newest = max(window, key=lambda item: item[0])
         snapshot_at = stream.snapshot_instants[-1]
@@ -1641,20 +1458,16 @@ def test_the_placement_bias_is_the_reply_not_the_accept_wait(monkeypatch) -> Non
         "the accept wait doubled and the placement bias did not move: it "
         "precedes the snapshot, so it is not part of the bias"
     )
-    # And it is small against the window it biases, which is what makes
-    # sampling `now` after the read the accurate AND conservative choice —
-    # sampling before it would move the floor earlier, the loosening direction.
+    # Sampling `now` before the read would move the floor earlier, the loosening
+    # direction.
     assert max(biases) < aec_init.QUEUE_MIN_WINDOW_SEC / 100
 
 
 def test_the_window_never_reaches_back_before_its_counter_baseline(
     monkeypatch,
 ) -> None:
-    # The ring is history. Readings older than the baseline sit in an interval
-    # whose lower end this loop never observed the counters at, so a seam
-    # inside it is invisible — and a step at the leading edge is invisible to
-    # the split-half drift bound by construction. The floor is the baseline
-    # instant, so none of them are admitted.
+    # The counters were never observed before the baseline, so a seam there is
+    # invisible, and the split-half drift bound cannot see a leading-edge step.
     clock = _FakeClock()
     clock.now = 6.0  # a full ring of history exists before the first read
     stream = _WriterStream(clock, mix_period_frames=1024, delays=(448,))
@@ -1677,20 +1490,18 @@ def test_the_window_never_reaches_back_before_its_counter_baseline(
         "a reading from before the counter baseline was admitted; no instant "
         "in the window's lower half was ever checked for a seam"
     )
-    # The ring genuinely offered older readings — otherwise this proves nothing.
+    # The ring did offer older readings, or this proves nothing.
     assert stream.snapshot_instants[0] > aec_init.QUEUE_WINDOW_MAX_SEC / 4
 
 
 def test_the_horizon_is_what_caps_the_spread_a_cadence_can_answer_for() -> None:
-    # The retained count is cadence x horizon, so the horizon — not the 30 s
-    # budget — is the real ceiling on how wide a queue a box can carry K at.
-    # The comment on QUEUE_WINDOW_MAX_SEC states both numbers; derive them.
+    # The retained count is cadence x horizon, so the horizon, not the 30 s budget,
+    # caps the spread. The comment on QUEUE_WINDOW_MAX_SEC states both caps.
     for writes_per_sec, stated_cap in ((DAC_RATE / 1024, 109), (DAC_RATE / 128, 309)):
         retained = int(writes_per_sec * aec_init.QUEUE_WINDOW_MAX_SEC)
         assert alignment.required_queue_samples(stated_cap) <= retained
         assert alignment.required_queue_samples(stated_cap + 1) > retained
-    # jts3 measures 86 against its cap of 109 — real headroom, and thin enough
-    # that shrinking the horizon would put the measured box outside it.
+    # jts3 measures 86 against its cap of 109.
     assert alignment.required_queue_samples(86) <= int(
         DAC_RATE / 1024 * aec_init.QUEUE_WINDOW_MAX_SEC
     )
@@ -1699,13 +1510,10 @@ def test_the_horizon_is_what_caps_the_spread_a_cadence_can_answer_for() -> None:
 def test_a_spread_past_the_horizon_names_the_ceiling_not_a_shortfall(
     monkeypatch,
 ) -> None:
-    # A spread wider than the cadence can answer for fails with "more readings
-    # than this cadence produces inside the retention window", not with a
-    # reading shortfall — the latter sends an operator looking for a longer
-    # budget that can never close it.
+    # A shortfall message would send an operator after a longer budget that can
+    # never close it.
     clock = _FakeClock()
-    # 220 frames of spread at jts3's cadence needs ~1512 readings; the horizon
-    # retains 375.
+    # 220 frames of spread needs ~1512 readings; the horizon retains 375.
     stream = _WriterStream(
         clock, mix_period_frames=1024, delays=(448, 668) * 2_048
     )
@@ -1723,10 +1531,8 @@ def test_a_spread_past_the_horizon_names_the_ceiling_not_a_shortfall(
 def test_a_moved_live_queue_arms_the_delay_k_resolves_without_disclosure(
     monkeypatch, alignment_record
 ) -> None:
-    # Every outputd restart re-opens the chip-reference PCM at a different fill,
-    # and K - live median is exactly what absorbs it: jts.local commissioned at
-    # a median of 200 and booted at 266, applied -21, and the chip converged.
-    # A moved queue is the case K answers, not a reason to nag (ADR-0223).
+    # Every outputd restart re-opens the chip-reference PCM at a different fill, and
+    # K - live median absorbs it (ADR-0223).
     dev = _FakeXvfDevice()
     _arm_chip_aec(
         monkeypatch, dev, artifact=lambda: AlignmentArtifact(_live_identity(), 245, 45)
@@ -1747,9 +1553,8 @@ def test_a_moved_live_queue_arms_the_delay_k_resolves_without_disclosure(
 def test_a_queue_that_resolves_past_the_driver_cap_leaves_the_chip_bypassed(
     monkeypatch, alignment_record
 ) -> None:
-    # The declared CHIP_AEC_SYS_DELAY_MIN..MAX range is the one thing K may not
-    # resolve outside of: no delay is written, the chip stays bypassed, and the
-    # run fails loudly rather than clamping to an alignment nothing proved.
+    # Driver cap: outside CHIP_AEC_SYS_DELAY_MIN..MAX no delay is written, not even
+    # a clamped one.
     dev = _FakeXvfDevice()
     _arm_chip_aec(
         monkeypatch, dev, artifact=lambda: AlignmentArtifact(_live_identity(), 245, -38)
@@ -1770,20 +1575,13 @@ def test_a_queue_that_resolves_past_the_driver_cap_leaves_the_chip_bypassed(
 
 
 def test_the_load_bearing_queue_literals_are_what_the_derivations_assume() -> None:
-    # Both are load-bearing and both are invisible to fixtures built FROM them.
-    # The in-flight cap is the sole first-line replacement for the removed
-    # lag == 0 gate; the minimum window is the drift exposure the pre-#2253
-    # eight-readings-at-0.25 s window covered (seven intervals = 1.75 s),
-    # rounded up.
+    # The fixtures are built from these, so they cannot catch a change. The minimum
+    # window is seven 0.25 s intervals (1.75 s), rounded up.
     assert aec_init.MAX_REFERENCE_PERIODS_IN_FLIGHT == 2
     assert aec_init.QUEUE_MIN_WINDOW_SEC == 2.0
-    # This round's own constants, pinned for the same reason: the drift bound
-    # survives being widened to 26 against fixtures built from it, which walks
-    # back most of the tightening it exists for.
     assert alignment.QUEUE_MAX_MEDIAN_DRIFT == 17
     assert alignment.QUEUE_DRIFT_NOISE_SIGMAS == 3
-    # Commissioning-side only since ADR-0223: the causal-window margin
-    # `choose_delay` reserves and `_final_timing` re-checks at chirp time.
+    # Commissioning side only (ADR-0223).
     assert alignment.MIN_EDGE_MARGIN == 8
     assert (
         aec_init.QUEUE_MIN_WINDOW_SEC

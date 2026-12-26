@@ -6,632 +6,172 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from jasper.fanin import ring_conf
-from jasper.fanin.coupling import (
-    DEFAULT_FANIN_RING_SLOTS,
-    RING_SLOT_FRAMES,
-    RING_WIRE_FORMAT_WIDE,
-    RingWire,
-)
+from jasper.fanin.coupling import DEFAULT_FANIN_RING_SLOTS, RING_SLOT_FRAMES
 from jasper.route.ring_wire import resolve_ring_wire
+from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, _topology
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SHIPPED_RING_CONF = REPO_ROOT / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
+SHIPPED = SHIPPED_RING_CONF.read_text(encoding="utf-8")
+A, B, ACTIVE = ring_conf.RING_CONF_PCMS
+WIDE, NARROW = "S32_LE", "S16_LE"
 
 
-NESTED_BLOCK_CONF = """\
-pcm.jts_ring_capture {
-    type jts_ring
-    path "/dev/shm/jts-ring/program.ring"
-    period_frames 128
-    n_slots 2
-    hint {
-        show on
-        description "JTS ring A"
-    }
-    format S16_LE
-    channels 6
-}
-
-pcm.jts_ring_playback {
-    type jts_ring
-    path "/dev/shm/jts-ring/content.ring"
-    period_frames 128
-    n_slots 2
-    channels 4
-}
-"""
+def _block(pcm: str, *lines: str) -> str:
+    return f"pcm.{pcm} {{\n" + "".join(f"    {line}\n" for line in lines) + "}\n"
 
 
-def _shipped_wire(**overrides) -> RingWire:
-    base = resolve_ring_wire()
-    return RingWire(
-        sample_format=overrides.get("sample_format", base.sample_format),
-        ring_a_channels=overrides.get("ring_a_channels", base.ring_a_channels),
-        ring_b_channels=overrides.get("ring_b_channels", base.ring_b_channels),
-        period_frames=overrides.get("period_frames", base.period_frames),
-        ring_active_channels=overrides.get(
-            "ring_active_channels", base.ring_active_channels
-        ),
-    )
+#: A box that somebody edited: a nested block ahead of the wire, in both spellings of a token.
+NESTED = _block(A, "period_frames 128", "n_slots 2", "hint {", "    show on", '    description "JTS } ring A"', "}",
+                "format S16_LE", "channels 6") + _block(B, "period_frames 128", "n_slots 2", 'format "S32_LE"', "channels 4")
 
 
-_RING_CONF_TEMPLATE = """\
-pcm.jts_ring_capture {{
-    type jts_ring
-    path "/dev/shm/jts-ring/program.ring"
-    period_frames {p}
-    n_slots 2
-}}
-pcm.jts_ring_playback {{
-    type jts_ring
-    path "/dev/shm/jts-ring/content.ring"
-    period_frames {p}
-    n_slots 2
-}}
-"""
+@pytest.fixture
+def conf(tmp_path) -> Path:
+    path = tmp_path / "60-jts-ring.conf"
+    path.write_text(SHIPPED, encoding="utf-8")
+    path.chmod(0o644)
+    return path
 
 
-def test_ring_conf_period_frames_parses_single_geometry(tmp_path):
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(_RING_CONF_TEMPLATE.format(p=128), encoding="utf-8")
-    assert ring_conf.ring_conf_period_frames(str(conf)) == 128
+def _declared(conf: Path) -> tuple:
+    """The one period, then (slots, channels, format) of each ring."""
+    return ring_conf.ring_conf_period_frames(str(conf)), *(
+        (ring_conf.ring_conf_n_slots(pcm, str(conf)), ring_conf.ring_conf_channels(pcm, str(conf)),
+         ring_conf.ring_conf_format(pcm, str(conf))) for pcm in ring_conf.RING_CONF_PCMS)
 
 
-def test_ring_conf_period_frames_none_when_absent_or_torn(tmp_path):
-    # Absent file -> None.
-    assert ring_conf.ring_conf_period_frames(str(tmp_path / "missing.conf")) is None
-    # Two PCMs disagreeing (a torn conf.d) -> None, not a silent pick.
-    torn = tmp_path / "torn.conf"
-    torn.write_text(
-        "pcm.jts_ring_capture {\n    period_frames 128\n}\n"
-        "pcm.jts_ring_playback {\n    period_frames 1024\n}\n",
-        encoding="utf-8",
-    )
-    assert ring_conf.ring_conf_period_frames(str(torn)) is None
-    # No period_frames line at all -> None.
-    empty = tmp_path / "noperiod.conf"
-    empty.write_text("pcm.jts_ring_capture { type jts_ring }\n", encoding="utf-8")
-    assert ring_conf.ring_conf_period_frames(str(empty)) is None
+UNREAD = (None, None, None)
 
 
-def test_ring_conf_n_slots_parses_per_block(tmp_path):
-    # The parser must scope to the named block, not scan the whole file — this
-    # fixture happens to use 2 slots for both, but the shipped conf.d itself
-    # has Ring A and Ring B at different depths since #4124.
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(_RING_CONF_TEMPLATE.format(p=128), encoding="utf-8")
-    assert ring_conf.ring_conf_n_slots("jts_ring_capture", str(conf)) == 2
-    assert ring_conf.ring_conf_n_slots("jts_ring_playback", str(conf)) == 2
-
-
-def test_ring_conf_n_slots_none_when_absent_or_missing_block(tmp_path):
-    assert ring_conf.ring_conf_n_slots("jts_ring_capture", str(tmp_path / "no.conf")) is None
-    # Block present but no n_slots line -> None.
-    conf = tmp_path / "noslot.conf"
-    conf.write_text("pcm.jts_ring_capture {\n    period_frames 128\n}\n", encoding="utf-8")
-    assert ring_conf.ring_conf_n_slots("jts_ring_capture", str(conf)) is None
-    # Requested block missing entirely -> None.
-    assert ring_conf.ring_conf_n_slots("jts_ring_nope", str(conf)) is None
-
-
-SHIPPED_RING_CONF = (
-    Path(__file__).resolve().parents[1]
-    / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
-)
-
-
-def _shipped_conf_copy(tmp_path):
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_bytes(SHIPPED_RING_CONF.read_bytes())
-    return conf
-
-
-def _drifted_conf_copy(tmp_path, period_frames=1024):
-    conf = _shipped_conf_copy(tmp_path)
-    conf.write_text(
-        conf.read_text(encoding="utf-8").replace(
-            f"period_frames {RING_SLOT_FRAMES}", f"period_frames {period_frames}"
-        ),
-        encoding="utf-8",
-    )
-    return conf
-
-
-def test_render_ring_conf_wire_is_a_no_op_when_it_already_matches(tmp_path):
-    # The GOLDEN case: an Apple box's declared floor IS the shipped slot, so the
-    # render leaves the file byte- AND mtime-identical. "Renders to the shipped
-    # value" and "never rendered" must be indistinguishable on disk.
-    conf = _shipped_conf_copy(tmp_path)
-    before_bytes = conf.read_bytes()
-    before_mtime = conf.stat().st_mtime_ns
-
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(), conf_d=str(conf)
-    )
-
-    assert outcome.changed is False
-    assert outcome.period_frames == RING_SLOT_FRAMES
-    assert outcome.previous_period_frames == RING_SLOT_FRAMES
-    assert conf.read_bytes() == before_bytes
-    assert conf.stat().st_mtime_ns == before_mtime
-
-
-def test_render_ring_conf_wire_moves_only_the_period_values(tmp_path):
-    # Converging a drifted conf.d: every PCM block follows, and NOTHING else
-    # moves — comments, path, type, and indentation survive verbatim. The
-    # outputd-read blocks' n_slots is rewritten to the value it already
-    # carried; Ring A's n_slots is untouched (pinned separately below).
-    conf = _drifted_conf_copy(tmp_path)
-    before = conf.read_text(encoding="utf-8")
-
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(), conf_d=str(conf)
-    )
-
-    assert outcome.changed is True
-    assert outcome.previous_period_frames == 1024
-    after = conf.read_text(encoding="utf-8")
-    assert ring_conf.ring_conf_period_frames(str(conf)) == RING_SLOT_FRAMES
-    # EVERY ring block converges onto the one slot period — derived from the
-    # block list so a fourth ring cannot leave this checking a subset.
-    assert after.count(f"    period_frames {RING_SLOT_FRAMES}") == len(
-        ring_conf.RING_CONF_PCMS
-    )
-    assert "period_frames 1024" not in after
-    # Every other line is untouched.
-    assert [
-        line for line in before.splitlines()
-        if not line.strip().startswith("period_frames ")
-    ] == [
-        line for line in after.splitlines()
-        if not line.strip().startswith("period_frames ")
-    ]
-
-
-def test_render_ring_conf_wire_converges_a_drifted_slot_count(tmp_path):
-    # The depth is a property of the crate outputd links, not a per-box
-    # resolution, so a conf.d carrying any other n_slots on the outputd-read
-    # blocks declares a geometry outputd never builds — a hard ioplug attach
-    # error at arm. Both outputd-read blocks converge.
-    conf = _shipped_conf_copy(tmp_path)
-    text = conf.read_text(encoding="utf-8")
-    # Drift every block (Ring A's shipped depth differs from Ring B/Active's
-    # since #4124, so one shared literal no longer hits all three) to the same
-    # off-geometry value, so the assertions below isolate "which blocks does
-    # the renderer converge" rather than "which blocks happened to match".
-    text = text.replace(f"n_slots {ring_conf.RING_CONF_N_SLOTS}", "n_slots 8")
-    text = text.replace(f"n_slots {DEFAULT_FANIN_RING_SLOTS}", "n_slots 8")
-    conf.write_text(text, encoding="utf-8")
-
-    outcome = ring_conf.render_ring_conf_wire(_shipped_wire(), conf_d=str(conf))
-
-    assert outcome.changed is True
-    for pcm in ring_conf.RING_CONF_N_SLOTS_PCMS:
-        assert (
-            ring_conf.ring_conf_n_slots(pcm, str(conf))
-            == ring_conf.RING_CONF_N_SLOTS
-        ), pcm
-    # Ring A's writer is jasper-fanin (JASPER_FANIN_RING_SLOTS), not this
-    # renderer: a coherent operator override survives the render untouched.
-    assert ring_conf.ring_conf_n_slots(ring_conf.RING_A_CONF_PCM, str(conf)) == 8
-
-
-def test_render_ring_conf_wire_writes_a_missing_slot_count(tmp_path):
-    # An omitted n_slots is indeterminate to `ring_conf_n_slots`, not a
-    # declaration of the ioplug default, so the renderer writes the key into
-    # the outputd-read blocks rather than leaving them unreadable. Ring A's
-    # missing key is never invented — it is not this renderer's to declare.
-    conf = _shipped_conf_copy(tmp_path)
-    conf.write_text(
-        "".join(
-            line
-            for line in conf.read_text(encoding="utf-8").splitlines(keepends=True)
-            if not line.strip().startswith("n_slots ")
-        ),
-        encoding="utf-8",
-    )
-    for pcm in ring_conf.RING_CONF_PCMS:
-        assert ring_conf.ring_conf_n_slots(pcm, str(conf)) is None, pcm
-
-    outcome = ring_conf.render_ring_conf_wire(_shipped_wire(), conf_d=str(conf))
-
-    assert outcome.changed is True
-    for pcm in ring_conf.RING_CONF_N_SLOTS_PCMS:
-        assert (
-            ring_conf.ring_conf_n_slots(pcm, str(conf))
-            == ring_conf.RING_CONF_N_SLOTS
-        ), pcm
-    assert ring_conf.ring_conf_n_slots(ring_conf.RING_A_CONF_PCM, str(conf)) is None
-
-
-def test_render_ring_conf_wire_second_pass_writes_nothing(tmp_path):
-    # Idempotence: reconcile runs on every boot/udev event, so a converged box
-    # must stop writing (no mtime churn, no torn-read window).
-    conf = _drifted_conf_copy(tmp_path)
-    ring_conf.render_ring_conf_wire(_shipped_wire(), conf_d=str(conf))
-    settled_bytes = conf.read_bytes()
-    settled_mtime = conf.stat().st_mtime_ns
-
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(), conf_d=str(conf)
-    )
-
-    assert outcome.changed is False
-    assert conf.read_bytes() == settled_bytes
-    assert conf.stat().st_mtime_ns == settled_mtime
-
-
-def test_render_ring_conf_wire_preserves_mode(tmp_path):
-    # The conf.d must stay renderer-user resolvable (the PR #214 class): 0644
-    # survives the temp-file replace.
-    conf = _drifted_conf_copy(tmp_path)
-    conf.chmod(0o644)
-
-    ring_conf.render_ring_conf_wire(_shipped_wire(), conf_d=str(conf))
-
-    assert conf.stat().st_mode & 0o777 == 0o644
-
-
-def test_render_ring_conf_wire_converges_a_torn_conf(tmp_path):
-    # A torn conf.d (the two PCMs disagreeing) has no single previous value to
-    # report, but converging both onto the transport slot IS the repair.
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(
-        f"pcm.jts_ring_capture {{\n    period_frames {RING_SLOT_FRAMES}\n}}\n"
-        "pcm.jts_ring_playback {\n    period_frames 1024\n}\n",
-        encoding="utf-8",
-    )
-
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(), conf_d=str(conf)
-    )
-
-    assert outcome.changed is True
-    assert outcome.previous_period_frames is None
-    assert ring_conf.ring_conf_period_frames(str(conf)) == RING_SLOT_FRAMES
-
-
-def test_render_ring_conf_wire_refuses_to_invent_a_period_line(tmp_path):
-    # No period_frames line at all is a torn/foreign file. Fail loud rather than
-    # appending a geometry the ioplug would then attach against.
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text("pcm.jts_ring_capture { type jts_ring }\n", encoding="utf-8")
-
-    with pytest.raises(ValueError, match="no period_frames"):
-        ring_conf.render_ring_conf_wire(_shipped_wire(), conf_d=str(conf))
-    assert conf.read_text(encoding="utf-8") == (
-        "pcm.jts_ring_capture { type jts_ring }\n"
-    )
-
-
-@pytest.mark.parametrize("target", [0, -128, RING_SLOT_FRAMES * 2])
-def test_render_ring_conf_wire_rejects_any_non_slot_target(tmp_path, target):
-    # Ring A's slot is fan-in's compile-time constant, so the writer cannot emit
-    # any other period even if a caller asks — the ioplug attach would hard-fail
-    # (RING_ATTACH_FATAL) and CRASH shm_ring at arm rather than refuse it.
-    conf = _shipped_conf_copy(tmp_path)
-    before_bytes = conf.read_bytes()
-
-    with pytest.raises(ValueError, match="RING_SLOT_FRAMES"):
-        ring_conf.render_ring_conf_wire(
-            _shipped_wire(period_frames=target), conf_d=str(conf)
-        )
-    assert conf.read_bytes() == before_bytes
-
-
-def test_render_ring_conf_wire_raises_on_a_missing_conf(tmp_path):
-    with pytest.raises(OSError):
-        ring_conf.render_ring_conf_wire(
-            _shipped_wire(), conf_d=str(tmp_path / "missing.conf")
-        )
-
-
-def test_shipped_conf_spells_format_and_declares_channels_by_omission(tmp_path):
-    """The shipped wire is S32; omitted channels keep the C stereo default."""
-    conf = _shipped_conf_copy(tmp_path)
-    text = conf.read_text(encoding="utf-8")
-    assert text.count("\n    format S32_LE") == len(ring_conf.RING_CONF_PCMS)
-    assert "\n    channels " not in text
-    for pcm in ring_conf.RING_CONF_PCMS:
-        assert ring_conf.ring_conf_format(pcm, str(conf)) == RING_WIRE_FORMAT_WIDE
-        assert ring_conf.ring_conf_channels(pcm, str(conf)) == (
-            ring_conf.RING_CONF_DEFAULT_CHANNELS
-        )
-    # The spelled token is NOT the ioplug's default, and that gap is what makes
-    # the capability gate live — see `test_conf_defaults_match_the_c_ioplug`.
-    assert RING_WIRE_FORMAT_WIDE != ring_conf.RING_CONF_DEFAULT_FORMAT
+@pytest.mark.parametrize(("text", "declared"), [
+    # The two rings that outputd reads have the depth of its crate; Ring A has fan-in's.
+    (SHIPPED, (RING_SLOT_FRAMES, (DEFAULT_FANIN_RING_SLOTS, 2, WIDE), (2, 2, WIDE), (2, 2, WIDE))),
+    (NESTED, (128, (2, 6, NARROW), (2, 4, WIDE), UNREAD)),
+    # A key that is not there means the default of the plugin, except a depth or a period.
+    (_block(A, "type jts_ring"), (None, (None, 2, NARROW), UNREAD, UNREAD)),
+    # Two answers are none.
+    (_block(A, "period_frames 128", "n_slots 2", "channels 2", "channels 6") + _block(B, "period_frames 1024", "n_slots 2"),
+     (None, (2, None, NARROW), (2, 2, NARROW), UNREAD)),
+    # The block never closes.
+    (f"pcm.{A} {{\n    period_frames 128\n    n_slots 2\n", (128, UNREAD, UNREAD, UNREAD)),
+    (None, (None, UNREAD, UNREAD, UNREAD)),
+], ids=["shipped", "nested", "defaults", "torn", "unbalanced", "no-file"])
+def test_the_wire_that_each_ring_declares(conf, text, declared):
+    if text is None:
+        conf.unlink()
+    else:
+        conf.write_text(text, encoding="utf-8")
+    assert _declared(conf) == declared
 
 
 def test_conf_defaults_match_the_c_ioplug():
     """The absent-key meaning is the ioplug's, not ours to choose."""
-    c_src = (
-        Path(__file__).resolve().parents[1]
-        / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
-    ).read_text(encoding="utf-8")
+    c_src = (REPO_ROOT / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c").read_text(encoding="utf-8")
     assert "#define JTS_RING_DEFAULT_FORMAT JTS_RING_SAMPLE_FORMAT_S16LE" in c_src
     assert ring_conf.RING_CONF_DEFAULT_FORMAT == "S16_LE"
     assert "#define JTS_RING_DEFAULT_CHANNELS 2" in c_src
     assert ring_conf.RING_CONF_DEFAULT_CHANNELS == 2
 
 
-def test_render_leaves_the_shipped_conf_byte_identical_for_every_ring_topology():
-    """INERTNESS BAR. No topology the resolver serves moves a shipped conf.d."""
-    import shutil
-    import tempfile
-
-    from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, _topology
-
-    topologies = {
-        "none": None,
-        "unconfigured": _topology([]),
-        "full_range_stereo": _full_range_stereo(),
-        "full_range_mono": _full_range_mono(),
-    }
-    for label, topology in topologies.items():
-        tmp = Path(tempfile.mkdtemp()) / "60-jts-ring.conf"
-        shutil.copy(SHIPPED_RING_CONF, tmp)
-        before = tmp.read_bytes()
-        before_mtime = tmp.stat().st_mtime_ns
-
-        outcome = ring_conf.render_ring_conf_wire(
-            resolve_ring_wire(topology), conf_d=str(tmp)
-        )
-
-        assert outcome.changed is False, label
-        assert tmp.read_bytes() == before, label
-        assert tmp.stat().st_mtime_ns == before_mtime, label
+# --- the renderer ------------------------------------------------------------------------------
 
 
-def test_render_writes_only_the_axes_that_leave_the_ioplug_default(tmp_path):
-    """A wide, N-channel wire lands as explicit keys — and only where it differs."""
-    conf = _shipped_conf_copy(tmp_path)
-    before = conf.read_text(encoding="utf-8")
+def _render(conf: Path, wire=None, **overrides):
+    return ring_conf.render_ring_conf_wire(replace(wire or resolve_ring_wire(), **overrides), conf_d=str(conf))
 
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(sample_format="S32_LE", ring_b_channels=6), conf_d=str(conf)
-    )
 
-    assert outcome.changed is True
-    for pcm in ring_conf.RING_CONF_PCMS:
-        assert ring_conf.ring_conf_format(pcm, str(conf)) == "S32_LE"
-    assert ring_conf.ring_conf_channels(ring_conf.RING_A_CONF_PCM, str(conf)) == 2
-    assert ring_conf.ring_conf_channels(ring_conf.RING_B_CONF_PCM, str(conf)) == 6
-    assert (
-        ring_conf.ring_conf_channels(ring_conf.RING_ACTIVE_CONF_PCM, str(conf)) == 2
-    )
+def _lines(text: str, *names: str) -> Counter:
+    return Counter(line for line in text.splitlines() if not names or line.strip().split(" ")[0] in names)
+
+
+@pytest.mark.parametrize("topology", [None, _topology([]), _full_range_stereo(), _full_range_mono()],
+                         ids=["none", "unconfigured", "stereo", "mono"])
+@pytest.mark.parametrize("active_channels", [None, 2])
+def test_a_conf_that_fits_already_is_not_written(conf, topology, active_channels):
+    """A reconcile runs at every boot and udev event."""
+    before = conf.stat().st_mtime_ns
+    outcome = _render(conf, resolve_ring_wire(topology), ring_active_channels=active_channels)
+    assert (outcome.changed, outcome.period_frames, outcome.previous_period_frames) == (False, RING_SLOT_FRAMES, RING_SLOT_FRAMES)
+    assert (conf.read_text(encoding="utf-8"), conf.stat().st_mtime_ns) == (SHIPPED, before)
+
+
+DRIFTED = SHIPPED.replace("period_frames 128", "period_frames 1024")
+OTHER_DEPTH = SHIPPED.replace("n_slots 2", "n_slots 8").replace(f"n_slots {DEFAULT_FANIN_RING_SLOTS}", "n_slots 8")
+NO_DEPTH = "".join(line for line in SHIPPED.splitlines(keepends=True) if not line.strip().startswith("n_slots "))
+A_WIDE, WIDE_2 = (DEFAULT_FANIN_RING_SLOTS, 2, WIDE), (2, 2, WIDE)
+
+
+@pytest.mark.parametrize(("text", "wire", "previous", "declared", "added", "removed"), [
+    (DRIFTED, {}, 1024, (128, A_WIDE, WIDE_2, WIDE_2), {"    period_frames 128": 3}, {"    period_frames 1024": 3}),
+    # One ring of two moved: there is no one previous period.
+    (SHIPPED.replace("period_frames 128", "period_frames 1024", 1), {}, None, (128, A_WIDE, WIDE_2, WIDE_2),
+     {"    period_frames 128": 1}, {"    period_frames 1024": 1}),
+    # The depth of Ring A belongs to jasper-fanin: an operator's own value
+    # stays, and a missing one is not made up.
+    (OTHER_DEPTH, {}, 128, (128, (8, 2, WIDE), WIDE_2, WIDE_2), {"    n_slots 2": 2}, {"    n_slots 8": 2}),
+    (NO_DEPTH, {}, 128, (128, (None, 2, WIDE), WIDE_2, WIDE_2), {"    n_slots 2": 2}, {}),
+    # Only a width that is not the default of the plugin is written, in its own ring.
+    (SHIPPED, {"ring_b_channels": 6}, 128, (128, A_WIDE, (2, 6, WIDE), WIDE_2), {"    channels 6": 1}, {}),
+    (SHIPPED, {"ring_active_channels": 6}, 128, (128, A_WIDE, WIDE_2, (2, 6, WIDE)), {"    channels 6": 1}, {}),
+    # And back to the narrow wire.
+    (SHIPPED.replace("format S32_LE", "format S32_LE\n    channels 6"), {"sample_format": NARROW, "ring_active_channels": 2}, 128,
+     (128, (DEFAULT_FANIN_RING_SLOTS, 2, NARROW), (2, 2, NARROW), (2, 2, NARROW)),
+     {"    format S16_LE": 3, "    channels 2": 3}, {"    format S32_LE": 3, "    channels 6": 3}),
+    # The nested block hides nothing after it, and stays.
+    (NESTED, {"ring_b_channels": 6}, 128, (128, (2, 2, WIDE), (2, 6, WIDE), UNREAD),
+     {"    format S32_LE": 2, "    channels 2": 1, "    channels 6": 1},
+     {"    format S16_LE": 1, '    format "S32_LE"': 1, "    channels 6": 1, "    channels 4": 1}),
+], ids=["period", "one-period", "depth", "no-depth", "ring-b-width", "active-width", "narrow", "nested"])
+def test_a_conf_that_does_not_fit_gets_only_the_lines_of_the_wire(conf, text, wire, previous, declared, added, removed):
+    conf.write_text(text, encoding="utf-8")
+    outcome = _render(conf, **wire)
     after = conf.read_text(encoding="utf-8")
-    # Every block still declares format exactly once; only Ring B gained
-    # channels.
-    assert after.count("    format S32_LE") == len(ring_conf.RING_CONF_PCMS)
-    assert after.count("    channels 6") == 1
-    assert "    channels 2" not in after
-    # ONE new line, and it is the only difference: the format lines were already
-    # there, so this render's whole effect is Ring B's width.
-    assert [
-        line for line in after.splitlines() if line not in before.splitlines()
-    ] == ["    channels 6"]
+    assert (outcome.changed, outcome.period_frames, outcome.previous_period_frames) == (True, 128, previous)
+    assert outcome.ring_active_channels == wire.get("ring_active_channels", 2)
+    assert _declared(conf) == declared
+    before_lines, after_lines = _lines(text), _lines(after)
+    assert (after_lines - before_lines, before_lines - after_lines) == (
+        Counter(added) - Counter(removed), Counter(removed) - Counter(added))
+    # The renderers resolve ALSA names through this file as their own users.
+    assert conf.stat().st_mode & 0o777 == 0o644
+    # The second pass has nothing to do.
+    settled = conf.stat().st_mtime_ns
+    assert _render(conf, **wire).changed is False
+    assert (conf.read_text(encoding="utf-8"), conf.stat().st_mtime_ns) == (after, settled)
 
 
-def test_render_writes_the_active_block_only_for_a_roleful_wire(tmp_path):
-    """The ACTIVE block moves iff the wire resolves an active width."""
-    conf = _shipped_conf_copy(tmp_path)
-    shipped = conf.read_text(encoding="utf-8")
-
-    # No active ring: byte-identical, no write at all.
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(ring_active_channels=None), conf_d=str(conf)
-    )
-    assert outcome.changed is False
-    assert conf.read_text(encoding="utf-8") == shipped
-
-    # An active width of 2 is ALSO byte-identical — 2 is the ioplug default, so
-    # there is nothing to declare. This is the jts3 shape.
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(ring_active_channels=2), conf_d=str(conf)
-    )
-    assert outcome.changed is False
-    assert conf.read_text(encoding="utf-8") == shipped
-
-    # A 6-channel active ring writes ONE line, in the ACTIVE block only.
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(ring_active_channels=6), conf_d=str(conf)
-    )
-    assert outcome.changed is True
-    assert outcome.ring_active_channels == 6
-    after = conf.read_text(encoding="utf-8")
-    assert [
-        line for line in after.splitlines() if line not in shipped.splitlines()
-    ] == ["    channels 6"]
-    assert ring_conf.ring_conf_channels(ring_conf.RING_A_CONF_PCM, str(conf)) == 2
-    assert ring_conf.ring_conf_channels(ring_conf.RING_B_CONF_PCM, str(conf)) == 2
-    assert (
-        ring_conf.ring_conf_channels(ring_conf.RING_ACTIVE_CONF_PCM, str(conf)) == 6
-    )
+NO_ACTIVE = SHIPPED[:SHIPPED.index(f"pcm.{ACTIVE} {{")]
 
 
-def test_render_tolerates_a_missing_active_block_only_with_nothing_to_write(tmp_path):
-    """A pre-active conf.d renders when the active width is the default, raises otherwise."""
-    conf = _shipped_conf_copy(tmp_path)
-    text = conf.read_text(encoding="utf-8")
-    start = text.index(f"pcm.{ring_conf.RING_ACTIVE_CONF_PCM} {{")
-    conf.write_text(text[:start].rstrip() + "\n", encoding="utf-8")
-    assert (
-        ring_conf.ring_conf_channels(ring_conf.RING_ACTIVE_CONF_PCM, str(conf))
-        is None
-    )
-
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(ring_active_channels=None), conf_d=str(conf)
-    )
-    assert outcome.changed is False
-
-    with pytest.raises(ValueError, match=ring_conf.RING_ACTIVE_CONF_PCM):
-        ring_conf.render_ring_conf_wire(
-            _shipped_wire(ring_active_channels=6), conf_d=str(conf)
-        )
+def test_a_conf_from_before_the_active_ring_still_renders(conf):
+    conf.write_text(NO_ACTIVE, encoding="utf-8")
+    assert _render(conf).changed is False
 
 
-def test_render_round_trips_through_the_parsers(tmp_path):
-    # render -> parse -> equality, on every axis and on the two stereo blocks —
-    # the ACTIVE block's render->parse is pinned by
-    # test_render_writes_the_active_block_only_for_a_roleful_wire above. The
-    # parsers and the writer share their regexes precisely so this holds.
-    conf = _shipped_conf_copy(tmp_path)
-    wire = _shipped_wire(sample_format="S32_LE", ring_b_channels=8)
-    ring_conf.render_ring_conf_wire(wire, conf_d=str(conf))
-
-    assert ring_conf.ring_conf_period_frames(str(conf)) == wire.period_frames
-    for pcm, expected_channels, expected_slots in (
-        # Ring A's n_slots is jasper-fanin's, untouched by this renderer — the
-        # shipped copy's own depth (DEFAULT_FANIN_RING_SLOTS) survives.
-        (ring_conf.RING_A_CONF_PCM, wire.ring_a_channels, DEFAULT_FANIN_RING_SLOTS),
-        (ring_conf.RING_B_CONF_PCM, wire.ring_b_channels, ring_conf.RING_CONF_N_SLOTS),
-    ):
-        assert ring_conf.ring_conf_format(pcm, str(conf)) == wire.sample_format
-        assert ring_conf.ring_conf_channels(pcm, str(conf)) == expected_channels
-        assert ring_conf.ring_conf_n_slots(pcm, str(conf)) == expected_slots
-
-
-def test_render_is_idempotent_on_a_wide_wire(tmp_path):
-    conf = _shipped_conf_copy(tmp_path)
-    wire = _shipped_wire(sample_format="S32_LE", ring_b_channels=6)
-    ring_conf.render_ring_conf_wire(wire, conf_d=str(conf))
-    settled_bytes = conf.read_bytes()
-    settled_mtime = conf.stat().st_mtime_ns
-
-    outcome = ring_conf.render_ring_conf_wire(wire, conf_d=str(conf))
-
-    assert outcome.changed is False
-    assert conf.read_bytes() == settled_bytes
-    assert conf.stat().st_mtime_ns == settled_mtime
-
-
-def test_render_converges_a_wide_conf_back_to_the_narrow_wire(tmp_path):
-    """Rollback: a box rendered wide must converge exactly when the wire narrows."""
-    conf = _shipped_conf_copy(tmp_path)
-    ring_conf.render_ring_conf_wire(
-        _shipped_wire(sample_format="S32_LE", ring_b_channels=6), conf_d=str(conf)
-    )
-
-    outcome = ring_conf.render_ring_conf_wire(
-        _shipped_wire(sample_format="S16_LE"), conf_d=str(conf)
-    )
-
-    assert outcome.changed is True
-    after = conf.read_text(encoding="utf-8")
-    # Scoped to the PCM BLOCKS: the file's own header prose names both tokens
-    # while explaining why the wide one is spelled, so a whole-file scan would
-    # assert about a comment rather than about the wire.
-    for pcm in ring_conf.RING_CONF_PCMS:
-        body = ring_conf.conf_block_body(after, pcm)
-        assert body is not None, pcm
-        assert "S32_LE" not in body, pcm
-        assert "channels 6" not in body, pcm
-        assert ring_conf.ring_conf_format(pcm, str(conf)) == "S16_LE"
-        assert ring_conf.ring_conf_channels(pcm, str(conf)) == 2
-
-
-def test_block_parsers_survive_a_nested_brace_block(tmp_path):
-    """A `hint { ... }` inside a PCM block must not truncate the body."""
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(NESTED_BLOCK_CONF, encoding="utf-8")
-
-    assert ring_conf.ring_conf_n_slots(ring_conf.RING_A_CONF_PCM, str(conf)) == 2
-    assert ring_conf.ring_conf_n_slots(ring_conf.RING_B_CONF_PCM, str(conf)) == 2
-    # Ring A declares channels PAST the nested block: a truncated scan can't
-    # see it and would silently fall back to the ioplug default (2) instead.
-    assert ring_conf.ring_conf_channels(ring_conf.RING_A_CONF_PCM, str(conf)) == 6
-    assert ring_conf.ring_conf_channels(ring_conf.RING_B_CONF_PCM, str(conf)) == 4
-
-
-def test_render_survives_a_nested_brace_block(tmp_path):
-    # The writer uses the same brace-matching scan, so a nested block neither
-    # truncates the edit nor gets rewritten.
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(NESTED_BLOCK_CONF, encoding="utf-8")
-
-    ring_conf.render_ring_conf_wire(
-        _shipped_wire(sample_format="S32_LE", ring_b_channels=6), conf_d=str(conf)
-    )
-
-    after = conf.read_text(encoding="utf-8")
-    assert 'description "JTS ring A"' in after
-    assert "        show on" in after
-    assert ring_conf.ring_conf_format(ring_conf.RING_A_CONF_PCM, str(conf)) == (
-        "S32_LE"
-    )
-    assert ring_conf.ring_conf_channels(ring_conf.RING_B_CONF_PCM, str(conf)) == 6
-    # Ring A's PRE-EXISTING `format S16_LE` / `channels 6` sit past the nested
-    # block. A truncated scan can't see them to substitute in place, so it
-    # blind-INSERTS a second, early `format S32_LE` while leaving the real
-    # line stranded at its stale value — invisible to a parser using the SAME
-    # truncated scan to verify (the parser's own blind spot masks the
-    # corruption it just wrote), which is why these two checks read the RAW
-    # TEXT rather than going back through the parser.
-    assert "S16_LE" not in after, "a stale, un-converged format S16_LE line survived"
-    assert after.count("channels 6") == 1, (
-        "Ring A's stale `channels 6` must converge to 2 (its fixed stereo "
-        "target); a second, unconverted copy means the scan never saw it"
-    )
-
-
-def test_block_parsers_report_nothing_for_an_absent_or_unbalanced_block(tmp_path):
-    conf = tmp_path / "60-jts-ring.conf"
-    # Unbalanced: the block never closes, so its body has no end to trust.
-    conf.write_text(
-        "pcm.jts_ring_capture {\n    period_frames 128\n    n_slots 2\n",
-        encoding="utf-8",
-    )
-    assert ring_conf.ring_conf_n_slots(ring_conf.RING_A_CONF_PCM, str(conf)) is None
-    assert ring_conf.ring_conf_format(ring_conf.RING_A_CONF_PCM, str(conf)) is None
-    assert (
-        ring_conf.ring_conf_channels(ring_conf.RING_A_CONF_PCM, str(conf)) is None
-    )
-    # Absent block.
-    assert ring_conf.ring_conf_format(ring_conf.RING_B_CONF_PCM, str(conf)) is None
-
-
-def test_render_refuses_a_conf_whose_blocks_cannot_be_found(tmp_path):
-    # A period line but no readable PCM block: a torn/foreign file. Refuse
-    # rather than write a wire into a shape we do not understand.
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text("period_frames 128\n", encoding="utf-8")
-    before = conf.read_bytes()
-
-    with pytest.raises(ValueError, match="no readable pcm"):
-        ring_conf.render_ring_conf_wire(
-            _shipped_wire(sample_format="S32_LE"), conf_d=str(conf)
-        )
-    assert conf.read_bytes() == before
-
-
-def test_a_block_declaring_a_field_twice_is_indeterminate(tmp_path):
-    # Two different values for one key is torn, not a silent pick.
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(
-        "pcm.jts_ring_capture {\n"
-        "    period_frames 128\n"
-        "    n_slots 2\n"
-        "    channels 2\n"
-        "    channels 6\n"
-        "}\n",
-        encoding="utf-8",
-    )
-    assert (
-        ring_conf.ring_conf_channels(ring_conf.RING_A_CONF_PCM, str(conf)) is None
-    )
-
-
-def test_quoted_format_token_parses(tmp_path):
-    # Both spellings are valid ALSA conf and snd_config_get_string reads either.
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(
-        'pcm.jts_ring_capture {\n    period_frames 128\n    n_slots 2\n'
-        '    format "S32_LE"\n}\n',
-        encoding="utf-8",
-    )
-    assert ring_conf.ring_conf_format(ring_conf.RING_A_CONF_PCM, str(conf)) == (
-        "S32_LE"
-    )
+@pytest.mark.parametrize(("text", "wire", "error", "names"), [
+    # A period or a block is never made up.
+    ("".join(_block(pcm, "n_slots 2") for pcm in (A, B, ACTIVE)), {}, ValueError, "period_frames"),
+    ("period_frames 128\n", {}, ValueError, A),
+    (NO_ACTIVE, {"ring_active_channels": 6}, ValueError, ACTIVE),
+    # The slot is a constant of the crates: with another period the attach
+    # fails and the arm crashes.
+    *((SHIPPED, {"period_frames": period}, ValueError, "RING_SLOT_FRAMES") for period in (0, -128, RING_SLOT_FRAMES * 2)),
+    (None, {}, OSError, None),
+], ids=["no-period", "no-block", "no-active-block", "zero", "negative", "double", "no-file"])
+def test_a_conf_or_a_wire_that_cannot_work_is_refused(conf, text, wire, error, names):
+    if text is None:
+        conf.unlink()
+    else:
+        conf.write_text(text, encoding="utf-8")
+    with pytest.raises(error, match=names):
+        _render(conf, **wire)
+    if text is not None:
+        assert conf.read_text(encoding="utf-8") == text

@@ -49,12 +49,8 @@ from tests.crossover_v2_banked_round import (
     pose_kind_fields,
 )
 
-_SHIPPED_ANGLES = (0, 7, -7, 22, -22)
-
-
 def _stops_at(angles_deg, *, mover: str = ac.MOVER_HUMAN,
               regimes=(ac.REGIME_PER_DRIVER, ac.REGIME_SUMMED)) -> ac.AngleCaptureRequest:
-    """A stop in each regime at each angle, in ``regimes`` order."""
     return ac.AngleCaptureRequest(stops=tuple(
         ac.AngleStop(mp.Pose(angle, 0), regime, purpose="speaker")
         for angle in angles_deg for regime in regimes), mover=mover)
@@ -65,13 +61,7 @@ _ROLES_BANDS = (
 )
 
 
-# --------------------------------------------------------------------------- #
-# 1. the one new primitive: degrees round-trip through the cm-primary pose
-# --------------------------------------------------------------------------- #
-
-
 def test_pose_at_angle_is_the_exact_inverse_of_position_angle_deg() -> None:
-    """Every whole degree the seam accepts survives the round trip."""
     for degrees in range(-ac.MAX_ANGLE_DEG, ac.MAX_ANGLE_DEG + 1):
         prompt = ac.pose_at_angle(mp.Pose(degrees, 0))
         worded = round(prompt.lateral_sign * math.degrees(
@@ -80,7 +70,6 @@ def test_pose_at_angle_is_the_exact_inverse_of_position_angle_deg() -> None:
 
 
 def test_pose_at_angle_reproduces_the_shipped_bearings() -> None:
-    """+-7 deg and +-22 deg land on the shipped walk's own offsets."""
     assert ac.pose_at_angle(mp.Pose(7, 0)).offset_cm == pytest.approx(12.278, abs=0.01)
     assert ac.pose_at_angle(mp.Pose(22, 0)).offset_cm == pytest.approx(40.403, abs=0.01)
     assert ac.pose_at_angle(mp.Pose(-7, 0)).lateral_sign == -1
@@ -89,7 +78,6 @@ def test_pose_at_angle_reproduces_the_shipped_bearings() -> None:
 
 
 def test_pose_role_derives_from_the_shipped_wide_class() -> None:
-    """`role` follows WIDE_OFFSET_MIN_CM rather than a second table."""
     inside = ac.pose_at_angle(mp.Pose(7, 0))
     outside = ac.pose_at_angle(mp.Pose(22, 0))
     assert inside.offset_cm < capture_plan.WIDE_OFFSET_MIN_CM <= outside.offset_cm
@@ -99,34 +87,26 @@ def test_pose_role_derives_from_the_shipped_wide_class() -> None:
 
 @pytest.mark.parametrize("bad", [90, -90, 81, -81, 180])
 def test_pose_at_angle_refuses_an_unmeasurable_bearing(bad: int) -> None:
-    """The tangent's own bound, refused loudly rather than banked absurdly."""
+    """The offset is a tangent, so it runs away near 90 degrees."""
     with pytest.raises(contracts.CrossoverV2FlowError, match="design axis"):
         ac.pose_at_angle(mp.Pose(bad, 0))
 
 
 @pytest.mark.parametrize("bad", [7.5, "7", np.float64(22.0), True])
 def test_the_one_pose_record_refuses_a_non_whole_degree(bad: object) -> None:
-    """Whole degrees is the resolution the placement is honest at, and every
-    door takes the one pose record, so one validator judges it (ADR-0366 §1)."""
+    """No placement is honest finer than a whole degree. See ADR-0366 §1."""
     for axis in ("azimuth_deg", "elevation_deg"):
         with pytest.raises(ValueError):
             mp.Pose(**{"azimuth_deg": 0, "elevation_deg": 0, axis: bad})
 
 
-# --------------------------------------------------------------------------- #
-# 2. the seam's dispatch: angle x mover
-# --------------------------------------------------------------------------- #
-
-
 def test_requested_angle_order_is_the_running_order() -> None:
-    """The walk is the caller's order, indexed 1-based like the capture drives it."""
     stops = ac.resolve_request(_stops_at([0, 22, -7, 45], regimes=(ac.REGIME_PER_DRIVER,)))
     assert [s.prompt.pose.azimuth_deg for s in stops] == [0, 22, -7, 45]
     assert [s.index for s in stops] == [1, 2, 3, 4]
 
 
 def test_arbitrary_angles_are_reachable() -> None:
-    """The point of the seam: any whole-degree angle a request states."""
     stop, = ac.resolve_request(_stops_at([45], regimes=(ac.REGIME_PER_DRIVER,)))
     assert capture_plan.position_angle_deg(stop.prompt) == 45
 
@@ -140,44 +120,34 @@ def test_empty_and_unknown_requests_are_refused() -> None:
         ac.AngleStop(mp.Pose(0, 0), "sine", purpose="speaker")
 
 
-# --------------------------------------------------------------------------- #
-# 4. mover parity, and the shapes the shipped consumers read
-# --------------------------------------------------------------------------- #
-
-
 def test_mover_changes_the_advance_policy_and_nothing_else() -> None:
-    """Same stops by arm and by hand: identical pose, prompt and program."""
     angles = [0, 7, -22]
     by_hand = ac.resolve_request(_stops_at(angles, mover=ac.MOVER_HUMAN, regimes=(ac.REGIME_PER_DRIVER,)))
     by_arm = ac.resolve_request(_stops_at(angles, mover=ac.MOVER_ARM, regimes=(ac.REGIME_PER_DRIVER,)))
 
     for hand, arm in zip(by_hand, by_arm, strict=True):
         assert hand.regime == arm.regime
-        assert hand.prompt == arm.prompt          # pose AND copy
-        assert hand.screen != arm.screen          # ...only this differs
-    # Stated as the whole-object claim too, so a field added to ResolvedStop
-    # later cannot quietly become mover-dependent without failing here.
+        assert hand.prompt == arm.prompt
+        assert hand.screen != arm.screen
+    # The whole object too, so that a new mover-dependent field fails here.
     assert [dataclasses.replace(s, screen={}) for s in by_hand] == [
         dataclasses.replace(s, screen={}) for s in by_arm
     ]
 
 
 def test_the_string_and_protractor_combination_is_reachable() -> None:
-    """A human move uses an angle prompt and waits for a tap."""
     stop, = ac.resolve_request(_stops_at([22], mover=ac.MOVER_HUMAN, regimes=(ac.REGIME_PER_DRIVER,)))
-    assert "22" in stop.prompt.headline                       # degrees...
-    assert stop.screen["auto_advance"] == capture_plan.AUTO_ADVANCE_TAP  # ...and a tap
+    assert "22" in stop.prompt.headline
+    assert stop.screen["auto_advance"] == capture_plan.AUTO_ADVANCE_TAP
 
 
 def test_human_mover_taps_and_declares_no_position() -> None:
-    """A human move waits for a tap and declares no position target."""
     for stop in ac.resolve_request(_stops_at([0, 22])):
         assert stop.screen == {"auto_advance": capture_plan.AUTO_ADVANCE_TAP}
         assert capture_plan.POSITION_DEG_KEY not in stop.screen
 
 
 def test_arm_mover_pairs_the_countdown_with_the_position_gate() -> None:
-    """An ARM's auto-advance and its target are emitted TOGETHER."""
     for stop in ac.resolve_request(_stops_at([0, -22], mover=ac.MOVER_ARM)):
         assert stop.screen["auto_advance"] == capture_plan.AUTO_ADVANCE_COUNTDOWN
         assert stop.screen["countdown_s"] == str(capture_plan.AUTO_ADVANCE_COUNTDOWN_S)
@@ -186,7 +156,6 @@ def test_arm_mover_pairs_the_countdown_with_the_position_gate() -> None:
 
 
 def test_the_gate_angle_is_read_back_off_the_pose() -> None:
-    """The number the gate acts on is the number the banked pose carries."""
     for stop in ac.resolve_request(_stops_at([0, 7, -7, 22, -22, 45], mover=ac.MOVER_ARM,
                                               regimes=(ac.REGIME_PER_DRIVER,))):
         assert int(stop.screen[capture_plan.POSITION_DEG_KEY]) == capture_plan.position_angle_deg(
@@ -195,7 +164,6 @@ def test_the_gate_angle_is_read_back_off_the_pose() -> None:
 
 
 def test_a_resolved_stop_banks_in_the_shipped_record_shape() -> None:
-    """A stop's pose feeds `cloud_position_record` unchanged."""
     stop, = ac.resolve_request(_stops_at([22], regimes=(ac.REGIME_PER_DRIVER,)))
     record = cloud_position_record(
         position_id="angle_01", phase="measure", index=stop.index, attempt=1,
@@ -211,16 +179,12 @@ def test_a_resolved_stop_banks_in_the_shipped_record_shape() -> None:
     assert record["wide"] is True
     assert record["role"] == spatial.POSITION_ROLE_OFFAX
     assert record["prompt"] == stop.prompt.text and record["prompt"]
-    # The bearing the stop was RESOLVED at is the bearing the record banks —
-    # ONE derivation off the pose, so a staged angle walk cannot bank a spot
-    # that disagrees with the one it asked for.
     assert record["position_deg"] == capture_plan.position_angle_deg(stop.prompt) == 22
     assert record["position_axis"] == "horizontal"
     assert record["mark_distance_m"] == spatial.MARK_DISTANCE_M
 
 
 def test_a_resolved_stop_is_actually_frozen() -> None:
-    """`frozen=True` means the screen bag too, not just the fields."""
     stop, = ac.resolve_request(_stops_at([7], mover=ac.MOVER_ARM, regimes=(ac.REGIME_PER_DRIVER,)))
     with pytest.raises(TypeError):
         stop.screen["position_deg"] = "45"  # type: ignore[index]
@@ -230,7 +194,6 @@ def test_a_resolved_stop_is_actually_frozen() -> None:
 
 
 def test_the_arc_removes_the_inverse_square_confound() -> None:
-    """The ratified design's inverse-square argument, and its OPEN question."""
     for degrees in (0, 7, -7, 22, -22, 45):
         pose = ac.pose_at_angle(mp.Pose(degrees, 0))
         radius_m = math.hypot(pose.offset_cm / 100.0, spatial.MARK_DISTANCE_M)
@@ -238,18 +201,12 @@ def test_the_arc_removes_the_inverse_square_confound() -> None:
         assert radius_m == pytest.approx(
             spatial.MARK_DISTANCE_M / math.cos(math.radians(abs(degrees))), abs=1e-9
         )
-        # the shipped 40 cm slide is the confound this replaces
+        # The confound: a 40 cm sideways slide changes the radius.
         assert chord_radius_m == pytest.approx(1.077, abs=0.001)
-
-
-# --------------------------------------------------------------------------- #
-# 5. the ELEVATION axis: the same construction, one plane over
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize("angle_deg", [0, 22, -45])
 def test_elevation_round_trips_and_leaves_the_bearing_alone(angle_deg: int) -> None:
-    """The azimuth's own contract, asserted on the orthogonal axis."""
     for elevation in range(-ac.MAX_ELEVATION_DEG, ac.MAX_ELEVATION_DEG + 1):
         pose = ac.pose_at_angle(mp.Pose(angle_deg, elevation))
         assert capture_plan.position_elevation_deg(pose) == elevation, elevation
@@ -260,9 +217,7 @@ def test_elevation_round_trips_and_leaves_the_bearing_alone(angle_deg: int) -> N
 @pytest.mark.parametrize(
     "mover, angle_deg, elevation_deg",
     [
-        # The arm ROTATES about the rig's vertical axis and nothing on it
-        # tilts, so ANY rise is past its reach -- including one asked at a
-        # bearing it can serve.
+        # The arm only ROTATES about the vertical axis, so any rise is past its reach.
         (ac.MOVER_ARM, 0, 1),
         (ac.MOVER_ARM, 22, -10),
         (ac.MOVER_ARM, ac.ARM_ENVELOPE_DEG + 1, 0),
@@ -273,7 +228,6 @@ def test_elevation_round_trips_and_leaves_the_bearing_alone(angle_deg: int) -> N
 def test_a_stop_past_a_movers_reach_on_either_axis_refuses_at_staging(
     mover: str, angle_deg: int, elevation_deg: int,
 ) -> None:
-    """Reach is per-mover AND per-axis, judged where the walk is STATED."""
     with pytest.raises(ac.LateralWalkRefused) as caught:
         ac.AngleCaptureRequest(
             stops=(ac.AngleStop(mp.Pose(angle_deg, elevation_deg), ac.REGIME_PER_DRIVER, purpose="speaker"),),
@@ -287,7 +241,6 @@ def test_a_stop_past_a_movers_reach_on_either_axis_refuses_at_staging(
     [0, 7, -7, ac.MAX_ELEVATION_DEG, -ac.MAX_ELEVATION_DEG],
 )
 def test_a_person_may_be_asked_to_raise_within_reach(elevation_deg: int) -> None:
-    """Everything inside the person's own bound stages AND resolves."""
     request = ac.AngleCaptureRequest(
         stops=(ac.AngleStop(mp.Pose(22, elevation_deg), ac.REGIME_PER_DRIVER, purpose="speaker"),),
         mover=ac.MOVER_HUMAN,
@@ -302,7 +255,6 @@ def test_a_person_may_be_asked_to_raise_within_reach(elevation_deg: int) -> None
 def test_a_pose_at_mark_height_is_the_pose_the_seam_already_shipped(
     angle_deg: int,
 ) -> None:
-    """Elevation 0 changes NOTHING, field for field."""
     pose = ac.pose_at_angle(mp.Pose(angle_deg, 0))
 
     assert ac.pose_at_angle(mp.Pose(angle_deg, 0)) == pose
@@ -314,7 +266,6 @@ def test_a_pose_at_mark_height_is_the_pose_the_seam_already_shipped(
 def test_a_raised_pose_gains_exactly_one_elevation_clause(
     elevation_deg: int, word: str,
 ) -> None:
-    """The composed household sentence, asserted whole."""
     flat = ac.pose_at_angle(mp.Pose(22, 0))
     raised = ac.pose_at_angle(mp.Pose(22, elevation_deg))
 
@@ -326,7 +277,6 @@ def test_a_raised_pose_gains_exactly_one_elevation_clause(
         f"{abs(elevation_deg)}° {word} mark height — that is 7 in (18 cm) "
         "at the declared 1 m."
     )
-    # The supporting clause is about DISTANCE and is unchanged by a rise.
     assert raised.detail == flat.detail
 
 
@@ -334,7 +284,6 @@ def test_a_raised_pose_gains_exactly_one_elevation_clause(
 def test_a_rise_on_the_design_axis_does_not_say_LEAVE_the_microphone(
     elevation_deg: int, word: str,
 ) -> None:
-    """A stand-still verb in front of a move instruction is a contradiction."""
     assert ac.pose_at_angle(mp.Pose(0, 0)).headline == (
         "Leave the microphone on the design axis (0°)."
     )
@@ -345,17 +294,11 @@ def test_a_rise_on_the_design_axis_does_not_say_LEAVE_the_microphone(
 
 
 def test_a_behind_prompt_reads_differently_from_the_bearing_at_the_same_azimuth() -> None:
-    """Behind and bearing share (0, 0) but are different physical places, so
-    the household must not read the same instruction for both (issue #5330)."""
+    """Both sit at (0, 0), but they are different places (issue #5330)."""
     bearing = ac.pose_at_angle(mp.Pose(0, 0))
     behind = ac.pose_at_angle(mp.Pose(0, 0, kind=mp.POSE_KIND_BEHIND, distance_m=0.1))
 
     assert behind.text != bearing.text
-
-
-# --------------------------------------------------------------------------- #
-# 6. the program door: a named table becomes a walk, and nothing else does
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize(
@@ -369,7 +312,6 @@ def test_a_behind_prompt_reads_differently_from_the_bearing_at_the_same_azimuth(
 def test_a_program_becomes_its_own_walk_in_table_order(
     program: mp.Preset,
 ) -> None:
-    """The table IS the walk: order, repeats, sweeps, regime and provenance."""
     request = ac.request_for_preset(program)
 
     assert len(request.stops) == program.capture_count
@@ -380,9 +322,7 @@ def test_a_program_becomes_its_own_walk_in_table_order(
         program.mic_move_count
     )
     assert [stop.regime for stop in request.stops] == [program.regime for pose in program.poses for _ in range(pose.repeats)]
-    # Table order, with each pose's repeats ADJACENT: the microphone moves once
-    # per distinct pose, so a repeat that drifted apart would be a second trip.
-    # Each stop is one take of its pose, and states the pose's sweeps, else the preset's.
+    # A pose's repeats are ADJACENT, so the microphone moves once per distinct pose.
     assert [(s.pose, s.sweeps_per_take) for s in request.stops] == [
         (replace(pose, repeats=1, sweeps_per_take=None), pose.sweeps_per_take or program.sweeps_per_take)
         for pose in program.poses for _ in range(pose.repeats)
@@ -391,18 +331,12 @@ def test_a_program_becomes_its_own_walk_in_table_order(
 
 
 def test_a_program_beyond_the_arms_reach_refuses_at_statement_time() -> None:
-    """A program says WHERE to measure; the mover says what it can reach."""
     with pytest.raises(ac.LateralWalkRefused) as excinfo:
         ac.request_for_preset(
             mp.run_preset("speaker", "baseline_express"), mover=ac.MOVER_ARM,
         )
 
     assert excinfo.value.reason == ac.WALK_OVER_MOVER_ENVELOPE
-
-
-# --------------------------------------------------------------------------- #
-# 8. the candidate cycle: what a stop measures, and what it may not play
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize(
@@ -419,16 +353,14 @@ def test_a_program_beyond_the_arms_reach_refuses_at_statement_time() -> None:
 def test_candidates_expand_pose_major_candidate_minor(
     program: mp.Preset, candidates: tuple[str, ...],
 ) -> None:
-    """A cycle costs CAPTURES and never travel."""
+    """A cycle costs captures and never travel."""
     request = ac.request_for_preset(program, candidates=candidates)
     cycle = candidates or ("base",)
 
     assert {stop.purpose for stop in request.stops} == {program.purpose}
     captures = sum(pose.repeats for pose in program.poses)
     assert len(request.stops) == captures * len(cycle)
-    # Candidate-minor: the cycle repeats intact under every capture.
     assert [s["candidate_id"] for s in request.to_dict()["stops"]] == list(cycle) * captures
-    # Pose-major: one contiguous run per table row, so nothing walks twice.
     assert len(request.stops) > 0
     runs = [
         key for key, _ in itertools.groupby(
@@ -467,9 +399,7 @@ def test_three_configs_at_three_poses_use_three_placement_grants():
             grants.append((pending["degrees"], pending["vertical_deg"]))
             gate.release(**{name: pending["actions"][0]["body"][name] for name in ("index", "attempt")})
         gate.gate(index, index, entry)
-        # Every grant publishes what it is recording — the released config and
-        # the ones the batch shortcut admits under it alike, since only this
-        # moves while the microphone stays put.
+        # A config that the batch admits without a new grant publishes itself too.
         current = gate.published()["current"]
         assert current["index"] == index
         assert current["batch"] == {
@@ -513,16 +443,11 @@ def test_a_retake_or_recovery_needs_a_new_grant_and_rejects_stale_actions():
         gate.gate(3, 4, third)
 
 
-# --------------------------------------------------------------------------- #
-# 7. categorized poses: a seat is stated from the head, a close from the baffle
-# --------------------------------------------------------------------------- #
-
-
 @pytest.mark.parametrize(
     "layout", ["seat_cube", "seat_express"],
 )
 def test_a_categorized_program_walks_summed_whatever_the_candidates_say(layout: str) -> None:
-    """The room is measured THROUGH the speaker stage it sits on."""
+    """The room is measured THROUGH the speaker stage that it sits on."""
     program = mp.run_preset("room", layout)
     request = ac.request_for_preset(program, candidates=())
 
@@ -541,7 +466,7 @@ def test_a_categorized_program_walks_summed_whatever_the_candidates_say(layout: 
 def test_an_arm_reaches_bearings_at_the_mark_and_nothing_else(
     stop: ac.AngleStop,
 ) -> None:
-    """The arm TURNS at the mark, so no pose stated from anywhere else is its."""
+    """The arm TURNS at the mark, so it reaches no pose stated from anywhere else."""
     with pytest.raises(ac.LateralWalkRefused) as excinfo:
         ac.AngleCaptureRequest(stops=(stop,), mover=ac.MOVER_ARM)
 
@@ -565,13 +490,11 @@ def test_an_arm_reaches_bearings_at_the_mark_and_nothing_else(
     ],
 )
 def test_a_pose_refuses_a_kind_it_cannot_state(fields: dict) -> None:
-    """A pose states a place completely or refuses -- never half of one."""
     with pytest.raises(ValueError):
         mp.Pose(0, 0, **fields)
 
 
 def test_a_seat_stop_is_stated_from_the_head_not_the_mark() -> None:
-    """Seven places around one head, each its own sentence and no mark at all."""
     program = mp.run_preset("room", "seat_cube")
     stops = ac.resolve_request(ac.request_for_preset(program))
 
@@ -602,7 +525,6 @@ def test_position_gate_names_the_behind_pose_without_changing_the_action_body(el
 
 
 def test_a_close_stop_is_a_bearing_at_its_own_distance() -> None:
-    """A close pose is on the design axis, at a standoff it declares."""
     program = mp.run_preset("nearfield")
     stop = ac.resolve_request(ac.request_for_preset(program))[0]
     geometry = capture_plan.position_geometry(stop.prompt)
@@ -614,9 +536,7 @@ def test_a_close_stop_is_a_bearing_at_its_own_distance() -> None:
     assert capture_plan.position_angle_deg(stop.prompt) == 0
 
 
-#: The sentences ``baseline_express`` prompts, the first four transcribed from a
-#: walk resolved BEFORE poses had a kind. Copy is the half of a walk a person
-#: acts on, so it is stated here literally rather than re-derived.
+#: Literal on purpose, not derived: a person acts on these sentences.
 _ON_AXIS = (
     "Leave the microphone on the design axis (0°). "
     "On the mark, 1 m out, pointed at the speaker."
@@ -635,8 +555,7 @@ _RAISED = (
     "On the mark, 1 m out, pointed at the speaker."
 )
 
-#: ``baseline_express``: ``(angle_deg, elevation_deg, prompt text, degrees,
-#: vertical_deg)`` per stop, in walk order and with the mark's two takes spelled out.
+#: ``(angle_deg, elevation_deg, prompt text, degrees, vertical_deg)`` per stop, in walk order.
 _GOLDEN_BASELINE_EXPRESS = (
     (0, 0, _ON_AXIS, 0, 0),
     (0, 0, _ON_AXIS, 0, 0),
@@ -675,7 +594,6 @@ def test_shipped_program_geometry_and_full_capture_price(
         (angle, elevation, regime, {"auto_advance": "tap"}, text,
          "horizontal", degrees, 1.0, vertical)
         for angle, elevation, text, degrees, vertical in _GOLDEN_BASELINE_EXPRESS
-        # Candidate-MINOR: the cycle repeats under each pose, in place.
         for _candidate in (candidates or ("",))
     ]
     assert [pose_kind_fields(geometry) for geometry in geometries] == [
@@ -687,7 +605,6 @@ def test_shipped_program_geometry_and_full_capture_price(
 def test_the_seat_cube_banks_as_seven_distinct_ungated_seat_takes(
     tmp_path: Path,
 ) -> None:
-    """The cube reaches the bundle as seven takes nothing can confuse."""
     bundle, = (bank_seat_round(tmp_path) / "bundle").iterdir()
     rows = bundle_measurements(bundle, phase=PHASE_LATERAL)
     takes = [
@@ -717,14 +634,8 @@ def test_room_candidate_batch_needs_a_new_start_at_each_physical_position(layout
     assert len({e.screen[POSITION_BATCH_START_KEY] for e in entries}) == program.mic_move_count
 
 
-# --------------------------------------------------------------------------- #
-# 9. the specs each stop plays, and the request's level policy
-# --------------------------------------------------------------------------- #
-
-
 def test_each_summed_stop_gets_a_spec_at_its_own_pose_and_a_per_driver_stop_none() -> None:
-    """Each summed stop gets a spec at ITS pose, prompt, candidate and scope, and a
-    per-driver stop gets no spec at all (it plays the phase's own program)."""
+    """A per-driver stop plays the phase's own program."""
     request = ac.AngleCaptureRequest(
         stops=(
             ac.AngleStop(mp.Pose(0, 0), ac.REGIME_PER_DRIVER, purpose="speaker"),
@@ -769,8 +680,7 @@ def test_request_document_and_capture_schedule(repeats, candidates):
 @pytest.mark.parametrize("row, pair", [("branches", ("woofer", "tweeter")),
                                        ("front_rear", ("woofer", "woofer:rear"))])
 def test_a_branch_row_names_its_pair_onto_the_spec(row, pair):
-    """The registry row, not the box's acoustic roles, decides which two targets
-    a branch take excites."""
+    """The registry row, not the box's acoustic roles, decides the pair."""
     request = ac.request_for_preset(mp.preset(row), candidates=("trial",))
     assert {stop.branch_pair for stop in request.stops} == {mp.preset(row).branch_pair}
     specs = ac.stop_specs(request, baseline_id="banked-base", roles_bands=_ROLES_BANDS,
@@ -789,9 +699,7 @@ def test_only_a_branches_stop_may_name_a_branch_pair():
     ("branches/express", (), None), ("branches/express", ("base",), None), ("branches/express", ("fp-a",), "fp-a"),
 ])
 def test_a_rear_pair_plays_its_parent_with_the_rear_stage_cleared(preset, candidates, parent):
-    """A rear pair's parent is the applied base unless one saved candidate is
-    named; any other pair names one (ADR-0386). A rear pair plays its parent with
-    the rear stage, bass and room cleared (ADR-0436)."""
+    """ADR-0386 picks the parent. ADR-0436 clears the rear stage, bass and room."""
     row = mp.run_preset(preset)
     if parent is None:
         with pytest.raises(ac.LateralWalkRefused) as refused:
@@ -841,9 +749,7 @@ def test_stop_specs_places_the_banked_baseline_without_opening_it(monkeypatch):
 
 
 def test_a_stop_is_one_take_of_its_pose():
-    """A layout's take count repeats the stop, so a stop's pose states none,
-    and a stop whose pose states one refuses: a pose's repeats are its
-    duplicate stops (#5737 F1)."""
+    """A pose's repeats are its duplicate stops (#5737 F1)."""
     row = mp.run_preset("speaker", "baseline_express")
     doc = ac.request_for_preset(row).to_dict()
     assert [stop["pose"] for stop in doc["stops"]].count({"azimuth_deg": 0, "elevation_deg": 0}) == row.poses[0].repeats > 1
@@ -861,9 +767,7 @@ _NEAR_FIELD, _CEILING = mp.preset("nearfield/each").stimulus, {"ceiling_hz": 110
     (mp.REGIME_PER_DRIVER, "", _CEILING)],
     ids=["ceiling-on-one-driver", "band-on-the-candidate-graph", "gap-past-the-standby-bound", "ceiling-on-each-driver"])
 def test_a_stop_whose_stimulus_cannot_play_refuses_by_name(regime, driver, stimulus):
-    """A plan's stimulus is judged before anything composes it (#5737): a band
-    row plays on one driver alone, with silences the analysis and the amplifier
-    both keep, and no stimulus row plays on the candidate graph (ADR-0431)."""
+    """See ADR-0431 and #5737: the analysis and the amplifier both bound the silences."""
     with pytest.raises(ac.LateralWalkRefused) as refused:
         ac.AngleStop(mp.Pose(0, 0, driver=driver), regime, purpose="speaker", stimulus=stimulus)
     assert refused.value.reason == ac.WALK_STIMULUS_NOT_ACCEPTED

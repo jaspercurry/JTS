@@ -2,17 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Measurement daemon behind the /sound/ measurement pages.
+"""Measurement daemon behind the /sound/ measurement pages: the active-crossover
+commissioning walk and the read-only measurements browser.
 
-It serves the active-crossover commissioning walk and the read-only
-measurements browser. A background asyncio loop in a daemon thread bridges the
-sync stdlib HTTP handlers to the async measurement methods; browsers poll the
-status/envelope routes rather than holding a stream.
-
-This file owns the route tables and the request handler. Route bodies live in
-`correction_handlers`, the capture / microphone state in `correction_capture`,
-and the loop bridge, CamillaController factory, body readers and request
-exceptions in `correction_runtime`.
+This file owns the route tables and the request handler. A background asyncio
+loop in a daemon thread (`correction_runtime`) bridges the sync HTTP handlers to
+the async measurement methods; browsers poll the status/envelope routes.
 
 A separate service from jasper-web because the measurement routes import
 numpy/scipy while handling captures; keeping it apart keeps the idle
@@ -85,11 +80,7 @@ class _Handler(WizardHandler):
             dict[str, Any] | tuple[dict[str, Any], int],
         ],
     ) -> None:
-        """Shared JSON GET-route wrapper: any handler failure surfaces
-        as a 500 JSON error instead of a stack-trace page or a dead
-        request thread — the poll posture /status, /envelope, and
-        /sessions share (one wrapper so the blanket net isn't
-        re-declared per route)."""
+        """Any handler failure is a 500 JSON error, not a dead request thread."""
         try:
             result = handler_fn(self)
             payload, status = result if isinstance(result, tuple) else (result, 200)
@@ -107,23 +98,16 @@ class _Handler(WizardHandler):
         self._send_json(refusal_envelope(exc), status=status)
 
 
-# ---------------------------------------------------------------------------
-# Route bodies + routing
-# ---------------------------------------------------------------------------
-#
-# The bodies are module-level functions taking the handler, not methods:
-# the tables below hold them directly, so a body bound to the class would
-# be dispatched past any override on the per-server subclass
+# The bodies are module-level functions, not methods: a body bound to the class
+# would be dispatched past any override on the per-server subclass
 # `_make_handler_class` builds.
 
 def _dispatch_crossover(handler: _Handler) -> None:
-    """POST /crossover/* — secure active-crossover measurement."""
     path = route_path(handler.path)
 
     if path == "/crossover/v2/session":
-        # v2 commission sessions. ValueError covers both the
-        # host's typed CrossoverV2Refused (a subclass) and shared
-        # precondition refusals — same contract as the capture routes.
+        # ValueError covers both the typed CrossoverV2Refused (a subclass) and the
+        # shared precondition refusals.
         try:
             handler._send_json(
                 correction_handlers._handle_crossover_v2_capture(
@@ -153,28 +137,15 @@ def _dispatch_crossover(handler: _Handler) -> None:
         return
 
     if path == "/crossover/v2/position-ready":
-        # A release that names the wrong (or no) pending capture is a
-        # CONFLICT, not a malformed request: the driver's view of the
-        # session is simply stale, which is the ordinary outcome of a
-        # retry that crossed a capture starting — so it answers 409,
-        # the same status a refused transition maps to elsewhere here.
+        # A release that names the wrong (or no) pending capture is a CONFLICT, not
+        # a malformed request: the ordinary outcome of a retry that crossed a
+        # capture starting.
         try:
             handler._send_json(correction_handlers._handle_crossover_v2_position_ready(handler))
         except BadRequest as e:
-            # A malformed body is a 400, and BadRequest subclasses
-            # ValueError — so it has to be claimed BEFORE the 409 arm
-            # below, which would otherwise report a parse failure as a
-            # stale-release conflict.
-            #
-            # It must also be ANSWERED here, not re-raised: this arm
-            # sits above ``_dispatch_crossover``'s own
-            # ``except BadRequest`` (that one guards the later routes
-            # inside its own ``try``), and ``do_POST`` calls this
-            # dispatcher bare — so a re-raise escapes into
-            # ``socketserver.BaseServer.handle_error``, which logs a
-            # traceback and drops the connection with NO response at
-            # all. The driver sees a closed socket instead of the
-            # reason its body was rejected.
+            # BadRequest subclasses ValueError, so it is claimed BEFORE the 409 arm.
+            # Answered here, not re-raised: nothing above this arm catches it, and
+            # the driver would see a closed socket instead of the reason.
             handler._send_client_error(e)
         except ValueError as e:
             handler._send_json(
@@ -187,10 +158,8 @@ def _dispatch_crossover(handler: _Handler) -> None:
         return
 
     if path == "/crossover/v2/complete":
-        # Same shape as position-ready: a malformed body is a 400
-        # (BadRequest subclasses ValueError, so it must be claimed
-        # first), while a signal with no wired session waiting is a
-        # CONFLICT — a stale caller, not a malformed request.
+        # As position-ready: 400 for a malformed body, 409 for a signal that no
+        # wired session is waiting for.
         try:
             handler._send_json(correction_handlers._handle_crossover_v2_complete(handler))
         except BadRequest as e:
@@ -206,9 +175,8 @@ def _dispatch_crossover(handler: _Handler) -> None:
         return
 
     if path == "/crossover/v2/retake":
-        # The completion signal's shape exactly, and for the same
-        # reasons: 400 for a malformed body, 409 for a signal no wired
-        # session is waiting for.
+        # As position-ready: 400 for a malformed body, 409 for a signal that no
+        # wired session is waiting for.
         try:
             handler._send_json(correction_handlers._handle_crossover_v2_retake(handler))
         except BadRequest as e:
@@ -235,21 +203,8 @@ def _dispatch_crossover(handler: _Handler) -> None:
                 ),
             )
         except ValueError as e:
-            # This arm answered 400 with the raw string and journaled
-            # NOTHING, which the session/verify arm above had already
-            # ruled a defect ("the 400 response is correct for the
-            # browser; the gap was purely observability" --
-            # test_crossover_v2_refusal_is_logged_not_silent). Every
-            # ValueError leaving here is now recorded; what differs is
-            # the SEVERITY, because the two halves are different events.
-            #
-            # A refusal (CrossoverV2Refused) or a malformed body
-            # (BadRequest) is the caller being told no -- WARNING, under
-            # the vocabulary the sibling already owns for "a v2 route
-            # refused", which likewise exempts neither. Anything else is
-            # the speaker faulting on its own apply path, which #2839's
-            # `allow_nan=False` refusal in `save_v2_state` made
-            # reachable -- ERROR, and named for what it is.
+            # A refusal or a malformed body is the caller being told no: WARNING.
+            # Anything else is the speaker faulting on its own apply path: ERROR.
             from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
             if isinstance(e, (BadRequest, CrossoverV2Refused)):
                 log_event(
@@ -280,18 +235,12 @@ def _dispatch_crossover(handler: _Handler) -> None:
 
     try:
         if path == "/crossover/recover-volume":
-            # The v2 session plan is the only source of an unresolved (or
-            # crash-hydrated active) session volume in production; the
-            # legacy per-step lease has no path left that ever latches one.
-
             if v2volume.v2_volume_recovery_active():
                 succeeded, recovery = v2volume.recover_session_volume(
                     correction_runtime.run_async, correction_runtime.camilla_controller
                 )
-                # A deferral is not a failure to recover, so it must
-                # not send the household after CamillaDSP: a live
-                # measurement session holds the fader and the restore
-                # lands when that session finishes.
+                # A deferral is not a failure to recover, so it must not send the
+                # household after CamillaDSP.
                 if succeeded:
                     next_step = (
                         "Refresh and continue crossover commissioning."
@@ -400,9 +349,8 @@ def _get_crossover_status(handler: _Handler) -> None:
     from . import correction_crossover_flow
 
     def _crossover_status(_handler):
-        # Lazy wall-clock-ceiling enforcement on read —
-        # a session volume that outlived its 1800 s ceiling is
-        # force-drained here (cheap in-memory stale check first).
+        # Status reads enforce the session's wall-clock ceiling (an in-memory
+        # check first).
         correction_capture._enforce_session_volume_ceiling(v2volume)
         return correction_crossover_flow.handle_status(
             capture=correction_capture._get_capture_slot_for("crossover_v2:"),
@@ -415,8 +363,7 @@ def _get_crossover_envelope(handler: _Handler) -> None:
     from . import correction_crossover_flow
 
     def _crossover_envelope(_handler):
-        # The wizard and remote driver both poll this route,
-        # so it promptly drains a walked-away or slow-driver session.
+        # As in `_get_crossover_status`: the wizard and remote driver poll here.
         correction_capture._enforce_session_volume_ceiling(v2volume)
         return correction_crossover_flow.handle_envelope(
             selected_program=parse_qs(urlparse(handler.path).query).get("program", [""])[0],
@@ -427,8 +374,7 @@ def _get_crossover_envelope(handler: _Handler) -> None:
 
 
 def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
-    """The seam's guarded-call hook (`run=`). Every POST route is a
-    /crossover/* route that answers its own failures."""
+    """The seam's guarded-call hook (`run=`)."""
     if (correction_runtime.graph_restore_failed and path not in _NO_RESTORE_RETRY_ROUTES
             and correction_capture.live_run_id() is None and not _restore_program_graph()
             and path not in _RECOVERY_POST_ROUTES):
@@ -436,9 +382,6 @@ def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
         return
     route(handler)
 
-
-# The per-server handler dispatches through these exact-path tables
-# (path -> callable taking the handler).
 
 _GET_ROUTES = {
     "/crossover": _get_crossover,
@@ -448,22 +391,16 @@ _GET_ROUTES = {
     "/crossover/envelope": _get_crossover_envelope,
 }
 
-# Mutating routes this handler accepts. Membership gates the 404;
-# deleting a line would otherwise 404 a route silently.
 _POST_ROUTES = {
     "/crossover/capture-cancel": _dispatch_crossover,
     "/crossover/reset": _dispatch_crossover,
     "/crossover/recover-volume": _dispatch_crossover,
-    # v2 session flow — the only crossover-measurement flow. There is no
-    # per-driver flow and no JASPER_CROSSOVER_FLOW selector to branch on.
     "/crossover/v2/session": _dispatch_crossover,
     "/crossover/v2/apply": _dispatch_crossover,
-    # A GATED session's position release — the report that the microphone has
-    # reached the angle the envelope named, from an EXTERNAL driver on the
-    # remote tier or from the person holding the tape on a hand-walked wired
-    # round (#2879).
+    # The report that the microphone has reached the position the envelope named,
+    # from an external driver or from the person who moves it.
     "/crossover/v2/position-ready": _dispatch_crossover,
-    # The person's confirmation that every spot is measured (#2662).
+    # The person's confirmation that every spot is measured.
     "/crossover/v2/complete": _dispatch_crossover,
     # Re-opens the slot that just completed while the walk still waits on a
     # person.
@@ -476,12 +413,8 @@ def _make_handler_class(
     hostname: str,
     idle_hold: Callable[[str], AbstractContextManager[Any]],
 ) -> type[_Handler]:
-    """Bind the per-server values the routes read off `self`.
-
-    `idle_hold` is wrapped in `staticmethod` because a plain function
-    stored as a class attribute binds as a method and would otherwise
-    receive the handler as its first argument.
-    """
+    """`idle_hold` is wrapped in `staticmethod` because a plain function stored as
+    a class attribute would receive the handler as its first argument."""
 
     class _BoundHandler(_Handler):
         get_routes = _GET_ROUTES
@@ -499,14 +432,9 @@ def make_server(
     hostname: str = "jts.local",
     idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
 ) -> ThreadingHTTPServer:
-    """Build the wizard server. `target` is socket/tuple/int per
-    systemd.make_http_server's contract.
-
-    ``idle_hold`` is ``main``'s ``IdleShutdownTracker.hold`` — the seam that
-    lets a route keep the socket-activated process alive across background work
-    it starts but does not await. Defaulting to ``systemd.no_hold`` keeps a
-    server built without an idle tracker (tests, direct invocation) behaving
-    exactly as before."""
+    """``idle_hold`` is ``IdleShutdownTracker.hold``: it lets a route keep the
+    socket-activated process alive across background work it starts but does not
+    await."""
     from ..platform import systemd
     return systemd.make_http_server(
         target, _make_handler_class(hostname=hostname, idle_hold=idle_hold),
@@ -519,14 +447,10 @@ async def _restore_protected_neutral_program_graph() -> None:
     from jasper.active_speaker.camilla_yaml import protected_neutral_program_origin
     from jasper.active_speaker.crossover_v2.composition import confirm_graph_is_live
     from jasper.active_speaker.crossover_v2.session_graph import temporary_graph_anchor
-    from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
     from jasper.camilla.apply import dsp_writer_lock
 
     cam = correction_runtime.camilla_controller()
-    async with dsp_writer_lock(
-        CANONICAL_CAMILLA_CONFIG_DIR,
-        source="crossover_v2_program_startup_recovery",
-    ):
+    async with dsp_writer_lock(source="crossover_v2_program_startup_recovery"):
         live = await cam.get_active_config_raw(best_effort=True)
         origin = protected_neutral_program_origin(live)
         scoped_anchor = await temporary_graph_anchor(cam, live) if origin is None else None

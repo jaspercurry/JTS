@@ -122,7 +122,7 @@ def _publish_reconcile_status(
         (writer or _default_write_status)(path, payload)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         log_event(
-            logging.getLogger("jasper.source_intent"),
+            logger,
             "source_intent.status_write_failed",
             path=path,
             error=str(exc),
@@ -802,6 +802,22 @@ def _reconcile_once(
 
     operations = ops or default_reconcile_ops()
 
+    failures = 0
+    allowed = operations.local_sources_allowed()
+    # Before the read: jasper-mux needs its marker also when no intent is readable.
+    try:
+        operations.publish_markers()
+    except OSError as exc:
+        # An unpublishable marker leaves the previous verdict standing; every
+        # source still converges below and the pass still reports.
+        failures += 1
+        log_event(
+            logger,
+            "local_sources.marker_publish_failed",
+            error=str(exc)[:300],
+            level=logging.WARNING,
+        )
+
     try:
         text = read_intent(env_path)
     except RuntimeError as exc:
@@ -830,7 +846,7 @@ def _reconcile_once(
 
     fingerprint = intent_fingerprint(text)
     intents, problems = parse_source_intents(text)
-    failures = len(problems)
+    failures += len(problems)
     outcomes: dict[str, dict[str, str]] = {}
     invalid_sources = {
         problem.source
@@ -847,19 +863,6 @@ def _reconcile_once(
             fields["value"] = problem.value
         log_event(logger, problem.event, level=logging.WARNING, **fields)
 
-    allowed = operations.local_sources_allowed()
-    try:
-        operations.publish_markers()
-    except OSError as exc:
-        # An unpublishable marker leaves the previous verdict standing; every
-        # source still converges below and the pass still reports.
-        failures += 1
-        log_event(
-            logger,
-            "local_sources.marker_publish_failed",
-            error=str(exc)[:300],
-            level=logging.WARNING,
-        )
     applied = 0
     for source in sorted(source_intent_sources(), key=_usbsink_applies_first):
         if source not in intents:

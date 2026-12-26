@@ -2,6 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+"""GET /grouping and POST /grouping/set, on a real control server and a real
+grouping.env; the reconciler kick is recorded."""
+
 from __future__ import annotations
 
 import json
@@ -10,7 +13,12 @@ import logging
 import pytest
 
 from jasper.active_speaker import applied_tune
+from jasper.control.handlers import grouping
+from jasper.multiroom.runtime_balance import LiveTrimApplyResult
+from jasper.multiroom.state import parse_grouping_response
 from jasper.output.topology_store import save_output_topology
+from jasper.platform.control_client import PEER_RESPONSE_MAX_BYTES
+from jasper.platform.env_file import parse_env_mapping
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.control_server_fixtures import (
     _explicit_passive_output_topology,
@@ -21,25 +29,51 @@ from tests.control_server_fixtures import (
     server_with_coordinator,
 )
 
-_IMPORTED_FIXTURES = (
-    _explicit_passive_output_topology,
-    _isolate_household_secret,
-    server_with_coordinator,
-)
+_IMPORTED_FIXTURES = (_explicit_passive_output_topology, _isolate_household_secret, server_with_coordinator)
+
+KICK = ["/usr/local/sbin/jasper-grouping-reconcile-kick"]
+LEADER = {"enabled": True, "role": "leader", "channel": "left", "bond_id": "living-room", "leader_addr": ""}
+FOLLOWER = {"enabled": True, "role": "follower", "channel": "right", "bond_id": "living-room", "leader_addr": "jts.local"}
+NOT_READY = {"active": True, "configured": False, "grouping_allowed": False, "detail": "Finish the crossover first."}
 
 
-# ---------- POST /grouping/set (the bond-forming control endpoint) ----------
+@pytest.fixture
+def box(monkeypatch, tmp_path, server_with_coordinator):
+    """The control server of one speaker."""
+    base, _coordinator = server_with_coordinator
 
+    class Box:
+        env, kicks = _grouping_test_setup(monkeypatch, tmp_path)
 
-_GROUPING_KICK = [
-    "/usr/local/sbin/jasper-grouping-reconcile-kick",
-]
+        def get(self):
+            return _get(f"{base}/grouping")
+
+        def set(self, body):
+            return _post(f"{base}/grouping/set", body)
+
+        def settings(self) -> dict[str, str]:
+            text = self.env.read_text() if self.env.exists() else ""
+            return {key.removeprefix("JASPER_GROUPING").lstrip("_"): value for key, value in parse_env_mapping(text).items()}
+
+        def setup_is(self, status):
+            def read(**_kwargs):
+                if isinstance(status, Exception):
+                    raise status
+                return status
+            monkeypatch.setattr(grouping, "read_active_speaker_setup_status", read)
+
+        def state_is(self, state):
+            def read():
+                if isinstance(state, Exception):
+                    raise state
+                return state
+            monkeypatch.setattr(grouping, "read_grouping_state", read)
+
+    return Box()
 
 
 @pytest.mark.parametrize("launch_fails", [False, True])
 def test_grouping_kick_event_reports_only_successful_spawn(monkeypatch, caplog, launch_fails):
-    from jasper.control.handlers import grouping
-
     def spawn(*_args, **_kwargs):
         if launch_fails:
             raise OSError("unavailable")
@@ -56,709 +90,151 @@ def test_grouping_kick_event_reports_only_successful_spawn(monkeypatch, caplog, 
     assert events == ([] if launch_fails else [{"event": "grouping.reconciler_kick"}])
 
 
-def test_grouping_set_leader_writes_env_and_kicks_reconciler(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    base, _ = server_with_coordinator
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
+# --- POST /grouping/set -----------------------------------------------------------
 
-    status, body = _post(f"{base}/grouping/set", {
-        "enabled": True, "role": "leader", "channel": "left",
-        "bond_id": "living-room",
-    })
 
+@pytest.mark.parametrize(("body", "written"), [
+    (LEADER, {"": "on", "ROLE": "leader", "CHANNEL": "left", "BOND_ID": "living-room", "LEADER_ADDR": ""}),
+    (FOLLOWER, {"": "on", "ROLE": "follower", "CHANNEL": "right", "BOND_ID": "living-room", "LEADER_ADDR": "jts.local"}),
+    ({"enabled": False}, {"": "off", "ROLE": "", "CHANNEL": "", "BOND_ID": "", "LEADER_ADDR": ""}),
+], ids=["leader", "follower", "unpair"])
+def test_a_role_is_written_and_the_reconciler_applies_it(box, body, written):
+    status, answer = box.set(body)
     assert status == 200
-    assert body["ok"] is True
-    assert body["role"] == "leader" and body["channel"] == "left"
-    text = env.read_text()
-    assert "JASPER_GROUPING=on" in text
-    assert "JASPER_GROUPING_ROLE=leader" in text
-    assert "JASPER_GROUPING_CHANNEL=left" in text
-    assert "JASPER_GROUPING_BOND_ID=living-room" in text
-    assert _GROUPING_KICK in popens
+    assert answer == {"ok": True, "enabled": False, "role": "", "channel": "", "bond_id": "", "leader_addr": "",
+                      "reconciler_kicked": True, **body}
+    assert box.settings() == written
+    assert box.kicks == [KICK]
 
 
-def test_grouping_set_enable_rejects_active_speaker_setup_block(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    import jasper.control.handlers.grouping as grouping_mod
-
-    base, _ = server_with_coordinator
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        grouping_mod,
-        "read_active_speaker_setup_status",
-        lambda **_kwargs: {
-            "active": True,
-            "configured": False,
-            "volume_allowed": False,
-            "grouping_allowed": False,
-            "reason": "candidate_trial_required",
-            "detail": "validate the combined crossover before saving the active profile",
-        },
-    )
-
-    status, body = _post(f"{base}/grouping/set", {
-        "enabled": True, "role": "leader", "channel": "left",
-        "bond_id": "living-room",
-    })
-
-    assert status == 409
-    assert "validate the combined crossover" in body["error"]
-    assert body["active_speaker_setup"]["grouping_allowed"] is False
-    assert not env.exists()
-    assert popens == []
+def test_an_unpair_right_after_a_pair_is_applied_at_once(box):
+    box.set(LEADER)
+    assert box.set({"enabled": False})[0] == 200
+    assert box.settings()[""] == "off"
+    assert box.kicks == [KICK, KICK]
 
 
-def test_an_unpair_right_after_a_pair_is_applied_at_once(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    base, _ = server_with_coordinator
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
+def test_a_speaker_that_is_not_set_up_can_leave_a_bond_but_not_join_one(box):
+    box.setup_is(NOT_READY)
+    # The preflight of the other speaker and the write guard give one verdict.
+    assert box.get()[1]["readiness"] == {"allowed": False, "detail": NOT_READY["detail"]}
+    assert box.set(LEADER) == (409, {"error": NOT_READY["detail"], "active_speaker_setup": NOT_READY})
+    assert (box.settings(), box.kicks) == ({}, [])
+    assert box.set({"enabled": False})[0] == 200
+    assert (box.settings()[""], box.kicks) == ("off", [KICK])
 
-    _post(f"{base}/grouping/set", {
-        "enabled": True, "role": "leader", "channel": "left",
-        "bond_id": "living-room",
-    })
-    status, body = _post(f"{base}/grouping/set", {"enabled": False})
 
+@pytest.mark.parametrize("body", [
+    {**LEADER, "role": "boss"},
+    {**FOLLOWER, "leader_addr": ""},
+    {**LEADER, "left_delay_ms": -0.1},
+    # A trim only takes away.
+    {**FOLLOWER, "trim_db": 1.5},
+    # An address outside the household network, also in a request to leave: the
+    # roster on disk is the list of speakers that an unbond goes to.
+    {**LEADER, "peer_addr": "8.8.8.8"},
+    {**LEADER, "roster": [{"addr": "8.8.8.8", "name": "x", "channel": "right"}]},
+    {"enabled": False, "roster": [{"addr": "8.8.8.8", "name": "x", "channel": "right"}]},
+], ids=["role", "no-leader", "delay", "gain", "peer", "roster", "roster-on-leave"])
+def test_a_request_that_the_config_rules_refuse_changes_nothing(box, body):
+    status, answer = box.set(body)
+    assert status == 400 and answer["error"]
+    assert (box.settings(), box.kicks) == ({}, [])
+
+
+@pytest.mark.parametrize(("field", "value", "message"), [
+    ("trim_db", "loud", "trim_db must be a number"),
+    ("client_latency_ms", "soon", "client_latency_ms must be an integer"),
+    ("left_delay_ms", {}, "left_delay_ms must be a number"),
+    ("right_delay_ms", None, "right_delay_ms must be a number"),
+    ("roster", "nope", "roster must be a list"),
+])
+def test_grouping_set_optional_field_invalid_type_returns_exact_400(box, field, value, message):
+    assert box.set({"enabled": False, field: value}) == (400, {"error": message})
+    assert (box.settings(), box.kicks) == ({}, [])
+
+
+@pytest.mark.parametrize(("fields", "written"), [
+    ({"trim_db": -2.5}, {"TRIM_DB": "-2.5"}),
+    ({"client_latency_ms": 11, "left_delay_ms": 1.25, "right_delay_ms": 0.5},
+     {"CLIENT_LATENCY_MS": "11", "LEFT_DELAY_MS": "1.250", "RIGHT_DELAY_MS": "0.500"}),
+    # Python's own conversion is the rule for a number.
+    ({"trim_db": False, "client_latency_ms": 2.9, "left_delay_ms": "1.25", "right_delay_ms": True},
+     {"TRIM_DB": "0.0", "CLIENT_LATENCY_MS": "2", "LEFT_DELAY_MS": "1.250", "RIGHT_DELAY_MS": "1.000"}),
+    ({"peer_addr": "192.168.1.9", "peer_name": "JTS3"}, {"PEER_ADDR": "192.168.1.9", "PEER_NAME": "JTS3"}),
+    ({"roster": [{"addr": "192.168.1.7", "name": "Right", "channel": "right"},
+                 {"addr": "10.0.0.8", "name": "Den", "channel": "mono"}]},
+     {"ROSTER": "192.168.1.7|Right|right,10.0.0.8|Den|mono"}),
+], ids=["trim", "timing", "coerced", "peer", "roster"])
+def test_an_optional_field_stays_when_a_later_request_leaves_it_out(box, fields, written):
+    """A role swap never sends the balance or the roster, and must keep them."""
+    structure = {"", "ROLE", "CHANNEL", "BOND_ID", "LEADER_ADDR"}
+    for body in ({**LEADER, **fields}, LEADER):
+        assert box.set(body)[0] == 200
+        assert {key: value for key, value in box.settings().items() if key not in structure} == written
+
+
+def test_an_empty_roster_or_peer_clears_the_one_on_disk(box):
+    """So that a role change leaves no old roster behind."""
+    box.set({**LEADER, "peer_addr": "192.168.1.9", "peer_name": "JTS3",
+             "roster": [{"addr": "192.168.1.7", "name": "Right", "channel": "right"}]})
+    assert box.set({**LEADER, "peer_addr": "", "peer_name": "", "roster": []})[0] == 200
+    assert {key: box.settings()[key] for key in ("PEER_ADDR", "PEER_NAME", "ROSTER")} == {
+        "PEER_ADDR": "", "PEER_NAME": "", "ROSTER": ""}
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_a_change_of_the_trim_alone_is_applied_live(monkeypatch, box, applied):
+    """The reconciler restarts the stream, so it is only the way back."""
+    box.set({**FOLLOWER, "trim_db": 0.0})
+    box.kicks.clear()
+    live = []
+
+    async def apply(trim_db, *, cfg):
+        live.append((trim_db, cfg.role, cfg.channel))
+        return LiveTrimApplyResult(applied, "outputd", trim_db, "" if applied else "socket down")
+
+    monkeypatch.setattr(grouping, "apply_live_grouping_trim", apply)
+    status, answer = box.set({**FOLLOWER, "trim_db": -3.0})
     assert status == 200
-    assert body["enabled"] is False
-    assert "JASPER_GROUPING=off" in env.read_text()
-    assert popens == [_GROUPING_KICK, _GROUPING_KICK]
+    assert answer["live_apply"] == {"applied": applied, "mode": "outputd", "trim_db": -3.0,
+                                    **({} if applied else {"detail": "socket down"})}
+    assert (answer["reconciler_kicked"], box.kicks) == (not applied, [] if applied else [KICK])
+    assert live == [(-3.0, "follower", "right")]
+    assert box.settings()["TRIM_DB"] == "-3.0"
 
 
-def test_grouping_set_disabled_ignores_active_speaker_setup_block(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    import jasper.control.handlers.grouping as grouping_mod
-
-    base, _ = server_with_coordinator
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        grouping_mod,
-        "read_active_speaker_setup_status",
-        lambda **_kwargs: {
-            "active": True,
-            "configured": False,
-            "volume_allowed": False,
-            "grouping_allowed": False,
-            "reason": "candidate_trial_required",
-            "detail": "validate the combined crossover before saving the active profile",
-        },
-    )
-
-    status, body = _post(f"{base}/grouping/set", {"enabled": False})
-
-    assert status == 200
-    assert body["enabled"] is False
-    assert "JASPER_GROUPING=off" in env.read_text()
-    assert _GROUPING_KICK in popens
+# --- GET /grouping -------------------------------------------------------------------
 
 
-def test_grouping_set_trim_only_live_applies_without_reconciler(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    import jasper.control.handlers.grouping as grouping_mod
-    from jasper.multiroom.runtime_balance import LiveTrimApplyResult
-
-    base, _ = server_with_coordinator
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
-    env.write_text(
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=follower\n"
-        "JASPER_GROUPING_CHANNEL=right\n"
-        "JASPER_GROUPING_BOND_ID=living-room\n"
-        "JASPER_GROUPING_LEADER_ADDR=jts.local\n"
-        "JASPER_GROUPING_TRIM_DB=0.0\n"
-    )
-    calls = []
-
-    async def fake_live_apply(trim_db, *, cfg):
-        calls.append((trim_db, cfg.role, cfg.channel))
-        return LiveTrimApplyResult(True, "outputd", trim_db)
-
-    monkeypatch.setattr(grouping_mod, "apply_live_grouping_trim", fake_live_apply)
-
-    status, body = _post(
-        f"{base}/grouping/set",
-        {
-            "enabled": True,
-            "role": "follower",
-            "channel": "right",
-            "bond_id": "living-room",
-            "leader_addr": "jts.local",
-            "trim_db": -3.0,
-        },
-    )
-
-    assert status == 200
-    assert body["live_apply"] == {
-        "applied": True,
-        "mode": "outputd",
-        "trim_db": -3.0,
-    }
-    assert body["reconciler_kicked"] is False
-    assert calls == [(-3.0, "follower", "right")]
-    assert popens == []
-    assert "JASPER_GROUPING_TRIM_DB=-3.0" in env.read_text()
+READY = {"active": False, "grouping_allowed": True}
+STATE = {"enabled": True, "role": "leader", "channel": "left", "bond_id": "living-room", "leader_addr": "",
+         "buffer_ms": 1000, "codec": "flac", "error": None}
 
 
-def test_grouping_set_trim_only_falls_back_to_reconciler_on_live_apply_failure(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    import jasper.control.handlers.grouping as grouping_mod
-    from jasper.multiroom.runtime_balance import LiveTrimApplyResult
-
-    base, _ = server_with_coordinator
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
-    env.write_text(
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=follower\n"
-        "JASPER_GROUPING_CHANNEL=right\n"
-        "JASPER_GROUPING_BOND_ID=living-room\n"
-        "JASPER_GROUPING_LEADER_ADDR=jts.local\n"
-        "JASPER_GROUPING_TRIM_DB=0.0\n"
-    )
-
-    async def fake_live_apply(trim_db, *, cfg):
-        return LiveTrimApplyResult(False, "outputd", trim_db, "socket down")
-
-    monkeypatch.setattr(grouping_mod, "apply_live_grouping_trim", fake_live_apply)
-
-    status, body = _post(
-        f"{base}/grouping/set",
-        {
-            "enabled": True,
-            "role": "follower",
-            "channel": "right",
-            "bond_id": "living-room",
-            "leader_addr": "jts.local",
-            "trim_db": -3.0,
-        },
-    )
-
-    assert status == 200
-    assert body["live_apply"] == {
-        "applied": False,
-        "mode": "outputd",
-        "trim_db": -3.0,
-        "detail": "socket down",
-    }
-    assert body["reconciler_kicked"] is True
-    assert _GROUPING_KICK in popens
+@pytest.mark.parametrize(("state", "setup", "grouping_block", "readiness"), [
+    (STATE, READY, STATE, {"allowed": True, "detail": "ready"}),
+    # Each half that cannot be read is null, which is no answer about it.
+    (RuntimeError("no state"), READY, None, {"allowed": True, "detail": "ready"}),
+    (STATE, RuntimeError("no setup"), STATE, None),
+    # Another speaker reads this answer into a small buffer.
+    (STATE, {**NOT_READY, "diagnostics": "x" * PEER_RESPONSE_MAX_BYTES}, STATE,
+     {"allowed": False, "detail": NOT_READY["detail"]}),
+], ids=["ready", "no-state", "no-setup", "not-ready"])
+def test_the_read_gives_the_bond_and_the_readiness_and_nothing_else(box, state, setup, grouping_block, readiness):
+    box.state_is(state)
+    box.setup_is(setup)
+    status, body = box.get()
+    assert (status, body) == (200, {"grouping": grouping_block, "readiness": readiness})
+    assert len(json.dumps(body).encode()) < PEER_RESPONSE_MAX_BYTES // 8
+    # What the speaker that sends an unbond makes of this answer.
+    assert parse_grouping_response(body) == grouping_block
 
 
-def test_grouping_set_rejects_invalid_role_without_writing(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    base, _ = server_with_coordinator
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
-
-    status, body = _post(f"{base}/grouping/set", {
-        "enabled": True, "role": "boss", "channel": "left", "bond_id": "x",
-    })
-
-    assert status == 400
-    assert "ROLE" in body["error"]
-    assert not env.exists()   # nothing persisted on a rejected request
-    assert _GROUPING_KICK not in popens   # grouping reconciler not kicked
-
-
-def test_grouping_set_follower_requires_leader_addr(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    base, _ = server_with_coordinator
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
-
-    status, body = _post(f"{base}/grouping/set", {
-        "enabled": True, "role": "follower", "channel": "right", "bond_id": "x",
-    })
-
-    assert status == 400
-    assert "LEADER_ADDR" in body["error"]
-    assert not env.exists()
-    assert _GROUPING_KICK not in popens
-
-
-def test_grouping_set_disabled_path_validates_roster_no_persist(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    """A `disabled` /grouping/set still VALIDATES a roster it carries."""
-    base, _ = server_with_coordinator
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
-
-    status, body = _post(f"{base}/grouping/set", {
-        "enabled": False,
-        "roster": [{"addr": "8.8.8.8", "name": "x", "channel": "right"}],
-    })
-
-    assert status == 400
-    assert "ROSTER" in body["error"]
-    assert not env.exists()           # nothing persisted on a rejected request
-    assert _GROUPING_KICK not in popens
-
-
-# ---------- GET /grouping (the dissolve-flow read endpoint) ----------
-
-
-def test_grouping_get_returns_grouping_block(
-    monkeypatch, server_with_coordinator,
-):
-    """GET /grouping returns read_grouping_state() under a `grouping`
-    key — the block the dissolve flow reads to discover bond
-    membership (role, bond_id, leader_addr)."""
-    base, _ = server_with_coordinator
-    import jasper.control.handlers.grouping as grouping_mod
-
-    snapshot = {
-        "enabled": True,
-        "role": "leader",
-        "channel": "left",
-        "bond_id": "living-room",
-        "leader_addr": "",
-        "buffer_ms": 1000,
-        "codec": "flac",
-        "error": None,
-    }
-    monkeypatch.setattr(grouping_mod, "read_grouping_state", lambda: snapshot)
-    monkeypatch.setattr(
-        grouping_mod,
-        "read_active_speaker_setup_status",
-        lambda **_kwargs: {"active": False, "grouping_allowed": True},
-    )
-
-    status, body = _get(f"{base}/grouping")
-
-    assert status == 200
-    assert body["grouping"] == snapshot
-    assert body["readiness"] == {"allowed": True, "detail": "ready"}
-    # Cross-boundary contract: the /rooms /unbond CONSUMER must extract the
-    # snapshot from the PRODUCER's actual body via the shared parser. Running
-    # the real emitted body through parse_grouping_response here is what would
-    # have caught the C4 drift (the two daemons no longer test only their own
-    # half of the contract in isolation).
-    from jasper.multiroom.state import parse_grouping_response
-    assert parse_grouping_response(body) == snapshot
-
-
-def test_grouping_get_projects_readiness_under_peer_response_budget(
-    monkeypatch, server_with_coordinator,
-):
-    """The small grouping endpoint must not inherit setup diagnostics."""
-    base, _ = server_with_coordinator
-    import jasper.control.handlers.grouping as grouping_mod
-    from jasper.platform.control_client import PEER_RESPONSE_MAX_BYTES
-
-    monkeypatch.setattr(
-        grouping_mod,
-        "read_grouping_state",
-        lambda: {
-            "enabled": False,
-            "role": "",
-            "channel": "stereo",
-            "bond_id": "",
-            "leader_addr": "",
-            "buffer_ms": 400,
-            "codec": "flac",
-            "roster": [],
-            "error": None,
-        },
-    )
-    monkeypatch.setattr(
-        grouping_mod,
-        "read_active_speaker_setup_status",
-        lambda **_kwargs: {
-            "active": True,
-            "grouping_allowed": False,
-            "detail": "Finish active-speaker commissioning.",
-            "large_unrelated_diagnostics": "x" * PEER_RESPONSE_MAX_BYTES,
-        },
-    )
-
-    status, body = _get(f"{base}/grouping")
-    encoded = json.dumps(body).encode("utf-8")
-
-    assert status == 200
-    assert body["readiness"] == {
-        "allowed": False,
-        "detail": "Finish active-speaker commissioning.",
-    }
-    assert len(encoded) < PEER_RESPONSE_MAX_BYTES // 8
-
-
-def test_grouping_get_does_not_compile_an_active_speakers_tune(
-    monkeypatch, server_with_coordinator,
-):
+def test_grouping_get_does_not_compile_an_active_speakers_tune(monkeypatch, box):
     """The home page polls this route every 10 s."""
     compiled = []
-    monkeypatch.setattr(
-        applied_tune, "compile_commissioning_profile",
-        lambda **_kwargs: compiled.append(1) or {},
-    )
+    monkeypatch.setattr(applied_tune, "compile_commissioning_profile", lambda **_kwargs: compiled.append(1) or {})
     save_output_topology(mono_output_topology(topology_name="Bench mono"))
-    base, _ = server_with_coordinator
-
-    status, body = _get(f"{base}/grouping")
-
-    assert (status, body["readiness"]["allowed"]) == (200, False)
-    assert compiled == []
-
-
-def test_grouping_get_requires_no_csrf(monkeypatch, server_with_coordinator):
-    """A plain GET (no Origin / CSRF token) succeeds — /grouping is an
-    unauthenticated read on this no-auth LAN surface, like /state and
-    /healthz."""
-    base, _ = server_with_coordinator
-    import jasper.control.handlers.grouping as grouping_mod
-
-    monkeypatch.setattr(grouping_mod, "read_grouping_state", lambda: {"enabled": False})
-    monkeypatch.setattr(
-        grouping_mod,
-        "read_active_speaker_setup_status",
-        lambda **_kwargs: {"active": False, "grouping_allowed": True},
-    )
-
-    status, body = _get(f"{base}/grouping")
-
-    assert status == 200
-    assert body["grouping"] == {"enabled": False}
-    assert body["readiness"]["allowed"] is True
-
-
-def test_grouping_get_fails_soft_on_read_error(
-    monkeypatch, server_with_coordinator,
-):
-    """If read_grouping_state raises, /grouping still returns 200 with a
-    null grouping payload rather than 500 — mirrors /state's fail-soft
-    grouping section."""
-    base, _ = server_with_coordinator
-    import jasper.control.handlers.grouping as grouping_mod
-
-    def boom():
-        raise RuntimeError("grouping read exploded")
-
-    monkeypatch.setattr(grouping_mod, "read_grouping_state", boom)
-    monkeypatch.setattr(
-        grouping_mod,
-        "read_active_speaker_setup_status",
-        lambda **_kwargs: {"active": False, "grouping_allowed": True},
-    )
-
-    status, body = _get(f"{base}/grouping")
-
-    assert status == 200
-    assert body["grouping"] is None
-    assert body["readiness"] == {"allowed": True, "detail": "ready"}
-
-
-def test_grouping_get_surfaces_target_side_active_speaker_block(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    """The lightweight preflight and final write guard return one verdict."""
-    base, _ = server_with_coordinator
-    import jasper.control.handlers.grouping as grouping_mod
-
-    env, popens = _grouping_test_setup(monkeypatch, tmp_path)
-    monkeypatch.setattr(grouping_mod, "read_grouping_state", lambda: {"enabled": False})
-    monkeypatch.setattr(
-        grouping_mod,
-        "read_active_speaker_setup_status",
-        lambda **_kwargs: {
-            "active": True,
-            "grouping_allowed": False,
-            "detail": "Finish active-speaker commissioning.",
-        },
-    )
-
-    status, body = _get(f"{base}/grouping")
-
-    assert status == 200
-    assert body["readiness"] == {
-        "allowed": False,
-        "detail": "Finish active-speaker commissioning.",
-    }
-
-    write_status, write_body = _post(f"{base}/grouping/set", {
-        "enabled": True,
-        "role": "leader",
-        "channel": "left",
-        "bond_id": "living-room",
-    })
-    assert write_status == 409
-    assert write_body["error"] == body["readiness"]["detail"]
-    assert not env.exists()
-    assert popens == []
-
-
-def test_grouping_get_fails_readiness_closed_without_hiding_grouping(
-    monkeypatch, server_with_coordinator,
-):
-    """A broken readiness derivation stays explicit null and grouping survives."""
-    base, _ = server_with_coordinator
-    import jasper.control.handlers.grouping as grouping_mod
-
-    snapshot = {"enabled": False}
-    monkeypatch.setattr(grouping_mod, "read_grouping_state", lambda: snapshot)
-
-    def boom(**_kwargs):
-        raise RuntimeError("active setup read exploded")
-
-    monkeypatch.setattr(grouping_mod, "read_active_speaker_setup_status", boom)
-
-    status, body = _get(f"{base}/grouping")
-
-    assert status == 200
-    assert body == {"grouping": snapshot, "readiness": None}
-
-
-@pytest.mark.parametrize(
-    "omitted",
-    (
-        "trim_db",
-        "client_latency_ms",
-        "left_delay_ms",
-        "right_delay_ms",
-    ),
-)
-def test_grouping_optional_field_parser_preserves_omission(omitted: str) -> None:
-    import jasper.control.handlers.grouping as srv_mod
-
-    body = {
-        "trim_db": -2.5,
-        "client_latency_ms": 11,
-        "left_delay_ms": 1.25,
-        "right_delay_ms": 0.5,
-    }
-    body.pop(omitted)
-
-    parsed, error = srv_mod._parse_grouping_optional_fields(body)
-
-    assert error is None
-    assert parsed is not None
-    assert getattr(parsed, omitted) is None
-    for key, value in body.items():
-        assert getattr(parsed, key) == value
-
-
-def test_grouping_optional_numeric_parser_preserves_python_coercions() -> None:
-    import jasper.control.handlers.grouping as srv_mod
-
-    parsed, error = srv_mod._parse_grouping_optional_fields({
-        "trim_db": True,
-        "client_latency_ms": 2.9,
-        "left_delay_ms": "1.25",
-        "right_delay_ms": False,
-    })
-
-    assert error is None
-    assert parsed is not None
-    assert parsed.trim_db == 1.0
-    assert parsed.client_latency_ms == 2
-    assert parsed.left_delay_ms == 1.25
-    assert parsed.right_delay_ms == 0.0
-
-
-@pytest.mark.parametrize(
-    "field,value,message",
-    (
-        ("trim_db", "loud", "trim_db must be a number"),
-        (
-            "client_latency_ms",
-            "soon",
-            "client_latency_ms must be an integer",
-        ),
-        ("left_delay_ms", {}, "left_delay_ms must be a number"),
-        ("right_delay_ms", None, "right_delay_ms must be a number"),
-    ),
-)
-def test_grouping_set_optional_field_invalid_type_returns_exact_400(
-    field: str,
-    value: object,
-    message: str,
-    server_with_coordinator,
-) -> None:
-    base, _fake = server_with_coordinator
-
-    status, response = _post(
-        f"{base}/grouping/set",
-        {"enabled": False, field: value},
-    )
-
-    assert status == 400
-    assert response == {"error": message}
-
-
-def test_grouping_set_trim_settable_validated_and_preserved(
-    monkeypatch, server_with_coordinator,
-):
-    """trim_db: settable (validated attenuate-only), rejected when
-    garbage or positive, and PRESERVED when omitted — bond/swap fan-outs
-    never send it, so a calibrated balance survives role changes."""
-    import jasper.control.handlers.grouping as srv_mod
-
-    writes = []
-    monkeypatch.setattr(
-        srv_mod, "locked_update_env_file",
-        lambda path, updates, **_kw: writes.append(dict(updates)),
-    )
-    monkeypatch.setattr(srv_mod, "_kick_grouping_reconciler", lambda: None)
-    base, _fake = server_with_coordinator
-    body = {"enabled": True, "role": "follower", "channel": "right",
-            "bond_id": "b", "leader_addr": "jts.local"}
-
-    status, _ = _post(f"{base}/grouping/set", {**body, "trim_db": -2.5})
-    assert status == 200
-    assert writes[-1]["JASPER_GROUPING_TRIM_DB"] == "-2.5"
-
-    status, resp = _post(f"{base}/grouping/set", {**body, "trim_db": 1.5})
-    assert status == 400 and "must be between" in resp["error"]
-
-    status, resp = _post(f"{base}/grouping/set", {**body, "trim_db": "loud"})
-    assert status == 400 and "must be a number" in resp["error"]
-
-    status, _ = _post(f"{base}/grouping/set", body)  # omitted
-    assert status == 200
-    assert "JASPER_GROUPING_TRIM_DB" not in writes[-1]
-
-
-def test_grouping_set_latency_and_delay_settable_validated_and_preserved(
-    monkeypatch, server_with_coordinator,
-):
-    import jasper.control.handlers.grouping as srv_mod
-
-    writes = []
-    monkeypatch.setattr(
-        srv_mod, "locked_update_env_file",
-        lambda path, updates, **_kw: writes.append(dict(updates)),
-    )
-    monkeypatch.setattr(srv_mod, "_kick_grouping_reconciler", lambda: None)
-    base, _fake = server_with_coordinator
-    body = {"enabled": True, "role": "leader", "channel": "left",
-            "bond_id": "b", "leader_addr": ""}
-
-    status, _ = _post(
-        f"{base}/grouping/set",
-        {
-            **body,
-            "client_latency_ms": 11,
-            "left_delay_ms": 1.25,
-            "right_delay_ms": 0.5,
-        },
-    )
-    assert status == 200
-    assert writes[-1]["JASPER_GROUPING_CLIENT_LATENCY_MS"] == "11"
-    assert writes[-1]["JASPER_GROUPING_LEFT_DELAY_MS"] == "1.250"
-    assert writes[-1]["JASPER_GROUPING_RIGHT_DELAY_MS"] == "0.500"
-
-    status, resp = _post(
-        f"{base}/grouping/set", {**body, "client_latency_ms": "soon"},
-    )
-    assert status == 400 and "client_latency_ms must be an integer" in resp["error"]
-
-    status, resp = _post(
-        f"{base}/grouping/set", {**body, "left_delay_ms": -0.1},
-    )
-    assert status == 400 and "LEFT_DELAY_MS" in resp["error"]
-
-    status, _ = _post(f"{base}/grouping/set", body)
-    assert status == 200
-    assert "JASPER_GROUPING_CLIENT_LATENCY_MS" not in writes[-1]
-    assert "JASPER_GROUPING_LEFT_DELAY_MS" not in writes[-1]
-    assert "JASPER_GROUPING_RIGHT_DELAY_MS" not in writes[-1]
-
-
-def test_grouping_set_peer_roster_settable_preserved_and_cleared(
-    monkeypatch, server_with_coordinator,
-):
-    """Bond roster fields: settable (validated private-IPv4), PRESERVED
-    when omitted (swap/trim fan-outs never send them), and CLEARED by an
-    explicit empty string (the bond flow clears non-leader members so a
-    role flip can't leave a stale roster)."""
-    import jasper.control.handlers.grouping as srv_mod
-
-    writes = []
-    monkeypatch.setattr(
-        srv_mod, "locked_update_env_file",
-        lambda path, updates, **_kw: writes.append(dict(updates)),
-    )
-    monkeypatch.setattr(srv_mod, "_kick_grouping_reconciler", lambda: None)
-    base, _fake = server_with_coordinator
-    body = {"enabled": True, "role": "leader", "channel": "left",
-            "bond_id": "b", "leader_addr": ""}
-
-    status, _ = _post(f"{base}/grouping/set",
-                      {**body, "peer_addr": "192.168.1.9",
-                       "peer_name": "JTS3"})
-    assert status == 200
-    assert writes[-1]["JASPER_GROUPING_PEER_ADDR"] == "192.168.1.9"
-    assert writes[-1]["JASPER_GROUPING_PEER_NAME"] == "JTS3"
-
-    status, resp = _post(f"{base}/grouping/set",
-                         {**body, "peer_addr": "8.8.8.8"})
-    assert status == 400 and "private/loopback" in resp["error"]
-
-    status, _ = _post(f"{base}/grouping/set", body)  # omitted → preserved
-    assert status == 200
-    assert "JASPER_GROUPING_PEER_ADDR" not in writes[-1]
-    assert "JASPER_GROUPING_PEER_NAME" not in writes[-1]
-
-    status, _ = _post(f"{base}/grouping/set",
-                      {**body, "peer_addr": "", "peer_name": ""})
-    assert status == 200
-    assert writes[-1]["JASPER_GROUPING_PEER_ADDR"] == ""
-    assert writes[-1]["JASPER_GROUPING_PEER_NAME"] == ""
-
-
-def test_grouping_set_roster_settable_preserved_and_validated(
-    monkeypatch, server_with_coordinator,
-):
-    """Bond roster (full N-member list): a `roster` list of {addr,name,channel}
-    persists the SERIALIZED JASPER_GROUPING_ROSTER; omitted → preserved (key
-    absent); a bad member (non-IPv4 addr) → 400; a non-list value → 400."""
-    import jasper.control.handlers.grouping as srv_mod
-
-    writes = []
-    monkeypatch.setattr(
-        srv_mod, "locked_update_env_file",
-        lambda path, updates, **_kw: writes.append(dict(updates)),
-    )
-    monkeypatch.setattr(srv_mod, "_kick_grouping_reconciler", lambda: None)
-    base, _fake = server_with_coordinator
-    body = {"enabled": True, "role": "leader", "channel": "left",
-            "bond_id": "b", "leader_addr": ""}
-
-    # A roster list persists as the serialized env string (addr|name|channel
-    # entries joined by ",").
-    status, _ = _post(f"{base}/grouping/set", {
-        **body, "roster": [
-            {"addr": "192.168.1.7", "name": "Right", "channel": "right"},
-            {"addr": "10.0.0.8", "name": "Den", "channel": "mono"},
-        ],
-    })
-    assert status == 200
-    assert writes[-1]["JASPER_GROUPING_ROSTER"] == (
-        "192.168.1.7|Right|right,10.0.0.8|Den|mono"
-    )
-
-    # A bad member (non-private/loopback IPv4 addr) → 400 (shared validator).
-    status, resp = _post(f"{base}/grouping/set", {
-        **body, "roster": [
-            {"addr": "8.8.8.8", "name": "x", "channel": "right"},
-        ],
-    })
-    assert status == 400 and "private/loopback" in resp["error"]
-
-    # A non-list roster value → 400 before validate.
-    status, resp = _post(f"{base}/grouping/set", {**body, "roster": "nope"})
-    assert status == 400 and resp["error"] == "roster must be a list"
-
-    # Omitted → preserved (key absent from this write).
-    status, _ = _post(f"{base}/grouping/set", body)
-    assert status == 200
-    assert "JASPER_GROUPING_ROSTER" not in writes[-1]
-
-    # Explicit empty list clears it (serializes to "").
-    status, _ = _post(f"{base}/grouping/set", {**body, "roster": []})
-    assert status == 200
-    assert writes[-1]["JASPER_GROUPING_ROSTER"] == ""
+    status, body = box.get()
+    assert (status, body["readiness"]["allowed"], compiled) == (200, False, [])

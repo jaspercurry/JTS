@@ -25,8 +25,8 @@ LIB = ROOT / "scripts" / "_lib.sh"
 USE = ROOT / "scripts" / "use"
 ENV_LOCAL = ROOT / ".env.local"
 ISOLATED_SCRIPTS = (DEPLOY, ONBOARD, LIB, USE)
-# Catches a hung script, not a slow one: a stubbed deploy run takes ~1.5 s alone
-# and passed 10 s on a CI runner crowded by xdist workers.
+# Catches a hung script, not a slow one: a run takes ~1.5 s alone, over 10 s on a
+# crowded CI runner.
 SCRIPT_RUN_TIMEOUT_S = 30
 
 
@@ -240,7 +240,6 @@ printf '\n' >> "$FAKE_LOG"
 """
 
 
-# The Pi's own curl: 200 for every path but FAKE_DEAD_URL.
 FAKE_CURL = r"""#!/usr/bin/env bash
 url="${*: -1}"
 printf 'CURL %s\n' "$*" >> "$FAKE_LOG"
@@ -254,15 +253,13 @@ exit 0
 """
 
 
-# The install poll waits INSTALL_POLL_INTERVAL_SEC between ticks; the fake
-# remote decides when the install is done, so the wait is dead time here.
+# The fake remote decides when the install is done, so the poll interval is dead time.
 FAKE_SLEEP = r"""#!/usr/bin/env bash
 exit 0
 """
 
 
-# Logged, never functional: nothing in these scripts may edit the
-# operator's known_hosts for them.
+# Logged, never functional: these scripts may not edit the operator's known_hosts.
 FAKE_SSH_KEYGEN = r"""#!/usr/bin/env bash
 printf 'SSH-KEYGEN' >> "$FAKE_LOG"
 for arg in "$@"; do printf ' %q' "$arg" >> "$FAKE_LOG"; done
@@ -273,7 +270,7 @@ exit 0
 
 @contextmanager
 def isolated_checkout(env_local: str | None, *, dirty: bool = False):
-    """Clone a disposable checkout with independent state and index."""
+    """A disposable clone with its own state and index."""
     with tempfile.TemporaryDirectory(prefix="jts-laptop-scripts-") as tmp:
         checkout = Path(tmp) / "checkout"
         subprocess.run(
@@ -301,8 +298,8 @@ def isolated_checkout(env_local: str | None, *, dirty: bool = False):
                     "\nprintf '%s\\n' 'dirty live-script overlay executed'\n"
                 )
 
-        # Refresh the disposable index's stat cache without treating a
-        # legitimate live-script overlay as a harness failure.
+        # Refresh the index's stat cache; a live-script overlay is not a harness
+        # failure.
         subprocess.run(
             ["git", "status", "--short"],
             cwd=checkout,
@@ -335,8 +332,8 @@ class FakeRemote:
 
     def env(self, **overrides: str) -> dict[str, str]:
         env = os.environ.copy()
-        # An explicitly-set targeting value outranks .env.local, so an
-        # ambient one would silently retarget every deploy driven here.
+        # An ambient targeting value outranks .env.local and would retarget every deploy
+        # here.
         for key in ("PI_HOST", "PI_USER", "JASPER_HOSTNAME"):
             env.pop(key, None)
         env.update(
@@ -556,8 +553,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         )
 
     def test_reboot_marker_present_takes_the_reboot_branch(self):
-        """install.sh's reboot-required marker (#2110) makes onboard reboot
-        and wait before validating, instead of running doctor against
+        """install.sh's reboot-required marker (#2110): the doctor must not judge
         pre-reboot state."""
         fake = FakeRemote(self)
         result = self.run_onboard(
@@ -581,8 +577,6 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertIn("event=onboard.reboot status=ok", result.stdout)
 
     def test_no_reboot_marker_goes_straight_to_doctor(self):
-        """The common case: no boot-only migration ran, so onboard never
-        reboots and validates immediately."""
         fake = FakeRemote(self)
         result = self.run_onboard(
             fake,
@@ -618,7 +612,6 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertNotIn("deploy/install.sh", calls)
 
     def test_identity_mismatch_aborts_before_rsync_on_every_sudo_and_flag_path(self):
-        """No path reaches `rsync --delete` with the identity guard unrun."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts3.local
@@ -631,8 +624,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             for skip_install in ({}, {"SKIP_INSTALL": "1"}):
                 with self.subTest(use_pty=use_pty, **skip_install):
                     fake = FakeRemote(self)
-                    # Attended sudo is reachable only from a tty: sudo -n
-                    # fails and stdin is the pty.
+                    # Attended sudo is reachable only from a tty: sudo -n fails and
+                    # stdin is the pty.
                     env = fake.env(
                         FAKE_SUDO_N_RC="1" if use_pty else "0", **skip_install
                     )
@@ -662,9 +655,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                     )
 
     def test_a_non_uuid_read_is_reported_unavailable_and_never_recorded(self):
-        """Attended sudo prompts inside every new ssh session, so a captured
-        read can pick up prompt text where a peer_id should be.
-        """
+        """Attended sudo prompts in every new ssh session, so a read can catch prompt
+        text."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts3.local
@@ -693,10 +685,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 self.assertIn("RSYNC", fake.calls())
 
     def test_a_fact_that_cannot_be_staged_stops_the_deploy_before_rsync(self):
-        """A root fact the Pi has but will not hand over must abort the
-        deploy, not read back as absent — an unstaged peer_id that reported
-        `unavailable` would skip the identity guard silently.
-        """
+        """An unstaged peer_id reported as `unavailable` would skip the identity
+        guard silently."""
         fake = FakeRemote(self)
         env = fake.env(
             PI_HOST="jts3.local",
@@ -718,8 +708,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertNotIn("RSYNC", fake.calls())
 
     def test_deploy_restarts_nothing_after_the_install_and_runs_the_gates(self):
-        """install.sh owns every restart: a second one here is a second gap in
-        voice."""
+        """install.sh owns every restart: a second one here is a second gap in voice."""
         fake = FakeRemote(self)
         result = self.run_deploy(
             fake,
@@ -734,17 +723,15 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotRegex(calls, r"sudo\\ -n\\ systemctl\\ (re)?start")
         self.assertIn("/system/data.json", calls)
-        # The asset probe carries the cache key of the build just deployed;
-        # the character class absorbs the log's shell quoting of `?`.
+        # The cache key is the deployed build's; the character class absorbs the log's
+        # quoting of `?`.
         self.assertRegex(
             calls, rf"/assets/app\.css[\\?]+v={sha_full[:7]}[0-9a-f]*"
         )
 
     def test_changed_host_key_names_the_manual_remedy_and_removes_nothing(self):
-        # A re-imaged Pi answers on the same hostname with a new host key,
-        # which accept-new refuses (issue #2114). Both operator scripts
-        # must surface the one-command fix and leave the removal — and so
-        # the trust decision — to the operator.
+        # A re-imaged Pi has a new host key, which accept-new refuses (#2114). The
+        # operator, not the script, decides to trust it.
         deploy_fake = FakeRemote(self)
         deploy = self.run_deploy(
             deploy_fake,
@@ -783,10 +770,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         )
 
     def test_the_install_is_launched_as_a_transient_unit(self):
-        """install.sh runs as jts-install.service, not as a child of this
-        ssh session, so a severed transport cannot kill a half-applied
-        install (#4190).
-        """
+        """A dropped ssh session must not kill a half-applied install (#4190)."""
         fake = FakeRemote(self)
         result = self.run_deploy(
             fake,
@@ -799,8 +783,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         launch = self._launch_line(fake)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("systemd-run", launch)
-        # The unit name rides as the body's $1, and it is the same name on
-        # every deploy: that is what makes a second launch refuse.
+        # The same unit name on every deploy is what makes a second launch refuse.
         self.assertIn('--unit="$1"', launch)
         self.assertIn("jts-install-launch jts-install ", launch)
         self.assertIn("-p RemainAfterExit=yes", launch)
@@ -811,14 +794,13 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         )
         self.assertIn("/bin/sh -c", launch)
         self.assertIn("/deploy/install.sh", launch)
-        # A finished unit is cleared before the next launch; a live one is
-        # not, which is what makes the launch refuse to displace it.
+        # Only a finished unit is cleared; a live one makes the launch refuse.
         self.assertLess(
             launch.index("reset-failed"), launch.index("systemd-run")
         )
-        # No body built by remote_sh may carry a newline: printf %q renders
-        # one as bash-only $'…', which a /bin/sh login shell cannot parse.
-        # The call log escapes with %q, so this reads the unescaped form.
+        # A newline in a remote_sh body becomes bash-only $'…' under printf %q, which a
+        # /bin/sh login shell cannot parse. The call log escapes with %q: read the
+        # unescaped form.
         bodies = [
             c
             for c in fake.calls().replace("\\", "").splitlines()
@@ -827,8 +809,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertTrue(bodies)
         for line in bodies:
             self.assertNotIn("$'", line)
-        # The Pi-side ceiling outlives this wrapper: an install it gave up
-        # on must not run forever.
+        # An install that this wrapper gave up on must not run forever.
         self.assertIn("-p RuntimeMaxSec=7200", launch)
         # The OOM window opens before the install it bounds.
         calls = fake.calls().replace("\\", "").splitlines()
@@ -836,18 +817,15 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertLess(calls.index(clock), calls.index(launch))
 
     def test_deploy_exits_on_the_status_the_unit_reports(self):
-        """The deploy's exit code is the unit's ExecMainStatus, polled back
-        over a channel that may drop: the launch call itself always returns
-        0, so a non-zero exit here can only have come from the poll.
-        """
+        """The status is the unit's ExecMainStatus, polled over a channel that may
+        drop: the launch call itself always returns 0."""
         signal = "Result=signal ExecMainCode=2 ExecMainStatus=9 " \
             "LoadState=loaded SubState=failed InvocationID=fresh0001"
         for label, overrides, expect_rc in (
             ("clean exit", {}, 0),
             ("install failed", {"FAKE_INSTALL_RC": "3"}, 3),
             ("a poll drops", {"FAKE_POLL_DROP_AT": "2"}, 0),
-            # ssh can die after systemd-run already queued the unit, so a
-            # failed launch call is a question for the Pi, not a verdict.
+            # ssh can die after systemd-run queued the unit, so only the Pi knows.
             ("launch call dies", {"FAKE_LAUNCH_RC": "255"}, 0),
             ("killed", {"FAKE_UNIT_END_STATUS": signal}, 137),
         ):
@@ -871,7 +849,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 self.assertGreaterEqual(len(polls), 2)
                 self.assertIn("fake install.sh transcript", result.stdout)
                 self.assertEqual("==> Done." in combined, expect_rc == 0)
-                # A failed install still has its OOM collateral scanned.
+                # A failed install still has its OOM kills scanned.
                 self.assertTrue(
                     any("journalctl -k" in c for c in calls), combined
                 )
@@ -945,16 +923,13 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                     c for c in calls if "jasper-airplay-health-suppress-until" in c
                 ]
                 self.assertEqual(len(windows), 2)
-                # A killed daemon still leaves the whole transcript.
                 self.assertEqual(
                     any("jasper-doctor" in c for c in calls),
                     expect_rc == 0 or "FAKE_JOURNAL" in overrides,
                 )
 
     def test_a_running_install_is_never_displaced_by_a_second_deploy(self):
-        """Two installs must never interleave.
-        See ADR-0172.
-        """
+        """See ADR-0172."""
         for label, overrides, expect_rsync in (
             ("before rsync", {"FAKE_UNIT_PRE_SUBSTATE": "running"}, False),
             ("launch backstop", {"FAKE_LAUNCH_RC": "3"}, True),
@@ -985,8 +960,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 self.assertEqual(
                     any(c.startswith("RSYNC") for c in calls), expect_rsync
                 )
-                # Whatever was marked, nothing shortened it: that would
-                # blame the running install's restarts on AirPlay.
+                # To shorten the window would blame the running install's restarts on
+                # AirPlay.
                 self.assertEqual(len(windows), 1 if expect_rsync else 0)
                 for window in windows:
                     self.assertIn("+ 2700", window)
@@ -994,9 +969,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
     def test_a_launch_that_never_ran_cannot_inherit_the_last_deploys_unit(
         self,
     ):
-        """RemainAfterExit leaves the previous deploy's unit sitting in
-        `exited 0`.
-        """
+        """RemainAfterExit leaves the previous deploy's unit in `exited 0`."""
         fake = FakeRemote(self)
         result = self.run_deploy(
             fake,
@@ -1018,10 +991,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
     def test_a_vanished_unit_is_reported_lost_without_waiting_out_the_ceiling(
         self,
     ):
-        """A Pi that reboots mid-install loses the unit; systemd then
-        reports every other field as a default, so an unloaded unit must
-        fail the deploy rather than read as a clean exit 0.
-        """
+        """After a reboot systemd reports every other field of the lost unit as a
+        default, which reads as a clean exit 0."""
         fake = FakeRemote(self)
         result = self.run_deploy(
             fake,
@@ -1091,10 +1062,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 self.assertIn("RuntimeMaxSec=60", calls)
 
     def test_core_health_waits_for_pending_jobs_before_judging(self):
-        """The reconciler's --no-block voice restart is still a queued job
-        when the doctor would otherwise read the units, and a unit caught
-        mid-transition fails its runtime-state row.
-        """
+        """The reconciler's --no-block voice restart may still be queued, and a unit
+        in transition fails its runtime-state row."""
         fake = FakeRemote(self)
         result = self.run_deploy(
             fake,
@@ -1144,9 +1113,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertNotIn("SSH -tt", calls)
 
     def test_deploy_prints_reboot_marker_without_rebooting(self):
-        """Ordinary deploy-to-pi.sh redeploys keep the cautious no-surprise
-        posture (#2110): read and print install.sh's reboot-required
-        marker, but never reboot on their own — only onboard.sh does."""
+        """Only onboard.sh reboots (#2110)."""
         fake = FakeRemote(self)
         result = self.run_deploy(
             fake,
@@ -1202,12 +1169,10 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         calls = fake.calls()
         combined = result.stdout + result.stderr + calls
         self.assertEqual(result.returncode, 0, combined)
-        # The attended channel still runs the identity guard, and reports
-        # its outcome on the branch that has nothing to compare against.
+        # The attended channel still runs the identity guard.
         self.assertIn("DEPLOY_IDENTITY=no_state_file", result.stdout)
         self.assertIn("SSH -tt", calls)
         self.assertIn("sudo\\ -v", calls)
-        # The privileged install launch rides the pty channel too.
         launch = self._launch_line(fake)
         self.assertTrue(launch.startswith("SSH -tt "), launch)
         self.assertIn("sudo sh -c", launch)
@@ -1262,7 +1227,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertEqual(repo_state_after, repo_state_before)
 
     def test_explicitly_set_targeting_outranks_env_local(self):
-        """The caller's target moves as one record; the checkout's never mixes."""
+        """The caller's target moves as one record; the checkout's never mixes in."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts3.local
@@ -1294,7 +1259,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 self.assertNotIn("jts3.local", calls)
 
     def test_a_caller_redirect_leaves_the_checkouts_identity_record_alone(self):
-        """A deploy you aimed elsewhere must not rewrite this checkout's TOFU."""
+        """A deploy aimed elsewhere must not rewrite this checkout's
+        trust-on-first-use record."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts.local
@@ -1317,8 +1283,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                     timeout=SCRIPT_RUN_TIMEOUT_S,
                 )
 
-            # The checkout's own speaker records on first contact and
-            # verifies against that record on the next deploy...
+            # The first deploy records the checkout's own speaker; the next verifies
+            # against it.
             for _ in range(2):
                 plain = run()
                 self.assertEqual(
@@ -1330,8 +1296,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             )
             self.assertNotEqual(recorded, before)
 
-            # ...and with that record standing, a redirect neither reads
-            # nor rewrites it — including under the re-record override.
+            # A redirect neither reads nor rewrites the record, also under the re-record
+            # override.
             redirect = run(PI_HOST="jts2.local")
             self.assertEqual(
                 redirect.returncode, 0, redirect.stdout + redirect.stderr
@@ -1450,9 +1416,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             self.assertGreater((checkout / local_note).stat().st_size, 0)
 
     def test_use_keeps_the_identity_record_only_for_the_speaker_it_names(self):
-        """The recorded peer_id describes the speaker `.env.local` names:
-        PI_HOST and JASPER_HOSTNAME together.
-        """
+        """PI_HOST and JASPER_HOSTNAME together name the speaker."""
         record = f"PI_PEER_ID={fake_peer_id('jts3.local')}"
         named = "PI_HOST=jts3.local\nPI_USER=pi\nJASPER_HOSTNAME=jts3.local\n"
         recorded = f"{named}{record}\n"

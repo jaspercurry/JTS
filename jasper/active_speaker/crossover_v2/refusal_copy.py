@@ -658,12 +658,9 @@ _STORE_COPY: dict[str, str] = {
     "commissioning_evidence_invalid_path": "A saved measurement file has a path the speaker does not accept.",
     "commissioning_evidence_malformed": "A saved measurement file is not valid.",
     "commissioning_evidence_missing": "A saved measurement file is missing.",
-    "commissioning_evidence_not_canonical": "A saved measurement file is not in the exact form the speaker writes.",
-    "commissioning_evidence_not_regular": "A saved measurement entry is a link or another kind of entry, not a regular file.",
     "commissioning_evidence_path_conflict": "A saved measurement file already holds different data, and a saved file is "
                                             "written only once.",
     "commissioning_evidence_persist_failed": "The speaker could not save this measurement.",
-    "commissioning_evidence_persist_outcome_unknown": "The speaker could not confirm that this measurement was saved.",
     "commissioning_evidence_too_large": "A saved measurement file is larger than its size limit.",
     "commissioning_evidence_wrong_authority": "The saved measurements belong to another session, or the session cannot "
                                               "be opened.",
@@ -711,7 +708,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     ),
     "measure_box_not_ready": ReasonSpec(
         "measure_box_not_ready", TEMPLATE_HARD_STOP, 0, "Finish the protected speaker setup.",
-        own_action={"id": "speaker_setup", "label": "Finish the protected speaker setup", "href": "/sound/speaker/crossover/"},
+        own_action={"id": "speaker_setup", "label": "Finish the protected speaker setup", "href": SPEAKER_SETUP_PAGE_PATH},
     ),
     DECLARED_GEOMETRY_UNREADABLE: ReasonSpec(
         DECLARED_GEOMETRY_UNREADABLE, TEMPLATE_HARD_STOP, 0,
@@ -901,7 +898,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     REASON_MEASUREMENT_OUTPUT_MUTED: ReasonSpec(
         REASON_MEASUREMENT_OUTPUT_MUTED, TEMPLATE_HARD_STOP, 0,
         "The speaker is muted. Raise the speaker volume above zero, then measure again.",
-        own_action={"id": "raise_volume", "label": "Raise speaker volume above zero", "href": "/sound/"},
+        own_action={"id": "raise_volume", "label": "Raise speaker volume above zero", "href": "/"},
     ),
     REASON_PROTECTION_SWEEP_TOO_LOW: ReasonSpec(
         REASON_PROTECTION_SWEEP_TOO_LOW, TEMPLATE_HARD_STOP, 0,
@@ -1056,8 +1053,8 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     ),
     REASON_MEASURE_SPL_CALIBRATION_REQUIRED: ReasonSpec(
         REASON_MEASURE_SPL_CALIBRATION_REQUIRED, TEMPLATE_HARD_STOP, 0,
-        'JTS needs microphone calibration to check the sound level during this measurement. '
-        'Register calibration with microphone sensitivity, then measure again.',
+        "JTS needs the measurement microphone's calibration to check the sound level. Your AI assistant registers it. "
+        "Give your assistant the microphone's model and serial number, then measure again.",
         own_action={"id": 'register_mic_calibration', "label": 'Register microphone calibration',
                     "href": '/sound/speaker/crossover/'},
     ),
@@ -1200,8 +1197,8 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     "round_no_captures": _PRESETS,
     "crossover_below_declared_protection_floor": ((TUNE, "schema", "topology"), "a corner's bounds, the floor among them"),
     REASON_SAVED_TUNE_UNAVAILABLE: ((TUNE, "apply", "--reset", "all"),
-                                    "the tune that plays cannot be read (older software saved it): this plays the "
-                                    "declared starting tune; the rounds stay"),
+                                    "the tune that plays cannot be read: this plays the declared starting tune; the "
+                                    "rounds stay"),
 }
 
 

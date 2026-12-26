@@ -23,7 +23,7 @@ from jasper.platform.json_fields import utc_now_iso
 from jasper.platform.log_event import log_event
 from jasper.voice.catalog import provider_by_id
 
-logger = logging.getLogger("jasper.assistant_loudness")
+logger = logging.getLogger(__name__)
 
 DEFAULT_PROFILE_PATH = "/var/lib/jasper/assistant_loudness_profiles.json"
 PROFILE_VERSION = 1

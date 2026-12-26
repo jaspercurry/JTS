@@ -2,9 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2291 Phase 5a-ii: what a session plays, how loud, and for which phase.
-See ADR-0417.
-"""
+"""What a session plays, how loud, and for which phase (#2291). See ADR-0417."""
 
 from __future__ import annotations
 
@@ -66,26 +64,19 @@ from tests.crossover_v2_fixtures import (
     _roles,
 )
 
-#: The solved per-driver gains a CHECK pass would hand MEASURE.
+# The solved per-driver gains that a CHECK pass would hand MEASURE.
 GAIN_PLAN_DB = {"woofer": -32.0, "tweeter": -38.0}
 
-#: Regression pins of MEASURE and VERIFY's current ids at this fixture with the
-#: courtesy prelude on (#5012). A change that moves one recomputes it by
-#: composing this fixture and says why.
-#:
-#: ``measure`` is not what MEASURE ships (it no longer opens on the prelude):
-#: :func:`test_only_the_prelude_moved_under_an_unannounced_take` puts the
-#: prelude back and asserts THIS literal returns.
+# MEASURE's and VERIFY's ids at this fixture with the courtesy prelude on (#5012). A change that moves one
+# recomputes it from this fixture and says why. ``measure`` is not what MEASURE ships: it does not open on the
+# prelude.
 GOLDEN_DEEP_CAP = {
     "measure": "f46c38df6d18b72dff4e628019086475eae182675bd36b498120f4814cc244e6",
     "verify": "eafd6bd16424baed64f5b0a613e226509e4fd9a45e8de9978c91f4f7d73e7d25",
 }
 
-#: What the phases the courtesy prelude does not announce ship TODAY, at the
-#: same fixture and the same gains as :data:`GOLDEN_DEEP_CAP`. The pin that
-#: makes them meaningful is not this literal but the round trip below, which
-#: shows each one becomes its ``GOLDEN_DEEP_CAP`` twin the moment the prelude is
-#: put back.
+# The ids that ship without the prelude, same fixture and gains. With the prelude put back, each becomes its
+# ``GOLDEN_DEEP_CAP`` twin.
 GOLDEN_UNANNOUNCED = {
     "measure": "f3f924538a85f2d191c085f36600ed4bacb3c427f3ab786e13ff4bfc65c68808",
     "lateral": "7bbc3b2c8062ae850a2b169296b0af03ce28a2dfd3b18405f2c1ff25d5e9d570",
@@ -103,9 +94,6 @@ def _excitation(
         fc_hz=FC_HZ,
         sweep_duration_limits_s=sweep_duration_limits_s or {},
     )
-
-
-# 1. regression pins of the current ids
 
 
 def test_the_verify_program_is_the_one_that_shipped():
@@ -195,8 +183,7 @@ def test_scope_gains_correct_blind_levels_and_preserve_the_measured_plan(headroo
 
 @pytest.mark.parametrize("asked_db,played_db", [(-6.0, -6.0), (4.0, 0.0)])
 def test_a_summed_retake_plays_the_peak_it_asks_for(asked_db, played_db):
-    """A boosted candidate's summed retake plays the peak it asks for, never
-    above its first attempt's, whatever the scope backoff (#5709)."""
+    """Never above its first attempt's peak, whatever the scope backoff (#5709)."""
     spec = MeasureSpec(kind="baseline", program_phase="verify", graph_scope="timing", candidate_id="trial",
                        scope_gains_db={"woofer": 0.0, "tweeter": 9.0})
 
@@ -215,9 +202,7 @@ def test_a_summed_retake_plays_the_peak_it_asks_for(asked_db, played_db):
     (journey.PHASE_LATERAL, "candidate", "verify"),
 ], ids=["measure", "summed_pose"])
 def test_only_the_prelude_moved_under_an_unannounced_take(phase, scope, announced):
-    """An unannounced take ships its own id, and announcing it gives the
-    announced one: MEASURE's old id, and a summed pose VERIFY's.
-    """
+    """A summed pose with the prelude gets VERIFY's id."""
     def composed(courtesy_prelude: bool) -> str:
         spec = MeasureSpec(kind="baseline", program_phase=phase, graph_scope=scope,
                            candidate_id="" if scope == "drivers" else "trial", courtesy_prelude=courtesy_prelude)
@@ -227,7 +212,7 @@ def test_only_the_prelude_moved_under_an_unannounced_take(phase, scope, announce
 
 
 def test_the_summed_sweep_is_clamped_to_the_most_restrictive_cap():
-    """The one level guard on the post-apply sweep, asserted as a number."""
+    """The one level guard on the post-apply sweep (respect declared driver caps)."""
     program = _excitation(CAPS).verify_program(courtesy_prelude=True)
     gains = [seg.gain_db for seg in program.segments if seg.gain_db]
 
@@ -244,21 +229,16 @@ def test_the_pilot_pair_keeps_its_ten_db_delta_at_any_level():
         assert hi - lo == pytest.approx(programs.PILOT_LEVEL_DELTA_DB)
 
 
-# 2. the clamp itself
-
-
 @pytest.mark.parametrize(
     ("gain", "session_volume", "cap", "expected"),
     [
-        # Unclamped: the requested gain already sits under the folded ceiling.
+        # Unclamped: the requested gain is under the folded ceiling.
         (-45.0, -20.0, -35.0, -45.0),
         (-65.0, -20.0, -35.0, -65.0),
         # Clamped: the cap binds, with the ulp margin below it.
         (-20.0, -20.0, -65.0, -45.01),
         (-32.0, 0.0, -65.0, -65.01),
-        # Exactly at the ceiling still backs off, which is the whole point of
-        # the margin — admission's strict ``>`` refuses an at-cap plan by one
-        # ulp.
+        # At the ceiling it still backs off: admission's strict ``>`` refuses an at-cap plan by one ulp.
         (-45.01, -20.0, -65.0, -45.01),
         (-45.0, -20.0, -65.0, -45.01),
     ],
@@ -269,8 +249,6 @@ def test_the_clamp_holds_the_effective_peak_under_the_cap(
     got = back_off_gain(gain, session_volume, cap)
 
     assert got == pytest.approx(expected)
-    # The property the table is sampling: folded through the session volume, the
-    # result never reaches the cap.
     assert got + session_volume < cap or got == pytest.approx(gain)
 
 
@@ -285,7 +263,7 @@ def test_the_backoff_is_swallowed_when_the_cap_already_binds():
 
 
 def test_the_backoff_shows_through_when_the_cap_does_not_bind():
-    """The other corner, which is what makes the pin above non-vacuous."""
+    """The other corner: without it the test above could pass on a no-op."""
     ex = _excitation({"woofer": 0.0, "tweeter": 0.0})
 
     assert (
@@ -305,9 +283,6 @@ def test_measure_before_the_gain_solve_refuses_rather_than_guessing():
         program_for_spec(MeasureSpec(kind="baseline", program_phase=journey.PHASE_MEASURE), _excitation(CAPS), None)
 
 
-# 3. the courtesy-prelude rule (#1677)
-
-
 def _has_prelude(program) -> bool:
     return any(seg.kind == KIND_COURTESY_TONE for seg in program.segments)
 
@@ -322,9 +297,7 @@ def _has_prelude(program) -> bool:
     ("lateral", "candidate_branches", {"branch_target_ids": ("woofer", "tweeter")}),
 ], ids=["check", "timing", "measure", "driver_pose", "summed_pose", "branch_pose"])
 def test_a_take_plays_the_prelude_only_when_it_announces_its_run(phase, scope, take, announced):
-    """Every composer plays the courtesy prelude on the take that announces its
-    run and on no other, and the level probe that take plays first never does
-    (#1677, ADR-0417)."""
+    """The level probe that the announcing take plays first never plays it (#1677, ADR-0417)."""
     _, safety, targets = _profile_and_targets(woofer_floor=30, woofer_upper=4000, max_sweep_duration_s=4)
     roles = tuple(RoleBand(role, channel, resolve_driver_excitation_ceilings(
         safety, fingerprint)[0])
@@ -341,9 +314,6 @@ def test_a_take_plays_the_prelude_only_when_it_announces_its_run(phase, scope, t
     probe = compose(next(iter(branch_probes(probed)), probed))
 
     assert (_has_prelude(compose(spec, -30.0)), is_level_probe(probe), _has_prelude(probe)) == (announced, True, False)
-
-
-# 4. the bundle is frozen, so a subset cannot drift
 
 
 def test_the_declarations_cannot_be_mutated_after_construction():
@@ -382,8 +352,7 @@ def test_summed_sweep_fits_the_tightest_role_duration(limit, band, requested_s):
     ("speaker", "speaker_mark"), ("room", "room_quick"), ("room", "seat_cloud"),
 ])
 def test_prepared_summed_captures_name_no_band_of_their_purpose(purpose, poses):
-    """A summed stop names no band for its purpose: a speaker or room take
-    sweeps the audio band the resolved driver bands give (ADR-0328)."""
+    """A speaker or room take sweeps the audio band that the resolved driver bands give (ADR-0328)."""
     layout = run_preset(purpose, poses)
     request = request_for_preset(layout, mover=layout.mover or "human")
     _, safety, targets = _profile_and_targets(woofer_floor=30, woofer_upper=4000,
@@ -409,10 +378,8 @@ def test_prepared_summed_captures_name_no_band_of_their_purpose(purpose, poses):
 
 @pytest.mark.parametrize("row", ["branches", "front_rear"])
 def test_a_branch_take_the_plan_host_composes_is_admitted(tmp_path, row):
-    """The PRODUCTION composer, not the builder. ``compose_plan_program`` is what
-    ``bind_production_play`` plays, and the same session's admission has to
-    accept what it composed.
-    """
+    """The PRODUCTION composer: ``compose_plan_program`` is what ``bind_production_play`` plays, and
+    admission has to accept it."""
     from jasper.active_speaker.program_admission import readmit_summed_program_from_wav
     from jasper.audio_measurement.program import write_program_wav
     from tests.test_active_speaker_program_admission import (
@@ -462,8 +429,7 @@ def test_the_measurement_band_unions_the_roles_in_any_order():
 
 @pytest.mark.parametrize("floor", [20.0, 30.0, 45.0])
 def test_every_summed_sweep_covers_the_audio_band_from_resolved_driver_bands(floor):
-    """The resolved driver bands union to 20 Hz-20 kHz (ADR-0328), so a
-    summed sweep needs no band of its own for any purpose (ADR-0400)."""
+    """The resolved driver bands union to 20 Hz-20 kHz (ADR-0328, ADR-0400)."""
     _, safety, targets = _profile_and_targets(woofer_floor=floor, woofer_upper=4000)
     next(target for target in safety["targets"] if target["role"] == "tweeter")["hard_excitation_band_hz"][1] = 18000
     roles = [RoleBand(role, channel, resolve_driver_excitation_ceilings(
@@ -480,8 +446,7 @@ def test_every_summed_sweep_covers_the_audio_band_from_resolved_driver_bands(flo
     ("candidate", ("woofer",), True),
 ])
 def test_a_drivers_take_names_at_most_one_target(scope, ids, refused):
-    """A drivers take plays one named target alone or the session's own roles;
-    two named targets are a branch take, which needs the candidate graph."""
+    """Two named targets are a branch take, which needs the candidate graph."""
     def make():
         return MeasureSpec(kind="baseline", graph_scope=scope, branch_target_ids=ids,
                            candidate_id="" if scope == "drivers" else "trial")
@@ -509,10 +474,8 @@ def _sweeps(program):
 
 @pytest.mark.parametrize("stimulus", [NEAR_FIELD, {"band_hz": [30.0, 1000.0], "sweep_s": 4.0, "gap_s": 0.4}])
 def test_a_near_field_take_plays_its_declared_stimulus(stimulus):
-    """The plan's near-field row is what each driver's take plays: pilots and
-    three bit-identical sweeps over the declared band inside the driver's own,
-    each about the declared length, with the declared gap between sweeps and
-    half of it around the pilots (ADR-0360 §4)."""
+    """Pilots and three bit-identical sweeps over the declared band inside the driver's own; half of the
+    declared gap around the pilots (ADR-0360 §4)."""
     band, targets = FrequencyBand(20.0, 4000.0), ("woofer", "woofer:rear")
     excitation = SessionExcitation((RoleBand("woofer", 0, band),), dict.fromkeys(targets, 0.0), -20.0, None,
                                    dict.fromkeys(targets, 12.0), target_bands=dict.fromkeys(targets, band))
@@ -538,9 +501,8 @@ CEILING = {"ceiling_hz": 1100.0}
     ("drivers", (), NEAR_FIELD, False), ("candidate_branches", ("woofer", "tweeter"), CEILING, False),
     ("timing", (), CEILING, False)])
 def test_a_declared_stimulus_plays_on_one_driver_alone(scope, ids, stimulus, accepted):
-    """A band stimulus plays on one driver alone; no stimulus plays on a summed
-    graph (ADR-0431), so a spec that plays two drivers refuses one rather than
-    play without it (#5737)."""
+    """A spec that plays two drivers refuses a band stimulus (#5737); no stimulus plays on a summed graph
+    (ADR-0431)."""
     def make():
         return MeasureSpec(kind="baseline", graph_scope=scope, branch_target_ids=ids, stimulus=stimulus,
                            candidate_id="" if scope == "drivers" else "trial")
@@ -555,9 +517,7 @@ def test_a_declared_stimulus_plays_on_one_driver_alone(scope, ids, stimulus, acc
 @pytest.mark.parametrize("cap_dbfs,ceiling_dbfs", [(0.0, 0.0), (-40.0, -20.01)])
 @pytest.mark.parametrize("asked_db,played_db", [(-14.0, -14.0), (6.0, 0.0)])
 def test_a_near_field_take_plays_the_peak_it_asks_never_above_its_ceiling(cap_dbfs, ceiling_dbfs, asked_db, played_db):
-    """A driver's take plays the peak it asks for, never above its ceiling: digital
-    full scale under its driver's cap and the run's fader, since the seat-equivalent
-    cap is removed (ADR-0403 §4). The fader here is −20 dB."""
+    """The ceiling is digital full scale under its driver's cap and the run's fader, here −20 dB (ADR-0403 §4)."""
     excitation, spec = _near_field_rear(cap_dbfs)
     ceiling, = {s.gain_db for s in _sweeps(compose_target_program(excitation, spec, 100.0))}
     played, = {s.gain_db for s in _sweeps(compose_target_program(excitation, spec, ceiling + asked_db))}
@@ -568,9 +528,8 @@ def test_a_near_field_take_plays_the_peak_it_asks_never_above_its_ceiling(cap_db
     (0.0, None, NEAR_FIELD, (20.0, 2000.0)), (-40.0, None, NEAR_FIELD, (20.0, 2000.0)),
     (0.0, {"woofer:rear": 0.09}, NEAR_FIELD, (20.0, 2000.0)), (0.0, None, None, (150.0, 4000.0))])
 def test_a_driver_poses_first_play_is_its_level_probe(cap_dbfs, scope_gains_db, stimulus, band_hz):
-    """With no level asked, a driver pose plays its level probe: its take's band,
-    bursts rising at most MAX_STEP_DB from −60 dBFS at the output to its take's
-    own ceiling, no two of one length (ADR-0365, ADR-0403 §4)."""
+    """Its take's band, bursts rising at most MAX_STEP_DB from −60 dBFS at the output to the take's own
+    ceiling, no two of one length (ADR-0365, ADR-0403 §4)."""
     excitation, spec = _near_field_rear(cap_dbfs, stimulus)
     spec = replace(spec, scope_gains_db=scope_gains_db)
     probe = program_for_spec(spec, excitation, None)
@@ -587,10 +546,8 @@ def test_a_driver_poses_first_play_is_its_level_probe(cap_dbfs, scope_gains_db, 
 
 @pytest.mark.parametrize("scope_gains_db", [None, {"woofer": 3.0, "tweeter": 1.0}])
 def test_a_close_driverless_take_probes_its_own_summed_sweep(scope_gains_db):
-    """A driverless summed take that finds its level plays its probe first:
-    bursts of its own summed sweep's band, rising at most MAX_STEP_DB from −60 dBFS
-    at the output to that take's ceiling, no two of one length (ADR-0365,
-    ADR-0403)."""
+    """Bursts rising at most MAX_STEP_DB from −60 dBFS at the output to that take's ceiling, no two of one
+    length (ADR-0365, ADR-0403)."""
     excitation = _excitation({"woofer": 0.0, "tweeter": 0.0}, {"woofer": 4.0, "tweeter": 4.0})
     spec = MeasureSpec(kind="baseline", graph_scope="candidate", candidate_id="trial", program_phase="lateral",
                        scope_gains_db=scope_gains_db, level_probe=True)
@@ -615,10 +572,8 @@ def test_a_close_driverless_take_probes_its_own_summed_sweep(scope_gains_db):
     ids=["each at its own level", "never over the base peak", "a cap the take does not play holds no branch",
          "jts3 B's 19.6 dB bass reserve at a 0 dB fader", "no branch levels: one level"])
 def test_a_branch_plays_alone_at_its_own_level_and_its_sum_at_the_takes(caps, reserve, levels, alone):
-    """Each branch-alone sweep of a branch take, and its repeat, plays at that
-    branch's own level, under the base peak (−12 dBFS here) and under the tightest
-    cap of the take's two branches less the bass reserve each output keeps; the
-    sum plays at the take's level (ADR-0407)."""
+    """A branch alone plays under the base peak (−12 dBFS here) and under the tightest cap of the take's two
+    branches less the bass reserve each output keeps; the sum plays at the take's level (ADR-0407)."""
     targets = ("woofer", "woofer:rear")
     band = FrequencyBand(20.0, 4000.0)
     excitation = SessionExcitation((RoleBand("woofer", 0, band),), {**dict.fromkeys(targets, 0.0), **caps}, 0.0, None,
@@ -639,9 +594,7 @@ def test_a_branch_plays_alone_at_its_own_level_and_its_sum_at_the_takes(caps, re
     ("cardioid", True, {"woofer", "woofer:rear"}), ("cardioid", False, set()), ("active_2_way", True, {"woofer"})],
     ids=["both woofers of a cardioid", "no bass extension", "the woofer, never the tweeter"])
 def test_the_seam_reserves_the_bass_boost_on_each_bass_output_a_branch_plays(layout, bass, reserved):
-    """The composition seam states, for each branch of a take, the dynamic bass boost
-    its graph keeps on that output: what admission charges on a bass output, the
-    mains' lowest driver here (ADR-0359, ADR-0407)."""
+    """The reserve is what admission charges on a bass output, the mains' lowest driver here (ADR-0359, ADR-0407)."""
     topology = _rear_pair("mono")[1] if layout == "cardioid" else mono_output_topology(mode=layout)
     descriptor = _boost(19.6)
     targets = ("woofer", "woofer:rear") if layout == "cardioid" else ("woofer", "tweeter")
@@ -654,10 +607,7 @@ def test_the_seam_reserves_the_bass_boost_on_each_bass_output_a_branch_plays(lay
 @pytest.mark.parametrize("take_band_hz,probe_bands_hz", [
     ((), [(20.0, 4000.0), (30.0, 3000.0)]), ((40.0, 1000.0), [(40.0, 1000.0)] * 2)], ids=["unstated", "stated"])
 def test_a_branch_take_finds_its_level_from_a_drivers_probe_of_each_branch(take_band_hz, probe_bands_hz):
-    """A branch set's first take plays each branch alone first: the probe a
-    driver's pose plays, on the drivers graph, measuring no candidate, over the
-    take's own band within that driver's, down to its floor.
-    See ADR-0403."""
+    """The probe measures no candidate and sweeps the take's band within the driver's own. See ADR-0403."""
     targets = ("woofer", "woofer:rear")
     bands = dict(zip(targets, (FrequencyBand(20.0, 4000.0), FrequencyBand(30.0, 3000.0))))
     excitation = SessionExcitation((RoleBand("woofer", 0, bands["woofer"]),), dict.fromkeys(targets, 0.0), -20.0,
@@ -683,9 +633,7 @@ def test_a_branch_take_finds_its_level_from_a_drivers_probe_of_each_branch(take_
     (True, "woofer"), (True, "woofer:rear"), (True, "tweeter"),
 ])
 def test_a_one_driver_take_routes_its_target_alone(rear, target):
-    """The protected neutral graph a one-driver take plays through sources that
-    target's output from program channel 0 and parks every other declared
-    output. An unfitted rear keeps its terminal mute unless it is the target."""
+    """An unfitted rear keeps its terminal mute unless it is the target."""
     topology, safety, targets = _profile_and_targets(rear=rear, woofer_floor=20, woofer_upper=4000)
     preset = _rear_pair("mono")[0] if rear else _preset()
     profile = MeasurementGraphProfile(
@@ -709,17 +657,17 @@ def test_a_one_driver_take_routes_its_target_alone(rear, target):
         ) is (target != "woofer:rear")
 
 
-#: The seat-equivalent peak, dBFS: the level a summed take plays at (ADR-0361 §1).
+# The seat-equivalent peak, dBFS: the level a summed take plays at (ADR-0361 §1).
 SEAT_EQUIVALENT_DBFS = -12.0
-#: dB CHECK keeps under it while its graph's level against the anchor is unknown.
+# dB that CHECK keeps under it while its graph's level against the anchor is unknown.
 BLIND_CUT_DB = 12.0
-#: A driver's take plays up to digital full scale under its cap: the seat-equivalent cap is removed (ADR-0403 §4).
+# A driver's take plays up to digital full scale under its cap (ADR-0403 §4).
 DRIVER_CEILING_DBFS = 0.0
-#: A probe's first burst at the output, fader plus digital gain (ADR-0405).
+# A probe's first burst at the output, fader plus digital gain (ADR-0405).
 PROBE_START_OUTPUT_DBFS = -60.0
-#: Fake chains: what the microphone reads for digital full scale at the output, from a seat to 15 mm.
+# What the microphone reads for digital full scale at the output, from a seat to 15 mm.
 FAKE_CHAINS_DB_SPL = (100.0, 115.0, 125.0, 135.0)
-#: A driver's pose at each kind and distance (ADR-0366 §1).
+# A driver's pose at each kind and distance (ADR-0366 §1).
 DRIVER_POSES = """[
     {"azimuth_deg": 0, "elevation_deg": 0, "kind": "close", "distance_m": 0.015, "driver": "woofer"},
     {"azimuth_deg": 0, "elevation_deg": 0, "kind": "close", "distance_m": 0.3, "driver": "tweeter"},
@@ -737,14 +685,9 @@ def _assert_probe_rises_from_minus_60_under_its_ramp_bound(program, fader_db):
 
 @pytest.mark.parametrize("fader_db", [-45.0, -20.0, 0.0])
 def test_no_take_plays_above_its_ceiling_at_any_level_asked(fader_db):
-    """Every take of every shipped preset and layout, and a driver's pose at each
-    kind and distance, at any level asked up to full scale, plays at or under
-    that level: one driver alone (a branch take's probes too) at or under full
-    scale under that driver's cap, since the seat-equivalent cap is removed
-    (ADR-0403 §4); each MEASURE driver at or under its own CHECK plan, moved with
-    the level asked, under its cap; and every other take at or under the
-    seat-equivalent level under the tightest cap.
-    See ADR-0405."""
+    """The limits: one driver alone, full scale under that driver's cap (ADR-0403 §4); a MEASURE driver, its
+    own CHECK plan, moved with the level asked, under its cap; every other take, the seat-equivalent level
+    under the tightest cap. See ADR-0405."""
     topology, safety, targets = _profile_and_targets(rear=True, woofer_floor=30, woofer_upper=4000,
                                                      max_sweep_duration_s=8)
     bands = {target: resolve_driver_excitation_ceilings(safety, fingerprint)[0]

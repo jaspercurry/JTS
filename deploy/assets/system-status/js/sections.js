@@ -2,11 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// sections.js — data → view builders, one per dashboard card. Each takes a
-// slice of the /system/snapshot and returns DOM (or, for the in-place USB
-// latency control, mutates its refs). Pure: no fetching, no polling —
-// views.js owns orchestration. Memory, memory-pressure and disk tones come
-// judged in the snapshot; the other tones use the named helpers in format.js.
+// Data → view builders, one per dashboard card: a slice of /system/snapshot in, DOM out (the
+// USB latency control mutates its refs in place). No fetching, no polling. Memory,
+// memory-pressure and disk tones come judged in the snapshot; the others use format.js.
 
 import { h } from "/assets/shared/js/dom.js";
 import { sparkline, cpuBars } from "./charts.js";
@@ -16,42 +14,30 @@ import {
 } from "./format.js";
 import { statCard, defList, badge } from "./components.js";
 
-// Placeholder shown in a metrics-dependent section before the first sample.
+// For a metrics-dependent section before the first sample.
 export function waitingNote(spanGrid) {
   const p = h("p.info-card__note", null, "Waiting for the first sample…");
   if (spanGrid) p.style.setProperty("grid-column", "1 / -1");
   return p;
 }
 
-// ---- transport parks -----------------------------------------------------
-
-// Owner ruling 2026-08-27: no banner anywhere — every transport park names
-// itself here, on the operator's own screen. Every FACT below (the class
-// token, its tracked issue, its one-line reason, its remedy) is read from
-// `/system/snapshot.transport_park`, the same verdict jasper-doctor reads,
-// so this card cannot name a park the other surface does not. Only the
-// framing sentence per status is written here.
-//
-// Class labels are DERIVED from the token rather than mapped, so a fifth
-// class added in jasper/control/transport_eligibility.py appears here with
-// no JS edit and no second vocabulary to drift.
-// Exported so the harness can pin status -> entry SELECTION by identity
-// instead of matching the copy, which would make every reword a test edit.
+// Every transport park names itself here. The class token, its tracked issue, its reason and
+// its remedy come from `/system/snapshot.transport_park`, the verdict jasper-doctor reads, and
+// a class label is DERIVED from the token, so a new class in
+// jasper/control/transport_eligibility.py needs no JS edit.
+// Exported so the harness can pin status -> entry SELECTION instead of the copy.
 export const PARK_HEADLINE = {
   parked: "No ring serves this box, so it emits nothing.",
   unclassified: "This box's saved layout resolves no ring geometry, and no named park describes it yet.",
   unavailable: "The saved layout or the output daemon's settings could not be read, so a park cannot be ruled out.",
 };
 
-// `converge_refused` is not a park — the box is ring-eligible and every
-// status above reads clean — so it gets its own headline and its own row
-// rather than being folded in with the named classes.
+// `converge_refused` is not a park: the box is ring-eligible and every status above reads
+// clean, so it gets its own headline.
 export const CONVERGE_HEADLINE =
   "The ring can serve this box, but its program was never moved onto the ring.";
 
-// null while the transport is fine, so views.js can hide the whole card
-// rather than showing a permanently-green one nobody reads. Doubles as the
-// render memo key.
+// null while the transport is fine, so views.js hides the whole card.
 export function transportParkCard(state) {
   const park = state && typeof state === "object" ? state : {};
   const status = String(park.status || "");
@@ -79,8 +65,8 @@ export function transportParkCard(state) {
   return { status, headline, rows };
 }
 
-// An ARRAY, not a wrapper: `.info-card > * + *` owns the spacing between a
-// card's blocks, so a div around these would collapse the gap to zero.
+// An ARRAY: `.info-card > * + *` owns the spacing between a card's blocks, so a wrapper div
+// would collapse the gap to zero.
 export function transportParkBody(card) {
   return [
     h("p.info-card__note", null, card.headline),
@@ -88,12 +74,9 @@ export function transportParkBody(card) {
   ].filter(Boolean);
 }
 
-// ---- vitals --------------------------------------------------------------
-
 export function vitalsCards(cur, hist, cores) {
   const cards = [];
 
-  // Memory
   const memAvailHist = hist.mem_available_mb || [];
   const memAvail = memAvailHist[memAvailHist.length - 1] || 0;
   const memTotal = cur.mem_total_mb || 1;
@@ -121,11 +104,8 @@ export function vitalsCards(cur, hist, cores) {
     chart: sparkline(hist.mem_used_mb, { min: 0, max: memTotal, tone: memTone, fill: true }),
   }));
 
-  // Memory pressure — kernel PSI + the boot's OOM-kill count. Every Linux
-  // kernel publishes oom_kill (usually 0), so that field alone must not
-  // conjure the tile: without PSI and without a kill there is nothing to say,
-  // and a box that hasn't rebooted since `psi=1` landed would show a dead
-  // tile forever.
+  // Kernel PSI + the boot's OOM-kill count. Every Linux kernel publishes oom_kill (usually
+  // 0), so that field alone must not conjure the tile.
   if (cur.mem_psi_some_avg60 != null || cur.oom_kill > 0) {
     const psiInfo = memoryPressureInfo(cur.mem_psi_some_avg60, cur.oom_kill);
     cards.push(statCard({
@@ -137,7 +117,6 @@ export function vitalsCards(cur, hist, cores) {
     }));
   }
 
-  // Load pressure
   const loadHist = hist.load_1m || [];
   const load = loadHist[loadHist.length - 1] || 0;
   const loadInfo = loadPressureInfo(load, cores.length || 4);
@@ -150,13 +129,11 @@ export function vitalsCards(cur, hist, cores) {
     chart: sparkline(loadHist, { min: 0, max: Math.max(loadCapacity, ...loadHist), tone: loadInfo.tone, fill: true }),
   }));
 
-  // CPU usage (per-core bars)
   const cpuInfo = cpuUsageInfo(cores);
   cards.push(statCard({
     label: "CPU usage", value: cpuInfo.value, tone: cpuInfo.tone, chart: cpuBars(cores),
   }));
 
-  // Temperature
   const throttledNow = cur.throttled_now || 0;
   const throttledHist = cur.throttled_history || 0;
   const tempDisplay = temperatureDisplay(cur.temp_c, throttledNow, throttledHist);
@@ -185,7 +162,6 @@ export function vitalsCards(cur, hist, cores) {
     }));
   }
 
-  // Disk
   const diskPct = cur.disk_used_pct || 0;
   const diskTotal = cur.disk_total_gb || 0;
   const diskTone = cur.disk_tone;
@@ -199,8 +175,6 @@ export function vitalsCards(cur, hist, cores) {
   return cards;
 }
 
-// ---- software ------------------------------------------------------------
-
 export function softwareList(snap, cur) {
   const build = snap.build || {};
   return defList([
@@ -211,8 +185,6 @@ export function softwareList(snap, cur) {
     ["Voice provider", snap.voice_provider || "—"],
   ]);
 }
-
-// ---- home assistant ------------------------------------------------------
 
 export function haBody(ha) {
   ha = ha || { configured: false };
@@ -250,7 +222,7 @@ export function haBody(ha) {
   return out;
 }
 
-// ---- USB latency (in-place update of the persistent buttons) ------------
+// Updates the persistent buttons in place.
 
 function usbLatencyLabel(mode) {
   return { low: "Low", medium: "Medium", high: "High" }[mode] || mode || "unknown";
@@ -289,8 +261,6 @@ export function updateUsbLatency(refs, state) {
   });
 }
 
-// ---- network -------------------------------------------------------------
-
 export function networkList(cur) {
   const tn = cur.throttled_now, th = cur.throttled_history;
   return defList([
@@ -301,8 +271,6 @@ export function networkList(cur) {
       : "0x0 (healthy)"],
   ]);
 }
-
-// ---- per-service usage ---------------------------------------------------
 
 export function servicesTable(m, services) {
   const wrap = h("div");

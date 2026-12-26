@@ -2,10 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.mux — the renderer source-arbiter.
-
-Probes are stubbed at the source-arbiter boundary.
-"""
+"""jasper.mux, the renderer source-arbiter, with probes stubbed at its boundary."""
 from __future__ import annotations
 
 import asyncio
@@ -33,7 +30,8 @@ from jasper.local_sources.spotify_router import (
     BuildResult,
     Router,
 )
-from jasper.local_sources.renderer import audible_source
+from jasper.local_sources.renderer import RendererClient, audible_source
+from jasper.tools.transport import make_transport_dispatcher
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_handoff import SourceHandoff
@@ -42,9 +40,9 @@ from jasper.volume.volume_persistence import VolumePersistence
 from ._async_wait import wait_signalled
 from .volume_coordinator_fixtures import _coord, _real_coord, pushes as pushes
 from ._log_events import event_field_maps, event_fields, event_records
+from ._spotify_tool_fakes import FakeAccountClient, FakeRouter, FakeSpotify
 from .fake_clock_fixtures import FakeClock
 
-# Shorthand for the snapshot tables below.
 S, A, B, U = Source.SPOTIFY, Source.AIRPLAY, Source.BLUETOOTH, Source.USBSINK
 
 
@@ -86,7 +84,6 @@ class _FakeVolumeCoordinator:
     async def publish_volume_context(self):
         self.events.append("publish_volume_context")
 
-    # The boot restore and the observer `run()` starts.
     async def initialize(self):
         return 50, "test"
 
@@ -112,9 +109,8 @@ def _handoff(source: Source) -> list[str]:
 
 
 def _new_mux(tmp_path, coordinator=None) -> Mux:
-    """A Mux on per-test state files. Its gate commands are observed, not
-    replaced: the NONE latch and the failure episode live in the real
-    methods, so a fan-in fault goes in at ``mux_module.fanin_command``."""
+    """The gate commands are observed, not replaced: a fan-in fault goes in at
+    ``mux_module.fanin_command``."""
     m = Mux(
         librespot_state_path=str(tmp_path / "librespot.state.env"),
         volume_coordinator=(
@@ -190,9 +186,8 @@ def _record_order(mux: Mux) -> list[str]:
 
 
 def _usb_direct_lane(mux: Mux, monkeypatch, streaming):
-    """Drive the real USB liveness probe from fan-in's per-tick STATUS: each
-    element is the direct lane's ``streaming`` edge, ``None`` a STATUS miss;
-    the last element repeats."""
+    """Each element is fan-in's direct-lane ``streaming`` edge for one tick, ``None``
+    a STATUS miss; the last element repeats."""
     monkeypatch.setattr(
         mux, "_usbsink_streaming", Mux._usbsink_streaming.__get__(mux, Mux),
     )
@@ -242,11 +237,8 @@ async def _control(mux, command: str) -> dict:
     return json.loads(writer.body)
 
 
-# --- Alerts, the control socket and the reconciler -------------------------
-
-
 async def test_alerts_only_mark_their_source_dirty(mux):
-    """An alert is a wake hint, never a route; repeats coalesce."""
+    """An alert is a wake hint, never a route."""
     for _ in range(2):
         assert await _control(mux, "NOTIFY usbsink") == {
             "accepted": True,
@@ -273,7 +265,6 @@ async def test_alerts_only_mark_their_source_dirty(mux):
         ("TEST_SELECT correction owner", "select_test_fanin_label",
          ("correction", "owner")),
         ("TEST_RELEASE owner", "release_test_fanin_label", ("owner",)),
-        # Lines no verb's shape accepts: too many, too few, none at all.
         ("STATUS now", None, None),
         ("NOTIFY", None, None),
         ("TEST_SELECT correction", None, None),
@@ -282,8 +273,6 @@ async def test_alerts_only_mark_their_source_dirty(mux):
     ],
 )
 async def test_control_verb_table_parses_each_shape(mux, command, method, args):
-    """One parse for the whole vocabulary: a line either reaches its verb's
-    method with that verb's arguments, or reaches none and is refused."""
     handlers = {
         verb.method: AsyncMock(return_value={"routed": verb.method})
         for verb in mux_module._CONTROL_VERBS.values()
@@ -326,9 +315,6 @@ async def test_preempt_control_command_serves_airplay_only(mux, command):
 async def test_a_start_is_noticed_by_its_event_or_within_the_repair_window(
     mux, probes, mux_clock, alerted, elapsed_sec, winner,
 ):
-    """With its event delivered, a subprocess-backed start is noticed at once;
-    with the event lost, no later than EVENT_BACKED_PROBE_SEC, and the patrol
-    reports that as a repair."""
     _stub_pauses(mux)
     await mux._reconcile(trigger="patrol", dirty_sources=set())
 
@@ -450,9 +436,7 @@ async def test_alert_storm_does_not_postpone_fixed_patrol(mux, monkeypatch):
     start = loop.time()
     storm = asyncio.create_task(alert_storm())
     try:
-        # The storm runs alongside the wait: a fixed storm window raced the
-        # reconcile cadence and flaked under load (#1909). wait_signalled only
-        # breaks a hang; this ceiling, 100x the patrol, pins the cadence.
+        # The ceiling is 100x the patrol: a fixed storm window flaked under load (#1909).
         await wait_signalled(
             two_patrols_seen, "second patrol-tagged reconcile", producer=task,
         )
@@ -464,8 +448,7 @@ async def test_alert_storm_does_not_postpone_fixed_patrol(mux, monkeypatch):
 async def test_alert_during_coalesce_does_not_queue_empty_reconcile(
     mux, monkeypatch,
 ):
-    """run() labels an empty reconcile "patrol", so with the patrol 30 s out
-    any reconcile past the two alerts is the stranded wake this forbids."""
+    """With the patrol 30 s out, any reconcile past the two alerts is a stranded wake."""
     reconciles = []
     seen = {"startup": asyncio.Event(), 1: asyncio.Event(), 2: asyncio.Event()}
 
@@ -526,9 +509,6 @@ async def test_an_unreadable_probe_holds_its_last_state_for_a_bounded_grace(
     )
 
 
-# --- Automatic arbitration: the latest start wins --------------------------
-
-
 @pytest.mark.parametrize(
     "steps",
     [
@@ -553,7 +533,7 @@ async def test_an_unreadable_probe_holds_its_last_state_for_a_bounded_grace(
 )
 async def test_the_latest_start_wins(mux, probes, steps):
     """Each step is one snapshot: who plays, who wins, whom that tick paused.
-    AirPlay is dropped rather than paused (see the AirPlay cleanup pins)."""
+    AirPlay is dropped rather than paused."""
     _stub_pauses(mux)
     for playing, winner, paused in steps:
         mux._pause.reset_mock()
@@ -564,8 +544,7 @@ async def test_the_latest_start_wins(mux, probes, steps):
 
 
 async def test_one_pause_failure_does_not_abort_pausing_the_rest(mux, probes):
-    """One renderer's pause raising (Web API down, busctl missing) must not
-    skip the remaining sources or fail the tick."""
+    """A renderer's pause can raise: Web API down, or busctl missing."""
     _stub_pauses(mux)
     probes.play(S, B)
     await mux._tick()
@@ -614,9 +593,6 @@ async def test_without_a_client_id_there_is_no_web_api_pause(mux, monkeypatch):
     assert await mux._spotify_pause_via_web_api() is False
 
 
-# --- USB: liveness off fan-in's direct lane ---------------------------------
-
-
 @pytest.mark.parametrize(
     ("streaming", "winners"),
     [
@@ -657,9 +633,8 @@ async def test_a_silenced_usb_host_gets_the_gate_back_when_airplay_stops(
 
 
 async def test_status_holds_the_last_committed_source_mid_handoff(mux, probes):
-    """Mid-handoff the losing source has already stopped while the winner is
-    not committed yet. The honest "idle" would let the volume coordinator
-    resolve a carrier against a lane this mux is about to leave."""
+    """The honest "idle" would let the volume coordinator resolve a carrier against
+    a lane that this mux is about to leave."""
     _stub_pauses(mux)
     probes.play(A)
     await mux._tick()
@@ -706,8 +681,45 @@ async def test_the_volume_coordinator_reads_the_winner_in_process(
         assert await audible_source(backend) is source
 
 
+@pytest.mark.parametrize("action", ["play", "toggle"])
+@pytest.mark.parametrize("source", [S, A])
+async def test_resume_starts_the_source_that_was_paused(
+    mux, probes, monkeypatch, tmp_path, source, action,
+):
+    _stub_pauses(mux)
+    monkeypatch.setattr("jasper.local_sources.markers.MARKER_DIR", str(tmp_path))
+    (tmp_path / source.value).touch()
+    monkeypatch.setattr(
+        "jasper.local_sources.renderer.mux_socket_command",
+        AsyncMock(side_effect=lambda *_a, **_kw: mux._status_payload()),
+    )
+    monkeypatch.setattr("jasper.tools.transport.speaker_runtime_name", lambda: "JTS")
+    monkeypatch.setattr(
+        "jasper.tools.transport._airplay_remote_available", AsyncMock(return_value=True),
+    )
+    mpris = AsyncMock()
+    monkeypatch.setattr("jasper.tools.transport._mpris_call", mpris)
+    sp = FakeSpotify(devices={"devices": [{"id": "pi", "name": "JTS", "is_active": True}]})
+    dispatch = make_transport_dispatcher(
+        RendererClient(), FakeRouter(active_account=FakeAccountClient("jasper", sp)),
+    )
+    for playing in ((U,), (U, source), (source,), ()):
+        probes.play(*playing)
+        await mux._tick()
+
+    result = await dispatch(action)
+
+    assert (result.get("ok"), result["source"]) == (True, source.value)
+    if source is S:
+        sp.start_playback.assert_called_once_with(device_id="pi")
+        mpris.assert_not_awaited()
+    else:
+        mpris.assert_awaited_once_with("Play")
+        sp.start_playback.assert_not_called()
+    sp.pause_playback.assert_not_called()
+
+
 async def test_source_observations_serialize_probe_and_record(mux):
-    """Concurrent patrol/control refreshes cannot commit snapshots out of order."""
     first_probe_started = asyncio.Event()
     release_first_probe = asyncio.Event()
     calls = 0
@@ -730,9 +742,6 @@ async def test_source_observations_serialize_probe_and_record(mux):
     release_first_probe.set()
     await asyncio.gather(first, second)
     assert calls == 2
-
-
-# --- Manual selection and return to Auto -----------------------------------
 
 
 async def test_select_source_reports_the_manual_pin(mux, probes):
@@ -830,13 +839,10 @@ async def test_the_mode_survives_a_restart(
     assert (status["mode"], status["selected_source"]) == restored
 
 
-# --- The fan-in test lane ----------------------------------------------------
-
-
 @pytest.mark.parametrize("pin", [None, A], ids=["auto", "manual"])
 async def test_a_held_test_gate_keeps_the_lane_whatever_plays(mux, probes, pin):
-    """The diagnostic lane outranks the pin and any start that raced the
-    owner's idle precheck, and it never becomes the household's selection."""
+    """The diagnostic lane outranks the pin and any start that raced the owner's
+    idle precheck."""
     mux._manual_source = mux._winner = pin
     probes.play(*MUSIC_SOURCES)
 
@@ -904,8 +910,6 @@ async def test_the_test_gate_is_idempotent_for_its_owner_and_busy_for_others(mux
 async def test_source_selection_is_refused_before_any_probe_during_test_gate(
     mux, probes, action,
 ):
-    """A held test lease refuses both selection paths before any mutation:
-    no fan-in call, no coordinator event, no source probe."""
     mux._test_fanin_label = "correction"
     mux._test_fanin_owner = "correction-measurement"
     mux._test_fanin_expires_at = 100.0
@@ -939,8 +943,8 @@ async def test_renewing_the_test_gate_extends_its_lease(mux, mux_clock):
 async def test_a_failed_test_select_keeps_the_owner_unless_rolled_back(
     mux, rollback, held,
 ):
-    """The SELECT may have landed though its reply was lost, so the owner is
-    kept for its release unless the household gate is provably restored."""
+    """The SELECT may have landed though its reply was lost, so the owner is kept
+    unless the household gate is provably restored."""
     mux_module.fanin_command.side_effect = [RuntimeError("response lost"), rollback]
 
     failed = await mux.select_test_fanin_label("correction", "correction-measurement")
@@ -994,9 +998,6 @@ async def test_an_expired_test_gate_clears_only_through_a_landed_restore(
     assert mux._fanin_select_label.await_count == (0 if none_lands else 1)
 
 
-# --- Handoffs: volume first, then the gate, then losing-source cleanup ------
-
-
 @pytest.mark.parametrize(
     ("entry", "established", "playing", "target", "cleanup"),
     [
@@ -1009,8 +1010,7 @@ async def test_an_expired_test_gate_clears_only_through_a_landed_restore(
 async def test_a_handoff_moves_volume_then_the_gate_then_cleans_up(
     mux, probes, entry, established, playing, target, cleanup,
 ):
-    """Slow cloud/Web API pauses and the AirPlay drop run only after the gate
-    has moved and the coordinator has published the new volume context."""
+    """Slow Web API pauses and the AirPlay drop must not delay the volume or the gate."""
     events = _record_order(mux)
     if established is not None:
         probes.play(established)
@@ -1070,8 +1070,7 @@ async def test_a_failed_handoff_still_republishes_the_volume_context(
 async def test_the_new_owner_is_published_before_the_volume_lease_releases(
     mux, probes, entry, pin, playing, seen,
 ):
-    """An observer the lease unblocks must see the lane's new owner, and
-    return-to-auto must not expose the former pin after the gate moves."""
+    """An observer that the lease unblocks must see the lane's new owner."""
     _stub_pauses(mux)
     mux._manual_source = mux._winner = pin
     probes.play(*playing)
@@ -1152,7 +1151,6 @@ async def test_a_failed_auto_handoff_with_no_winner_holds_fanin_none(mux, probes
 async def test_a_failed_auto_handoff_is_retried_unless_a_newer_start_wins(
     mux, probes, playing, winner, reason,
 ):
-    """An old pending retry must not consume a newer source-start edge."""
     _stub_pauses(mux)
     coord = mux._volume_coordinator
     probes.play(S)
@@ -1180,8 +1178,8 @@ async def test_a_failed_auto_handoff_is_retried_unless_a_newer_start_wins(
 async def test_a_push_mode_winner_stopping_hands_camilla_the_idle_level(
     mux, probes, winner, handed_back,
 ):
-    """A push-mode lane leaves Camilla at its pin; the same handoff as any
-    switch gives it the idle level before the gate closes (ADR-0455)."""
+    """ADR-0455: a push-mode lane leaves Camilla at its pin, so Camilla gets the
+    idle level before the gate closes."""
     events = _record_order(mux)
     probes.play(winner)
     await mux._tick()
@@ -1198,10 +1196,8 @@ async def test_a_push_mode_winner_stopping_hands_camilla_the_idle_level(
 async def test_run_restores_the_level_once_then_starts_the_one_observer(
     mux, monkeypatch,
 ):
-    """jasper-mux owns the boot restore and the slider observer (ADR-0455):
-    the restore lands before the first reconcile, a phone's signalled volume
-    and a USB host's move reach the observer (ADR-0503, ADR-0513), and the
-    observer stops with `run()`."""
+    """jasper-mux owns the boot restore and the slider observer. See ADR-0455,
+    ADR-0503, ADR-0513."""
     lifecycle: list[str] = []
     reconciled = asyncio.Event()
     coord = mux._volume_coordinator
@@ -1263,7 +1259,6 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
 
 
 def _test_lane_mux(tmp_path, monkeypatch, coordinator) -> Mux:
-    """A mux over a real coordinator, with jasper-control's hold free."""
     monkeypatch.setattr(mux_module, "fanin_command", AsyncMock(return_value={}))
     monkeypatch.setattr(
         "jasper.platform.control_client.get_measurement",
@@ -1278,9 +1273,8 @@ def _test_lane_mux(tmp_path, monkeypatch, coordinator) -> Mux:
 async def test_a_held_test_lane_stops_the_reconciler_until_released(
     tmp_path, monkeypatch, current_db,
 ):
-    """The test lane is mandatory for every measurement window; the fader
-    hold is fail-soft. So the lane alone stands the reconciler down, in both
-    directions, and convergence resumes on release (ADR-0455)."""
+    """ADR-0455: the fader hold is fail-soft, so the test lane alone must stand the
+    reconciler down, in both directions."""
     coord, cam, _ = _real_coord(
         tmp_path, active={}, db=current_db, level=70, mark_user_change=True,
     )
@@ -1310,9 +1304,6 @@ async def test_a_held_test_lane_holds_back_a_nonzero_slider_reading(
     assert coord.get_listening_level() == 40
 
 
-# --- The fan-in gate's idle latch and failure episode ----------------------
-
-
 async def test_idle_is_reasserted_after_every_select(mux, probes):
     """SELECT clears the idle latch, so the winner stopping sends NONE again."""
     _stub_pauses(mux)
@@ -1336,8 +1327,7 @@ async def test_idle_is_reasserted_after_every_select(mux, probes):
 async def test_idle_fanin_none_is_asserted_until_it_lands(
     mux, probes, caplog, side_effect, awaits, consecutive_failures,
 ):
-    """Idle is an edge, not a 1 Hz heartbeat: NONE repeats only while it
-    fails, and the failure episode is reported on its two edges."""
+    """Idle is an edge, not a 1 Hz heartbeat: NONE repeats only while it fails."""
     mux_module.fanin_command.side_effect = side_effect
 
     with caplog.at_level(logging.INFO, logger=mux_module.__name__):
@@ -1359,8 +1349,7 @@ async def test_idle_fanin_none_is_asserted_until_it_lands(
 async def test_landed_strict_gate_closes_the_best_effort_failure_episode(
     mux, probes, caplog,
 ):
-    """One episode across both paths: the strict SELECT of a manual pin
-    closes the episode the idle NONE opened, under its own reason."""
+    """The strict SELECT closes the episode that the idle NONE opened."""
     with caplog.at_level(logging.INFO, logger=mux_module.__name__):
         mux_module.fanin_command.side_effect = RuntimeError("fanin down")
         await mux._tick()
@@ -1373,9 +1362,6 @@ async def test_landed_strict_gate_closes_the_best_effort_failure_episode(
         (fields["reason"], fields["consecutive_failures"])
         for fields in recovered
     ] == [("manual", "1")]
-
-
-# --- Losing-source cleanup: AirPlay's session, Bluetooth's AVRCP -----------
 
 
 @pytest.mark.parametrize("return_to_auto", [False, True])
@@ -1495,9 +1481,6 @@ async def test_bluetooth_preempt_is_a_best_effort_avrcp_pause(
     assert event_fields(caplog, event).items() >= fields.items()
 
 
-# --- The daemon ----------------------------------------------------------------
-
-
 def _daemon_main(monkeypatch, tmp_path, ready: asyncio.Event) -> asyncio.Task:
     real_log_event = mux_module.log_event
 
@@ -1525,10 +1508,8 @@ def _daemon_main(monkeypatch, tmp_path, ready: asyncio.Event) -> asyncio.Task:
 async def test_the_daemon_reports_ready_once_and_unwinds_on_sigterm(
     monkeypatch, tmp_path, caplog,
 ):
-    """SIGTERM's default disposition kills the interpreter with `run()`'s
-    finally — the control server and renderer event tasks — unrun, so the
-    daemon asks asyncio to unwind instead and says so once.
-    """
+    """SIGTERM's default disposition would kill the interpreter without running
+    `run()`'s finally."""
     caplog.set_level(logging.INFO, logger=mux_module.__name__)
     handlers: dict[int, object] = {}
     loop = asyncio.get_running_loop()

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One measurement graph per session — install once, prove per stimulus, put back."""
 from __future__ import annotations
 
 import asyncio
@@ -50,8 +49,7 @@ def _graph(cam, *, tmp_path, emits=None, emit_scoped=None):
     emitted = emits if emits is not None else []
 
     def _emit(excited_channels=None, side="") -> str:
-        # One distinct text per measurement variant, the way the real emitter
-        # produces one: a take that plays one target alone is different bytes.
+        # The real emitter gives each measurement variant its own bytes.
         text = GRAPH
         if excited_channels:
             text += f"excited: {sorted(excited_channels.items())}\n"
@@ -88,9 +86,7 @@ def _entry(tmp_path):
 
 
 def test_a_drivers_take_naming_one_target_is_its_own_graph_variant(tmp_path):
-    """A one-driver take never reuses the cached graph of the session's own
-    roles: the target reaches the emitter and names a distinct graph. A drivers
-    scope naming two targets is a branch take and is refused."""
+    """Two named targets are a branch take, which the drivers scope refuses."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
     both = asyncio.run(graph.install())
@@ -105,7 +101,6 @@ def test_a_drivers_take_naming_one_target_is_its_own_graph_variant(tmp_path):
 
 
 def test_the_graph_is_emitted_once_no_matter_how_many_stimuli(tmp_path):
-    """MS-13's 'once, before the first stimulus' becomes a structural fact."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -116,7 +111,7 @@ def test_the_graph_is_emitted_once_no_matter_how_many_stimuli(tmp_path):
 
 
 def test_four_stimuli_cost_one_load_not_four(tmp_path):
-    """The whole point: install is idempotent while the graph is still live."""
+    """Install is idempotent while the graph is still live."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -127,7 +122,6 @@ def test_four_stimuli_cost_one_load_not_four(tmp_path):
 
 
 def test_a_graph_another_writer_replaced_is_put_back_not_measured_through(tmp_path):
-    """Ruling S6's pipeline-health check, in ruling S10's shape."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
     asyncio.run(graph.install())
@@ -152,7 +146,6 @@ def test_the_reinstall_is_disclosed_loudly(tmp_path, caplog):
 
 
 def test_the_entry_graph_is_snapshotted_once_not_per_install(tmp_path):
-    """A reinstall must NOT re-read the entry path."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
     asyncio.run(graph.install())
@@ -163,7 +156,7 @@ def test_the_entry_graph_is_snapshotted_once_not_per_install(tmp_path):
 
 
 def test_an_unreadable_liveness_answer_is_never_treated_as_live(tmp_path):
-    """Fail-closed on the probe, not just on the load."""
+    """Fail closed on the probe, not just on the load."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
     asyncio.run(graph.install())
@@ -174,8 +167,7 @@ def test_an_unreadable_liveness_answer_is_never_treated_as_live(tmp_path):
     graph._confirm_live = _unavailable  # type: ignore[assignment]
     with pytest.raises(CamillaUnavailable):
         asyncio.run(graph.install())
-    # It got as far as trying to put the graph back, rather than returning a
-    # cheerful fingerprint for a graph it could not see.
+    # It tried to put the graph back.
     assert len(cam.loaded) == 2
 
 
@@ -190,7 +182,6 @@ def test_no_entry_config_refuses_before_loading_anything(tmp_path):
 
 
 def test_neither_swap_ducks_the_fader(tmp_path):
-    """Wave 6d: the measurement-swap duck goes."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -201,7 +192,7 @@ def test_neither_swap_ducks_the_fader(tmp_path):
 
 
 def test_both_swaps_ride_setconfig_and_never_repoint_the_statefile(tmp_path):
-    """The crash-recovery-MUTED invariant, moved here with the swap it guards."""
+    """Crash-recovery-MUTED: the statefile never names a measurement graph."""
     calls: list[str] = []
 
     class _RecordingCam(FakeCam):
@@ -238,11 +229,11 @@ def test_restore_puts_the_entry_graph_back_and_is_a_noop_twice(tmp_path):
 
     before = len(cam.ops)
     asyncio.run(graph.restore())
-    assert cam.ops[before:] == []  # idempotent: nothing held, nothing written
+    assert cam.ops[before:] == []
 
 
 def test_an_install_that_raised_still_leaves_restore_able_to_put_it_back(tmp_path):
-    """The seam's explicit contract for a half-run install."""
+    """The seam's contract for a half-run install."""
     cam = FakeCam(entry_path=_entry(tmp_path), load_ok=False)
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -266,7 +257,6 @@ def test_restore_without_an_install_is_a_noop(tmp_path):
 def test_an_unavailable_dsp_during_restore_raises_a_named_error_and_says_so(
     tmp_path, caplog
 ):
-    """Re-pointed from ``play_program._safe_restore`` (wave 6a)."""
     entry = _entry(tmp_path)
     cam = FakeCam(entry_path=entry)
     graph = _graph(cam, tmp_path=tmp_path)
@@ -322,9 +312,7 @@ def test_a_failed_restore_retains_the_entry_graph_for_retry(tmp_path, failure):
 
 
 def test_scoped_graphs_have_distinct_cached_identities_and_one_entry_snapshot(tmp_path):
-    """Two branch pairs, or two sets of cleared layers, on ONE candidate are two
-    graphs: both are part of the variant identity, so a session running both
-    does not serve the first take's graph to the second (ADR-0370)."""
+    """The variant identity holds the branch pair and cleared layers (ADR-0370)."""
     from tests.test_active_speaker_program_admission import CARDIOID_TAKE, CROSSOVER_TAKE
 
     emitted = []
@@ -414,7 +402,7 @@ async def test_scoped_startup_recovery_matches_real_graph_and_retained_anchor(
     monkeypatch.setattr(program_admission, "readmit_program_from_wav", lambda *a, **kw: SimpleNamespace(allowed=True))
     (tmp_path / "program.wav").write_bytes(b"RIFF")
     playback = bind_program_playback_seams(
-        cam, artifact=SimpleNamespace(sha256=hashlib.sha256(b"RIFF").hexdigest()), config_dir=str(tmp_path),
+        cam, artifact=SimpleNamespace(sha256=hashlib.sha256(b"RIFF").hexdigest()),
         program=object(), wav_path=str(tmp_path / "program.wav"), topology=object(),
         safety_profile={}, role_targets={}, session_volume_db=-30.0,
         graph_yaml=graph.installed_graph_yaml(),
@@ -454,18 +442,11 @@ def test_scope_refusal_cannot_load_an_unrequested_graph(tmp_path):
     assert cam.ops == []
 
 
-# --------------------------------------------------------------------------- #
-# one graph per variant, and the entry graph survives the swap
-# --------------------------------------------------------------------------- #
-
-
 def _alone(graph, target="woofer:rear"):
-    """Select the variant that plays ``target`` alone."""
     graph.select_scope("drivers", "", {target: 0})
 
 
 def test_each_variant_is_emitted_at_most_once_however_many_stimuli(tmp_path):
-    """MS-13's structural fact holds per variant: still one emit each."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -479,7 +460,6 @@ def test_each_variant_is_emitted_at_most_once_however_many_stimuli(tmp_path):
 
 
 def test_a_variant_swap_restores_the_ORIGINAL_entry_graph(tmp_path):
-    """The trap the variant path could have opened."""
     entry = _entry(tmp_path)
     cam = FakeCam(entry_path=entry)
     graph = _graph(cam, tmp_path=tmp_path)
@@ -496,8 +476,7 @@ def test_a_variant_swap_restores_the_ORIGINAL_entry_graph(tmp_path):
 
 
 def test_a_variant_swap_is_not_logged_as_a_concurrent_writer(tmp_path, caplog):
-    """A walk alternating graphs must not cry "somebody stomped us" twice
-    per position. A stomp stays a WARNING; our own swap does not."""
+    """A stomp is a WARNING; our own swap is not."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -513,7 +492,7 @@ def test_a_variant_swap_is_not_logged_as_a_concurrent_writer(tmp_path, caplog):
 
 
 def test_a_variant_swap_over_a_STOMPED_graph_still_discloses_the_stomp(tmp_path, caplog):
-    """The disclosure an alternating walk would otherwise lose entirely."""
+    """An alternating walk would otherwise lose the stomp."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -530,8 +509,7 @@ def test_a_variant_swap_over_a_STOMPED_graph_still_discloses_the_stomp(tmp_path,
 
 
 def test_a_stomped_graph_is_still_reported_as_a_reinstall(tmp_path, caplog):
-    """Anti-vacuity for the pin above: the WARNING arm must still be reachable,
-    and a variant that is stomped rather than swapped must still reach it."""
+    """The WARNING arm must stay reachable, also for a stomped variant."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
     _alone(graph)
@@ -548,15 +526,9 @@ def test_a_stomped_graph_is_still_reported_as_a_reinstall(tmp_path, caplog):
     assert len(cam.loaded) == 2, "the stomp is repaired"
 
 
-# --------------------------------------------------------------------------- #
-# the comparability boundary a round banks at entry (#3489)
-# --------------------------------------------------------------------------- #
-#
-# The scoped fingerprint itself is pinned in
-# ``tests/test_crossover_v2_tuning_scope.py``; these are the SESSION's use of
-# it — a summed sweep restores the household graph and the next routed
-# stimulus re-enters on it, which is the one moment a session can see that the
-# bytes under its own captures moved.
+# The comparability boundary a round banks at entry (#3489). A summed sweep restores the
+# household graph; only when the next routed stimulus re-enters can a session see that
+# the bytes under its captures moved.
 
 
 def _reenter(tmp_path, caplog, first: str, second: str) -> list[tuple[int, dict]]:
@@ -578,7 +550,7 @@ def _reenter(tmp_path, caplog, first: str, second: str) -> list[tuple[int, dict]
 
 
 def test_a_preference_eq_save_between_two_captures_is_not_a_boundary(tmp_path, caplog):
-    """The false boundary #3489 exists to prevent."""
+    """#3489: only a change of the tuning layer is a boundary."""
     [(_, banked)] = _reenter(
         tmp_path, caplog,
         household_graph(build_sound_filters(FLAT)),
@@ -591,7 +563,7 @@ def test_a_preference_eq_save_between_two_captures_is_not_a_boundary(tmp_path, c
 def test_a_tuning_layer_change_between_two_captures_latches_the_boundary(
     tmp_path, caplog,
 ):
-    """The boundary that must fire, and the anchor that must NOT move with it."""
+    """The anchor must NOT move with the boundary."""
     saved = build_sound_filters(SAVED)
     (_, banked), (level, moved) = _reenter(
         tmp_path, caplog, household_graph(saved), household_graph(saved, woofer_gain_db=-4.0),
@@ -637,7 +609,7 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
     monkeypatch.setattr(candidate_parts, "publish_authored_candidate", publish)
     if state == "invalid_explicit":
         with pytest.raises(MeasurementGraphRefused) as refused:
-            door.bind_measurement_graph(profile, camilla_factory=cam, config_dir=tmp_path,
+            door.bind_measurement_graph(profile, camilla_factory=cam,
                                         candidate=replace(candidate, source_preset=_profile().preset))
         assert refused.value.code == "measurement_candidate_speaker_mismatch"
         assert not event_records(caplog, "active_speaker.level_reference")
@@ -645,7 +617,7 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
         read_draft.assert_not_called()
         cam.assert_not_called()
         return
-    graph = door.bind_measurement_graph(profile, camilla_factory=cam, config_dir=tmp_path,
+    graph = door.bind_measurement_graph(profile, camilla_factory=cam,
                                         candidate=candidate if state == "explicit" else None)
     expected = declared if state in {"absent", "bank_missing"} else candidate
     reference = None if state == "undeclared" else compile_tuning_graph(profile, expected)
@@ -660,7 +632,7 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
         program_for_spec=lambda spec, stimulus: program_for_spec(
             spec, excitation, None, stimulus),
         store=SimpleNamespace(bundle_dir=tmp_path, identify_artifact=lambda _: None),
-        capture_session_id="check", cam_factory=cam, config_dir=str(tmp_path),
+        capture_session_id="check", cam_factory=cam,
         topology=profile.topology, safety_profile={}, role_targets={}, roles=roles,
         graph_yaml=graph.graph_yaml, level_reference_yaml=graph.level_reference_yaml)
     read.return_value = read_draft.return_value = None

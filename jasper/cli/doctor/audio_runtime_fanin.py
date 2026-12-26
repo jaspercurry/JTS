@@ -47,7 +47,6 @@ REASON_FANIN_INACTIVE = "fanin_inactive"
 REASON_FANIN_STATUS_UNREACHABLE = "fanin_status_unreachable"
 REASON_FANIN_STATUS_MALFORMED = "fanin_status_malformed"
 REASON_FANIN_PROGRESS_STALE = "fanin_progress_stale"
-REASON_FANIN_INPUT_BUFFER_UNDERSIZED = "fanin_input_buffer_undersized"
 
 REASON_FANIN_TTS_PROTOCOL_ERRORS = "fanin_tts_protocol_errors"
 REASON_FANIN_TTS_AUDIO_DROPPED = "fanin_tts_audio_dropped"
@@ -231,7 +230,6 @@ def check_fanin_service() -> CheckResult:
         )
     progress = work_loop_progress(data, "fanin")
     frames = output.get("frames_written", 0)
-    input_buffer_frames = data.get("input_buffer_frames")
     inputs = data.get("inputs")
     input_xruns = []
     for inp in inputs if isinstance(inputs, list) else []:
@@ -243,18 +241,6 @@ def check_fanin_service() -> CheckResult:
             input_xruns.append(f"{inp.get('label', '?')}={count}")
     tts_raw = data.get("tts")
     tts = tts_raw if isinstance(tts_raw, dict) else {}
-
-    # None of these returns early: an undersized buffer must not mask a wedged work
-    # loop.
-    faults: list[tuple[str, str]] = []
-    if progress.state == "stale":
-        faults.append((REASON_FANIN_PROGRESS_STALE, "the work loop may be wedged"))
-    if isinstance(input_buffer_frames, int) and input_buffer_frames < 4096:
-        faults.append((
-            REASON_FANIN_INPUT_BUFFER_UNDERSIZED,
-            "input_buffer_frames is below the 4096 AirPlay WiFi burst "
-            "absorption was validated at — check JASPER_FANIN_INPUT_BUFFER_FRAMES",
-        ))
 
     loudness_raw = tts.get("assistant_loudness")
     loudness = loudness_raw if isinstance(loudness_raw, dict) else {}
@@ -270,18 +256,17 @@ def check_fanin_service() -> CheckResult:
     detail = (
         f"active, frames_written={frames}, "
         f"transport={output.get('transport')}, "
-        f"input_buffer_frames={input_buffer_frames}, "
+        f"input_buffer_frames={data.get('input_buffer_frames')}, "
         f"input xruns={','.join(input_xruns) or '0'}, "
         f"progress_age_ms={progress.age_ms}, "
         f"{tts_detail}"
     )
-    if faults:
-        fault_reason = faults[0][0]
+    if progress.state == "stale":
         return CheckResult(
             "jasper-fanin service",
             "warn",
-            f"{detail}; " + "; ".join(message for _, message in faults),
-            reason=fault_reason,
+            f"{detail}; the work loop may be wedged",
+            reason=REASON_FANIN_PROGRESS_STALE,
         )
     return CheckResult("jasper-fanin service", "ok", detail)
 

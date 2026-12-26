@@ -1,7 +1,4 @@
-/* Conversation history dashboard — page-specific styles.
-   Shared tokens, sticky header, cards, badges, buttons, and form vocabulary
-   live in /assets/app.css. This file owns conversation turn cards, paired
-   transcript layout, filter row, and polling affordance. */
+/* /assistant/chat/ — page-specific styles. */
 
 .app-main {
   max-width: 56rem;

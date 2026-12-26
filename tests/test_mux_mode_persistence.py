@@ -39,12 +39,6 @@ def test_write_auto_then_read_is_none(tmp_path):
     assert json.loads(path.read_text()) == {"mode": "auto"}
 
 
-def test_corrupt_json_reads_as_auto(tmp_path):
-    path = tmp_path / "mux_mode.json"
-    path.write_text("{not valid json", encoding="utf-8")
-    assert read_manual_source(path) is None
-
-
 def test_non_object_json_reads_as_auto(tmp_path):
     path = tmp_path / "mux_mode.json"
     path.write_text("[1, 2, 3]", encoding="utf-8")

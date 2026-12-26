@@ -58,13 +58,8 @@ def _update_complete(
     return _event(ce.EVT_LE_META, body)
 
 
-# ---------------------------------------------------------------- constants
-
-
 def test_connection_event_length_stays_reserved():
-    """The whole point of the helper. 0x0000 is the BlueZ default that
-    measured at ~24 % of realtime; these are the values that measured at
-    ~100 %."""
+    """0x0000 is the BlueZ default: it measured at ~24 % of realtime, these values at ~100 %."""
     assert ce.CE_LENGTH_MIN == 0x0008, "5.0 ms minimum connection-event length"
     assert ce.CE_LENGTH_MAX == 0x000C, "7.5 ms maximum connection-event length"
     assert ce.CE_LENGTH_MIN > 0 and ce.CE_LENGTH_MAX > 0, (
@@ -89,7 +84,7 @@ def _comment_block_above(assignment: str) -> str:
 
 
 def test_supervision_timeout_pending_measurement_marker_is_a_tripwire():
-    """The supervision timeout is the one forced parameter we have NOT verified."""
+    """The one forced parameter that is not verified on hardware."""
     block = _comment_block_above("SUPERVISION_TIMEOUT = ")
     assert "PENDING HARDWARE MEASUREMENT" in block, (
         "the PENDING HARDWARE MEASUREMENT marker was removed from the comment "
@@ -117,15 +112,12 @@ def test_supervision_timeout_pending_measurement_marker_is_a_tripwire():
 
 
 def test_latency_is_not_the_lever():
-    """Latency 0 with the default CE length still measured 196 packets, so
-    latency must stay at 0 — a future 'fix' that raises it is not addressing
-    the measured cause."""
+    """Latency 0 with the default CE length still measured 196 packets: a raise fixes nothing."""
     assert ce.CONN_LATENCY == 0
 
 
 def test_connection_update_command_bytes_are_exact():
-    """Pin the wire bytes, not just the constants: an endianness slip or a
-    reordered parameter would still 'look right' in the constants above."""
+    """An endianness slip or two swapped parameters would not show in the constants."""
     #   01        HCI command packet
     #   13 20     opcode 0x2013 (OGF 0x08 LE, OCF 0x0013), little-endian
     #   0e        14 parameter bytes
@@ -143,17 +135,14 @@ def test_connection_update_command_bytes_are_exact():
 
 
 def test_hci_filter_option_is_sixteen_bytes():
-    """The two trailing pad bytes are load-bearing: newer kernels'
-    copy_safe_from_sockptr rejects a 14-byte struct hci_ufilter with EINVAL."""
+    """Newer kernels' copy_safe_from_sockptr rejects a 14-byte struct hci_ufilter with EINVAL,
+    hence the two pad bytes."""
     flt = ce.hci_event_filter()
     assert len(flt) == 16
     type_mask, mask_lo, mask_hi, opcode = struct.unpack("<IIIH", flt[:14])
     assert type_mask == 1 << ce.HCI_EVENT_PKT
     assert mask_lo == mask_hi == 0xFFFFFFFF
     assert opcode == 0
-
-
-# ------------------------------------------------------- connection listing
 
 
 def test_parse_connection_list_reverses_bdaddr_and_bounds_count():
@@ -170,15 +159,12 @@ def test_parse_connection_list_reverses_bdaddr_and_bounds_count():
 
 
 def test_parse_connection_list_ignores_a_truncated_tail():
-    """A short/garbled ioctl result must not raise inside a root helper."""
+    """A garbled ioctl result must not raise in a root helper."""
     buf = ce._CONN_LIST_HEADER.pack(0, 4) + ce._CONN_INFO.pack(
         0x0040, bytes(6), ce.LE_LINK, 0, 1, 0,
     )
     assert len(ce.parse_connection_list(buf)) == 1
     assert ce.parse_connection_list(b"") == []
-
-
-# -------------------------------------------------------- target selection
 
 
 def test_select_target_picks_the_single_connected_wiim_le_link():
@@ -193,8 +179,7 @@ def test_select_target_picks_the_single_connected_wiim_le_link():
 
 
 def test_select_target_ignores_non_le_links():
-    """A classic-Bluetooth link with a matching name is not the mic link, and
-    HCI_LE_Connection_Update is meaningless on it."""
+    """HCI_LE_Connection_Update is meaningless on a classic-Bluetooth link."""
     selection = ce.select_target(
         [_conn(link_type=0x00)],
         {WIIM_BDADDR: "WiiM Remote 2"},
@@ -211,8 +196,7 @@ def test_select_target_applies_nothing_when_no_name_matches():
 
 
 def test_select_target_applies_nothing_when_two_remotes_match():
-    """Ambiguity is a refusal: retuning the wrong household link is worse than
-    doing nothing."""
+    """To retune the wrong household link is worse than to do nothing."""
     selection = ce.select_target(
         [_conn(), _conn(handle=0x0041, bdaddr=OTHER_BDADDR)],
         {WIIM_BDADDR: "WiiM Remote 2", OTHER_BDADDR: "wiim remote 2"},
@@ -223,12 +207,10 @@ def test_select_target_applies_nothing_when_two_remotes_match():
 
 
 def test_select_target_uses_the_shared_name_pattern():
-    """The name regex is the one in jasper.accessories.constants — a second
-    copy is the documented drift failure mode (the reconciler activates the
-    adapter while the helper's stale regex matches nothing)."""
+    """With a second copy, the reconciler could activate the adapter while a stale regex here
+    matches nothing."""
     default = inspect.signature(ce.select_target).parameters["name_regex"].default
     assert default is WIIM_REMOTE_2_NAME_RE
-    # And it really is the pattern the remote's advertised name satisfies.
     assert ce.select_target([_conn()], {WIIM_BDADDR: "WiiM Remote 2"}).reason == "ok"
 
 
@@ -250,9 +232,6 @@ def test_connected_bluez_names_skips_disconnected_devices():
     assert ce.connected_bluez_names(managed) == {WIIM_BDADDR: "WiiM Remote 2"}
 
 
-# ------------------------------------------------------------ verification
-
-
 def test_interpret_event_accepts_our_completed_update():
     outcome = ce.interpret_event(_update_complete(0x00, 0x0040), handle=0x0040)
     assert outcome is not None
@@ -264,8 +243,6 @@ def test_interpret_event_accepts_our_completed_update():
 
 
 def test_interpret_event_ignores_a_completion_for_another_handle():
-    """Another LE link updating at the same moment must not be read as our
-    success."""
     assert ce.interpret_event(_update_complete(0x00, 0x0041), handle=0x0040) is None
 
 
@@ -287,7 +264,7 @@ def test_interpret_event_reports_an_immediate_command_rejection():
 
 
 def test_interpret_event_keeps_waiting_after_a_successful_command_status():
-    """Status 0 means 'accepted, completion to follow' — not success."""
+    """Status 0 means "accepted, completion to follow"."""
     packet = _command_status(0x00, ce.LE_CONNECTION_UPDATE_OPCODE)
     assert ce.interpret_event(packet, handle=0x0040) is None
 
@@ -354,7 +331,6 @@ def test_read_update_outcome_skips_noise_then_confirms():
 
 
 def test_read_update_outcome_times_out_without_a_completion():
-    """No completion event within the bound is 'not applied', never success."""
     outcome = ce.read_update_outcome(_FakeSocket([TimeoutError]), handle=0x0040, timeout=1.0)
     assert outcome.applied is False
     assert outcome.reason == "timeout"
@@ -366,29 +342,21 @@ def test_read_update_outcome_handles_a_closed_socket():
     assert outcome.reason == "socket_closed"
 
 
-# ---------------------------------------------- recycled-handle (TOCTOU) guard
-
-
 def test_confirm_target_requires_handle_address_and_le_link_to_all_agree():
     live = [_conn()]
     assert ce.confirm_target(live, handle=0x0040, bdaddr=WIIM_BDADDR) is True
-    # Same handle, different device — the recycled-handle case.
+    # Same handle, other device: the recycled handle.
     assert ce.confirm_target(live, handle=0x0040, bdaddr=OTHER_BDADDR) is False
-    # Right device, different handle.
     assert ce.confirm_target(live, handle=0x0041, bdaddr=WIIM_BDADDR) is False
-    # Gone entirely.
     assert ce.confirm_target([], handle=0x0040, bdaddr=WIIM_BDADDR) is False
-    # Handle+address agree but the link is no longer LE.
     assert ce.confirm_target(
         [_conn(link_type=0x00)], handle=0x0040, bdaddr=WIIM_BDADDR,
     ) is False
 
 
 def test_apply_reservation_sends_nothing_when_the_handle_changed_owner(monkeypatch):
-    """The TOCTOU guard, at the only place it can be enforced."""
     sock = _FakeSocket([_update_complete(0x00, 0x0040)])
     monkeypatch.setattr(ce, "_hci_socket", lambda: sock)
-    # By send time the handle belongs to somebody else.
     monkeypatch.setattr(
         ce, "live_connections",
         lambda *a, **k: [_conn(bdaddr=OTHER_BDADDR)],
@@ -413,8 +381,6 @@ def test_apply_reservation_sends_when_the_handle_still_agrees(monkeypatch):
 
 
 def test_run_applies_nothing_when_the_handle_is_recycled_mid_flight(monkeypatch):
-    """End to end: enumeration sees the WiiM at 0x0040, but by send time that
-    handle is another device."""
     sock = _FakeSocket([_update_complete(0x00, 0x0040)])
     reads = iter([[_conn()], [_conn(bdaddr=OTHER_BDADDR)]])
     monkeypatch.setattr(ce, "_hci_socket", lambda: sock)
@@ -428,9 +394,8 @@ def test_run_applies_nothing_when_the_handle_is_recycled_mid_flight(monkeypatch)
 
 
 def test_run_reads_bluez_before_enumerating_connections(monkeypatch):
-    """Ordering is load-bearing, not stylistic: the bus read is the slow step
-    (5 s bound) and the connection list is what we write a command against, so
-    enumerating first would leave seconds for a handle to be recycled."""
+    """The bus read is the slow step (5 s bound); after the enumeration it would leave seconds
+    for a handle to be recycled."""
     order: list[str] = []
 
     async def fake_bluez(*_args, **_kwargs):
@@ -453,7 +418,6 @@ def test_run_reads_bluez_before_enumerating_connections(monkeypatch):
 
 
 def test_apply_reservation_reports_a_failed_confirm_enumeration_honestly(monkeypatch):
-    """The confirm-time ioctl is not the send path."""
     sock = _FakeSocket([_update_complete(0x00, 0x0040)])
     monkeypatch.setattr(ce, "_hci_socket", lambda: sock)
 
@@ -493,22 +457,17 @@ def test_run_exits_zero_when_the_confirm_enumeration_fails(monkeypatch):
 
 
 def test_nothing_written_reasons_all_exit_zero():
-    """Both members are produced by apply_reservation and routed by run(); a
-    new one added to the frozenset without a run() route would exit 1."""
+    """A new member without a route in run() would exit 1."""
     assert ce.NOTHING_WRITTEN_REASONS == frozenset(
         {"handle_reused", "conn_list_failed"},
     )
 
 
 def test_apply_reservation_requires_the_expected_address(monkeypatch):
-    """`expect_bdaddr` is keyword-only and has no default, so a caller cannot
-    quietly opt out of the recycled-handle check."""
+    """No caller can skip the recycled-handle check by accident."""
     parameter = inspect.signature(ce.apply_reservation).parameters["expect_bdaddr"]
     assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
     assert parameter.default is inspect.Parameter.empty
-
-
-# ------------------------------------------------------------- run() policy
 
 
 def _async_return(value):
@@ -578,8 +537,7 @@ def test_run_applies_nothing_when_bluez_is_unreachable(monkeypatch):
     monkeypatch.setattr(ce, "live_connections", lambda *a, **k: [_conn()])
     monkeypatch.setattr(ce, "_bluez_managed_objects", _boom)
     monkeypatch.setattr(ce, "apply_reservation", _unreachable)
-    # Exit 0: nothing was changed and nothing is actionable, so the unit must
-    # not park in `failed` over a transient bus condition.
+    # Nothing was changed, so a transient bus fault must not park the unit in `failed`.
     assert ce.run() == 0
 
 
@@ -593,7 +551,6 @@ def test_run_reports_failure_when_the_controller_refuses(
             applied=False, reason="command_rejected", status=0x0C,
         ),
     )
-    # The one actionable case: right link found, controller said no.
     assert ce.run() == 1
 
 
@@ -601,8 +558,7 @@ def test_run_survives_a_failing_connection_list(monkeypatch, bluez_sees_one_wiim
     def boom(*_args, **_kwargs):
         raise OSError("no adapter")
 
-    # BlueZ is patched to succeed so this really exercises the ioctl-failure
-    # path and not, accidentally, the bluez_unavailable one above it.
+    # BlueZ is patched to succeed, so that only the ioctl fails.
     monkeypatch.setattr(ce, "live_connections", boom)
     monkeypatch.setattr(ce, "apply_reservation", _unreachable)
     assert ce.run() == 0

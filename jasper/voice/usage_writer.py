@@ -15,7 +15,7 @@ import uuid
 from jasper.platform.log_event import log_event
 from jasper.voice.usage import Pricing, UsageStore
 
-logger = logging.getLogger("jasper.usage_writer")
+logger = logging.getLogger(__name__)
 
 
 class VoiceUsageStore(UsageStore):

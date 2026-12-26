@@ -28,7 +28,7 @@ from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import Source
 from jasper.local_sources.source_state import MPRIS_DEST, MPRIS_PATH, MPRIS_PLAYER_IFACE
 
-logger = logging.getLogger("jasper.source_events")
+logger = logging.getLogger(__name__)
 
 Notify = Callable[[Source, str], None]
 NotifyBluetoothVolume = Callable[[str, int | None], None]

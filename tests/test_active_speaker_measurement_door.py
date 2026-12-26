@@ -113,13 +113,10 @@ async def _door(tmp_path, cam, **overrides: Any):
         "measurement_volume_db": -20.0,
         "camilla_factory": lambda: cam,
         "action": "measuring",
-        "config_dir": tmp_path,
         "volume_state_path": tmp_path / VOLUME_STATE,
     }
     kwargs.update(overrides)
-    graph = bind_measurement_graph(
-        kwargs["profile"], camilla_factory=kwargs["camilla_factory"], config_dir=kwargs["config_dir"],
-    )
+    graph = bind_measurement_graph(kwargs["profile"], camilla_factory=kwargs["camilla_factory"])
     async with isolation_hold(
         graph=graph, camilla_factory=kwargs["camilla_factory"], action=kwargs["action"],
         volume_state_path=kwargs["volume_state_path"],
@@ -410,12 +407,12 @@ async def test_a_stale_record_from_a_crashed_run_does_not_lock_the_door(
     assert box.loaded[-1] == (tmp_path / ENTRY_CONFIG).read_text()
 
 
-def test_the_door_compiles_a_take_with_the_layers_its_purpose_clears(tmp_path, box):
+def test_the_door_compiles_a_take_with_the_layers_its_purpose_clears(box):
     """The door compiles the named candidate with the layers the take's purpose
     clears emptied, as that take's own graph (ADR-0370)."""
     profile = _profile()
     candidate = replace(_trial_candidate(profile), bass_extension=BASS_EXTENSION)
-    graph = bind_measurement_graph(profile, camilla_factory=lambda: box, config_dir=tmp_path, candidate=candidate)
+    graph = bind_measurement_graph(profile, camilla_factory=lambda: box, candidate=candidate)
     cleared = ("room_correction", "bass_extension")
     graph.select_scope("candidate", candidate.fingerprint, {}, cleared)
 
@@ -461,7 +458,7 @@ async def test_a_window_gives_the_fader_back_and_the_hold_the_graph_after_it(tmp
     from jasper.audio_measurement.calibration import MicSensitivity
     from jasper.audio_measurement.wired_capture import WiredSplMonitor
 
-    graph = bind_measurement_graph(_profile(), camilla_factory=lambda: box, config_dir=tmp_path)
+    graph = bind_measurement_graph(_profile(), camilla_factory=lambda: box)
     async def run():
         async with isolation_hold(graph=graph, camilla_factory=lambda: box, action="test",
                                   volume_state_path=tmp_path / VOLUME_STATE) as hold:

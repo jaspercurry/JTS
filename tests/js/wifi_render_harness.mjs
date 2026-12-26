@@ -382,6 +382,23 @@ for (const c of CONNECT_FAILURE_CASES) {
   assert.equal(dismissBtn.getAttribute("data-ssid"), "OpenNet", `${c.name}: Dismiss data-ssid`);
 }
 
+// ---- a good join closes its panel and scans again ----
+{
+  fixtureScan = { networks: [{ ssid: "OpenNet", secured: false, security: "Open", channel: 6, signal: 60, inUse: true }] };
+  connectResponse = { ok: true };
+  const timers = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => { timers.push(fn); };
+  await submitConnect("OpenNet", false);
+  globalThis.setTimeout = realSetTimeout;
+  connectResponse = null;
+  for (const fn of timers) fn();
+  await new Promise((resolve) => setImmediate(resolve));
+  const [badge] = findAll(elements.availList, (n) => hasClass(n, "badge--ok"));
+  assert.ok(badge, "good-join: the list marks the joined network");
+  assert.equal(document.getElementById(`av-panel-${cssIdSafe("OpenNet")}`).children.length, 0);
+}
+
 // ---- fetchState's network-error card ----
 {
   stateFetchShouldThrow = true;

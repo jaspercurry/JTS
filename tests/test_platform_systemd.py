@@ -2,10 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.platform.systemd socket-activation helper.
-
-Stdlib-only — runs in any Python 3.10+ environment, no Pi needed.
-"""
 from __future__ import annotations
 
 import inspect
@@ -27,8 +23,7 @@ _DEFERRED_EVENT = "systemd.idle_exit_deferred"
 
 
 def test_adopt_returns_empty_when_no_env() -> None:
-    """No LISTEN_PID/LISTEN_FDS env vars → empty list, not an error.
-    This is the legacy-direct-invocation path."""
+    """The direct-invocation path."""
     env_keys = ("LISTEN_PID", "LISTEN_FDS")
     saved = {k: os.environ.pop(k, None) for k in env_keys}
     try:
@@ -40,8 +35,7 @@ def test_adopt_returns_empty_when_no_env() -> None:
 
 
 def test_adopt_ignores_wrong_pid(monkeypatch: pytest.MonkeyPatch) -> None:
-    """LISTEN_PID != our pid → empty list. This guards against claiming
-    fds inherited from a parent that already accepted them."""
+    """A parent may have accepted those fds already."""
     monkeypatch.setenv("LISTEN_PID", str(os.getpid() + 1))
     monkeypatch.setenv("LISTEN_FDS", "1")
     assert _systemd.adopt_systemd_sockets() == []
@@ -50,18 +44,12 @@ def test_adopt_ignores_wrong_pid(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_adopt_returns_sockets_for_matching_pid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When LISTEN_PID matches and LISTEN_FDS is set, fds at
-    SD_LISTEN_FDS_START get wrapped as socket objects."""
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
     listener.listen(8)
     try:
-        # Point SD_LISTEN_FDS_START at the listener's actual fd instead of
-        # dup2'ing onto the hardcoded fd 3. fd 3 is held + guarded by some
-        # parent processes (e.g. Claude Desktop's IPC pipe on macOS), and
-        # any dup2 onto a guarded fd trips EXC_GUARD and kills the test.
-        # socket.fromfd() inside adopt_systemd_sockets() dups the fd, so
-        # the listener stays valid throughout.
+        # Never dup2 onto the hardcoded fd 3: some parent processes guard it (Claude
+        # Desktop's IPC pipe on macOS), and that kills the test with EXC_GUARD.
         monkeypatch.setattr(
             _systemd, "SD_LISTEN_FDS_START", listener.fileno(),
         )
@@ -77,8 +65,6 @@ def test_adopt_returns_sockets_for_matching_pid(
 
 
 def test_make_http_server_from_tuple() -> None:
-    """Explicit (host, port) tuple respected — for non-loopback binds."""
-
     class _H(BaseHTTPRequestHandler):
         def log_message(self, *a, **kw) -> None:
             pass
@@ -92,8 +78,6 @@ def test_make_http_server_from_tuple() -> None:
 
 
 def test_make_http_server_from_socket() -> None:
-    """Pre-bound socket adopted without re-binding."""
-
     class _H(BaseHTTPRequestHandler):
         def log_message(self, *a, **kw) -> None:
             pass
@@ -106,8 +90,6 @@ def test_make_http_server_from_socket() -> None:
     srv = _systemd.make_http_server(sock, _H)
     try:
         assert srv.server_address[1] == port
-        # The socket on the server is our sock (or a dup with the
-        # same address).
         assert srv.socket.getsockname()[1] == port
     finally:
         srv.server_close()
@@ -142,8 +124,6 @@ def test_a_request_that_raises_answers_500(
 
 
 def test_make_http_server_rejects_unknown_target() -> None:
-    """Bad target type raises TypeError with a useful message."""
-
     class _H(BaseHTTPRequestHandler):
         pass
 
@@ -152,18 +132,14 @@ def test_make_http_server_rejects_unknown_target() -> None:
 
 
 def test_idle_tracker_bump_resets_timer() -> None:
-    """bump() resets last-request time; with short threshold + bumps,
-    process never exits."""
     tracker = _systemd.IdleShutdownTracker(
         idle_threshold_sec=10.0, poll_sec=0.05,
     )
     tracker.start()
     try:
-        # Bump faster than threshold; process must not exit.
         for _ in range(5):
             tracker.bump()
             time.sleep(0.02)
-        # If we got here, _exit didn't fire. Sanity check the timestamp.
         with tracker._lock:
             assert time.monotonic() - tracker._last_request < 1.0
     finally:
@@ -171,14 +147,12 @@ def test_idle_tracker_bump_resets_timer() -> None:
 
 
 def test_install_request_idle_bump_patches_log_request() -> None:
-    """install_request_idle_bump wraps log_request to bump tracker."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=999.0)
 
     bumps_before = 0
 
     class _H(BaseHTTPRequestHandler):
         def __init__(self) -> None:
-            # Skip real init — we just want to test the method wrap.
             pass
 
         def log_request(self, code="-", size="-") -> None:  # type: ignore[override]
@@ -187,17 +161,15 @@ def test_install_request_idle_bump_patches_log_request() -> None:
 
     _systemd.install_request_idle_bump(_H, tracker)
 
-    # Fake an instance and call the patched method.
     h = _H()
     t0 = tracker._last_request
     time.sleep(0.01)
     h.log_request(200, 12)
     assert tracker._last_request > t0
-    assert bumps_before == 1  # original was called
+    assert bumps_before == 1
 
 
 def test_long_inflight_request_cannot_trigger_idle_exit() -> None:
-    """A legal slow POST remains active beyond the ordinary idle threshold."""
     entered = threading.Event()
     release = threading.Event()
 
@@ -236,7 +208,6 @@ def test_long_inflight_request_cannot_trigger_idle_exit() -> None:
 
 
 def test_hold_defers_the_idle_exit_while_background_work_runs() -> None:
-    """A hold keeps the process alive across work that serves no request."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     with tracker.hold("measurement-session"):
@@ -250,20 +221,18 @@ def test_hold_defers_the_idle_exit_while_background_work_runs() -> None:
 
 
 def test_releasing_a_hold_re_arms_the_ordinary_idle_exit() -> None:
-    """Release restores normal expiry AND begins a fresh idle interval."""
+    """Release starts a new idle interval."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     with tracker.hold("measurement-session"):
         with tracker._lock:
             tracker._last_request = time.monotonic() - 600
     assert tracker._active_requests == 0
 
-    # Fresh interval: not immediately expired despite the 600 s backdate above.
     expired, idle, active = tracker._idle_status()
     assert active == 0
     assert idle < 1.0
     assert expired is False
 
-    # ...and the ordinary threshold applies again from here.
     with tracker._lock:
         tracker._last_request = time.monotonic() - 600
     expired, _idle, active = tracker._idle_status()
@@ -272,7 +241,7 @@ def test_releasing_a_hold_re_arms_the_ordinary_idle_exit() -> None:
 
 
 def test_hold_is_released_when_the_body_raises() -> None:
-    """A failing session must not leave the wizard immortal."""
+    """A failed session must not keep the wizard alive forever."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     with pytest.raises(RuntimeError, match="capture died"):
@@ -288,7 +257,6 @@ def test_hold_is_released_when_the_body_raises() -> None:
 
 
 def test_concurrent_holds_expire_only_after_the_last_release() -> None:
-    """Holds nest: two overlapping background lifetimes."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     with tracker.hold("session"):
@@ -298,7 +266,6 @@ def test_concurrent_holds_expire_only_after_the_last_release() -> None:
             expired, _idle, active = tracker._idle_status()
             assert active == 2
             assert expired is False
-        # Inner released; the outer session still holds the process.
         with tracker._lock:
             tracker._last_request = time.monotonic() - 600
         expired, _idle, active = tracker._idle_status()
@@ -313,9 +280,8 @@ def test_concurrent_holds_expire_only_after_the_last_release() -> None:
 
 
 def test_a_hold_may_be_taken_on_one_thread_and_released_on_another() -> None:
-    """The gap-free pattern for a worker thread: acquire BEFORE ``start()``,
-    release in the worker's own ``finally``.
-    """
+    """A worker thread acquires BEFORE ``start()`` and releases in its own
+    ``finally``, so there is no gap."""
     import contextlib
 
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
@@ -346,7 +312,6 @@ def test_a_hold_may_be_taken_on_one_thread_and_released_on_another() -> None:
 
 
 def test_the_leak_bound_keeps_its_margin_over_the_longest_legitimate_hold() -> None:
-    """Contract: HOLD_LEAK_WARN_AFTER_SEC >= 2x the longest session a wizard sizes for."""
     from jasper.active_speaker import session_volume_plan
 
     assert _systemd.HOLD_LEAK_WARN_AFTER_SEC >= (
@@ -358,7 +323,6 @@ def test_the_leak_bound_keeps_its_margin_over_the_longest_legitimate_hold() -> N
 
 
 def test_no_hold_holds_nothing_and_matches_the_real_seam() -> None:
-    """The explicit opt-out: same signature as ``hold``, no effect on the exit."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     with tracker._lock:
         tracker._last_request = time.monotonic() - 600
@@ -379,14 +343,12 @@ def test_no_hold_holds_nothing_and_matches_the_real_seam() -> None:
 def test_two_holds_under_one_label_survive_until_the_last_release(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Sessions can overlap under one label, so the label is refcounted."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     log = logging.getLogger("jasper.platform.systemd")
 
     with tracker.hold("capture:crossover_v2:session"):
         with tracker.hold("capture:crossover_v2:session"):
             assert tracker._holds == {"capture:crossover_v2:session": 2}
-        # One released; the label survives with the remaining holder.
         assert tracker._holds == {"capture:crossover_v2:session": 1}
         assert tracker._active_requests == 1
         with tracker._lock:
@@ -394,7 +356,6 @@ def test_two_holds_under_one_label_survive_until_the_last_release(
         expired, _idle, active = tracker._idle_status()
         assert active == 1
         assert expired is False
-        # ...and the deferred line still names it rather than "none".
         with caplog.at_level(logging.INFO, logger="jasper.platform.systemd"):
             tracker._log_deferred_exit(log, 600.0, 1)
         assert event_fields(caplog, _DEFERRED_EVENT)["holds"] == (
@@ -407,14 +368,12 @@ def test_two_holds_under_one_label_survive_until_the_last_release(
 def test_a_long_busy_stretch_escalates_the_deferred_line_to_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A hold outstanding past the leak bound is a WARNING, not routine INFO."""
     log = logging.getLogger("jasper.platform.systemd")
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     monkeypatch.setattr(_systemd, "HOLD_LEAK_WARN_AFTER_SEC", 30.0)
 
     with caplog.at_level(logging.INFO, logger="jasper.platform.systemd"):
         with tracker.hold("crossover-v2-auto-apply"):
-            # Young stretch: routine, INFO.
             tracker._log_deferred_exit(log, 601.0, 1)
             records = event_records(caplog, _DEFERRED_EVENT)
             assert len(records) == 1
@@ -423,7 +382,6 @@ def test_a_long_busy_stretch_escalates_the_deferred_line_to_warning(
                 "crossover-v2-auto-apply"
             )
 
-            # Age the stretch past the bound; same call, escalated level.
             caplog.clear()
             with tracker._lock:
                 tracker._busy_since = time.monotonic() - 31
@@ -434,16 +392,14 @@ def test_a_long_busy_stretch_escalates_the_deferred_line_to_warning(
             assert records[0].levelno == logging.WARNING
             fields = event_fields(caplog, _DEFERRED_EVENT)
             assert fields["holds"] == "crossover-v2-auto-apply", "names the leaking hold"
-            # Not "31": the epoch is backdated against the real clock, so a
-            # stall between that write and this call rounds the age up.
+            # Not "31": a stall between the backdated write and this call rounds the
+            # age up.
             assert float(fields["busy_for_s"]) >= 31, "reports the stretch age"
 
-            # Still rate-limited at WARNING — visible, never a flood.
             caplog.clear()
             tracker._log_deferred_exit(log, 616.0, 1)
             assert event_records(caplog, _DEFERRED_EVENT) == []
 
-        # The stretch ends with the last hold, so a later one starts fresh.
         assert tracker._busy_since is None
         caplog.clear()
         with tracker.hold("capture:room_sweep"):
@@ -456,7 +412,6 @@ def test_a_long_busy_stretch_escalates_the_deferred_line_to_warning(
 
 
 def test_busy_stretch_spans_requests_and_holds_without_a_gap() -> None:
-    """One stretch, one epoch: overlapping tokens never restart the clock."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     tracker.request_started()
@@ -464,7 +419,7 @@ def test_busy_stretch_spans_requests_and_holds_without_a_gap() -> None:
     assert started is not None
 
     with tracker.hold("capture:crossover_v2:session"):
-        tracker.request_finished()  # the POST returns; the hold carries on
+        tracker.request_finished()
         assert tracker._active_requests == 1
         assert tracker._busy_since == started, "the stretch did not restart"
 
@@ -475,7 +430,6 @@ def test_busy_stretch_spans_requests_and_holds_without_a_gap() -> None:
 def test_deferred_idle_exit_is_logged_and_rate_limited(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A held-open idle exit is visible, but costs at most one line per window."""
     tracker = _systemd.IdleShutdownTracker(
         idle_threshold_sec=0.0, poll_sec=0.001,
     )
@@ -506,8 +460,8 @@ def test_deferred_idle_exit_is_logged_and_rate_limited(
         "measurement-session"
     ), "the leaking hold is named"
 
-    # Prove the rate limit is what suppressed the other two: with a zero-length
-    # window every poll reports.
+    # With a zero-length window every poll reports, so the rate limit suppressed the
+    # other two.
     monkeypatch.setattr(_systemd, "DEFERRED_EXIT_LOG_PERIOD_SEC", 0.0)
     tracker._stopped = False
     polls.clear()
@@ -544,18 +498,13 @@ def test_idle_exit_notifies_stopping_then_exits(
 
 
 def test_notify_with_no_socket_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without NOTIFY_SOCKET env var, notify_* functions silently no-op.
-    This is the test-run path: no systemd, no error."""
     monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
-    # All three should return without raising.
     _systemd.notify_ready()
     _systemd.notify_watchdog()
     _systemd.notify_stopping()
 
 
 def test_notify_writes_datagram_to_socket() -> None:
-    """When NOTIFY_SOCKET points to a unix datagram socket, messages
-    actually land there. Receiver socket must be created first."""
     import tempfile
     import uuid
 

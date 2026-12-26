@@ -76,7 +76,7 @@ def _modules(module_name: str) -> tuple[str, ...]:
 
 
 def _sources(module_name: str) -> list[Path]:
-    """This tool's own source: one module, or every module of a package, and the packages it dispatches to."""
+    """The tool's own modules, and the packages it dispatches to."""
 
     leaves = [CLI_DIR / name.rsplit(".", 1)[-1] for name in _modules(module_name)]
     return sorted(path for leaf in leaves
@@ -84,10 +84,7 @@ def _sources(module_name: str) -> list[Path]:
 
 
 def _declared_exit_names(module_name: str) -> set[str]:
-    """The ``EXIT_*`` names this module assigns at module scope.
-
-    Annotated assignments count too: ``EXIT_FOO: int = 4`` is the same drift.
-    """
+    """An annotated assignment counts too: ``EXIT_FOO: int = 4`` is the same drift."""
 
     targets = [
         target
@@ -113,8 +110,6 @@ def test_no_tuning_cli_numbers_its_own_exits(module_name: str) -> None:
 
 @pytest.mark.parametrize("module_name", SHARED_RULE)
 def test_every_tuning_cli_exit_name_is_the_shared_constant(module_name: str) -> None:
-    """The names a tool exposes are ``_refusal``'s, with its values."""
-
     for module in map(importlib.import_module, _modules(module_name)):
         for name in (name for name in vars(module) if name.startswith("EXIT_")):
             assert getattr(module, name) is getattr(_refusal, name)
@@ -164,7 +159,7 @@ _LIST_ROUNDS = ("jts-tune", "status", "--rounds")
 def test_a_tune_refusal_is_one_object_naming_its_facts_and_the_next_call(
     argv, reason, facts, next_words, tmp_path, monkeypatch, capsys,
 ):
-    """ADR-0460 §6: stdout holds one small JSON object whose ``next`` is a call, never a web page."""
+    """See ADR-0460 §6: ``next`` is a call, never a web page."""
     real = round_bank.resolve_round
 
     def resolve(ref: str) -> Path:
@@ -208,8 +203,6 @@ def test_a_tune_refusal_lifts_its_facts_out_of_the_detail(detail, fields, next_w
 
 
 def test_the_failing_codes_are_exactly_one_two_three() -> None:
-    """A fourth failure word would need a fourth number, and there is none."""
-
     assert _refusal.EXIT_OK == 0
     assert sorted(_refusal.STATUS_BY_CODE) == [1, 2, 3]
     assert sorted(_refusal.EXIT_MEANINGS) == [0, 1, 2, 3]
@@ -217,11 +210,9 @@ def test_the_failing_codes_are_exactly_one_two_three() -> None:
 
 
 
-#: One invocation per tool that PASSES argparse and reaches the tool, and that
-#: the tool must decline: a round, bundle or spec that is not there, a program
-#: nobody ships, a coordinate off the walk's grid, an unavailable door. Argparse's own usage errors are deliberately absent -- the
-#: parser exits before the tool can publish anything. None of these touches
-#: hardware or the network, and none reaches a measurement door.
+#: One call per tool that passes argparse and that the tool must decline: argparse's
+#: own usage errors exit before a tool can publish. None of these calls touches
+#: hardware, the network or a measurement door.
 _REFUSING_ARGV: dict[str, Callable[[Path, pytest.MonkeyPatch], list[str]]] = {
     "jasper.cli.tune": lambda tmp, mp: ["view", "--round", str(tmp / "absent-round")],
 }
@@ -234,8 +225,8 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Every CLI emits status, reason and detail, with optional code and next_action; jts-tune names
-    evidence, the failed number and the next call in place of next_action."""
+    """jts-tune names the evidence, the failed number and the next call in place of
+    next_action."""
 
     module = importlib.import_module(module_name)
 
@@ -269,11 +260,11 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
     module_name: str, argv: list[str], resolve: Callable[[], Path],
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The shared loaders read an unreadable file as an empty speaker, so a non-root run answered
-    ``0 banked round(s)`` instead of refusing."""
+    """The shared loaders read an unreadable file as an empty speaker, so a non-root run
+    must refuse."""
     path = resolve()
     deny_reading(monkeypatch, path)
-    # The round store is closed to that user too: reading a round named on the command line faults, naming its path.
+    # The round store is closed to that user too.
     monkeypatch.setattr(
         round_bank, "resolve_round", Mock(side_effect=PermissionError(errno.EACCES, "Permission denied", str(path))),
     )
@@ -298,7 +289,6 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
 def test_a_verb_that_reads_no_local_state_runs_for_a_user_who_cannot_read_it(
     module_name: str, argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A verb that reads none of the speaker's state is never refused for it."""
     deny_reading(monkeypatch, *(resolve() for resolve in _refusal.LOCAL_STATE_PATHS))
 
     code = importlib.import_module(module_name).main(argv)
@@ -315,7 +305,6 @@ def test_an_argument_error_comes_before_the_state_refusal(
     module_name: str, argv: list[str], expected: tuple[int, str | None],
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A bad flag combination is a usage error, or its own refusal, whoever runs it."""
     deny_reading(monkeypatch, *(resolve() for resolve in _refusal.LOCAL_STATE_PATHS))
     try:
         code = importlib.import_module(module_name).main(argv)
@@ -360,17 +349,15 @@ def test_document_failures_use_the_shared_contract(module_name, verb, tmp_path, 
     assert printed.err
 
 
-#: The ceiling on a numeric array an answer may carry: a curve or a grid
-#: belongs in the artifact the answer names, never in the answer.
+#: A longer array is a curve or a grid: it belongs in the artifact that the answer names.
 MAX_ANSWER_ARRAY = 16
 #: The keys every answer shares; the rest are the fields its catalog row names.
 _ENVELOPE = {"view", "schema", "subject", "parameters", "out", "bytes"}
 
 
 class _FixtureRound(NamedTuple):
-    """The two rounds ``tests/crossover_v2_banked_round`` banks -- stage 1's
-    solos, ladder and entry baseline, stage 2's VERIFY sum -- and the bundle
-    inside the first, which the bundle-taking verbs read instead of the tree."""
+    """The two rounds that ``tests/crossover_v2_banked_round`` banks, and the bundle
+    inside the first."""
 
     measured: Path
     verified: Path
@@ -493,8 +480,7 @@ class _ViewRun(NamedTuple):
 
 _ROUND_SET_TAKES = frozenset({"round_id", "set_id", "take_ids"})
 
-#: How each view is run to an answer -- or, for a view no fixture here can
-#: feed, why not.
+#: How each view is run, or why no fixture here can feed it.
 _VIEW_RUN: dict[str, str | _ViewRun] = {
     "repeat": _ViewRun(_on_fixture_round(_repeat_argv)),
     "candidates": _ViewRun(_on_fixture_round(lambda r: ["candidates", "--round", str(r.measured)])),
@@ -568,8 +554,6 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
 
 
 def _numeric_arrays(node: Any) -> Iterator[list[Any]]:
-    """Every array carrying numbers in a document, at any depth."""
-
     if isinstance(node, Mapping):
         for value in node.values():
             yield from _numeric_arrays(value)
@@ -591,8 +575,7 @@ class _Answered(NamedTuple):
     artifact_bytes: int
 
 
-#: Each view's one run, shared by the three tests below. It happens inside the
-#: first of them to ask, under that test's own host isolation.
+#: Each view's one run, shared by the three tests below.
 _ANSWERED: dict[str, _Answered] = {}
 
 _VIEW_PARSER = tune.build_parser()._subparsers._group_actions[0].choices["view"]  # type: ignore[union-attr]
@@ -603,14 +586,11 @@ def view_answer(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> _Answered:
-    """Each registered view run once to an answer, with the artifact it names."""
-
     run = _VIEW_RUN[request.param]
     if isinstance(run, str):
         pytest.skip(run)
     if request.param not in _ANSWERED:
-        # A view of a LIVE session bundle lands beside the CALLER, so the
-        # caller stands in the temporary directory.
+        # A view of a LIVE session bundle writes beside its caller.
         monkeypatch.chdir(tmp_path)
         code = tune.main(["view", *run.argv(request, tmp_path)])
         answer = json.loads(capsys.readouterr().out)
@@ -622,19 +602,12 @@ def view_answer(
 
 
 def test_a_view_that_succeeds_prints_one_bounded_answer(view_answer: _Answered) -> None:
-    """A success is an ANSWER: one document, and the artifact named rather
-    than poured onto the operator's terminal."""
-
     assert view_answer.code == _refusal.EXIT_OK
     assert max((len(a) for a in _numeric_arrays(view_answer.answer)), default=0) <= MAX_ANSWER_ARRAY
     assert view_answer.artifact_bytes == view_answer.answer["bytes"]
 
 
 def test_every_view_answers_under_one_envelope(view_answer: _Answered) -> None:
-    """The answer names its view, the schema its artifact carries too, the ids
-    of what it read, and exactly the parameters it declares, one of them equal
-    to the artifact's own record of it."""
-
     run = _VIEW_RUN[view_answer.view]
     assert isinstance(run, _ViewRun)
     answer = view_answer.answer
@@ -668,9 +641,8 @@ def _prescription_argv(verb: str, *extra: str, room: bool = False) -> Callable[[
 
 
 def _round_argv(argv: list[str], **wizard: Any) -> Callable[[pytest.FixtureRequest, Path], list[str]]:
-    """A ``jts-tune`` run verb whose preflight is ready, whose wizard answers each
-    named call with 200 and its payload, and whose wait, apply and reset succeed:
-    the answer is under test, not the run."""
+    """A ``jts-tune`` run verb whose every outside call succeeds: the answer is under
+    test, not the run."""
     def argv_(request: pytest.FixtureRequest, root: Path) -> list[str]:
         monkeypatch = request.getfixturevalue("monkeypatch")
         monkeypatch.setattr(tune_run, "read_preflight_facts", ready_facts)
@@ -692,7 +664,7 @@ def _round_argv(argv: list[str], **wizard: Any) -> Callable[[pytest.FixtureReque
 
 
 def _presets_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
-    """``jts-tune plan`` on a speaker ready to measure: the envelope is under test, not the catalog."""
+    """The envelope is under test, not the catalog."""
     monkeypatch = request.getfixturevalue("monkeypatch")
     for name, value in (
         ("resolve_conductor_context", lambda *args, **kwargs: None),
@@ -711,9 +683,8 @@ def _banked_measure_round(root: Path) -> Path:
     return round_bank.bank_round(session_dir, campaign_root=root / "campaigns").path
 
 
-#: The tools whose answers are not views, and one success per answer each
-#: gives, by its ``ANSWER_SCHEMAS`` row. A room preview reads no take, so the
-#: ``--take`` its rows name must not reach their subjects.
+#: One success per answer that is not a view, by its ``ANSWER_SCHEMAS`` row. A room
+#: preview reads no take, so the ``--take`` its rows name must not reach their subjects.
 _OTHER_TOOLS = {**dict.fromkeys((*tune_document.VERBS, *tune_run.VERBS, tune_status.VERB, tune_facts.VERB,
                                  *tune_apply.VERBS, tune_docs.VERB), tune)}
 _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = {
@@ -751,8 +722,7 @@ def test_every_other_tuning_answer_carries_the_view_envelope(
     row: str, request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The prescriber and the run verbs answer as a view does, naming only what they read
-    (ADR-0387)."""
+    """See ADR-0387."""
 
     prog, *words = row.split()
     tool = _OTHER_TOOLS[prog]
@@ -783,7 +753,7 @@ def _unbanked_frequency_argv(request: pytest.FixtureRequest, root: Path) -> list
 
 
 def _disagreeing_grids_distortion_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
-    """A MEASURE take whose woofer repeat reads on a shifted grid, which no pooling by index may hide."""
+    """The woofer repeat reads on a shifted grid, which pooling by index would hide."""
     monkeypatch, read = request.getfixturevalue("monkeypatch"), harmonic_evidence.read_segment_distortion
 
     def shifted(program: Any, capture: Any, segment_id: str, *args: Any, **kwargs: Any) -> Any:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import io
 import json
 import logging
 import threading
@@ -1009,6 +1010,46 @@ def test_a_pair_stream_has_one_consumer_and_its_disconnect_cancels_the_driver(mo
     assert second == [_error("pair stream already attached")]
     assert MAC not in bluetooth_setup._PAIR_STREAMS
     assert driver_future.cancelled is True
+
+
+def test_a_device_stream_ends_when_the_browser_is_gone(monkeypatch, _background_event_loop):
+    """No BlueZ event comes, so only the idle line can meet the closed socket."""
+    unsubscribed = threading.Event()
+
+    class _QuietObserver:
+        async def subscribe(self):
+            return self
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            unsubscribed.set()
+
+        async def events(self):
+            await asyncio.Event().wait()
+            yield
+
+    class _ClosedAfterTheFirstEvent(io.BytesIO):
+        def write(self, data):
+            if b'"reset"' in self.getvalue():
+                raise BrokenPipeError
+            return super().write(data)
+
+    dispatcher = engine_loop.AsyncDispatcher()
+    dispatcher._loop = _background_event_loop
+    monkeypatch.setattr(dispatcher, "_engine", SimpleNamespace(observer=_QuietObserver()))
+    monkeypatch.setattr(engine_loop, "DISPATCH", dispatcher)
+    monkeypatch.setattr(bluetooth_setup, "_DEVICE_STREAM_IDLE_SEC", 0.01)
+    handler = _make_request("/devices/stream")
+    handler.wfile = _ClosedAfterTheFirstEvent()
+
+    request = threading.Thread(target=handler.do_GET, daemon=True)
+    request.start()
+    request.join(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+
+    assert not request.is_alive()
+    assert unsubscribed.wait(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
 
 def test_the_dispatcher_starts_on_first_dispatch_not_with_the_page(monkeypatch):

@@ -227,7 +227,7 @@ def apply_for(
     except Exception:  # noqa: BLE001  # pragma: no cover - defensive; startup must survive
         return False
     if active:
-        logging.getLogger("jasper.debug_mode").info(
+        logging.getLogger(__name__).info(
             "debug mode ON for %s — journal raised to DEBUG "
             "(auto-expires in ~%.0f min)",
             subsystem_id, state.remaining_sec / 60.0,

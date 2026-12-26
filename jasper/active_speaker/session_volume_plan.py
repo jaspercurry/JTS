@@ -164,7 +164,7 @@ def _load_state(path: Path | None) -> _State | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return _malformed("session_volume_state_unreadable")
     if (
         not isinstance(raw, Mapping)

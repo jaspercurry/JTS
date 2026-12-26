@@ -25,10 +25,7 @@ class CommissionPresetResolutionError(ValueError):
             for issue in issues
             if isinstance(issue, Mapping)
         ]
-        super().__init__(
-            "active speaker preset is not ready for capture analysis"
-            + (": " + "; ".join(messages[:2]) if messages else "")
-        )
+        super().__init__("; ".join(messages[:2]) or "active speaker preset is not ready for capture analysis")
 
 
 def resolve_commission_preset(topology: OutputTopology, crossover_preview: dict[str, Any] | None) -> ActiveSpeakerPreset:

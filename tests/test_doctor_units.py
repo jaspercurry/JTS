@@ -16,7 +16,6 @@ from jasper.voice.provider_state import ActiveProviderState
 
 from .doctor_test_support import _make_unit_states_fake, _seed_signal_path
 
-# The reason each unit's down state reported before the table existed.
 _DOWN_REASON = {
     "jasper-input.service": "required_unit_inactive",
     "jasper-accessory-reconcile.path": "required_unit_inactive",
@@ -79,8 +78,8 @@ def test_runtime_state_sweep(unit_states, overrides, status, reason):
 
 
 def test_every_table_unit_is_on_the_batched_roster():
-    """`evidence.unit_states()` reads only the roster; a unit off it is never
-    in the batch and the sweep silently no-ops on it."""
+    """`evidence.unit_states()` reads only the roster, so the sweep would silently skip
+    any other unit."""
     for unit in units.UNITS:
         assert unit.name in service_units.DOCTOR_UNIT_ROSTER, unit.name
 
@@ -198,8 +197,6 @@ def test_a_source_turned_off_is_ok_not_down(monkeypatch, unit_states, row):
 
 @pytest.mark.parametrize(
     "source, fails",
-    # origin/main before the table: Spotify 1, AirPlay 3, Bluetooth 2. The
-    # third AirPlay row was nqptp's, which kept no other half.
     [(Source.SPOTIFY, 1), (Source.AIRPLAY, 2), (Source.BLUETOOTH, 2)],
 )
 def test_an_unreadable_source_intent_fails_its_renderer_rows_only(
@@ -249,8 +246,8 @@ def test_no_systemctl_skips_the_row(unit_states, row):
 
 
 def test_the_deploy_gate_judges_exactly_these_units_down():
-    """`--core` fails on these units being down, and only these; every unit
-    in the table fails it when `failed` or stuck (the sweep is core)."""
+    """Only these units fail `--core` by being down. `failed` or stuck fails it for every
+    unit in the table, because the sweep is core."""
     core = {c.label for c in registered_checks(core_only=True)}
     assert {
         name for name, row in _ROW_OF.items() if row.label in core
@@ -261,9 +258,6 @@ def test_the_deploy_gate_judges_exactly_these_units_down():
     assert "check_service_runtime_state" in {
         c.func.__name__ for c in registered_checks(core_only=True)
     }
-
-
-# ----------------------------------------------------- check_accessory_bridges
 
 
 def test_check_accessory_bridges_warns_on_restart_loop(monkeypatch):
@@ -296,13 +290,12 @@ def test_check_accessory_bridges_warns_on_restart_loop(monkeypatch):
             units.REASON_ACCESSORY_MIC_NOT_READY,
         ),
         (True, None, "warn", units.REASON_ACCESSORY_MIC_NOT_READY),
-        # The reconciler's plan registers a paired remote it has not armed:
-        # here its adapter never saw a BlueZ answer (ADR-0372) ...
+        # Paired but not armed: its adapter never got a BlueZ answer (ADR-0372).
         (
             False, {"connected": None, "subscribed": False}, "warn",
             units.REASON_ACCESSORY_MIC_NOT_ARMED,
         ),
-        # ... and here jasper-input, which would run that adapter, is down.
+        # Not armed, and jasper-input, which would run that adapter, is down.
         (False, "unpublished", "warn", units.REASON_ACCESSORY_MIC_NOT_ARMED),
     ],
     ids=[
@@ -339,11 +332,7 @@ def test_check_accessory_bridges_reports_each_registered_mics_readiness(
     assert (result.status, result.reason) == (status, reason)
 
 
-# --------------------------------------------------- check_voice_unit_running
-
-
 def _stub_provider_state(monkeypatch, status: str) -> None:
-    """Stub the SSOT provider reader at the doctor's own call site."""
     state = ActiveProviderState(
         "gemini" if status == "configured" else "", status,
         "/var/lib/jasper/voice_provider.env",
@@ -356,16 +345,13 @@ def _stub_provider_state(monkeypatch, status: str) -> None:
 @pytest.mark.parametrize(
     "profile, unit, marker, remote, status, reason",
     [
-        # The gap: `inactive` is neither failed nor unstable, so
-        # check_service_runtime_state sees nothing while no wake gets an
-        # answer.
+        # `inactive` is neither failed nor unstable, so the sweep does not see it.
         (
             "full", {"active_state": "inactive", "sub_state": "dead"}, False,
             False, "fail", units.REASON_VOICE_UNIT_INACTIVE,
         ),
-        # ConditionPathExists=!/var/lib/jasper/voice-input-absent parks the
-        # unit on a box with neither a local nor an accessory mic: hardware,
-        # not a fault.
+        # ConditionPathExists=!/var/lib/jasper/voice-input-absent parks the unit on a
+        # box with neither a local nor an accessory mic.
         (
             "full", {"active_state": "inactive", "sub_state": "dead"}, True,
             False, "skipped", units.REASON_VOICE_UNIT_PARKED_NO_INPUT,
@@ -374,15 +360,14 @@ def _stub_provider_state(monkeypatch, status: str) -> None:
             "full", {"active_state": "active", "sub_state": "running"}, False,
             False, "ok", "",
         ),
-        # A streambox runs the assistant only while a mic-bearing remote is
-        # paired (ADR-0217): with none paired, inactive is the correct state.
+        # A streambox runs the assistant only while a mic-bearing remote is paired
+        # (ADR-0217).
         (
             "streambox", {"active_state": "inactive", "sub_state": "dead"},
             False, False, "skipped",
             units.REASON_VOICE_UNIT_NOT_FULL_PROFILE,
         ),
-        # With one paired, the remote's talk button gets no answer — a warn,
-        # because the reconciler that owns the lifecycle may still be mid-pass.
+        # Only a warn: the reconciler that owns the lifecycle may still be mid-pass.
         (
             "streambox", {"active_state": "inactive", "sub_state": "dead"},
             False, True, "warn",
@@ -412,8 +397,7 @@ def test_check_voice_unit_running_verdicts(
     if marker:
         absent.write_text("")
     monkeypatch.setenv("JASPER_VOICE_INPUT_ABSENT_MARKER", str(absent))
-    # The accessory owner's published file is the one "a mic-bearing remote is
-    # paired" fact; write a real one so the real reader answers.
+    # A real file, so that the real reader answers.
     mic_env = tmp_path / "accessory-mics.env"
     if remote:
         mic_env.write_text("JASPER_MANUAL_MIC_SOURCES=wiim_remote_2=hw:WiiM\n")
@@ -432,8 +416,7 @@ def test_check_voice_unit_running_verdicts(
 def test_an_inactive_voice_unit_does_not_claim_playback_silence(
     monkeypatch, tmp_path,
 ):
-    """`speaker_silent` means the speaker emits NOTHING. Music keeps playing
-    with the voice daemon down — what is silent is the assistant."""
+    """`speaker_silent` means that the speaker emits NOTHING, and music still plays here."""
     monkeypatch.setattr(_shared, "read_install_profile", lambda: "full")
     monkeypatch.setenv(
         "JASPER_VOICE_INPUT_ABSENT_MARKER", str(tmp_path / "absent"),
@@ -456,16 +439,14 @@ def test_an_inactive_voice_unit_does_not_claim_playback_silence(
     "profile, provider_status, status, reason",
     [
         ("full", "unset", "skipped", units.REASON_VOICE_UNIT_NO_PROVIDER),
-        # The same box on the other tier: nothing about an unchosen provider
-        # is the accessory reconciler's fault, so the paired-remote warn —
-        # which points the operator at that reconciler — must not win here.
+        # The paired-remote warn points at the accessory reconciler, which is not at
+        # fault here.
         (
             "streambox", "missing", "skipped",
             units.REASON_VOICE_UNIT_NO_PROVIDER,
         ),
         ("full", "configured", "fail", units.REASON_VOICE_UNIT_INACTIVE),
-        # A bad READ is not a box that has yet to choose: demoting it would
-        # hide a real 66-park behind an unprivileged doctor run.
+        # A bad READ must not hide a real 66-park behind an unprivileged doctor run.
         ("full", "unreadable", "fail", units.REASON_VOICE_UNIT_INACTIVE),
     ],
     ids=["full-unset", "streambox-missing", "configured", "unreadable"],
@@ -473,9 +454,7 @@ def test_an_inactive_voice_unit_does_not_claim_playback_silence(
 def test_voice_unit_parked_for_want_of_a_provider_is_not_a_failure(
     monkeypatch, tmp_path, profile, provider_status, status, reason,
 ):
-    """A box with a mic and no provider parks jasper-voice on EX_CONFIG by
-    design (RestartPreventExitStatus), so the state is configuration, not
-    breakage — the last row ADR-0173's removal condition named for --core."""
+    """jasper-voice parks on EX_CONFIG by design here (RestartPreventExitStatus)."""
     monkeypatch.setattr(_shared, "read_install_profile", lambda: profile)
     monkeypatch.setenv(
         "JASPER_VOICE_INPUT_ABSENT_MARKER", str(tmp_path / "absent"),
@@ -511,9 +490,6 @@ def test_check_voice_unit_running_skips_without_systemctl(monkeypatch, tmp_path)
     assert result.reason == units.REASON_VOICE_UNIT_UNOBSERVED
 
 
-# ------------------------------------------------------------ speaker silence
-
-
 @pytest.mark.parametrize(
     "code, warmup, status, reason, silent",
     [
@@ -535,8 +511,7 @@ def test_check_voice_unit_running_skips_without_systemctl(monkeypatch, tmp_path)
 def test_speaker_silence_projects_the_control_signal_path(
     code, warmup, status, reason, silent,
 ):
-    """The doctor's silence lead IS jasper-control's signal-path verdict, so
-    the /system dashboard headline and the doctor cannot disagree."""
+    """The /system headline and the doctor must agree, so one owner gives the verdict."""
     _seed_signal_path(code, warmup=warmup)
 
     result = units.check_speaker_silence()
@@ -560,9 +535,7 @@ def test_speaker_silence_projects_the_control_signal_path(
 def test_a_down_audio_unit_leads_with_silence_only_without_a_control_verdict(
     monkeypatch, code, warmup, silent,
 ):
-    """The fallback: with no usable verdict from jasper-control — including its
-    warmup window, where it reports `clean` for a dead CamillaDSP — the
-    doctor's own unit-state rows are the only evidence of silence there is."""
+    """In its warmup window jasper-control reports `clean` for a dead CamillaDSP."""
     _seed_signal_path(code, warmup=warmup)
     monkeypatch.setattr(
         _evidence, "read_unit_states",

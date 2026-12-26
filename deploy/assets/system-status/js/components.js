@@ -2,17 +2,14 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// components.js — composable UI pieces built on the shared design system
-// (app.css). Everything returns DOM nodes via dom.js, so text content is
-// escaped by construction — there is no innerHTML path.
+// Composable UI pieces on the shared design system (app.css). Everything is a DOM node from
+// dom.js, so text content is escaped by construction.
 
 import { h, svg } from "/assets/shared/js/dom.js";
 import { appHeader } from "/assets/shared/js/chrome.js";
 
 export { badge, actionButton, titledCard, livePill } from "/assets/shared/js/ui.js";
 
-// Vital-stat card: status dot + headline value + optional sub + optional
-// chart (or pill) slot. Tone colours the dot via the inline --tone prop.
 export function statCard({ label, value, sub, tone = "ok", chart }) {
   const card = h("div.stat-card", null,
     h("div.stat-card__head", null,
@@ -27,9 +24,8 @@ export function statCard({ label, value, sub, tone = "ok", chart }) {
   return card;
 }
 
-// Key/value description list. `rows` is [[key, value], …]; value may be a
-// string or a Node. `modifier` adds a `.deflist--<modifier>` hook for a list
-// whose labels need their own responsive treatment.
+// `rows` is [[key, value], …]; value may be a string or a Node. `modifier` adds a
+// `.deflist--<modifier>` hook for a list whose labels need their own responsive treatment.
 export function defList(rows, modifier = "") {
   const cls = ["dl.deflist", modifier ? `.deflist--${modifier}` : ""].join("");
   return h(cls, null,
@@ -37,8 +33,8 @@ export function defList(rows, modifier = "") {
   );
 }
 
-// Collapsible section. The open state lives on the element's dataset, so a
-// poll that re-renders the body never reopens/closes it.
+// The open state lives on the element's dataset, so a poll that re-renders the body never
+// reopens or closes it.
 export function collapsible({ title, open = true, body, onToggle = null }) {
   const root = h("section.collapsible", null,
     h("button.collapsible__toggle", {
@@ -65,10 +61,8 @@ export function collapsible({ title, open = true, body, onToggle = null }) {
   return root;
 }
 
-// Sticky page header: back affordance + centred title plus the shared
-// System/Audio status navigation. Real links preserve direct URLs and modified
-// clicks; main.js intercepts ordinary clicks so changing
-// views is as smooth as Sound's same-document segmented control.
+// Sticky page header with the System/Audio navigation. Real links preserve direct URLs and
+// modified clicks; main.js intercepts ordinary ones.
 export function header({
   title = "Status", backHref = "/", activeView = "system", onViewClick,
 } = {}) {
@@ -108,9 +102,8 @@ export function header({
   };
 }
 
-// Refresh one poll-driven section without letting a malformed optional block
-// blank the page. The JSON memo avoids DOM churn (and preserves text
-// selection) when a slice is unchanged. Both Status views use this seam.
+// Refresh one poll-driven section: a malformed block must not blank the page. The JSON memo
+// preserves text selection when a slice is unchanged.
 export function renderSection(refs, key, container, data, build) {
   let json = null;
   try { json = JSON.stringify(data); } catch { /* unserialisable -> always render */ }

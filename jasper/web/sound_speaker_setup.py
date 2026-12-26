@@ -98,13 +98,19 @@ def _research_refuses(research: Any) -> bool:
 
 
 def _geometry_view(topology) -> dict[str, Any]:
-    """The declared rig, and the fields of it that a cardioid's driver details ask for; an unreadable one opens
-    with the values it still names (ADR-0388)."""
+    """The declared rig, and the fields of it that this layout uses; an unreadable one opens with the values it
+    still names (ADR-0388)."""
     from jasper.active_speaker.rear_recipe import DECLARED_INPUTS  # lazy: numpy; sound_setup imports numpy-free
     from jasper.audio_measurement import measurement_geometry as rig  # lazy: numpy; sound_setup imports numpy-free
 
-    view: dict[str, Any] = {"fields": GEOMETRY_FIELDS, "placement_fields": list(rig.PLACEMENT_FIELDS),
-                            "cabinet_fields": list(DECLARED_INPUTS) if topology_rear_cabinets(topology) else []}
+    cabinet = list(DECLARED_INPUTS) if topology_rear_cabinets(topology) else []
+    placement = list(rig.PLACEMENT_FIELDS) if PURPOSE_SPEAKER in programs_for_topology(topology) else []
+    # Only the rear recipe uses the cabinet's face. Only an echo gate uses the placement and the ceiling, and a
+    # seat take has none (ADR-0400).
+    unused = {*(() if cabinet else ("cabinet_width_m", "cabinet_height_m")),
+              *(() if placement else (*rig.PLACEMENT_FIELDS, "ceiling_height_m"))}
+    view: dict[str, Any] = {"fields": {name: label for name, label in GEOMETRY_FIELDS.items() if name not in unused},
+                            "placement_fields": placement, "cabinet_fields": cabinet}
     declared, error = rig.read_declared_geometry(rig.DEFAULT_PATH)
     if error is not None:
         field = getattr(error, "field", None) or type(error).__name__
@@ -158,10 +164,13 @@ def _programs(topology, layers) -> list[dict[str, Any]]:
 
 def _normal_setup_view(topology, layers) -> SpeakerSetupView:
     """A normal speaker gets the whole signal: its page asks for the layout only (ADR-0485)."""
+    from jasper.active_speaker.baseline_profile import applied_previous, load_baseline_profile_state  # lazy: graph domain
+
     return {
         "kind": "normal", "stage": "tune", "layout": layout_view(topology),
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
-        "base_preview": {}, "applied": {"layers": layers},
+        "base_preview": {},
+        "applied": {"layers": layers, "has_previous": applied_previous(load_baseline_profile_state()) is not None},
         "next_action": {"id": "tune", "label": "Tune the speaker"},
         "programs": _programs(topology, layers), "geometry": _geometry_view(topology), "cardioid": None,
         "issues": [],
@@ -224,6 +233,13 @@ def load_setup_view() -> SpeakerSetupView:
         prompt = build_driver_research_prompt(context)
     drivers = preview.get("drivers") or {}
     gains, provenance, _, _ = declared_driver_gains(tuple(drivers), drivers)
+    crossovers = [crossover for group in preview.get("groups", []) for crossover in group["crossovers"]]
+    issues = refused or [
+        *(coordinator["review"]["issues"] if stage == "apply" else ()),
+        *(_run_refusals(topology) if stage in ("apply", "tune") else ())]
+    if any(crossover["status"] == "blocked" for crossover in crossovers):
+        # The page shows the crossover's own issue, which says what is missing.
+        issues = [entry for entry in issues if entry["code"] != "crossover_preview_not_ready"]
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
@@ -232,15 +248,14 @@ def load_setup_view() -> SpeakerSetupView:
                   "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
                   "enclosures": [{"value": kind, "label": _label(kind)} for kind in sorted(SUPPORTED_ENCLOSURE_KINDS)],
                   "pads": [{"value": kind, "label": "No resistor or L-pad" if kind == "none" else _label(kind)} for kind in PAD_KINDS]},
-        "base_preview": {"crossovers": [crossover for group in preview.get("groups", []) for crossover in group["crossovers"]],
+        "base_preview": {"crossovers": crossovers,
                          "trims": [{"role": role, "gain_db": gain, "source": "Custom" if provenance.get(role) == "operator_pinned" else "Estimated"}
                                    for role, gain in gains.items()]},
         "applied": {**applied, "layers": layers}, "next_action": {"id": action[0], "label": action[1]},
         "programs": _programs(topology, layers),
         "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
-        "issues": _layout_issues() if stage == "layout" else refused or [
-            *(coordinator["review"]["issues"] if stage == "apply" else ()),
-            *(_run_refusals(topology) if stage in ("apply", "tune") else ())],
+        # The save and the measurement door name one fact in the same words: a person reads it once.
+        "issues": _layout_issues() if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),
     }
 
 

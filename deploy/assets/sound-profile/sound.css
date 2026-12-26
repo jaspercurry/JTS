@@ -1,6 +1,4 @@
-/* Sound profile — page-specific styles (the Off/Saved/Draft tab strip,
-   the EQ graph, band editor, and profile library). Shared chrome lives
-   in /assets/app.css. Served static and cache-busted by build SHA. */
+/* /sound/ pages — page-specific styles. */
   /* Sticky header chrome — .app-header, .app-header__row, .app-header__title,
      and .icon-button — is shared and now lives in /assets/app.css. Only the
      Off / Saved / Draft tab strip below is sound-specific. */
@@ -44,7 +42,6 @@
   .eq-graph .band-dot { fill: var(--background); stroke: var(--primary); stroke-width: 2; }
   .eq-graph .band-dot.selected { fill: var(--primary); }
 
-  /* Off empty state */
   .off-card {
     border-radius: var(--radius-lg); padding: 24px; text-align: center;
     background: color-mix(in oklab, var(--secondary) 40%, transparent);
@@ -59,11 +56,10 @@
   .off-card__icon svg { width: 22px; height: 22px; }
   .off-card__text { max-width: 360px; margin: 0 auto; color: var(--muted-foreground); }
   .off-card .form-actions { justify-content: center; margin-top: 20px; }
-  /* The off-card pair is a centered choice, not a primary/secondary footer
-     row — opt out of the .form-actions first-child flex:1 below. */
+  /* A centered choice, not a primary/secondary footer row: opt out of the .form-actions
+     first-child flex:1 below. */
   .off-card .form-actions .btn:first-child { flex: 0 1 auto; }
 
-  /* Saved tab */
   .saved-stack { display: flex; flex-direction: column; gap: 24px; }
   .section-header {
     display: flex; align-items: flex-end; justify-content: space-between;
@@ -120,7 +116,6 @@
   }
   .profile-row__action svg { width: 16px; height: 16px; }
 
-  /* Draft editor */
   .mode-toggle { padding-bottom: 16px; }
   .bands-section { padding-bottom: 28px; }
   .bands-section .row-between span {
@@ -250,7 +245,6 @@
   .simple-col__caption p:first-child { font-size: 11px; font-weight: 500; }
   .simple-col__caption p:last-child { margin-top: 2px; font-size: 10px; color: var(--muted-foreground); }
 
-  /* Footer + naming */
   .draft-footer { display: flex; flex-direction: column; gap: 12px; }
   .draft-footer .form-actions .btn:first-child { flex: 1; }
   .naming-card {
@@ -264,7 +258,6 @@
   }
   .naming-card input:focus { box-shadow: inset 0 0 0 1px var(--primary); }
 
-  /* Sound settings: match-loudness switch + advanced headroom (Saved tab) */
   .sound-settings { display: flex; flex-direction: column; gap: 6px; }
   .setting-row {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;

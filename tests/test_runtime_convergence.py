@@ -21,7 +21,10 @@ from jasper.active_speaker.baseline_record import prepare_applied_baseline_profi
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.environment import read_camilla_statefile_config_path
 from tests.active_speaker_fixtures import (
-    declared_graph_fixture, mono_output_topology, standard_design_draft,
+    _full_range_mono,
+    declared_graph_fixture,
+    mono_output_topology,
+    standard_design_draft,
 )
 
 from jasper.active_speaker import runtime_convergence
@@ -333,14 +336,7 @@ def _empty_topology() -> OutputTopology:
 def _unassigned_passive_mono() -> OutputTopology:
     """A passive main whose identity is unverified: the selector REFUSES it,
     which is the commonest way a pass proves no graph."""
-    return _topology(
-        [{
-            "id": "mono", "label": "Mono", "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 0}],
-        }],
-        {"mono_group_id": "mono"},
-    )
+    return _full_range_mono()
 
 
 def test_a_convergence_that_wrote_a_statefile_retires_the_unproved_stamp(

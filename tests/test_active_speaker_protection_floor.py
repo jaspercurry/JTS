@@ -288,7 +288,7 @@ def _below_floor_preset(topology: OutputTopology):
 def test_baseline_emit_refuses_a_below_floor_crossover_by_name(caplog) -> None:
     topology = mono_output_topology()
     preset = _below_floor_preset(topology)
-    caplog.set_level(logging.ERROR, logger="jasper.active_speaker.camilla_yaml")
+    caplog.set_level(logging.ERROR, logger="jasper.active_speaker.camilla_yaml.document")
 
     with pytest.raises(ActiveSpeakerConfigError) as excinfo:
         emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
@@ -360,7 +360,7 @@ def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
 
     topology = mono_output_topology()
     preset = dataclasses.replace(_below_floor_preset(topology), crossover_regions=())
-    caplog.set_level(logging.ERROR, logger="jasper.active_speaker.camilla_yaml")
+    caplog.set_level(logging.ERROR, logger="jasper.active_speaker.camilla_yaml.document")
 
     with pytest.raises(ActiveSpeakerConfigError) as excinfo:
         _assert_tweeter_crossover_honours_declared_floor(preset)

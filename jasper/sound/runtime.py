@@ -240,7 +240,7 @@ async def load_profile_config(
 
     from jasper.active_speaker.baseline_apply import load_composed_graph  # lazy: active graph owner
 
-    async with dsp_writer_lock(config_path, source=source):
+    async with dsp_writer_lock(source=source):
         active = carrier.kind == "active"
         tune = carrier.prepare_eq() if active else None
         prepared: dict[str, Any] = {}
@@ -351,10 +351,7 @@ async def reconcile_current_dsp(
     default_out_path = sound_config_path(config_path)
     audition_path = sound_audition_config_path(config_path)
 
-    async with dsp_writer_lock(
-        config_path,
-        source="sound_reconcile_current_dsp",
-    ):
+    async with dsp_writer_lock(source="sound_reconcile_current_dsp"):
         transport = "websocket"
         try:
             current_path = await cam.get_config_file_path(best_effort=False)

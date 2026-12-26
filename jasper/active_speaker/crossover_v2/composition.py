@@ -117,7 +117,6 @@ def bind_program_playback_seams(
     cam: Any,
     *,
     artifact: Any,
-    config_dir: str,
     program: "ExcitationProgram",
     wav_path: str,
     topology: Any,
@@ -198,9 +197,7 @@ def bind_program_playback_seams(
     return {
         "play_wav": _play_wav,
         "readmit": _readmit,
-        "writer_lock": lambda: dsp_writer_lock(
-            config_dir, source="crossover_v2_program"
-        ),
+        "writer_lock": lambda: dsp_writer_lock(source="crossover_v2_program"),
     }
 
 
@@ -210,7 +207,6 @@ def bind_program_composer(
     store: Any,
     capture_session_id: str,
     cam_factory: Callable[[], Any],
-    config_dir: str,
     topology: Any,
     safety_profile: Mapping[str, Any],
     role_targets: Mapping[str, str],
@@ -261,7 +257,7 @@ def bind_program_composer(
         artifact = await asyncio.to_thread(render)
         return ProgramForStimulus(program, bind_program_playback_seams(
             cam_factory(), artifact=artifact,
-            config_dir=config_dir, program=program, wav_path=str(wav_path),
+            program=program, wav_path=str(wav_path),
             topology=topology, safety_profile=safety_profile,
             role_targets=role_targets, session_volume_db=level_db,
             graph_yaml=expected_graph, summed=spec.graph_scope != GRAPH_SCOPE_DRIVERS,

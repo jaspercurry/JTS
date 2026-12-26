@@ -173,7 +173,7 @@ def test_suppression_speaks_once_per_wedge_not_once_per_tick(
     """A wedge holds until systemd kills the unit, so the suppression is one
     line per episode, not one per `interval_sec`. Delete with the events.
     """
-    caplog.set_level(logging.INFO, logger="jasper.watchdog")
+    caplog.set_level(logging.INFO, logger="jasper.platform.watchdog")
     clock = FakeMonotonic(transitions)
     hb = build(clock, stale_threshold_sec=0.1)
     clock.now = 10.0

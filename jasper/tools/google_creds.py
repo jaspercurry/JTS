@@ -49,7 +49,7 @@ from jasper.platform.log_event import log_event
 if TYPE_CHECKING:
     import httpx
 
-logger = logging.getLogger("jasper.google_creds")
+logger = logging.getLogger(__name__)
 
 
 # reassert_secrets_compartment_perms re-narrows ownership/modes on every deploy.
@@ -167,7 +167,7 @@ async def load_credentials(
     try:
         with open(account.token_path) as f:
             raw = json.load(f)
-    except (FileNotFoundError, OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         logger.info(
             "google account %s token unreadable at %s: %s",
             account.name, account.token_path, e,

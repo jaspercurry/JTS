@@ -155,14 +155,11 @@ def apply_pricing_save(
     model_ids: list[str],
     existing: dict[str, dict],
 ) -> dict[str, dict]:
-    """Merge one provider's posted per-model rates into the existing
-    override map and return the new full ``{model_id: {field: float}}``.
+    """Merge one provider's posted per-model rates into the override map.
 
-    Sparse: a blank field, a non-numeric/negative value, or a value equal
-    to the bundled default is omitted (→ falls back to the default). A
-    model whose fields are all omitted is removed entirely (a reset). Only
-    the posted provider's models are touched; other providers' overrides
-    are preserved."""
+    Sparse: a blank, a non-numeric/negative value, or a value equal to the bundled
+    default is omitted, and a model whose fields are all omitted is removed (a reset).
+    Other providers' overrides are preserved."""
     buckets = provider.pricing_buckets
     result = {mid: dict(fields) for mid, fields in existing.items()}
     for model_id in model_ids:
@@ -179,30 +176,26 @@ def apply_pricing_save(
             if val < 0:
                 continue
             if abs(val - getattr(default, field)) < 1e-9:
-                continue  # at the bundled default → keep file sparse
+                continue
             sparse[field] = val
         if sparse:
             result[model_id] = sparse
         else:
-            result.pop(model_id, None)  # reset: no overrides for this model
+            result.pop(model_id, None)
     return result
 
 
 def apply_pricing_paste(
     raw_text: str,
 ) -> tuple[dict[str, dict] | None, str, str | None]:
-    """Parse a chatbot's pasted pricing JSON → ``(models_map, as_of, None)``
-    or ``(None, "", error_message)``. Tolerant of a ```json fence and of a
-    bare ``{model_id: {...}}`` map without the ``{"models": ...}`` wrapper.
-    Validation reuses ``sanitize_pricing_models`` so pasted JSON is held to
-    the same rules as a hand-edited override file. ``as_of`` is the pasted
-    value (the date the chatbot researched the prices), preserved so the
-    file records data vintage rather than import time."""
+    """Parse a chatbot's pasted pricing JSON → ``(models_map, as_of, None)`` or ``(None,
+    "", error_message)``. Tolerant of a ```json fence and of a bare ``{model_id: {...}}``
+    map. ``as_of`` is the pasted date the prices were researched, so the file records
+    data vintage rather than import time."""
     text = (raw_text or "").strip()
     if not text:
         return None, "", "Paste the JSON your chatbot produced first."
     if text.startswith("```"):
-        # Strip a leading ```/```json fence line and a trailing ``` fence.
         text = text.split("\n", 1)[1] if "\n" in text else ""
         if text.rstrip().endswith("```"):
             text = text.rstrip()[:-3]
@@ -213,7 +206,6 @@ def apply_pricing_paste(
         return None, "", f"That doesn't parse as JSON ({e})."
     if not isinstance(data, dict):
         return None, "", 'Expected a JSON object with a "models" map.'
-    # Accept either {"models": {...}} or a bare {model_id: {...}} map.
     models = sanitize_pricing_models(data.get("models", data))
     if not models:
         return None, "", (
@@ -227,9 +219,7 @@ def apply_pricing_paste(
 
 
 def sparsify_overrides(models: dict[str, dict]) -> dict[str, dict]:
-    """Drop fields equal to the bundled default, and models left empty, so
-    ``pricing.json`` stays a minimal sparse override (the invariant the
-    per-provider editor maintains). Idempotent on already-sparse maps."""
+    """Drop fields equal to the bundled default, and models left empty."""
     out: dict[str, dict] = {}
     for model_id, fields in models.items():
         default = pricing_for_model(model_id)

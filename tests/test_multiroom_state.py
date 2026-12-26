@@ -2,12 +2,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.multiroom.state.read_grouping_state."""
+"""jasper.multiroom.state: the grouping block of /state and GET /grouping."""
 from __future__ import annotations
+
+import json
+import socket
 
 import pytest
 
-from jasper.grouping.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, load_config
+from jasper.grouping.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, SNAP_STREAM_ID, load_config
+from jasper.grouping.snapfifo import SNAPFIFO
+from jasper.multiroom import provision, snapcast_rpc
+from jasper.multiroom import state as state_mod
 from jasper.multiroom.state import (
     GROUPING_READINESS_KEY,
     GROUPING_RESPONSE_KEY,
@@ -17,545 +23,156 @@ from jasper.multiroom.state import (
     parse_grouping_response,
     read_grouping_state,
 )
-
-
-# ---------- helpers ----------
-
-
-def _write_env(tmp_path, body: str) -> str:
-    p = tmp_path / "grouping.env"
-    p.write_text(body)
-    return str(p)
-
-
-def _stub(units):
-    """Fake unit-state reader: pretend every probed unit is active. Lets
-    config-focused tests exercise the enabled path without a subprocess."""
-    return {u: "active" for u in units}
-
-
-# Fake outputd-tap reader: pretend the leader IS tapping. Lets config-focused
-# leader tests exercise the enabled path without touching a real /run file.
-_SNAPFIFO = "/run/jasper-snapserver/snapfifo"
-
-
-def _tap_set():
-    return _SNAPFIFO
-
-
-def _leader_env() -> str:
-    return (
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=leader\n"
-        "JASPER_GROUPING_CHANNEL=left\n"
-        "JASPER_GROUPING_BOND_ID=living-room\n"
-        "JASPER_GROUPING_CODEC=opus\n"
-    )
-
-
-def _follower_env() -> str:
-    return (
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=follower\n"
-        "JASPER_GROUPING_CHANNEL=right\n"
-        "JASPER_GROUPING_BOND_ID=living-room\n"
-        "JASPER_GROUPING_LEADER_ADDR=192.168.1.50\n"
-    )
-
+from jasper.platform import systemd_probe
+from jasper.sound.camilla_yaml import emit_sound_config
+from jasper.sound.profile import SoundProfile
 
 SNAPSERVER = "jasper-snapserver.service"
 SNAPCLIENT = "jasper-snapclient.service"
+MYSELF = socket.gethostname().strip()
+
+LEADER = {"": "on", "ROLE": "leader", "CHANNEL": "left", "BOND_ID": "living-room", "CODEC": "opus"}
+FOLLOWER = {"": "on", "ROLE": "follower", "CHANNEL": "right", "BOND_ID": "living-room", "LEADER_ADDR": "192.168.1.50"}
+UNFINISHED = {**LEADER, "BOND_ID": ""}
 
 
-def _cfg(tmp_path, body):
-    return load_config(_write_env(tmp_path, body))
+@pytest.fixture
+def env(tmp_path):
+    """Writes the grouping file; returns its path."""
+    def write(keys: dict[str, str]) -> str:
+        path = tmp_path / "grouping.env"
+        path.write_text("".join(
+            f"JASPER_GROUPING{'_' * bool(key)}{key}={value}\n" for key, value in keys.items()))
+        return str(path)
+    return write
 
 
-_EXPECTED_KEYS = {
-    "trim_db", "left_delay_ms", "right_delay_ms", "peer_addr", "peer_name", "roster",
-    "enabled", "role", "channel", "bond_id",
-    "leader_addr", "buffer_ms", "codec", "error",
-}
+def _client(**facts) -> dict:
+    """A snapserver registry row; by default this speaker's own audible client."""
+    return {"group_id": "g1", "stream_id": SNAP_STREAM_ID, "name": MYSELF, "connected": True, "muted": False,
+            "volume_percent": 100, **facts}
 
 
-# ---------- absent file => disabled dict, never raises ----------
+def _read(path: str, *, units: dict | None = None, tap: str = SNAPFIFO, clients: object = (_client(),),
+          endpoint: dict | None = None) -> dict:
+    """The state of a bond that is healthy but for what the caller breaks."""
+    return read_grouping_state(
+        path,
+        unit_state_reader=lambda names: {name: "active" for name in names} | (units or {}),
+        tap_path_reader=lambda: tap,
+        stream_clients_reader=lambda: clients,
+        endpoint_status_reader=lambda: endpoint or {"active_follower": False, "blocked_reason": ""})
 
 
-def test_absent_file_is_disabled_dict(tmp_path):
-    state = read_grouping_state(str(tmp_path / "does-not-exist.env"))
-    assert state["enabled"] is False
-    assert state["role"] == ""
-    assert state["channel"] == "stereo"
-    assert state["bond_id"] == ""
-    assert state["leader_addr"] == ""
-    assert state["buffer_ms"] == DEFAULT_BUFFER_MS
-    assert state["codec"] == DEFAULT_CODEC
-    assert state["error"] is None
+# --- the declared config ----------------------------------------------------------
 
 
-def test_absent_file_never_raises(tmp_path):
-    # Should not raise even for a path whose parent dir is missing.
-    read_grouping_state(str(tmp_path / "nope" / "grouping.env"))
+def test_a_missing_file_is_the_disabled_state(tmp_path):
+    assert read_grouping_state(str(tmp_path / "nope" / "grouping.env")) == {
+        "enabled": False, "role": "", "channel": "stereo", "bond_id": "", "leader_addr": "",
+        "buffer_ms": DEFAULT_BUFFER_MS, "codec": DEFAULT_CODEC, "trim_db": 0.0, "left_delay_ms": 0.0,
+        "right_delay_ms": 0.0, "peer_addr": "", "peer_name": "", "roster": [], "error": None}
 
 
-def test_state_has_exactly_the_expected_keys(tmp_path):
-    state = read_grouping_state(str(tmp_path / "missing.env"))
-    assert set(state.keys()) == _EXPECTED_KEYS
-
-
-# ---------- valid enabled => full dict incl codec ----------
-
-
-@pytest.mark.parametrize("delays", [(0.0, 0.0), (1.25, 2.5)])
-def test_valid_enabled_full_dict_includes_codec(tmp_path, delays):
-    path = _write_env(tmp_path, _leader_env() + (
-        f"JASPER_GROUPING_LEFT_DELAY_MS={delays[0]}\nJASPER_GROUPING_RIGHT_DELAY_MS={delays[1]}\n"
-    ))
-    state = read_grouping_state(
-        path, unit_state_reader=_stub, tap_path_reader=_tap_set
-    )
-    assert state["enabled"] is True
-    assert state["role"] == "leader"
-    assert state["channel"] == "left"
-    assert state["bond_id"] == "living-room"
-    assert state["codec"] == "opus"
-    assert (state["left_delay_ms"], state["right_delay_ms"]) == delays
-    assert state["error"] is None
-
-
-def test_leader_roster_surfaces_as_list(tmp_path):
-    """A leader cfg with a 2-member roster surfaces snapshot["roster"] as a
-    list of {addr,name,channel}; a solo/empty config surfaces []."""
-    leader_with_roster = (
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=leader\n"
-        "JASPER_GROUPING_CHANNEL=left\n"
-        "JASPER_GROUPING_BOND_ID=living-room\n"
-        "JASPER_GROUPING_ROSTER=192.168.1.7|Right|right,192.168.1.8|Den|mono\n"
-    )
-    state = read_grouping_state(
-        _write_env(tmp_path, leader_with_roster),
-        unit_state_reader=_stub, tap_path_reader=_tap_set,
-    )
-    assert state["roster"] == [
-        {"addr": "192.168.1.7", "name": "Right", "channel": "right"},
-        {"addr": "192.168.1.8", "name": "Den", "channel": "mono"},
-    ]
-
-    # Solo / disabled config: empty roster list.
-    solo = read_grouping_state(str(tmp_path / "missing.env"))
-    assert solo["roster"] == []
-
-
-def test_valid_enabled_codec_defaults_to_flac(tmp_path):
-    """An enabled config with no codec key surfaces the default codec."""
-    body = (
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=leader\n"
-        "JASPER_GROUPING_CHANNEL=left\n"
-        "JASPER_GROUPING_BOND_ID=kitchen\n"
-    )
-    path = _write_env(tmp_path, body)
-    state = read_grouping_state(
-        path, unit_state_reader=_stub, tap_path_reader=_tap_set
-    )
-    assert state["codec"] == DEFAULT_CODEC
-
-
-def test_state_dict_is_json_able(tmp_path):
-    """The dict must round-trip through json (the /state contract)."""
-    import json
-
-    path = _write_env(tmp_path, _leader_env())
-    state = read_grouping_state(
-        path, unit_state_reader=_stub, tap_path_reader=_tap_set
-    )
-    # Should not raise; round-trips to an equal dict (incl. runtime block).
+def test_an_enabled_file_is_read_fresh_and_whole(env):
+    assert _read(env({"": "off"}))["enabled"] is False
+    state = _read(env({**LEADER, "LEFT_DELAY_MS": "1.25", "RIGHT_DELAY_MS": "2.5",
+                       "ROSTER": "192.168.1.7|Right|right,192.168.1.8|Den|mono"}))
+    assert state.items() >= {
+        "enabled": True, "role": "leader", "channel": "left", "bond_id": "living-room", "codec": "opus",
+        "left_delay_ms": 1.25, "right_delay_ms": 2.5, "error": None,
+        "roster": [{"addr": "192.168.1.7", "name": "Right", "channel": "right"},
+                   {"addr": "192.168.1.8", "name": "Den", "channel": "mono"}]}.items()
     assert json.loads(json.dumps(state)) == state
+    assert _read(env({key: value for key, value in LEADER.items() if key != "CODEC"}))["codec"] == DEFAULT_CODEC
 
 
-# ---------- invalid enabled => error present ----------
-
-
-def test_invalid_enabled_surfaces_error(tmp_path):
-    body = (
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=leader\n"
-        "JASPER_GROUPING_CHANNEL=left\n"
-        # no bond id => invalid (fail-LOUD)
-    )
-    path = _write_env(tmp_path, body)
-    state = read_grouping_state(path)
+@pytest.mark.parametrize(("keys", "names"), [(UNFINISHED, "BOND_ID"), ({**LEADER, "CODEC": "mp3"}, "CODEC")])
+def test_an_invalid_bond_says_which_key_and_probes_nothing(env, keys, names):
+    state = read_grouping_state(env(keys), unit_state_reader=pytest.fail, tap_path_reader=pytest.fail,
+                                stream_clients_reader=pytest.fail, endpoint_status_reader=dict)
     assert state["enabled"] is True
-    assert state["error"] is not None
-    assert "BOND_ID" in state["error"]
+    assert names in state["error"]
+    assert state["runtime"] == {"health": "invalid", "detail": state["error"], "units": {}}
 
 
-def test_invalid_bad_codec_surfaces_error(tmp_path):
-    body = (
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=leader\n"
-        "JASPER_GROUPING_CHANNEL=left\n"
-        "JASPER_GROUPING_BOND_ID=den\n"
-        "JASPER_GROUPING_CODEC=mp3\n"
-    )
-    path = _write_env(tmp_path, body)
-    state = read_grouping_state(path)
-    assert state["enabled"] is True
-    assert state["error"] is not None
-    assert "CODEC" in state["error"]
+def test_a_solo_speaker_probes_nothing_and_has_no_extra_block(env, monkeypatch):
+    monkeypatch.setattr(provision, "read_provision_status", lambda: {"state": "installing", "detail": "x"})
+    state = read_grouping_state(env({"": "off"}), unit_state_reader=pytest.fail, tap_path_reader=pytest.fail,
+                                stream_clients_reader=pytest.fail, endpoint_status_reader=pytest.fail)
+    assert not {"runtime", "provision", "endpoint", "ring"} & state.keys()
+    assert derive_grouping_runtime(load_config(env({"": "off"})), {}) == {
+        "health": "off", "detail": "grouping off (solo)", "units": {}}
 
 
-# ---------- fresh re-read on every call ----------
+# --- the health of a bond ----------------------------------------------------------
 
 
-def test_re_reads_file_fresh_each_call(tmp_path):
-    """Write the file once, read it; rewrite it, read again — the second
-    read must reflect the new contents (no caching, never os.environ)."""
-    p = tmp_path / "grouping.env"
-    p.write_text("JASPER_GROUPING=off\n")
-    path = str(p)
-
-    first = read_grouping_state(path, unit_state_reader=_stub)
-    assert first["enabled"] is False
-
-    # Mutate the SSOT file in place — simulating a wizard save.
-    p.write_text(_leader_env())
-    second = read_grouping_state(
-        path, unit_state_reader=_stub, tap_path_reader=_tap_set
-    )
-    assert second["enabled"] is True
-    assert second["role"] == "leader"
-    assert second["codec"] == "opus"
-
-
-def test_re_read_picks_up_codec_change(tmp_path):
-    """A narrower fresh-read assertion: only the codec key changes between
-    two writes, and the second read reflects it."""
-    p = tmp_path / "grouping.env"
-    p.write_text(_leader_env())  # codec=opus
-    path = str(p)
-    assert read_grouping_state(
-        path, unit_state_reader=_stub, tap_path_reader=_tap_set
-    )["codec"] == "opus"
-
-    p.write_text(_leader_env().replace("CODEC=opus", "CODEC=flac"))
-    assert read_grouping_state(
-        path, unit_state_reader=_stub, tap_path_reader=_tap_set
-    )["codec"] == "flac"
+@pytest.mark.parametrize(("keys", "faults", "health", "names"), [
+    (LEADER, {}, "ok", ["leader", "living-room"]),
+    # A down unit is the first cause, whatever else is wrong.
+    (LEADER, {"units": {SNAPSERVER: "failed"}, "tap": ""}, "degraded", [f"{SNAPSERVER}=failed"]),
+    # Nothing feeds the pipe: the units are up and the followers hear silence.
+    (LEADER, {"tap": ""}, "degraded", ["jasper-grouping-reconcile"]),
+    # Snapcast keeps a group's old stream: connected, green and silent.
+    (LEADER, {"clients": [_client(stream_id="default")]}, "degraded", ["default", SNAP_STREAM_ID, MYSELF]),
+    (LEADER, {"clients": [_client(muted=True)]}, "degraded", [MYSELF]),
+    (LEADER, {"clients": [_client(group_muted=True)]}, "degraded", [MYSELF]),
+    (LEADER, {"clients": [_client(volume_percent=0)]}, "degraded", [MYSELF]),
+    # The leader must hear itself.
+    (LEADER, {"clients": [_client(name="someone-else")]}, "degraded", [MYSELF]),
+    (LEADER, {"clients": [_client(connected=False)]}, "degraded", [MYSELF]),
+    # What cannot be checked is not healthy.
+    (LEADER, {"clients": None}, "degraded", ["snapserver"]),
+    # The reconciler binds a disconnected client again; it is no fault now.
+    (LEADER, {"clients": [_client(), _client(stream_id="default", name="jts3", connected=False)]}, "ok", []),
+    (FOLLOWER, {}, "ok", ["192.168.1.50", "living-room"]),
+    (FOLLOWER, {"units": {SNAPCLIENT: "failed"}}, "degraded", ["failed", "192.168.1.50"]),
+], ids=["leader", "server-down", "no-producer", "wrong-stream", "muted", "group-muted", "volume-0", "own-client-gone",
+        "own-client-off", "rpc-down", "other-off", "follower", "client-down"])
+def test_the_health_of_a_bond_and_what_its_detail_names(env, keys, faults, health, names):
+    runtime = _read(env(keys), **faults)["runtime"]
+    assert runtime["health"] == health
+    assert all(name in runtime["detail"] for name in names)
+    # A follower runs no server.
+    assert {unit: facts["expected"] for unit, facts in runtime["units"].items()
+            if unit in (SNAPSERVER, SNAPCLIENT)} == {
+        SNAPSERVER: "start" if keys is LEADER else "stop", SNAPCLIENT: "start"}
+    assert runtime["units"][SNAPSERVER]["actual"] == faults.get("units", {}).get(SNAPSERVER, "active")
 
 
-# ---------- runtime health: derive_grouping_runtime (pure) ----------
+def test_what_was_not_read_is_not_healthy(env):
+    unread = derive_grouping_runtime(load_config(env(FOLLOWER)), {})
+    assert (unread["health"], unread["units"][SNAPCLIENT]["actual"]) == ("degraded", "unknown")
+    units = {SNAPSERVER: "active", SNAPCLIENT: "active"}
+    assert derive_grouping_runtime(load_config(env(LEADER)), units)["health"] == "degraded"
+    # A caller may leave the registry out.
+    assert derive_grouping_runtime(load_config(env(LEADER)), units, leader_tap_path=SNAPFIFO)["health"] == "ok"
 
 
-def test_runtime_off_when_disabled(tmp_path):
-    rt = derive_grouping_runtime(_cfg(tmp_path, "JASPER_GROUPING=off\n"), {})
-    assert rt["health"] == "off"
-    assert rt["units"] == {}
-
-
-def test_runtime_invalid_carries_error(tmp_path):
-    body = (
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=leader\n"
-        "JASPER_GROUPING_CHANNEL=left\n"  # no bond id => invalid
-    )
-    rt = derive_grouping_runtime(_cfg(tmp_path, body), {})
-    assert rt["health"] == "invalid"
-    assert "BOND_ID" in rt["detail"]
-
-
-def test_runtime_leader_ok_when_both_active_and_tapping(tmp_path):
-    rt = derive_grouping_runtime(
-        _cfg(tmp_path, _leader_env()),
-        {SNAPSERVER: "active", SNAPCLIENT: "active"},
-        leader_tap_path="/run/jasper-snapserver/snapfifo",
-    )
-    assert rt["health"] == "ok"
-    assert rt["units"][SNAPSERVER] == {"expected": "start", "actual": "active"}
-    assert rt["units"][SNAPCLIENT] == {"expected": "start", "actual": "active"}
-
-
-def test_runtime_leader_degraded_when_units_up_but_no_producer(tmp_path):
-    """The staff-review gap, generalized: snap units active but nothing
-    feeds the snapfifo (empty leader_tap_path —
-    the bond apply did not land) => degraded, snapserver reads an empty
-    FIFO and followers get silence while /state would otherwise look ok."""
-    rt = derive_grouping_runtime(
-        _cfg(tmp_path, _leader_env()),
-        {SNAPSERVER: "active", SNAPCLIENT: "active"},
-        leader_tap_path="",
-    )
-    assert rt["health"] == "degraded"
-    assert "does not write the snapserver pipe" in rt["detail"]
-    assert "jasper-grouping-reconcile" in rt["detail"]
-    # Units themselves are still reported active — the failure is the dry
-    # stream source, not a down unit.
-    assert rt["units"][SNAPSERVER] == {"expected": "start", "actual": "active"}
-
-
-def test_runtime_leader_default_tap_is_empty_so_degraded(tmp_path):
-    """Tap defaults to "" so a caller that does not inject it gets the
-    safe-degraded reading for a leader (cannot silently look ok)."""
-    rt = derive_grouping_runtime(
-        _cfg(tmp_path, _leader_env()),
-        {SNAPSERVER: "active", SNAPCLIENT: "active"},
-    )
-    assert rt["health"] == "degraded"
-    assert "does not write the snapserver pipe" in rt["detail"]
-
-
-def test_runtime_leader_down_unit_wins_over_tap_check(tmp_path):
-    """A down snap unit is the more fundamental failure; its detail wins
-    over the producer-feed check even when the feed is also empty."""
-    rt = derive_grouping_runtime(
-        _cfg(tmp_path, _leader_env()),
-        {SNAPSERVER: "failed", SNAPCLIENT: "active"},
-        leader_tap_path="",
-    )
-    assert rt["health"] == "degraded"
-    assert "leader degraded" in rt["detail"]
-    assert "no music producer" not in rt["detail"]
-
-
-def test_runtime_leader_degraded_when_server_down(tmp_path):
-    rt = derive_grouping_runtime(
-        _cfg(tmp_path, _leader_env()),
-        {SNAPSERVER: "failed", SNAPCLIENT: "active"},
-    )
-    assert rt["health"] == "degraded"
-    assert "leader degraded" in rt["detail"]
-    assert SNAPSERVER in rt["detail"]
-
-
-def test_runtime_follower_ok_when_client_active(tmp_path):
-    rt = derive_grouping_runtime(
-        _cfg(tmp_path, _follower_env()),
-        {SNAPSERVER: "inactive", SNAPCLIENT: "active"},
-    )
-    assert rt["health"] == "ok"
-    # a follower runs NO server (expected stop), only the client
-    assert rt["units"][SNAPSERVER]["expected"] == "stop"
-    assert rt["units"][SNAPCLIENT] == {"expected": "start", "actual": "active"}
-
-
-def test_runtime_follower_tap_argument_is_ignored(tmp_path):
-    """A follower has no producer concept: an empty leader_tap_path must
-    NOT push it to degraded (the producer-feed check is leader-only)."""
-    rt = derive_grouping_runtime(
-        _cfg(tmp_path, _follower_env()),
-        {SNAPSERVER: "inactive", SNAPCLIENT: "active"},
-        leader_tap_path="",
-    )
-    assert rt["health"] == "ok"
-    assert "no music producer" not in rt["detail"]
-
-
-def test_runtime_follower_degraded_surfaces_unreachable_leader(tmp_path):
-    rt = derive_grouping_runtime(
-        _cfg(tmp_path, _follower_env()),
-        {SNAPSERVER: "inactive", SNAPCLIENT: "failed"},
-    )
-    assert rt["health"] == "degraded"
-    assert "follower not connected" in rt["detail"]
-    assert "192.168.1.50" in rt["detail"]  # the leader addr, for diagnosis
-    assert "failed" in rt["detail"]
-
-
-def test_runtime_missing_unit_state_is_not_active(tmp_path):
-    # The reader returned nothing for a unit -> treated as not-active.
-    rt = derive_grouping_runtime(_cfg(tmp_path, _follower_env()), {})
-    assert rt["health"] == "degraded"
-    assert rt["units"][SNAPCLIENT]["actual"] == "unknown"
-
-
-# ---------- read_grouping_state runtime wiring ----------
-
-
-def test_disabled_has_no_runtime_block_and_never_probes(tmp_path):
-    probed = []
-
-    def spy(units):
-        probed.append(list(units))
-        return _stub(units)
-
-    state = read_grouping_state(
-        _write_env(tmp_path, "JASPER_GROUPING=off\n"), unit_state_reader=spy
-    )
-    assert "runtime" not in state
-    assert probed == []  # zero subprocess on a solo speaker
-
-
-def test_enabled_valid_probes_the_planned_units(tmp_path):
-    probed = []
-
-    def spy(units):
-        probed.append(list(units))
-        return {u: "active" for u in units}
-
-    state = read_grouping_state(
-        _write_env(tmp_path, _follower_env()), unit_state_reader=spy
-    )
+def test_a_follower_has_no_pipe_and_no_registry_to_read(env):
+    state = read_grouping_state(env(FOLLOWER), unit_state_reader=lambda names: dict.fromkeys(names, "active"),
+                                tap_path_reader=pytest.fail, stream_clients_reader=pytest.fail)
     assert state["runtime"]["health"] == "ok"
-    assert SNAPCLIENT in probed[0]
 
 
-def _healthy_stream(name=None):
-    """A snapserver registry where this leader's client is connected,
-    bound to our stream, audible — the all-clear stream probe."""
-    import socket
-
-    name = name or socket.gethostname().strip()
-    return lambda: [{
-        "group_id": "g1", "stream_id": "jts", "name": name,
-        "connected": True, "muted": False, "volume_percent": 100,
-    }]
-
-
-def test_leader_tap_set_is_ok(tmp_path):
-    """Valid leader, units active, a LIVE producer feed (the future
-    Increment 3–5 shape, exercised via the injected reader) => ok."""
-    tapped = []
-
-    def tap_spy():
-        tapped.append(True)
-        return _SNAPFIFO
-
-    state = read_grouping_state(
-        _write_env(tmp_path, _leader_env()),
-        unit_state_reader=_stub,
-        tap_path_reader=tap_spy,
-        stream_clients_reader=_healthy_stream(),
-    )
-    assert state["runtime"]["health"] == "ok"
-    assert "leader streaming" in state["runtime"]["detail"]
-    assert tapped == [True]  # leader DOES consult the injected feed reader
-
-
-def test_leader_tap_empty_is_degraded(tmp_path):
-    """Valid leader, units active, nothing feeding the FIFO => degraded
-    with the un-piped-config reason — the staff-review gap, generalized."""
-    state = read_grouping_state(
-        _write_env(tmp_path, _leader_env()),
-        unit_state_reader=_stub,
-        tap_path_reader=lambda: "",
-    )
-    assert state["runtime"]["health"] == "degraded"
-    assert "does not write the snapserver pipe" in state["runtime"]["detail"]
-
-
-def test_leader_without_injected_reader_is_degraded(tmp_path, monkeypatch):
-    """PRODUCTION default: tap_path_reader falls back to
-    active_leader_pipe_path (Increment 5 — the ACTIVE CamillaDSP config
-    scanned for the pipe sink)."""
-    monkeypatch.setenv(
-        "JASPER_CAMILLA_STATEFILE", str(tmp_path / "no-statefile.yml"),
-    )
-    state = read_grouping_state(
-        _write_env(tmp_path, _leader_env()),
-        unit_state_reader=_stub,
-    )
-    assert state["runtime"]["health"] == "degraded"
-    assert "does not write the snapserver pipe" in state["runtime"]["detail"]
-
-
-def test_leader_with_pipe_wired_config_is_ok(tmp_path, monkeypatch):
-    """The Increment 5 happy path end-to-end through PRODUCTION wiring:
-    statefile -> active config -> pipe scan -> ok. The active config is a
-    REAL emit_sound_config artifact (emitter/scanner drift fails here)."""
-    from jasper.grouping.snapfifo import SNAPFIFO
-    from jasper.sound.camilla_yaml import emit_sound_config
-    from jasper.sound.profile import SoundProfile
-
-    config = tmp_path / "grouping_leader.yml"
-    config.write_text(
-        emit_sound_config(
-            SoundProfile(enabled=False),
-            enable_rate_adjust=False,
-            playback_pipe_path=SNAPFIFO,
-        )
-    )
+@pytest.mark.parametrize(("pipe", "health"), [(True, "ok"), (False, "degraded")])
+def test_the_pipe_is_read_from_the_config_that_camilla_runs(env, tmp_path, monkeypatch, pipe, health):
+    """A real emitted config, so the emitter and the scanner cannot drift."""
     statefile = tmp_path / "statefile.yml"
-    statefile.write_text(f"config_path: {config}\n")
     monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(statefile))
-    state = read_grouping_state(
-        _write_env(tmp_path, _leader_env()),
-        unit_state_reader=_stub,
-        stream_clients_reader=_healthy_stream(),
-    )
-    assert state["runtime"]["health"] == "ok"
-    assert "leader streaming" in state["runtime"]["detail"]
-
-
-def test_follower_does_not_probe_the_tap(tmp_path):
-    """A follower has no tap concept: read_grouping_state must NOT call the
-    tap reader (zero extra work), and stays ok with the client active."""
-    def boom():
-        raise AssertionError("tap reader must not be called for a follower")
-
-    state = read_grouping_state(
-        _write_env(tmp_path, _follower_env()),
-        unit_state_reader=_stub,
-        tap_path_reader=boom,
-    )
-    assert state["runtime"]["health"] == "ok"
-
-
-def test_solo_does_not_probe_the_tap(tmp_path):
-    """Grouping off => no runtime block and the tap reader is never called."""
-    def boom():
-        raise AssertionError("tap reader must not be called when grouping off")
-
-    state = read_grouping_state(
-        _write_env(tmp_path, "JASPER_GROUPING=off\n"),
-        unit_state_reader=_stub,
-        tap_path_reader=boom,
-    )
-    assert "runtime" not in state
-
-
-def test_invalid_leader_does_not_probe_the_tap(tmp_path):
-    """An invalid (enabled-but-broken) leader starts nothing and taps
-    nothing: the tap reader must not be consulted."""
-    def boom():
-        raise AssertionError("tap reader must not be called for invalid bond")
-
-    body = (
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=leader\n"
-        "JASPER_GROUPING_CHANNEL=left\n"  # no bond id => invalid
-    )
-    state = read_grouping_state(
-        _write_env(tmp_path, body),
-        unit_state_reader=_stub,
-        tap_path_reader=boom,
-    )
-    assert state["runtime"]["health"] == "invalid"
-
-
-def test_enabled_invalid_does_not_probe(tmp_path):
-    probed = []
-
-    def spy(units):
-        probed.append(list(units))
-        return _stub(units)
-
-    body = (
-        "JASPER_GROUPING=on\n"
-        "JASPER_GROUPING_ROLE=leader\n"
-        "JASPER_GROUPING_CHANNEL=left\n"  # no bond id => invalid
-    )
-    state = read_grouping_state(_write_env(tmp_path, body), unit_state_reader=spy)
-    assert state["runtime"]["health"] == "invalid"
-    assert probed == []  # an invalid bond starts nothing -> nothing to probe
+    if pipe:
+        config = tmp_path / "grouping_leader.yml"
+        config.write_text(emit_sound_config(
+            SoundProfile(enabled=False), enable_rate_adjust=False, playback_pipe_path=SNAPFIFO))
+        statefile.write_text(f"config_path: {config}\n")
+    monkeypatch.setattr(snapcast_rpc, "read_stream_clients_cached", lambda: [_client()])
+    state = read_grouping_state(env(LEADER), unit_state_reader=lambda names: dict.fromkeys(names, "active"))
+    assert state["runtime"]["health"] == health
 
 
 def test_real_reader_bounds_its_probe_and_stays_failsoft(monkeypatch):
-    # /state must survive a wedged systemd: the reader carries the aggregator's
-    # own bound and resolves every unit to "unknown" rather than raising.
-    from jasper.platform import systemd_probe
-    from jasper.multiroom import state as state_mod
-
+    # /state must survive a wedged systemd.
     seen: list[float] = []
 
     def boom(argv, **kwargs):
@@ -563,206 +180,22 @@ def test_real_reader_bounds_its_probe_and_stays_failsoft(monkeypatch):
         raise FileNotFoundError("systemctl")
 
     monkeypatch.setattr(systemd_probe.subprocess, "run", boom)
-    out = state_mod.read_unit_active_states([SNAPSERVER, SNAPCLIENT])
-    assert out == {SNAPSERVER: "unknown", SNAPCLIENT: "unknown"}
+    units = state_mod.read_unit_active_states([SNAPSERVER, SNAPCLIENT])
+    assert units == {SNAPSERVER: "unknown", SNAPCLIENT: "unknown"}
     assert seen == [state_mod._PROBE_TIMEOUT_SEC]
 
 
-# ---------- GET /grouping wire contract (producer/consumer can't drift) ----
+# --- the active endpoint and the install -----------------------------------------------
 
 
-def test_grouping_response_parse_roundtrip():
-    """parse(build(x)) == x. This is the guard that keeps jasper-control (the
-    producer) and the /rooms /unbond consumer from drifting — both go through
-    these paired functions sharing GROUPING_RESPONSE_KEY."""
-    snap = {
-        "enabled": True, "role": "follower", "channel": "right",
-        "bond_id": "bond-1", "leader_addr": "jts.local",
-    }
-    readiness = {"allowed": True, "detail": "ready"}
-    built = grouping_response(snap, readiness=readiness)
-    assert built == {
-        GROUPING_RESPONSE_KEY: snap,
-        GROUPING_READINESS_KEY: readiness,
-    }
-    assert parse_grouping_response(built) == snap
-    assert parse_grouping_readiness(built) == readiness
-
-
-def test_parse_grouping_response_unknown_cases_are_none():
-    """Absent / null / non-dict grouping reads as None ('unknown'), so a
-    failed read can never spuriously match a bond_id. Mirrors the fail-soft
-    {'grouping': null} the producer emits when read_grouping_state() raises."""
-    assert parse_grouping_response(
-        grouping_response(None, readiness={"allowed": True, "detail": "ready"})
-    ) is None  # fail-soft read
-    assert parse_grouping_response({}) is None                       # key absent
-    assert parse_grouping_response({GROUPING_RESPONSE_KEY: None}) is None   # explicit null
-    assert parse_grouping_response({GROUPING_RESPONSE_KEY: "x"}) is None    # not a dict
-    assert parse_grouping_response("not a dict") is None             # body not a dict
-    assert parse_grouping_response(None) is None
-
-
-def test_parse_grouping_readiness_unknown_cases_are_none():
-    """Readiness requires an explicit bool verdict + string detail."""
-    assert parse_grouping_readiness({}) is None
-    assert parse_grouping_readiness({GROUPING_READINESS_KEY: None}) is None
-    assert parse_grouping_readiness({
-        GROUPING_READINESS_KEY: {"allowed": "yes", "detail": "ready"},
-    }) is None
-    assert parse_grouping_readiness({
-        GROUPING_READINESS_KEY: {"allowed": True},
-    }) is None
-    assert parse_grouping_readiness("not a dict") is None
-
-
-# ---------- stream-client truthing (the 2026-06-11 silent-bond classes) ----
-
-
-def _stream_rows(**overrides):
-    import socket
-
-    row = {
-        "group_id": "g1", "stream_id": "jts",
-        "name": socket.gethostname().strip(),
-        "connected": True, "muted": False, "volume_percent": 100,
-    }
-    row.update(overrides)
-    return [row]
-
-
-def _leader_runtime_with_stream(tmp_path, stream_clients):
-    return read_grouping_state(
-        _write_env(tmp_path, _leader_env()),
-        unit_state_reader=_stub,
-        tap_path_reader=lambda: _SNAPFIFO,
-        stream_clients_reader=lambda: stream_clients,
-    )["runtime"]
-
-
-def test_stream_truth_wrong_binding_is_degraded(tmp_path):
-    """THE incident class: a connected client bound to a stale stream
-    hears silence while every unit is green."""
-    rt = _leader_runtime_with_stream(
-        tmp_path, _stream_rows(stream_id="default"),
-    )
-    assert rt["health"] == "degraded"
-    assert "bound to stream default" in rt["detail"]
-    assert "jasper-grouping-reconcile" in rt["detail"]
-
-
-@pytest.mark.parametrize(
-    "silenced", [{"muted": True}, {"group_muted": True}, {"volume_percent": 0}],
-)
-def test_stream_truth_muted_or_zero_volume_is_degraded(tmp_path, silenced):
-    """snapclient's software mixer scales samples by the registry
-    volume — muted/0% plays zeros behind green health."""
-    rt = _leader_runtime_with_stream(tmp_path, _stream_rows(**silenced))
-    assert rt["health"] == "degraded"
-
-
-def test_stream_truth_own_client_missing_is_degraded(tmp_path):
-    """The leader must hear itself: its own snapclient absent from the
-    registry (or disconnected) means a silent leader."""
-    rt = _leader_runtime_with_stream(
-        tmp_path, _stream_rows(name="someone-else"),
-    )
-    assert rt["health"] == "degraded"
-    assert "own snapclient" in rt["detail"]
-    rt = _leader_runtime_with_stream(
-        tmp_path, _stream_rows(connected=False),
-    )
-    assert rt["health"] == "degraded"
-
-
-def test_stream_truth_unreachable_rpc_is_degraded_not_skipped(tmp_path):
-    """An unverifiable bond is a degraded bond — RPC failure maps to an
-    explicit verdict, never a silent skip."""
-    rt = read_grouping_state(
-        _write_env(tmp_path, _leader_env()),
-        unit_state_reader=_stub,
-        tap_path_reader=lambda: _SNAPFIFO,
-        stream_clients_reader=lambda: None,  # reader fail-soft → None
-    )["runtime"]
-    assert rt["health"] == "degraded"
-    assert "snapserver RPC unreachable" in rt["detail"]
-
-
-def test_stream_truth_disconnected_wrong_binding_does_not_degrade(tmp_path):
-    """A DISCONNECTED client's stale binding is the reconciler pin's job
-    (it re-binds persisted groups); health only judges what is live."""
-    import socket
-
-    rows = _stream_rows() + [{
-        "group_id": "g2", "stream_id": "default", "name": "jts3",
-        "connected": False, "muted": False, "volume_percent": 100,
-    }]
-    rt = _leader_runtime_with_stream(tmp_path, rows)
-    assert rt["health"] == "ok"
-    assert socket.gethostname  # keep import used
-
-
-# ---------- active-follower endpoint surface ----------
-
-
-def test_endpoint_block_present_for_active_crossover_follower(tmp_path):
-    """An active follower running its local Layer-A crossover surfaces an
-    ``endpoint`` block (mode=active_crossover) for the dashboard."""
-    path = _write_env(tmp_path, _follower_env())
-    state = read_grouping_state(
-        path,
-        unit_state_reader=_stub,
-        endpoint_status_reader=lambda: {"active_follower": True, "blocked_reason": ""},
-    )
-    assert state["endpoint"] == {
-        "mode": "active_crossover", "role": "follower", "blocked_reason": "",
-    }
-
-
-def test_provision_block_surfaced_when_installing(tmp_path, monkeypatch):
-    """While the reconciler installs snapcast (the grouping opt-in), /state.grouping
-    carries a `provision` block so the /rooms wizard can show 'Installing Snapcast…'."""
-    import jasper.multiroom.provision as prov
-
-    monkeypatch.setattr(
-        prov, "read_provision_status",
-        lambda *a, **k: {"state": "installing", "detail": "~1-2 min"},
-    )
-    state = read_grouping_state(
-        _write_env(tmp_path, _leader_env()), unit_state_reader=_stub,
-    )
-    assert state["provision"] == {"state": "installing", "detail": "~1-2 min"}
-
-
-def test_no_provision_block_for_solo(tmp_path, monkeypatch):
-    """Gated on cfg.enabled — a solo speaker carries no provision key even if a
-    stale status file exists (solo snapshot stays byte-identical)."""
-    import jasper.multiroom.provision as prov
-
-    monkeypatch.setattr(
-        prov, "read_provision_status",
-        lambda *a, **k: {"state": "installing", "detail": "x"},
-    )
-    state = read_grouping_state(
-        _write_env(tmp_path, "JASPER_GROUPING=off\n"), unit_state_reader=_stub,
-    )
-    assert "provision" not in state
-
-
-def test_endpoint_block_present_for_active_crossover_leader(tmp_path):
-    """An active LEADER running camilla#2 (its local Layer-A crossover, while
-    camilla#1 bakes the wire) surfaces an ``endpoint`` block tagged role=leader."""
-    path = _write_env(tmp_path, _leader_env())
-    state = read_grouping_state(
-        path,
-        unit_state_reader=_stub,
-        endpoint_status_reader=lambda: {
-            "active_follower": False, "active_leader": True, "blocked_reason": "",
-        },
-    )
-    assert state["endpoint"] == {
-        "mode": "active_crossover", "role": "leader", "blocked_reason": "",
-    }
+@pytest.mark.parametrize(("keys", "endpoint", "block"), [
+    (FOLLOWER, {"active_follower": True, "blocked_reason": ""}, ("active_crossover", "follower")),
+    (LEADER, {"active_follower": False, "active_leader": True, "blocked_reason": ""}, ("active_crossover", "leader")),
+    (FOLLOWER, {"active_follower": False, "blocked_reason": ""}, None),
+])
+def test_an_active_endpoint_says_which_crossover_it_runs(env, keys, endpoint, block):
+    state = _read(env(keys), endpoint=endpoint)
+    assert state.get("endpoint") == (block and {"mode": block[0], "role": block[1], "blocked_reason": ""})
 
 
 @pytest.mark.parametrize("reason", [
@@ -774,54 +207,49 @@ def test_endpoint_block_present_for_active_crossover_leader(tmp_path):
     "driver_domain_emit_refused", "graph_unprovable", "snapcast_unavailable",
     "topology_unreadable",
 ])
-def test_refused_endpoint_says_why_in_words(tmp_path, reason):
-    """A refused active-endpoint bond keeps its token in ``endpoint`` and puts
-    words, not the token, in the detail that the page shows."""
-    def read(blocked_reason):
-        return read_grouping_state(
-            _write_env(tmp_path, _follower_env()),
-            unit_state_reader=_stub,
-            endpoint_status_reader=lambda: {
-                "active_follower": False, "blocked_reason": blocked_reason,
-            },
-        )
-
-    state = read(reason)
-    assert state["endpoint"] == {
-        "mode": "blocked", "role": "", "blocked_reason": reason,
-    }
-    joined = read("")["runtime"]
+def test_refused_endpoint_says_why_in_words(env, reason):
+    """The token stays in ``endpoint``; the page shows the words in the detail."""
+    joined = _read(env(FOLLOWER))["runtime"]
+    state = _read(env(FOLLOWER), endpoint={"active_follower": False, "blocked_reason": reason})
+    assert state["endpoint"] == {"mode": "blocked", "role": "", "blocked_reason": reason}
     assert state["runtime"]["detail"] not in ("", joined["detail"])
     assert reason not in state["runtime"]["detail"]
     assert state["runtime"]["health"] == joined["health"]
 
 
-def test_unfinished_role_change_keeps_the_runtime_fault(tmp_path):
-    """The in-progress token outlives a failed role change, so the page keeps
-    the fault that the units show."""
-    def runtime(blocked_reason):
-        return read_grouping_state(
-            _write_env(tmp_path, _leader_env()),
-            unit_state_reader=lambda units: dict.fromkeys(units, "failed"),
-            tap_path_reader=_tap_set,
-            stream_clients_reader=list,
-            endpoint_status_reader=lambda: {"blocked_reason": blocked_reason},
-        )["runtime"]
-
-    fault = runtime("")
+def test_unfinished_role_change_keeps_the_runtime_fault(env):
+    """The in-progress token outlives a failed role change."""
+    fault, during = (
+        _read(env(LEADER), units={SNAPSERVER: "failed"}, endpoint={"blocked_reason": reason})["runtime"]
+        for reason in ("", "role_transition_in_progress"))
     assert fault["health"] == "degraded"
-    assert runtime("role_transition_in_progress") == fault
+    assert during == fault
 
 
-def test_no_endpoint_block_for_dumb_member_or_solo(tmp_path):
-    """A dumb member (no active-follower status) and a solo speaker carry NO
-    endpoint block — the surface is opt-in to active endpoints."""
-    follower = read_grouping_state(
-        _write_env(tmp_path, _follower_env()),
-        unit_state_reader=_stub,
-        endpoint_status_reader=lambda: {"active_follower": False, "blocked_reason": ""},
-    )
-    assert "endpoint" not in follower
-    # solo: no status-file read at all, snapshot stays byte-for-byte unchanged.
-    solo = read_grouping_state(str(tmp_path / "missing.env"))
-    assert "endpoint" not in solo
+def test_provision_block_surfaced_when_installing(env, monkeypatch):
+    status = {"state": "installing", "detail": "~1-2 min"}
+    monkeypatch.setattr(provision, "read_provision_status", lambda: status)
+    assert _read(env(LEADER))["provision"] == status
+
+
+# --- GET /grouping: one contract for its producer and its consumer -------------------------
+
+
+def test_grouping_response_parse_roundtrip():
+    snapshot = {"enabled": True, "role": "follower", "bond_id": "bond-1", "leader_addr": "jts.local"}
+    readiness = {"allowed": True, "detail": "ready"}
+    body = grouping_response(snapshot, readiness=readiness)
+    assert body == {GROUPING_RESPONSE_KEY: snapshot, GROUPING_READINESS_KEY: readiness}
+    assert parse_grouping_response(body) == snapshot
+    assert parse_grouping_readiness(body) == readiness
+
+
+# Unknown, so a failed read never matches a bond id.
+@pytest.mark.parametrize("body", [
+    grouping_response(None, readiness=None), {}, {GROUPING_RESPONSE_KEY: "x", GROUPING_READINESS_KEY: "x"},
+    {GROUPING_READINESS_KEY: {"allowed": "yes", "detail": "ready"}}, {GROUPING_READINESS_KEY: {"allowed": True}},
+    "not a dict", None,
+])
+def test_a_body_that_does_not_say_is_unknown(body):
+    assert parse_grouping_response(body) is None
+    assert parse_grouping_readiness(body) is None

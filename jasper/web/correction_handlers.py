@@ -2,13 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The measurement daemon's route bodies.
-
-One ``_handle_*`` function per route the daemon serves, plus the helpers only
-they use. Each takes the live ``BaseHTTPRequestHandler`` and returns the JSON
-payload (or ``(payload, status)``); the routes table and the handler class
-that dispatch them live in :mod:`jasper.web.correction_setup`, and the
-capture state they act on lives in :mod:`jasper.web.correction_capture`.
+"""The measurement daemon's route bodies. :mod:`jasper.web.correction_setup` dispatches
+them; the capture state they act on lives in :mod:`jasper.web.correction_capture`.
 """
 from __future__ import annotations
 
@@ -37,12 +32,9 @@ logger = logging.getLogger(__name__)
 def _handle_crossover_capture_cancel(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     """Stop Crossover capture work and keep its slot until cleanup completes.
 
-    The Stop button is already hidden once the rendered status turns terminal
-    (crossover/main.js's ``CAPTURE_STOPPABLE`` gate), but a poll-cycle race can
-    still let a click reach the server after the capture finished on its own
-    (it completed, or another tab already stopped it). ``_request_capture_stop``
-    raises a diagnostic message for that case; map it to a plain-language
-    sentence here rather than leaking it to the page.
+    A click can reach the server after the capture finished on its own (a poll-cycle
+    race, or another tab stopped it), so the diagnostic ``_request_capture_stop`` raises
+    becomes a plain-language sentence here.
     """
 
     reason = (raw or {}).get("reason", REASON_USER_STOPPED)
@@ -117,7 +109,6 @@ def _handle_crossover_v2_capture(
     *,
     idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
 ) -> dict[str, Any]:
-    """Stage an inline session."""
     raw = correction_runtime.read_json_body(handler)
 
     from . import correction_crossover_backend, correction_crossover_v2 as v2host, correction_crossover_v2_volume as v2volume  # lazy: avoid measurement-stack import cost on unused paths
@@ -164,16 +155,8 @@ def _handle_crossover_v2_apply(handler: BaseHTTPRequestHandler) -> dict[str, Any
 
 
 def _handle_crossover_reset() -> tuple[dict[str, Any], HTTPStatus]:
-    """POST /crossover/reset: in-flow "start over" for the crossover flow.
-
-    Unlike ``_handle_crossover_capture_cancel``, an unstarted capture is the
-    COMMON case here (most Start-over clicks happen between measurements,
-    not mid-capture), so a "nothing to stop" ``ValueError`` is swallowed
-    rather than surfaced. Any crossover-owned capture or level-match ramp is
-    requested to stop first; the actual state clear
-    (``correction_crossover_flow.handle_reset``) fails closed if that stop
-    has not finished draining yet, rather than racing it.
-    """
+    """Start over. Any running capture is asked to stop first; none running is the
+    common case, so that ``ValueError`` is swallowed."""
 
     try:
         correction_capture._request_capture_stop("crossover_v2:")

@@ -309,7 +309,7 @@ def check_mic_capture(cfg: Config) -> CheckResult:
 def check_tts_open(cfg: Config) -> CheckResult:
     """The TTS IPC socket is reachable (fan-in solo, outputd when bonded). Sends
     nothing: a probe write would race the running jasper-voice writer."""
-    socket_path = cfg.tts_outputd_socket
+    socket_path = cfg.tts_socket
     sock: socket.socket | None = None
     try:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

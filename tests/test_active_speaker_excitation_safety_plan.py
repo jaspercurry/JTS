@@ -159,7 +159,7 @@ def test_the_shared_duration_limit_refuses_an_undeclared_duration():
 
 
 def test_the_protection_slope_reader_returns_the_published_number_not_the_derived_one():
-    """The un-fusing (2026-08-23 owner ruling)."""
+    """The gate gets the slope that the maker published, not the stamped 24."""
     topology, profile, targets = _profile_and_targets(
         tweeter_published_slope_db_per_octave=12.0,
     )
@@ -169,18 +169,15 @@ def test_the_protection_slope_reader_returns_the_published_number_not_the_derive
         for item in tweeter["required_protection_filters"]
         if item["kind"] == "highpass"
     )
-    # Both numbers really are on the record, and they really do differ…
     assert tweeter["recommended_highpass_slope_db_per_octave"] == 12.0
     assert stamped["minimum_slope_db_per_octave"] == 24.0
-    # …and the reader hands the gate the published one.
     assert resolve_driver_protection_slope_db_per_octave(
         profile, targets["tweeter"]["target_fingerprint"],
     ) == 12.0
 
 
 def test_a_maker_that_publishes_no_slope_gives_the_gate_nothing_to_refuse_on():
-    """An ordinary datasheet — a recommended crossover frequency with no slope
-    qualifier — must not be read as declaring this build's own 24."""
+    """An ordinary datasheet gives a crossover frequency and no slope."""
     topology, profile, targets = _profile_and_targets()
     tweeter = _tweeter_target(profile, targets)
     stamped = next(
@@ -196,7 +193,7 @@ def test_a_maker_that_publishes_no_slope_gives_the_gate_nothing_to_refuse_on():
 
 
 def test_a_profile_stored_before_the_owner_pair_landed_reads_as_unpublished():
-    """A pre-#2897 target carries only the projections."""
+    """Such a target has only the projections (#2897)."""
     topology, profile, targets = _profile_and_targets(
         tweeter_published_slope_db_per_octave=12.0,
     )
@@ -265,9 +262,7 @@ def test_driver_limits_raise_for_a_cap_above_full_scale_or_no_duration(monkeypat
 
 
 def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
-    """Delegation is a provenance fact, not a magic value (2026-08-23).
-    See ADR-0382.
-    """
+    """See ADR-0382."""
     from jasper.active_speaker.driver_protection import driver_protection_profile
     from jasper.active_speaker.excitation_safety_plan import (
         LEVEL_CEILING_DECLARED,
@@ -294,8 +289,7 @@ def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
             _target({"max_effective_peak_dbfs": declared})
         ) == (declared, LEVEL_CEILING_DECLARED)
 
-    # A present-but-unusable value is a malformed record, not a silent fallback
-    # to the class figure. So is a target with no limits object at all.
+    # A malformed record must not fall back to the class figure in silence.
     for junk in (True, "quiet", float("nan")):
         with pytest.raises(ExcitationSafetyPlanError):
             declared_level_ceiling_dbfs(_target({"max_effective_peak_dbfs": junk}))
@@ -304,7 +298,6 @@ def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
 
 
 def test_an_undeclared_peak_delegates_the_hf_ceiling() -> None:
-    """Absence reaches the derivation, end to end through the real resolver."""
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=None, sensitivities=_JTS3_SENSITIVITIES,
     )
@@ -317,7 +310,6 @@ def test_an_undeclared_peak_delegates_the_hf_ceiling() -> None:
 
 
 def test_a_declared_peak_louder_than_the_class_default_is_not_clamped() -> None:
-    """The clamp that went with the save-time refusal (2026-08-23)."""
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=-50, sensitivities=_JTS3_SENSITIVITIES,
     )
@@ -326,10 +318,7 @@ def test_a_declared_peak_louder_than_the_class_default_is_not_clamped() -> None:
 
 
 def test_the_jts3_ceiling_is_derived():
-    # The JTS3 worked example: woofer cap -8, sensitivities 83.3/108.5 ->
-    # derived = -8 - 25.2 = -33.2. The provisional -35 hedge that used to clamp
-    # this by a further 1.8 dB was retired 2026-08-20; the sensitivity
-    # arithmetic is the operative ceiling.
+    # woofer cap -8.0, sensitivity delta 25.2 dB -> -33.2.
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=None, sensitivities=_JTS3_SENSITIVITIES,
     )
@@ -338,8 +327,7 @@ def test_the_jts3_ceiling_is_derived():
         targets["tweeter"]["target_fingerprint"],
     )
     assert ceiling == pytest.approx(-33.2)
-    # The woofer itself is a low-frequency role: its own ceiling is untouched
-    # by the HF derivation.
+    # The HF derivation does not touch a low-frequency role.
     _woofer_band, woofer_ceiling = resolve_driver_excitation_ceilings(
         profile,
         targets["woofer"]["target_fingerprint"],
@@ -348,7 +336,6 @@ def test_the_jts3_ceiling_is_derived():
 
 
 def test_explicit_household_value_is_never_overridden():
-    # A typed value is always respected as-is, even with sensitivities declared.
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=-70, sensitivities=_JTS3_SENSITIVITIES,
     )
@@ -360,12 +347,8 @@ def test_explicit_household_value_is_never_overridden():
 
 
 def test_three_way_shaped_variant_takes_the_conservative_candidate():
-    # A 3-way (woofer/mid/tweeter): the tweeter's derived ceiling must be
-    # conservative across every declared low-frequency sibling, not just one.
-    # woofer cap -8, sens 83.3 -> derived -35 (abs ceiling, as in the 2-way
-    # case). mid cap -30, sens 100.0 -> derived = min(-30 - (108.5-100.0),
-    # -35) = min(-38.5, -35) = -38.5, the MORE conservative candidate, so it
-    # must win over the woofer's -35.
+    # The lowest over every low-frequency sibling: the woofer gives
+    # -8 - (108.5 - 83.3) = -33.2, the mid gives -30 - (108.5 - 100.0) = -38.5.
     _topology, profile, targets = _profile_and_targets(
         mode="active_3_way",
         woofer_peak=-8,
@@ -416,20 +399,15 @@ _JTS3_TWEETER = {"hard_band": [1600, 20_000], "measurement_band": [2000, 18_000]
 
 
 def test_hf_sweep_floor_follows_the_declared_hard_band():
-    # The tweeter is swept from its declared HARD floor, not its narrower
-    # declared analysis window.
     _topology, profile, targets = _profile_and_targets(**_JTS3_TWEETER)
     band, _cap = resolve_driver_excitation_ceilings(
         profile, targets["tweeter"]["target_fingerprint"],
     )
-    # Follows hard_band[0], NOT measurement_band[0] (2000) and not a literal.
+    # The hard floor, not the floor of the measurement band (2000).
     assert band.lower_hz == pytest.approx(1600.0)
 
 
 def test_the_widened_floor_never_reaches_below_the_declared_hard_band():
-    # The widening swaps WHICH declared floor binds;
-    # it never removes the hard band as the absolute floor. A declaration whose
-    # hard floor sits above its analysis floor is still held at the hard floor.
     _topology, profile, targets = _profile_and_targets(
         hard_band=[2500, 20_000], measurement_band=[2500, 18_000],
         tweeter_low_limit_hz=2500.0,
@@ -441,8 +419,8 @@ def test_the_widened_floor_never_reaches_below_the_declared_hard_band():
 
 
 def test_the_widened_floor_is_announced_when_it_moves(caplog):
-    # Observability: an operator triaging a hardware session can see that this
-    # driver was deliberately excited below its declared analysis window.
+    # An operator must see that this driver was excited below its declared analysis
+    # window.
     _topology, profile, targets = _profile_and_targets(**_JTS3_TWEETER)
     with caplog.at_level(logging.INFO):
         resolve_driver_excitation_ceilings(
@@ -470,12 +448,8 @@ def test_hard_band_widening_event_excludes_low_frequency_roles_and_unchanged_flo
     )
 
 
-# --- resolve_driver_measurement_band_hz (flat-linearization plan PR-4) ------
-#
-# The declared measurement_band_hz itself, separate from
-# resolve_driver_excitation_ceilings' derived excitation ceiling — PR-4's
-# contract-derived echo/null analysis band needs the declared analysis
-# WINDOW, which that function reads and validates but does not return.
+# The echo/null analysis needs the declared WINDOW, which
+# resolve_driver_excitation_ceilings validates but does not return.
 
 
 def test_resolve_driver_measurement_band_hz_returns_the_declared_window():
@@ -489,10 +463,7 @@ def test_resolve_driver_measurement_band_hz_returns_the_declared_window():
 
 
 def test_resolve_driver_measurement_band_hz_differs_from_the_excitation_ceiling():
-    # The exact case resolve_driver_excitation_ceilings' own docstring names:
-    # a tweeter whose measurement band tops out below its hard band. The
-    # excitation ceiling's upper edge is the WIDER hard-band/global-ceiling
-    # figure; the measurement band is the declared window itself.
+    # The excitation ceiling goes up to the WIDER hard band.
     _topology, profile, targets = _profile_and_targets(
         hard_band=[1600, 20_000], measurement_band=[2000, 18_000],
     )
