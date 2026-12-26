@@ -5,7 +5,6 @@
 import { aliasGlobals, flatten, h, loadEsm } from "./_loader.mjs";
 import { installFixedDocument } from "./_dom.mjs";
 
-const { toggleScanRequest } = await loadEsm(process.argv[2]);
 const {
   applyDeviceEvent,
   bindDeviceMutationStream,
@@ -16,7 +15,7 @@ const {
   recoverUnknownDeviceMutation,
   submitDeviceMutation,
   visibleDeviceRows,
-} = await loadEsm(process.argv[3], {
+} = await loadEsm(process.argv[2], {
   stripImports: true,
   guardNoImports: true,
   truncateBefore: "// -------- pair flow --------",
@@ -35,89 +34,6 @@ const {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
-}
-
-function harness(overrides = {}) {
-  const intents = [];
-  const alerts = [];
-  const posts = [];
-  const deferred = [];
-  let renders = 0;
-  let refreshes = 0;
-  const config = {
-    discovering: false,
-    setIntentUntil(value) { intents.push(value); },
-    render() { renders += 1; },
-    async postScan(action) { posts.push(action); },
-    async refreshState() { refreshes += 1; },
-    async showAlert(message) { alerts.push(message); },
-    now: () => 1000,
-    defer(callback, delay) { deferred.push({ callback, delay }); },
-    ...overrides,
-  };
-  return {
-    config,
-    intents,
-    alerts,
-    posts,
-    deferred,
-    get renders() { return renders; },
-    get refreshes() { return refreshes; },
-  };
-}
-
-{
-  const h = harness();
-  const ok = await toggleScanRequest(h.config);
-  assert(ok === true, "successful start should report success");
-  assert(JSON.stringify(h.intents) === JSON.stringify([4000]),
-    "start should set the bounded optimistic intent");
-  assert(JSON.stringify(h.posts) === JSON.stringify(["start"]),
-    "start action drifted");
-  assert(h.renders === 1, "start should render optimistic state once");
-  assert(h.deferred.length === 1 && h.deferred[0].delay === 200,
-    "success should schedule the state refresh");
-  await h.deferred[0].callback();
-  assert(h.refreshes === 1, "deferred success refresh did not run");
-}
-
-{
-  const error = new Error("controller I/O failure");
-  error.status = 502;
-  const h = harness({
-    async postScan(action) {
-      h.posts.push(action);
-      throw error;
-    },
-  });
-  const ok = await toggleScanRequest(h.config);
-  assert(ok === false, "HTTP failure should report failure");
-  assert(JSON.stringify(h.intents) === JSON.stringify([4000, 0]),
-    "HTTP failure should clear optimistic intent");
-  assert(h.renders === 2, "HTTP failure should render restored state");
-  assert(h.alerts[0] === "Bluetooth scan failed: controller I/O failure",
-    "HTTP failure detail was not surfaced");
-  assert(h.refreshes === 1 && h.deferred.length === 0,
-    "HTTP failure should refresh immediately without a delayed refresh");
-}
-
-{
-  const h = harness({
-    discovering: true,
-    async postScan(action) {
-      h.posts.push(action);
-      throw new TypeError("offline");
-    },
-  });
-  const ok = await toggleScanRequest(h.config);
-  assert(ok === false, "network failure should report failure");
-  assert(JSON.stringify(h.posts) === JSON.stringify(["stop"]),
-    "discovering state should request stop");
-  assert(JSON.stringify(h.intents) === JSON.stringify([0, 0]),
-    "network failure should leave no optimistic intent");
-  assert(h.alerts[0] === "Network error talking to the Bluetooth backend.",
-    "network failure copy drifted");
-  assert(h.refreshes === 1, "network failure should refresh current state");
 }
 
 {
@@ -334,12 +250,17 @@ async function openPage() {
   const elements = installFixedDocument([
     "sw-power", "sw-disc", "bt-hint", "scan-btn", "paired-list", "other-list",
   ], { addEventListener(event, fn) { listeners[event] = fn; } });
-  const page = { elements, listeners, sources: [], timers: [], posts: [] };
+  const page = { elements, listeners, sources: [], timers: [], posts: [], alerts: [] };
   Object.assign(globalThis, {
     __h: h,
     __appendChildren() {},
     __cssIdSafe: String,
-    __postJSON: async (path, body) => { page.posts.push([path, body]); return {}; },
+    __postJSON: async (path, body) => {
+      page.posts.push([path, body]);
+      if (page.refusal) throw page.refusal;
+      return {};
+    },
+    __jtsAlert: async (message) => { page.alerts.push(message); },
     __startPolling: () => () => {},
     __getJSON: async () => ({powered: true, desired: true}),
     __setTimeout: (fn) => page.timers.push(fn),
@@ -348,21 +269,21 @@ async function openPage() {
       close() {}
     },
   });
-  const loaded = await loadEsm(process.argv[3], {
+  const loaded = await loadEsm(process.argv[2], {
     stripImports: true,
     guardNoImports: true,
     prelude: aliasGlobals([
-      "h", "appendChildren", "cssIdSafe", "postJSON", "startPolling", "getJSON",
+      "h", "appendChildren", "cssIdSafe", "postJSON", "jtsAlert", "startPolling", "getJSON",
       "setTimeout", "EventSource",
     // Node caches a module by its text, and each page needs a fresh one.
     ]) + `// page ${pagesOpened += 1}\n`,
     truncateBefore: "// -------- bootstrap --------",
-    exportNames: ["applyDeviceEvent", "devices", "renderDevices", "startPair"],
+    exportNames: ["applyDeviceEvent", "devices", "fetchState", "renderDevices", "startPair"],
   });
   const text = (node) => (node && node.children
     ? flatten(node.children).map(text).join(" ") : String(node));
   page.nearby = () => text(elements.get("other-list"));
-  return { ...page, ...loaded };
+  return Object.assign(page, loaded);
 }
 
 {
@@ -404,6 +325,24 @@ async function openPage() {
   listeners.click({target: pairButton(phone.address), detail: 1});
   assert(posts.length === 1 && posts[0][1].mac === phone.address,
     "the tap did not pair the device under the finger");
+}
+
+{
+  // The button shows a scan before the server confirms it, and a refusal takes that back.
+  const page = await openPage();
+  await page.fetchState();
+  const scan = page.elements.get("scan-btn");
+  await scan.click();
+  assert(scan.classList.contains("scanning"), "a started scan does not show");
+  await scan.click();
+  assert(!scan.classList.contains("scanning"), "a stopped scan still shows");
+  page.refusal = Object.assign(new Error("controller I/O failure"), { status: 502 });
+  await scan.click();
+  assert(!scan.classList.contains("scanning"), "a refused scan still shows");
+  assert(JSON.stringify(page.posts.map(([, body]) => body.action))
+    === JSON.stringify(["start", "stop", "start"]), "the wrong scan action was sent");
+  assert(page.alerts.length === 1 && page.alerts[0].includes(page.refusal.message),
+    "the reason for the refused scan did not show");
 }
 
 console.log(JSON.stringify({ ok: true }));

@@ -14,7 +14,6 @@ import pytest
 from jasper.web import bluetooth_setup
 
 _MODULE_JS = Path("deploy/assets/bluetooth/js/main.js")
-_SCAN_JS = Path("deploy/assets/bluetooth/js/scan.js")
 _SCAN_HARNESS = Path("tests/js/bluetooth_scan_test.mjs")
 _NODE = shutil.which("node")
 
@@ -35,7 +34,7 @@ def test_landing_html_uses_semantic_switches_and_csrf_meta():
 @pytest.mark.skipif(_NODE is None, reason="node not on PATH")
 def test_bluetooth_browser_modules_handle_scan_and_device_action_states():
     proc = subprocess.run(
-        [_NODE, str(_SCAN_HARNESS), str(_SCAN_JS), str(_MODULE_JS)],
+        [_NODE, str(_SCAN_HARNESS), str(_MODULE_JS)],
         capture_output=True,
         text=True,
         timeout=30,

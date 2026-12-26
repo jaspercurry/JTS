@@ -12,7 +12,6 @@ import { getJSON, jsonHeaders, postJSON, startPolling } from "/assets/shared/js/
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
-import { toggleScanRequest } from "./scan.js";
 
 let state = {
   desired: false,
@@ -260,15 +259,15 @@ async function toggleDisc() {
 
 async function toggleScan() {
   if (!beginMutation()) return;
+  const stop = state.discovering || Date.now() < scanIntentUntil;
+  scanIntentUntil = stop ? 0 : Date.now() + 3000;
+  renderToggles();
   try {
-    return await toggleScanRequest({
-      discovering: !!state.discovering || Date.now() < scanIntentUntil,
-      setIntentUntil(value) { scanIntentUntil = value; },
-      render: renderToggles,
-      postScan(action) { return postJSON('scan', {action}); },
-      refreshState() {},
-      showAlert: jtsAlert,
-    });
+    await postJSON('scan', {action: stop ? 'stop' : 'start'});
+  } catch (e) {
+    scanIntentUntil = 0;
+    renderToggles();
+    await jtsAlert(failureText('Bluetooth scan', e));
   } finally {
     await finishMutation();
   }
