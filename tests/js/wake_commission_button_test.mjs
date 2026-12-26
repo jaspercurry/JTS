@@ -114,6 +114,19 @@ assert.equal(confirmCalls, 2);
 assert.equal(posts.length, 1);
 assert.equal(posts[0].path, "/aec/commission");
 
+// --- an open source picker lives through a poll -----------------------------
+const source = (labels) => ({ usb_mic: { source_selection: {
+  requested: "raw0", choices: labels.map((label, i) => ({ value: `raw${i}`, label })),
+} } });
+const select = node("usb-mic-leg-select");
+applyState(source(["Raw"]));
+const [shown] = select.children;
+applyState(source(["Raw"]));
+assert.equal(select.children[0], shown);
+applyState(source(["Raw", "Clean"]));
+assert.deepEqual(select.children.map((option) => option.textContent), ["Raw", "Clean"]);
+assert.equal(select.value, "raw0");
+
 const toggle = node("usb-mic-toggle");
 for (const fails of [false, true]) {
   let resolve, reject;
