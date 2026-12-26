@@ -47,16 +47,9 @@ def _driver_map(
         if not isinstance(role, str) or not role:
             continue
         if role in drivers:
-            issues.append(
-                _issue(
-                    "warning",
-                    "duplicate_driver_research_role",
-                    (
-                        f"multiple driver research entries were provided for {role}; "
-                        "using the first"
-                    ),
-                )
-            )
+            issues.append(_issue("warning", "duplicate_driver_research_role",
+                f"multiple driver research entries were provided for {role}; "
+                "using the first"))
             continue
         drivers[role] = driver
     return drivers, issues
@@ -128,44 +121,24 @@ def _build_crossover(
     lower_driver = drivers.get(lower_role)
     upper_driver = drivers.get(upper_role)
     if lower_driver is None:
-        issues.append(
-            _issue(
-                "blocker",
-                "lower_driver_research_missing",
-                f'The {lower_role} has no values. Load its research, or type them in "2. Driver details".',
-            )
-        )
+        issues.append(_issue("blocker", "lower_driver_research_missing",
+            f'The {lower_role} has no values. Load its research, or type them in "2. Driver details".'))
     if upper_driver is None:
-        issues.append(
-            _issue(
-                "blocker",
-                "upper_driver_research_missing",
-                f'The {upper_role} has no values. Load its research, or type them in "2. Driver details".',
-            )
-        )
+        issues.append(_issue("blocker", "upper_driver_research_missing",
+            f'The {upper_role} has no values. Load its research, or type them in "2. Driver details".'))
 
     candidate = candidates.get(frozenset((lower_role, upper_role)))
     candidate_frequency = (
         _finite_positive(candidate.get("frequency_hz")) if candidate else None
     )
     if candidate is None:
-        issues.append(
-            _issue(
-                "blocker",
-                "crossover_candidate_missing",
-                f"The research gave no crossover for {lower_role} / {upper_role}. "
-                "Ask the research assistant for one, then paste the result again.",
-            )
-        )
+        issues.append(_issue("blocker", "crossover_candidate_missing",
+            f"The research gave no crossover for {lower_role} / {upper_role}. "
+            "Ask the research assistant for one, then paste the result again."))
     elif candidate_frequency is None:
-        issues.append(
-            _issue(
-                "blocker",
-                "crossover_candidate_frequency_missing",
-                f"The crossover for {lower_role} / {upper_role} has no frequency. "
-                "Ask the research assistant for one, then paste the result again.",
-            )
-        )
+        issues.append(_issue("blocker", "crossover_candidate_frequency_missing",
+            f"The crossover for {lower_role} / {upper_role} has no frequency. "
+            "Ask the research assistant for one, then paste the result again."))
 
     proposed_frequency = candidate_frequency
     # Preview stays advisory, but a silent "ready" on a design the apply gate must refuse is a dishonest green, so the
@@ -179,14 +152,9 @@ def _build_crossover(
         highpass_hz=proposed_frequency,
         floor_hz=protection_floor,
     ):
-        issues.append(
-            _issue(
-                "warning",
-                "crossover_below_declared_protection_floor",
-                f"This crossover of {format_protection_hz(proposed_frequency)} is below the {upper_role}'s minimum "
-                f"crossover of {format_protection_hz(protection_floor)}, so the speaker will refuse it.",
-            )
-        )
+        issues.append(_issue("warning", "crossover_below_declared_protection_floor",
+            f"This crossover of {format_protection_hz(proposed_frequency)} is below the {upper_role}'s minimum "
+            f"crossover of {format_protection_hz(protection_floor)}, so the speaker will refuse it."))
     # Disclose, never refuse (#2603): a declared low limit BELOW its style's class default is legal and wins. Never
     # fires for a defaulted limit.
     upper_style = _driver_style_for_role(topology, upper_role)
@@ -202,59 +170,33 @@ def _build_crossover(
         and style_default_hz is not None
         and upper_limit.frequency_hz < style_default_hz
     ):
-        issues.append(
-            _issue(
-                "warning",
-                "low_limit_below_style_default",
-                f"JTS cannot check the {upper_role}'s minimum crossover of "
-                f"{format_protection_hz(upper_limit.frequency_hz)} without its type. {CHOOSE_TWEETER_TYPE}"
-                if upper_style is None else
-                f"The {upper_role}'s minimum crossover of {format_protection_hz(upper_limit.frequency_hz)} is below "
-                f"the {format_protection_hz(style_default_hz)} default for its type. "
-                "Check that it is the maker's published figure.",
-            )
-        )
+        issues.append(_issue("warning", "low_limit_below_style_default",
+            f"JTS cannot check the {upper_role}'s minimum crossover of "
+            f"{format_protection_hz(upper_limit.frequency_hz)} without its type. {CHOOSE_TWEETER_TYPE}"
+            if upper_style is None else
+            f"The {upper_role}'s minimum crossover of {format_protection_hz(upper_limit.frequency_hz)} is below "
+            f"the {format_protection_hz(style_default_hz)} default for its type. "
+            "Check that it is the maker's published figure."))
     ceiling = _range_ceiling(lower_driver)
     if proposed_frequency is not None and ceiling is not None and proposed_frequency > ceiling:
-        issues.append(
-            _issue(
-                "warning",
-                "crossover_frequency_above_lower_driver_range",
-                f"This crossover is above the {lower_role}'s usable range, which ends at {round(ceiling)} Hz.",
-            )
-        )
+        issues.append(_issue("warning", "crossover_frequency_above_lower_driver_range",
+            f"This crossover is above the {lower_role}'s usable range, which ends at {round(ceiling)} Hz."))
 
     # The same number the round discloses against (``TopologyPrescription.recommended_slope_db_per_octave``).
     slope = _slope(candidate or {})
     if upper_role == "tweeter" and slope < PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE:
-        issues.append(
-            _issue(
-                "warning",
-                "tweeter_slope_below_recommended_floor",
-                "The crossover slope is below the "
-                f"{PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE:g} dB per octave recommended for a tweeter.",
-            )
-        )
+        issues.append(_issue("warning", "tweeter_slope_below_recommended_floor",
+            "The crossover slope is below the "
+            f"{PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE:g} dB per octave recommended for a tweeter."))
     confidence = str((candidate or {}).get("confidence") or "unknown")
     if confidence in {"low", "unknown"}:
-        issues.append(
-            _issue(
-                "warning",
-                "crossover_candidate_low_confidence",
-                f"{lower_role}/{upper_role} crossover confidence is {confidence}",
-            )
-        )
+        issues.append(_issue("warning", "crossover_candidate_low_confidence",
+            f"{lower_role}/{upper_role} crossover confidence is {confidence}"))
     warnings = (candidate or {}).get("warnings", [])
     if isinstance(warnings, list):
         for warning in warnings[:4]:
             if isinstance(warning, str) and warning.strip():
-                issues.append(
-                    _issue(
-                        "warning",
-                        "research_candidate_warning",
-                        " ".join(warning.split())[:240],
-                    )
-                )
+                issues.append(_issue("warning", "research_candidate_warning", " ".join(warning.split())[:240]))
 
     # The candidate's polarities describe ``candidate["between_roles"]`` in ITS order, which the frozenset lookup
     # above loses: realign to (lower_role, upper_role), or a reversed candidate would swap which driver gets inverted.
@@ -293,52 +235,24 @@ def build_crossover_preview(
     topology: OutputTopology | None = None
     topology_raw = _as_mapping(design_draft.get("topology"))
     if not topology_raw:
-        issues.append(
-            _issue(
-                "blocker",
-                "design_draft_topology_missing",
-                "design draft has no topology",
-            )
-        )
+        issues.append(_issue("blocker", "design_draft_topology_missing", "design draft has no topology"))
     else:
         try:
             topology = OutputTopology.from_mapping(topology_raw)
         except OutputTopologyError as exc:
-            issues.append(
-                _issue(
-                    "blocker",
-                    "design_draft_topology_invalid",
-                    f"saved topology is invalid: {exc}",
-                )
-            )
+            issues.append(_issue("blocker", "design_draft_topology_invalid", f"saved topology is invalid: {exc}"))
 
     draft_status = str(design_draft.get("status") or "unknown")
     if draft_status in {"not_saved", "unreadable"}:
-        issues.append(
-            _issue(
-                "blocker",
-                "design_draft_not_ready",
-                "save a readable speaker design draft for a crossover preview",
-            )
-        )
+        issues.append(_issue("blocker", "design_draft_not_ready",
+            "save a readable speaker design draft for a crossover preview"))
     elif draft_status == "needs_research":
-        issues.append(
-            _issue(
-                "blocker",
-                "design_draft_needs_research",
-                "driver research is required for a crossover preview",
-            )
-        )
+        issues.append(_issue("blocker", "design_draft_needs_research",
+            "driver research is required for a crossover preview"))
 
     design_inputs = _merged_design_inputs(design_draft)
     if design_inputs is None:
-        issues.append(
-            _issue(
-                "blocker",
-                "driver_research_missing",
-                "crossover settings are not saved",
-            )
-        )
+        issues.append(_issue("blocker", "driver_research_missing", "crossover settings are not saved"))
     primary_inputs = {"drivers": [driver for driver in (design_inputs or {}).get("drivers", [])
                                   if not str(driver.get("target_id", "")).endswith(":rear")]}
     drivers, driver_issues = _driver_map(primary_inputs)
@@ -362,13 +276,8 @@ def build_crossover_preview(
     if topology is not None:
         for blocker in topology.evaluation().get("blockers", []):
             if isinstance(blocker, Mapping):
-                issues.append(
-                    _issue(
-                        "blocker",
-                        str(blocker.get("code") or "output_topology_blocker"),
-                        str(blocker.get("message") or "output topology is blocked"),
-                    )
-                )
+                issues.append(_issue("blocker", str(blocker.get("code") or "output_topology_blocker"),
+                    str(blocker.get("message") or "output topology is blocked")))
         for group in topology.speaker_groups:
             pairs = ADJACENT_PAIRS_BY_MAIN_MODE.get(group.mode, ())
             if not pairs:
@@ -401,13 +310,8 @@ def build_crossover_preview(
             })
 
     if topology is not None and active_crossover_count == 0:
-        issues.append(
-            _issue(
-                "warning",
-                "active_crossover_not_applicable",
-                "saved output topology has no active 2-way or 3-way speaker groups",
-            )
-        )
+        issues.append(_issue("warning", "active_crossover_not_applicable",
+            "saved output topology has no active 2-way or 3-way speaker groups"))
 
     crossover_issues = [
         issue
