@@ -91,9 +91,8 @@ pub struct Config {
 
     pub period_frames: u32,
 
-    /// ALSA input buffer in frames, the burst margin of each renderer lane. The default
-    /// 4096 ≈ 85 ms absorbs the observed WiFi A-MPDU AirPlay burst gaps without input
-    /// xruns.
+    /// ALSA input buffer in frames, for each renderer lane. It must hold the catch-up
+    /// high-water of the mixer, or a stall of the audio thread ends in an xrun.
     pub input_buffer_frames: u32,
 
     pub control_socket_path: String,
