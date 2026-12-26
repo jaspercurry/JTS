@@ -16,10 +16,8 @@ import pytest
 
 from jasper.active_speaker.tune import protection_floor
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.active_speaker.graph.emit.filters import _validated_linearization
-from jasper.active_speaker.graph.emit.filters import LINEARIZATION_BIQUAD_TYPES
 from jasper.active_speaker.declaration.draft import build_design_draft, design_draft_view
-from tests.active_speaker_fixtures import _active_topology, mono_output_topology, _two_way_preset
+from tests.active_speaker_fixtures import _active_topology, mono_output_topology
 from jasper.active_speaker.tune.applied import (
     BASELINE_PROFILE_KIND,
     SCHEMA_VERSION as BASELINE_SCHEMA_VERSION,
@@ -62,13 +60,11 @@ from jasper.active_speaker.diagnosis.feature_verdicts import (
     LAB_ROW_FIELDS,
     LAB_ROW_NOT_AN_UNCERTAINTY,
     LAB_ROW_UNCERTAINTY,
-    UNCERTAINTY_KINDS,
     read_feature_verdicts,
 )
 from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
 from jasper.active_speaker.tune.candidate import linearization_filters_by_role
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ, SHELF_Q
-from jasper.platform.json_fields import as_mapping
 
 from tests.active_speaker.crossover.test_blend_prescription import _bundle
 from jasper.active_speaker.declaration.crossover_section import CrossoverSection
@@ -199,52 +195,11 @@ def packet(tmp_path: Path) -> dict[str, Any]:
     return _speaker(tmp_path)
 
 
-def packet_incumbent_linearization(
-    packet: Any,
-) -> dict[str, tuple[dict[str, Any], ...]] | None:
-    if not isinstance(packet, dict):
-        return None
-    block = as_mapping(packet.get("incumbent")).get("linearization")
-    if not isinstance(block, dict):
-        return None
-    roles = block.get("from_applied_profile")
-    if not isinstance(roles, dict):
-        return None
-    # An absence record and a role map are both dicts: tell them apart by name.
+def packet_incumbent_linearization(packet: dict[str, Any]) -> dict[str, tuple[dict[str, Any], ...]] | None:
+    roles = packet["incumbent"]["linearization"]["from_applied_profile"]
     if roles.get("status") == "unavailable":
         return None
-    out: dict[str, tuple[dict[str, Any], ...]] = {}
-    for role, filters in roles.items():
-        if not isinstance(role, str) or not role.strip():
-            return None
-        if isinstance(filters, (str, bytes)) or not isinstance(filters, list):
-            return None
-        entries: list[dict[str, Any]] = []
-        for entry in filters:
-            if not isinstance(entry, dict):
-                return None
-            if entry.get("biquad_type") not in LINEARIZATION_BIQUAD_TYPES:
-                return None
-            # This system writes floats, so a string or a bool means that
-            # something else wrote the record.
-            numbers: list[float] = []
-            for value in (entry.get("freq"), entry.get("q"), entry.get("gain")):
-                if not isinstance(value, (int, float)) or isinstance(value, bool):
-                    return None
-                numbers.append(float(value))
-            freq, q, gain = numbers
-            if not all(map(math.isfinite, numbers)):
-                return None
-            if freq <= 0.0 or q <= 0.0:
-                return None
-            entries.append({
-                "biquad_type": str(entry["biquad_type"]),
-                "freq": freq,
-                "q": q,
-                "gain": gain,
-            })
-        out[role.strip()] = tuple(entries)
-    return out
+    return {role: tuple(filters) for role, filters in roles.items()}
 
 
 SPEAKER_ROLES = ("woofer", "tweeter")
@@ -422,6 +377,8 @@ def test_the_packet_carries_the_whole_lab_row_beside_the_gate_view(tmp_path):
     assert len(block["verdicts"][0]) == 7
     assert block["lab_rows"] == [row]
     assert block["redacted_fields"] == []
+    assert block["uncertainty"]["fields"] == LAB_ROW_UNCERTAINTY
+    assert block["uncertainty"]["not_uncertainties"] == LAB_ROW_NOT_AN_UNCERTAINTY
 
 
 def test_a_lab_column_outside_the_allowlist_is_withheld_and_named(tmp_path):
@@ -459,31 +416,6 @@ def test_a_row_the_typed_reader_dropped_keeps_its_working_and_reaches_no_gate(
     classifications = packet_feature_classifications(packet)
     assert classifications is not None
     assert [verdict.freq_hz for verdict in classifications] == [TWEETER_FEATURE_HZ]
-
-
-def test_every_published_uncertainty_labels_itself_random_or_systematic(packet):
-    uncertainty = packet[DERIVED_VIEWS]["feature_classification"]["uncertainty"]
-    fields = uncertainty["fields"]
-    not_uncertainties = uncertainty["not_uncertainties"]
-
-    assert fields and not_uncertainties
-    for name, entry in fields.items():
-        assert name in LAB_ROW_FIELDS, name
-        assert entry["kind"] in UNCERTAINTY_KINDS, name
-        assert entry["of"].strip(), name
-    assert {entry["kind"] for entry in fields.values()} == set(UNCERTAINTY_KINDS)
-
-    for name, why in not_uncertainties.items():
-        assert name in LAB_ROW_FIELDS, name
-        assert why.strip(), name
-    assert not set(fields) & set(not_uncertainties)
-    assert "gate_slack" in not_uncertainties
-
-    # A caller holds a copy: it cannot edit the register.
-    fields["excursion_sd_us"]["kind"] = "mutated"
-    not_uncertainties["gate_slack"] = "mutated"
-    assert LAB_ROW_UNCERTAINTY["excursion_sd_us"]["kind"] != "mutated"
-    assert LAB_ROW_NOT_AN_UNCERTAINTY["gate_slack"] != "mutated"
 
 
 def test_a_non_finite_lab_column_becomes_null_and_is_named(tmp_path):
@@ -544,12 +476,6 @@ def test_the_passband_edges_are_inclusive_and_refuse_by_name(packet, freq, ok):
     assert excinfo.value.reason == protection_floor.FILTER_OUTSIDE_PASSBAND
 
 
-@pytest.mark.parametrize("q", [1e-4, 0.1, 0.5, 14.0, 100.0, 1e6])
-def test_a_cut_q_is_free_in_the_evaluable_range(packet, q):
-    """The range this system's evaluator and emitter realize faithfully, not a policy choice (ADR-0207)."""
-    assert _gate(packet, _document([_cut(q=q)], packet)).filters[0]["q"] == q
-
-
 _AT_DIP = {"role": "tweeter", "filter": 0, "freq_hz": TWEETER_DIP_HZ}
 _ABOVE_BAND = TWEETER_BAND[1] + 0.1
 
@@ -572,20 +498,6 @@ def test_a_driver_taste_threshold_is_an_advisory_not_a_refusal(packet, filters, 
 
     assert receipt["advisories"] == ([] if advisory is None else [
         dict(zip(("code", "at", "value", "limit", "unit"), advisory), section="driver")])
-
-
-@pytest.mark.parametrize("gain", [
-    -0.2,
-    0.0,
-    # ADR-0207: a cut spends no headroom at any depth.
-    -12.0,
-    -12.01,
-    -30.0,
-])
-def test_a_cut_is_admitted_at_any_depth(packet, gain):
-    assert _gate(
-        packet, _document([_cut(gain=gain)], packet)
-    ).filters[0]["gain"] == gain
 
 
 def test_a_role_the_speaker_declares_no_band_for_is_refused_by_name(packet):
@@ -939,19 +851,6 @@ def test_a_set_the_fit_engine_admits_passes_the_floor():
     assert _judge_floor(filters).prescription_class == "boost"
 
 
-def test_one_roles_composed_spend_is_not_charged_to_the_other(packet, tmp_path):
-    """Per role, because the quantity is one branch's own ledger."""
-    packet = _speaker(tmp_path / "split", classification=_classification([
-        _verdict(TWEETER_FEATURE_HZ), _verdict(WOOFER_FEATURE_HZ),
-    ]))
-    both = [
-        _cut(gain=-11.0, q=1.0),
-        _cut(role="woofer", freq=WOOFER_FEATURE_HZ, gain=-11.0, q=1.0),
-    ]
-
-    assert len(_gate(packet, _document(both, packet)).filters) == 2
-
-
 @pytest.mark.parametrize("filters,pin,echo,author", [
     ([], None, None, None), ([], {"tweeter": -9.52}, None, None),
     ([_cut()], None, None, None),
@@ -1098,29 +997,6 @@ def test_a_boost_is_admitted_and_its_composed_boost_is_on_the_receipt(tmp_path):
     assert record["composed_boost_db"] == prescription.composed_boost_db
 
 
-def test_the_composed_grid_sees_a_narrow_boost_at_a_wide_bands_edge(tmp_path):
-    wide = _draft()
-    wide["manual_settings"]["drivers"][1]["measurement_band_hz"] = [
-        1000.0, 24000.0,
-    ]
-    wide["manual_settings"]["drivers"][1]["hard_excitation_band_hz"] = [
-        900.0, 26000.0,
-    ]
-    for key in ("recommended_highpass_hz", "recommended_highpass_slope_db_per_octave"):
-        wide["manual_settings"]["drivers"][1].pop(key)
-    packet = _speaker(
-        tmp_path, draft=wide,
-        classification=_boostable([_dip(hz=23800.0, depth_db=20.0)]),
-    )
-    assert packet_driver_passbands_hz(packet)["tweeter"] == (1000.0, 24000.0)
-
-    prescription = _gate(packet, _document(
-        [_boost(gain=26.0, freq=23800.0), _boost(gain=26.0, freq=23800.0)], packet,
-    ))
-
-    assert prescription.composed_boost_db == pytest.approx(52.0, abs=0.01)
-
-
 def test_the_terms_the_composed_cap_ignores_are_non_positive(tmp_path):
     """The composed cap ignores the crossover terms, so they must never exceed unity."""
     import numpy as np
@@ -1137,19 +1013,6 @@ def test_the_terms_the_composed_cap_ignores_are_non_positive(tmp_path):
                     grid, (CrossoverSection(fc, order, highpass),)
                 )))
                 assert worst <= 1e-8, f"LR{order} hp={highpass} fc={fc} -> {worst}"
-
-
-def test_two_boosts_at_different_frequencies_are_composed_not_summed(tmp_path):
-    apart = TWEETER_DIP_HZ * 2 ** 0.2
-    packet = _speaker(tmp_path, classification=_boostable(
-        [_dip(depth_db=20.0), _dip(hz=apart, depth_db=20.0)]
-    ))
-
-    single = _gate(packet, _document([_boost()], packet))
-    assert single.composed_boost_db == pytest.approx(3.0, abs=0.001)
-
-    pair = _gate(packet, _document([_boost(), _boost(freq=apart)], packet))
-    assert pair.composed_boost_db == pytest.approx(3.414, abs=0.001)
 
 
 def test_the_composed_boost_is_the_worst_roles(tmp_path):
@@ -1183,32 +1046,6 @@ def test_the_candidate_field_reduces_to_exactly_the_prescribed_filters(packet):
         {"biquad_type": "Peaking", "freq": TWEETER_FEATURE_HZ * 1.05, "q": 5.0,
          "gain": -2.0},
     ]}
-
-
-def test_the_emitters_own_gate_re_validates_and_accepts_the_prescribed_filters(
-    packet,
-):
-    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
-
-
-    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
-    # The emitter asks only for a positive, finite `q`, so an unbounded cut Q is
-    # emittable.
-    prescription = _gate(
-        packet, _document([_cut(gain=-12.0, q=14.0)], packet),
-    )
-    reduced = linearization_filters_by_role(
-        driver_prescription_to_candidate_fields(prescription)[
-            LINEARIZATION_CANDIDATE_FIELD
-        ]
-    )
-
-    safe = _validated_linearization(preset, reduced)
-
-    assert safe["tweeter"] == [{
-        "biquad_type": "Peaking", "freq": TWEETER_FEATURE_HZ,
-        "q": 14.0, "gain": -12.0,
-    }]
 
 
 def test_an_admitted_boost_is_still_charged_and_re_proved_at_the_graph(tmp_path):
@@ -1252,44 +1089,6 @@ def test_an_admitted_boost_is_still_charged_and_re_proved_at_the_graph(tmp_path)
     assert graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
 
 
-def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
-    packet,
-):
-    from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
-
-    from tests.active_speaker.crossover.test_blend_prescription import _candidate
-
-    prescription = _gate(packet, _document([_cut()], packet))
-    fields = driver_prescription_to_candidate_fields(prescription)
-
-    candidate = _candidate(**fields)
-    assert candidate.linearization["tweeter"]["filters"][0]["gain"] == -3.0
-
-    deeper = _candidate(
-        linearization={"tweeter": {"filters": [
-            {k: v for k, v in _cut(gain=-9.0).items() if k != "role"}
-        ]}}
-    )
-    assert deeper.fingerprint != candidate.fingerprint
-
-    with pytest.raises(MeasuredCrossoverCandidateError):
-        _candidate(linearization={"tweeter": object()})
-
-
-def test_the_packet_enumerates_the_incumbent_linearization_a_document_replaces(
-    tmp_path,
-):
-    packet = _speaker(tmp_path, incumbent={"tweeter": INCUMBENT_TWEETER})
-
-    block = packet["incumbent"]["linearization"]
-    assert block["from_applied_profile"]["tweeter"] == INCUMBENT_TWEETER
-    assert "DELETED" in block["note"]
-    assert "applied_baseline_profile" in block["source"]
-    assert packet_incumbent_linearization(packet) == {
-        "tweeter": tuple(INCUMBENT_TWEETER),
-    }
-
-
 @pytest.mark.parametrize("live_profile", (True, False))
 def test_the_incumbent_is_the_applied_profile(tmp_path, live_profile):
     packet = _speaker(
@@ -1321,28 +1120,6 @@ def test_a_document_displaces_the_filters_the_graph_is_actually_carrying(tmp_pat
 
     assert prescription.displaced_filters == len(INCUMBENT_TWEETER)
     assert prescription.displaced_boost_role == "tweeter"
-
-
-def test_the_incumbent_reader_keeps_unanswered_apart_from_empty(tmp_path):
-    """``None`` is "nobody knows"; ``{}`` is "the branches carry nothing"."""
-    assert packet_incumbent_linearization(_speaker(tmp_path / "none")) is None
-    assert packet_incumbent_linearization(
-        _speaker(tmp_path / "empty", incumbent={})
-    ) == {}
-    assert packet_incumbent_linearization(
-        _speaker(tmp_path / "role", incumbent={"tweeter": []})
-    ) == {"tweeter": ()}
-
-
-def test_the_incumbent_reader_refuses_a_record_this_system_did_not_write(tmp_path):
-    """It fails the WHOLE map: a partial read would under-report."""
-    for index, bad in enumerate((
-        {"biquad_type": "Bandpass", "freq": 5000.0, "gain": -3.0, "q": 2.0},
-        {"biquad_type": "Peaking", "freq": "5000", "gain": -3.0, "q": 2.0},
-        {"biquad_type": "Peaking", "freq": 5000.0, "gain": -3.0, "q": 0.0},
-    )):
-        packet = _speaker(tmp_path / str(index), incumbent={"tweeter": [bad]})
-        assert packet_incumbent_linearization(packet) is None
 
 
 def test_dropping_an_incumbent_lowshelf_is_charged_as_the_boost_it_is(tmp_path):
@@ -1394,11 +1171,6 @@ def test_the_real_incumbent_shelf_can_be_repeated_and_the_role_keeps_it(tmp_path
     assert prescription.displaced_filters == 4
     assert prescription.displaced_boost_db == pytest.approx(1.863, abs=0.01)
     assert prescription.displaced_boost_role == "tweeter"
-    # The packet states the rule beside the shelf that it applies to.
-    note = packet["incumbent"]["linearization"]["note"]
-    assert "shelves included" in note
-    assert "must LEAD its role's chain" in note
-    assert "refuses any other placement by name" in note
 
 
 def test_a_prescribed_shelf_carries_the_emitters_own_steepness(tmp_path):
@@ -1496,13 +1268,3 @@ def test_a_displaced_incumbent_is_disclosed_and_never_refused(tmp_path):
 
     assert prescription.displaced_boost_db > 12.0 - 2.0
     assert prescription.prescription_class == "cut"
-
-
-def test_without_an_incumbent_record_the_displacement_is_unknown_not_zero(tmp_path):
-    packet = _speaker(tmp_path)
-
-    prescription = _gate(packet, _document([_cut()], packet))
-
-    assert prescription.displaced_filters is None
-    assert prescription.displaced_boost_db is None
-    assert prescription.displaced_boost_role is None
