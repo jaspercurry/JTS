@@ -12,8 +12,9 @@
 #      NOT change.
 #   3. JASPER_HOSTNAME in /etc/jasper/jasper.env, the *intended* identity.
 #
-# Without this file, a renamed speaker answers at jts-2.local, but the management
-# host-allowlist knows only names 1 and 3, so each page answers 403.
+# The management host-allowlist knows names 1 and 3 and the `<OS hostname>-<number>` names
+# of a collision by itself. It reads any other name that Avahi advertises from this file, and
+# the doctor reports a collision or a drift from it.
 #
 # The only writer of /var/lib/jasper/identity.env, which is written only on a change, to
 # spare the SD card. Each good run touches CHECKED_FILE; its mtime proves to the doctor that
@@ -169,8 +170,8 @@ fi
 VERBOSE=$CHANGED
 [[ "$REASON" == "manual" ]] && VERBOSE=1
 
-# A fixed .tmp name: a run that is killed leaves at most one file. The timer serializes the
-# runs, so there is no other writer. 0644: hostnames are not secret.
+# A fixed .tmp name: a run that is killed leaves at most one file. Two runs of the unit cannot
+# overlap. 0644: hostnames are not secret.
 if [[ "$CHANGED" == "1" ]]; then
     IDENTITY_DIR="$(dirname "$IDENTITY_FILE")"
     if ! mkdir -p "$IDENTITY_DIR" 2>/dev/null; then
