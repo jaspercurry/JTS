@@ -101,6 +101,9 @@ copy_install_sources() {
         "${REPO_DIR}/jasper" \
         "${REPO_DIR}/pyproject.toml" \
         "${INSTALL_DIR}/.staging/"
+    # The daemons' own users cannot write __pycache__ here, so without this
+    # they compile their whole import at every start.
+    python3 -m compileall -q "${INSTALL_DIR}/.staging/jasper"
 }
 
 # The EXIT trap calls this through _call_if_defined, which disarms errexit: the

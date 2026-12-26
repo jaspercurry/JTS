@@ -692,7 +692,7 @@ def _run_install_streambox_jasper(
         for name in _CHECKOUT_FILES:
             source = paths["repo"] / name
             source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_text("new source\n", encoding="utf-8")
+            source.write_text("new_source\n", encoding="utf-8")
         (paths["repo"] / "pyproject.toml").write_text(checkout, encoding="utf-8")
         (paths["repo"] / "deploy").mkdir()
         (paths["repo"] / "deploy/.requirements-streambox.txt").write_text(
@@ -884,7 +884,7 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         assert {p.name for p in install_dir.iterdir()} == {".venv", *_LIVE_ENTRIES}
         assert install_dir.joinpath("jasper/__init__.py").read_text(
             encoding="utf-8"
-        ) == "new source\n"
+        ) == "new_source\n"
         # Renaming onto a live directory would nest inside it; the entry is
         # replaced whole, which is what carries the checkout's deletions
         # through. The truncated copy a cut-off delete leaves is dropped, not
@@ -955,7 +955,9 @@ install_staged_dependencies() {{ exit 23; }}
         str(d.relative_to(staged)) for d in staged.joinpath("jasper").rglob("*")
         if d.is_dir()
     }
-    assert dirs == {"jasper/live", "jasper/skills", "jasper/skills/tool"}
+    assert dirs == {
+        "jasper/live", "jasper/live/__pycache__", "jasper/skills", "jasper/skills/tool",
+    }
 
 
 def test_a_failed_publish_rename_never_deletes_the_staging_tree(tmp_path: Path):
