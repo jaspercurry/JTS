@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from typing import Any, Mapping, TypedDict
+from typing import Any, Callable, Mapping, TypedDict
 
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.declaration import draft as declaration_draft
@@ -29,6 +29,8 @@ from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import load_output_topology, load_output_topology_strict
 from jasper.active_speaker.declaration.layout import build_speaker_layout, layout_choices
 from jasper.platform.json_fields import CodedFieldError, issue
+
+from . import sound_active_speaker
 
 
 class SpeakerSetupView(TypedDict):
@@ -127,14 +129,13 @@ def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any
     (ADR-0509); ``None`` when the speaker is not a cardioid."""
     from jasper.active_speaker.tune.rear_recipe import declared_rear  # lazy: numpy; sound_setup imports numpy-free
     from jasper.active_speaker.rounds.status import rear_basis_stale  # lazy: import cost
-    from .sound_active_speaker import _applied_rear_reason  # lazy: existing reader of the applied rear
 
     declared = declared_rear(topology)
     if declared is None:
         return None
     rear = ((profile or {}).get("recomposition_snapshot") or {}).get("rear_calibration") or {}
     return {
-        "applied": {"on": bool(rear) and not _applied_rear_reason(rear),
+        "applied": {"on": bool(rear) and not sound_active_speaker._applied_rear_reason(rear),
                     "source": (rear.get("basis") or {}).get("source"), "stale": rear_basis_stale(rear) is not None},
         "declared": {"on": is_available(declared),
                      "missing": [GEOMETRY_FIELDS[name] for name in (declared.get("detail") or {}).get("missing", ())]},
@@ -282,8 +283,6 @@ def load_setup_view() -> SpeakerSetupView:
 
 
 def save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
-    from .sound_active_speaker import _save_output_topology_payload  # lazy: existing topology operation owner
-
     topology = load_output_topology()
     prior = declaration_draft.load_design_draft(computed=False)
     inputs = declaration_draft.normalise_operator_inputs(raw.get("operator_inputs"))
@@ -295,7 +294,7 @@ def save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
             if channel.role == "tweeter" and target in styles and (styles[target] or None) != channel.driver_style:
                 channel_data["driver_style"] = styles[target] or None
     style_changed = changed != topology.to_dict()
-    result = _save_output_topology_payload({"output_topology": changed}) if style_changed else {}
+    result = save_layout({"output_topology": changed}) if style_changed else {}
     topology = load_output_topology() if style_changed else topology
     def models(values):
         return {(group.id, channel.role, channel.output_variant):
@@ -326,45 +325,37 @@ def import_research(raw: Mapping[str, Any]) -> None:
                                   manual_settings=prior.get("manual_settings"), operator_inputs=prior.get("operator_inputs"))
 
 
-def update_setup(path: str, raw: Mapping[str, Any], *, camilla_factory) -> dict[str, Any]:
-    from .sound_active_speaker import (  # lazy: HTTP adapters share existing operation owners
-        _save_output_topology_payload, _reset_output_topology_payload,
-        _active_speaker_baseline_profile_apply_payload,
-    )
+def save_layout(raw: Mapping[str, Any]) -> dict[str, Any]:
+    return sound_active_speaker._save_output_topology_payload(dict(raw))
 
-    result: dict[str, Any] = {}
-    if path == "/setup/layout":
-        return {"layout": preview_layout(raw)}
-    if path == "/setup/save-layout":
-        result = _save_output_topology_payload(dict(raw))
-    elif path == "/setup/details":
-        result = save_details(raw)
-    elif path == "/setup/research":
-        import_research(raw)
-    elif path == "/setup/geometry":
-        from jasper.audio_measurement.geometry import rig  # lazy: numpy; sound_setup imports numpy-free
 
-        # A form posts the fields a person changed, a cleared one as null; `jts-tune` can store others meanwhile.
-        stored = _geometry_view(load_output_topology())["values"]
-        try:
-            rig.DeclaredGeometry.from_dict({**stored, **raw}).save(rig.DEFAULT_PATH)
-        except rig.GeometryFieldError as exc:
-            if exc.limits is None:
-                raise
-            lowest, highest = (limit * (1000 if exc.field in MILLIMETRE_FIELDS else 1) for limit in exc.limits)
-            raise ValueError(f"{GEOMETRY_FIELDS[exc.field]} must be from {lowest:g} to {highest:g}.") from exc
-    elif path == "/setup/apply":
-        from jasper.active_speaker.tune.base import candidate_from_design_draft  # lazy: graph compilation
+def save_geometry(raw: Mapping[str, Any]) -> None:
+    from jasper.audio_measurement.geometry import rig  # lazy: numpy; sound_setup imports numpy-free
 
-        topology = load_output_topology()
-        candidate = candidate_from_design_draft(topology, declaration_draft.load_design_draft(topology=topology))
-        result = asyncio.run(_active_speaker_baseline_profile_apply_payload(candidate=candidate, camilla_factory=camilla_factory))
-    elif path == "/setup/reset":
-        from .correction_crossover_v2_state import reset_v2_journey_state  # lazy: import cost on the socket-activated sound host's start
+    # A form posts the fields a person changed, a cleared one as null; `jts-tune` can store others meanwhile.
+    stored = _geometry_view(load_output_topology())["values"]
+    try:
+        rig.DeclaredGeometry.from_dict({**stored, **raw}).save(rig.DEFAULT_PATH)
+    except rig.GeometryFieldError as exc:
+        if exc.limits is None:
+            raise
+        lowest, highest = (limit * (1000 if exc.field in MILLIMETRE_FIELDS else 1) for limit in exc.limits)
+        raise ValueError(f"{GEOMETRY_FIELDS[exc.field]} must be from {lowest:g} to {highest:g}.") from exc
 
-        result = _reset_output_topology_payload(raw)
-        # Else the measure page shows the old run's failure until a new run is staged.
-        reset_v2_journey_state()
-    else:
-        raise ValueError("Unknown setup operation")
-    return {"result": result, "setup": load_setup_view()}
+
+def apply_draft(camilla_factory: Callable[[], Any]) -> dict[str, Any]:
+    from jasper.active_speaker.tune.base import candidate_from_design_draft  # lazy: graph compilation
+
+    topology = load_output_topology()
+    candidate = candidate_from_design_draft(topology, declaration_draft.load_design_draft(topology=topology))
+    return asyncio.run(sound_active_speaker._active_speaker_baseline_profile_apply_payload(
+        candidate=candidate, camilla_factory=camilla_factory))
+
+
+def reset(raw: Mapping[str, Any]) -> dict[str, Any]:
+    from .correction_crossover_v2_state import reset_v2_journey_state  # lazy: import cost on the socket-activated sound host's start
+
+    result = sound_active_speaker._reset_output_topology_payload(raw)
+    # Else the measure page shows the old run's failure until a new run is staged.
+    reset_v2_journey_state()
+    return result

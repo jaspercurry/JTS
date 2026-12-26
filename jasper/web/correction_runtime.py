@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The measurement daemon's runtime floor: its one background asyncio loop and the
-sync-to-async bridge onto it, and the request-body and refusal shapes.
+sync-to-async bridge onto it, and the request-body and refusal shapes. jasper-web
+runs the volume-floor tone on a loop of its own from here.
 
 It imports none of the daemon's other modules, which keeps them acyclic.
 """

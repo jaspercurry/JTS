@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import pytest
@@ -14,24 +15,36 @@ from jasper.camilla import apply as dsp_apply
 from jasper.camilla.volume_owner import install_volume_owner
 from jasper.web import volume_floor_tone
 
+from ._async_wait import wait_until
 from ._log_events import event_field_maps
 from .volume_coordinator_fixtures import _FakeCamilla
 
 HOUSEHOLD_DB = -18.0
 
 
-class _SilentTone:
-    error = None
-    running = True
+class FakePlayer:
+    """The `aplay` child: it plays until it is terminated, or exits with ``exits``."""
 
-    def __init__(self, _wav_path, *, on_finish=None) -> None:
-        pass
+    started: list["FakePlayer"] = []
+    exits: int | None = None
 
-    def start(self) -> None:
-        pass
+    def __init__(self, _wav_path, **_streams) -> None:
+        self.returncode = self.exits
+        FakePlayer.started.append(self)
 
-    def stop(self) -> None:
-        pass
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.returncode = -15
+
+    def wait(self, timeout: float | None = None) -> int | None:
+        return self.returncode
+
+    @classmethod
+    def install(cls, monkeypatch) -> None:
+        monkeypatch.setattr(cls, "started", [])
+        monkeypatch.setattr(volume_floor_tone, "popen_correction_play", cls)
 
 
 @pytest.fixture
@@ -41,16 +54,13 @@ def audition(tmp_path, monkeypatch):
     camilla = _FakeCamilla(db=HOUSEHOLD_DB)
     carrier = CamillaCarrier(camilla=camilla)
     install_volume_owner(carrier.volume_owner)
-    session = volume_floor_tone.VolumeFloorToneSession()
-    session._writer_lock_dir = tmp_path
-    return session, camilla, carrier.volume_owner
+    FakePlayer.install(monkeypatch)
+    return volume_floor_tone.VolumeFloorToneSession(), camilla, carrier.volume_owner
 
 
 async def _start(session, camilla) -> dict:
     return await session.start_or_update(
-        {"volume_floor_db": -40.0},
-        camilla_factory=lambda: camilla,
-        runner_factory=_SilentTone,
+        {"volume_floor_db": -40.0}, camilla_factory=lambda: camilla,
     )
 
 
@@ -68,7 +78,7 @@ async def test_a_restore_whose_mute_write_fails_still_releases_the_claim(
     assert owner.declared_level_db() < HOUSEHOLD_DB
 
     camilla.mute_accepted = False
-    await session.stop(camilla_factory=lambda: camilla, reason="stop")
+    await session.stop(reason="stop")
 
     assert owner.declared_level_db() == pytest.approx(HOUSEHOLD_DB)
     assert await camilla.get_volume_db() == pytest.approx(HOUSEHOLD_DB)
@@ -91,18 +101,65 @@ async def test_a_start_whose_unmute_fails_fails_the_start(audition, caplog):
     ]
 
 
-async def test_an_update_that_fails_stops_the_tone(audition, caplog):
+async def test_a_stop_reaches_a_start_that_waits_for_the_last_restore(audition):
+    session, camilla, _owner = audition
+    await _start(session, camilla)
+    first_stop = asyncio.create_task(session.stop(reason="stop"))
+    waiting = asyncio.create_task(_start(session, camilla))
+    await asyncio.sleep(0)
+
+    await session.stop(reason="pagehide")
+
+    assert (await asyncio.wait_for(waiting, timeout=5.0))["status"] == "stopped"
+    assert (await first_stop)["status"] == "stopped"
+    assert len(FakePlayer.started) == 1
+    assert await camilla.get_volume_db() == pytest.approx(HOUSEHOLD_DB)
+
+
+async def test_a_cancelled_stop_does_not_cut_the_restore_short(audition):
+    """``run_async`` cancels a stop request that takes 60 s."""
+    session, camilla, _owner = audition
+    await _start(session, camilla)
+    stop = asyncio.create_task(session.stop(reason="stop"))
+    write_fader = camilla.set_volume_db
+
+    async def cancel_the_stop(db: float, *, best_effort: bool = False) -> bool:
+        stop.cancel()
+        await asyncio.sleep(0.01)
+        return await write_fader(db, best_effort=best_effort)
+
+    camilla.set_volume_db = cancel_the_stop
+    with pytest.raises(asyncio.CancelledError):
+        await stop
+
+    await wait_until(
+        lambda: flock_held(dsp_apply.CANONICAL_DSP_WRITER_LOCK_PATH, missing=False) is False,
+        timeout=5.0,
+    )
+    assert await camilla.get_volume_db() == pytest.approx(HOUSEHOLD_DB)
+
+
+@pytest.mark.parametrize("failure", ["refused", "cancelled"])
+async def test_an_update_that_fails_stops_the_tone(audition, caplog, failure: str):
+    """The page takes the failed request for a stop, and sends none."""
     session, camilla, owner = audition
     caplog.set_level(logging.INFO, logger="jasper")
     await _start(session, camilla)
-    camilla.mute_accepted = False
+    update = asyncio.create_task(session.start_or_update(
+        {"volume_floor_db": -30.0}, camilla_factory=lambda: camilla,
+    ))
+    if failure == "refused":
+        camilla.mute_accepted = False
+    else:
+        async def cancel_the_update(_muted: bool) -> None:
+            camilla.mute_hook = None
+            update.cancel()
+            await asyncio.sleep(0)
 
-    with pytest.raises(RuntimeError):
-        await session.start_or_update(
-            {"volume_floor_db": -30.0},
-            camilla_factory=lambda: camilla,
-            runner_factory=_SilentTone,
-        )
+        camilla.mute_hook = cancel_the_update
+
+    with pytest.raises(RuntimeError if failure == "refused" else asyncio.CancelledError):
+        await update
 
     assert owner.declared_level_db() == pytest.approx(HOUSEHOLD_DB)
     assert await camilla.get_volume_db() == pytest.approx(HOUSEHOLD_DB)
