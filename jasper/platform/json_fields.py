@@ -81,13 +81,17 @@ def as_float(value: Any) -> float | None:
         return None
 
 
+def utc_iso(epoch: float) -> str:
+    """The stamp artifacts carry, e.g. ``2026-09-07T12:34:56Z``."""
+    return time.strftime(_ISO_FORMAT, time.gmtime(epoch))
+
+
 def utc_now_iso() -> str:
-    """The wall-clock stamp artifacts carry, e.g. ``2026-09-07T12:34:56Z``."""
-    return time.strftime(_ISO_FORMAT, time.gmtime())
+    return utc_iso(time.time())
 
 
 def parse_utc_iso(text: str) -> int | None:
-    """Inverse of :func:`utc_now_iso`, or ``None`` when ``text`` isn't one."""
+    """Inverse of :func:`utc_iso`, or ``None`` when ``text`` isn't one."""
     try:
         return timegm(time.strptime(str(text), _ISO_FORMAT))
     except (TypeError, ValueError):
