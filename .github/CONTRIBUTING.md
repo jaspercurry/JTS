@@ -37,9 +37,7 @@ tools; see `pyproject.toml`). A bare `uv sync`
 installs only the `dev` group, so pytest would fail collection with
 missing-module errors. (uv has no `default-extras` setting to fold the
 extra into a bare sync, so the flag is explicit; a regression test pins
-it.) `scripts/test-fast` is
-the normal local iteration lane: it runs lint, last-failed tests, a
-changed-file pytest selection, and a small always-on guard set.
+it.) `scripts/test-fast` is the normal local iteration lane; see [Tests](#tests).
 
 Optional local fast checks are available through pre-commit:
 
@@ -121,7 +119,7 @@ blockers fixed before merge
 - **CI lanes.** `ci` is an always-reported aggregate that fails closed. It
   covers the lane that `scripts/ci-classify.py` selects: `docs` for a change of
   documents only, otherwise the full farm. That script owns the rule.
-- **Adding a test that reads a doc?** `tests/test_ci_classifier.py`'s docs
+- **Adding a test that reads a doc?** `tests/repo/test_ci_classifier.py`'s docs
   guard auto-discovers any test whose source names or globs a `*.md` path and
   fails until it is registered in `DOCS_TEST_FILES`. The guard is a subset
   assertion, so over-registering is safe. A reader that reaches a document
@@ -145,20 +143,29 @@ blockers fixed before merge
 [docs/testing-tooling.md](../docs/testing-tooling.md) lists the test and
 measurement tools by question. Read it before you write one.
 
+- **Where a test goes** — in the folder of `tests/` that has the name of its
+  package: `tests/<package>/`, and `tests/active_speaker/<step>/` for the tuning
+  engine. `tests/install/` holds the installer and deploy tests, and
+  `tests/repo/` the guards of the repository itself. Only shared helpers and
+  `conftest.py` stand directly in `tests/`; a `test_*.py` there fails.
 - **Fast local lane** (`scripts/test-fast`) — default for humans and AI
-  agents while iterating. Runs lint, last-failed tests, changed-file
-  pytest selection, and always-on guard tests.
+  agents while iterating. Runs `ruff`, `lint-imports`, the last-failed tests, a
+  small set of guards, and the tests of each changed file: for a module, the
+  tests that import it, the tests that have its name, and the tests in its
+  folder that reach it through a helper. A module without a test of its own gets
+  its whole folder. It is a selection, not the suite.
 - **Python merge lane** (`scripts/test-merge`) — required green before
   merge through the full `ci` lane. No SDK auth or network. Runs the
   `lint-imports` layers contract and then the lenient, baselined `mypy`
   gate (pyproject.toml config) as steps before pytest, then the
   hardware-free suite in parallel (paid `tests/voice_eval` is never collected
   by default). A call with arguments runs pytest alone.
-  Full CI's `pytest` job runs this lane in three shards, by file name.
+  Full CI's `pytest` job runs this lane in three shards. Each takes one of the
+  three slowest test files, and then every third file in path order.
 - **Static checks** — CI's `python policy` job runs `ruff check .`,
   `lint-imports`, `mypy` and `python3 scripts/docs-linkcheck.py` (a dead local
-  Markdown link fails) once. `scripts/test-fast` and `pre-commit` also run
-  ruff. Existing type debt is baselined; a new error fails.
+  Markdown link fails) once. `pre-commit` also runs ruff. Existing type debt is
+  baselined; a new error fails.
 - **Rust gate** — `scripts/check-rust.sh` owns the pinned-toolchain formatting
   and Clippy pass for the whole workspace, on Linux and on macOS; use it before
   you push a Rust edit. The `rust` CI job runs it, then the Rust unit tests,

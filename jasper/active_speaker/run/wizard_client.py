@@ -177,7 +177,7 @@ class WizardClient:
                               "attempt": pending["attempt"], "run_id": status["run_id"]})
 
     def stop(self, run_id: str | None) -> tuple[int, Any]:
-        from jasper.active_speaker.refusals import (  # lazy: test boundary (tests/test_crossover_v2_refusal_copy.py)
+        from jasper.active_speaker.refusals import (  # lazy: test boundary (tests/active_speaker/test_refusal_copy.py)
             REASON_USER_STOPPED,
         )
 

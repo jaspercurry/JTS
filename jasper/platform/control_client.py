@@ -5,7 +5,7 @@
 """Typed client for the jasper-control daemon (``http://127.0.0.1:8780``).
 
 Owns the base URL, timeout policy, transport and error model. The route table is
-in ``jasper/control/server.py``; ``tests/test_platform_control_client.py``
+in ``jasper/control/server.py``; ``tests/platform/test_platform_control_client.py``
 asserts that the paths here exist there.
 
 Stdlib transport on purpose: jasper-control is localhost with no TLS, so httpx's

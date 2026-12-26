@@ -25,7 +25,7 @@ from jasper.aec.bridge_telemetry import (
 from ..mics import xvf3800 as _mic_profile
 
 # `sounddevice` is imported where a capture device is opened, so importing this
-# module costs no PortAudio. tests/test_lazy_imports.py pins it.
+# module costs no PortAudio. tests/repo/test_lazy_imports.py pins it.
 
 # 20 ms at 16 kHz.
 FRAME_SAMPLES = 320

@@ -1,0 +1,515 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Binary resolution and the argv contract, plus the replay paths."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import resource
+import subprocess
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+import yaml
+
+from jasper.active_speaker.diagnosis.replay import bass as replay_bass, render
+from jasper.active_speaker.diagnosis.replay.levels import replay_graph, replay_levels
+from jasper.platform.json_fields import sha256_file
+from jasper.bass_extension.dynamic_graph import apply_dynamic_bass_graph
+from jasper.cli.round_views import dsp_replay
+from tests.bass_extension.test_bass_extension_dynamic import _base_graph, _descriptor
+from tests.active_speaker.diagnosis.test_emit_bench_derivation import _emit
+from tests.active_speaker_fixtures import _cardioid_baseline
+
+
+class _FakeCompleted:
+    def __init__(self, *, returncode: int = 0, stdout: object = b"", stderr: object = b"") -> None:
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+@pytest.mark.parametrize("bands", [None, ((55., 65.),)])
+def test_digital_levels_read_the_selected_window_and_verify_output(tmp_path, bands):
+    rate = 48000
+    tone = np.sin(2 * np.pi * 60 * np.arange(rate) / rate)
+    signal = np.concatenate([tone * .1, tone * .2])
+    raw = tmp_path / 'output.f64le'
+    np.column_stack([signal, signal / 2]).astype('<f8').tofile(raw)
+    manifest = {'schema': 'jts_dsp_replay/1', 'render': {'output_sha256': sha256_file(raw)},
+                'sample_rate_hz': rate, 'channels': 2, 'graph_sha256': 'graph', 'stimulus_sha256': 'stimulus',
+                'main_db': -20}
+    result = replay_levels(manifest, raw, (1, 2), **({"bands": bands} if bands else {}))
+    expected = list(bands[0]) if bands else [50., 63.]
+    band = next(b for b in result['channels'][0]['bands'] if b['band_hz'] == expected)
+    if bands:
+        assert len(result["channels"][0]["bands"]) == 1
+    assert band['level_dbfs'] == pytest.approx(20 * np.log10(.2 / np.sqrt(2)), abs=.01)
+    assert result['window_s'] == [1, 2]
+    raw.write_bytes(b'changed')
+    with pytest.raises(ValueError):
+        replay_levels(manifest, raw, (1, 2))
+
+
+@pytest.mark.parametrize("taper", [False, True])
+def test_replay_graph_renders_unless_the_graph_reads_aux1(tmp_path, monkeypatch, taper):
+    """A graph that reads Aux1 predates ADR-0359 and this replay carries no
+    reference level for it any more (#5710 slice 2): refused. Any other
+    graph renders at Main alone."""
+    source = yaml.safe_load(_emit())
+    if taper:
+        source["filters"]["bass_ext_dynamic_loudness"] = {"type": "Loudness", "parameters": {"fader": "Aux1"}}
+        source["pipeline"].append({"type": "Filter", "channels": [0], "names": ["bass_ext_dynamic_loudness"]})
+    graph, stimulus = tmp_path / "graph.yml", tmp_path / "tone.wav"
+    graph.write_text(yaml.safe_dump(source))
+    with wave.open(str(stimulus), "wb") as wav:
+        wav.setnchannels(2)
+        wav.setsampwidth(2)
+        wav.setframerate(48000)
+        wav.writeframes(bytes(4 * 480))
+    rendered = []
+
+    def render_config(binary, config, *, fader_db, **_):
+        rendered.append(fader_db)
+        return render.RenderInvocation((), 0, 0.0, "", "", "", 0)
+
+    monkeypatch.setattr("jasper.active_speaker.diagnosis.replay.levels.render_config", render_config)
+    monkeypatch.setattr("jasper.active_speaker.diagnosis.replay.levels.resolve_render_binary",
+                        lambda: SimpleNamespace(path="camilladsp", identity_artifact=dict))
+    if taper:
+        with pytest.raises(ValueError, match="^dsp_replay_fader_invalid$"):
+            replay_graph(graph, stimulus, tmp_path / "out", main_db=-16.0)
+        assert rendered == []
+    else:
+        manifest = replay_graph(graph, stimulus, tmp_path / "out", main_db=-16.0)
+        assert rendered == [-16.0]
+        assert manifest["main_db"] == -16.0
+
+
+@pytest.mark.parametrize("cardioid", [False, True])
+def test_bass_replay_derives_only_the_requested_comparisons(tmp_path, monkeypatch, cardioid):
+    descriptor = _descriptor()
+    preset = None
+    base = _base_graph()
+    if cardioid:
+        preset, _, text = _cardioid_baseline(bass_extension=descriptor.payload())
+        source = yaml.safe_load(text)
+        base = yaml.safe_load(_cardioid_baseline()[2])
+    else:
+        source = apply_dynamic_bass_graph(base, descriptor, (0, 2))
+    graph = tmp_path / 'source.yml'
+    graph.write_text(yaml.safe_dump(source))
+    calls = []
+
+    def replay(path, stimulus, out, **faders):
+        calls.append((yaml.safe_load(path.read_text()), faders))
+        return {'output': str(out / 'output.f64le')}
+
+    monkeypatch.setattr(replay_bass, 'replay_graph', replay)
+    result = replay_bass.replay_bass(graph, tmp_path / 'tone.wav', tmp_path / 'replay',
+        main_db=-16, descriptor=descriptor.payload(), channels=(0, 2), preset=preset)
+    assert calls[0][0] == base
+    assert calls[-1][0] == source
+    assert calls[1][0] == {**source, 'pipeline': [step for step in source['pipeline'] if step['type'] != 'Processor']}
+    assert [faders for _, faders in calls] == [{'main_db': -16}] * 3
+    assert result['bass_attribution']['channels'] == [0, 2]
+    assert yaml.safe_load(graph.read_text()) == source
+    with pytest.raises(ValueError):
+        replay_bass.replay_bass(graph, tmp_path / 'tone.wav', tmp_path / 'replay',
+            main_db=-16, descriptor=descriptor.payload(), channels=(1, 3))
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize("with_preset", [False, True])
+def test_bass_replay_cli_passes_the_optional_preset(tmp_path, monkeypatch, with_preset):
+    preset, _, _ = _cardioid_baseline()
+    preset_path = tmp_path / "preset.json"
+    preset_path.write_text(json.dumps(preset.to_dict()))
+    descriptor_path = tmp_path / "bass.json"
+    descriptor_path.write_text(json.dumps(_descriptor().payload()))
+    calls = []
+
+    def replay(*args, **kwargs):
+        calls.append(kwargs)
+        return {"output": str(tmp_path / "output.f64le")}
+
+    monkeypatch.setattr(dsp_replay, "replay_bass", replay)
+    parser = argparse.ArgumentParser()
+    dsp_replay.add_parser(parser.add_subparsers(dest="command"))
+    args = parser.parse_args([
+        "dsp-replay", "source.yml", "tone.wav", "--main-db", "-16",
+        "--out", str(tmp_path), "--bass-descriptor", str(descriptor_path), "--bass-channels", "0", "2",
+        *(["--preset", str(preset_path)] if with_preset else []),
+    ])
+    assert args.func(args) == 0
+    assert calls[0]["preset"] == (preset if with_preset else None)
+    assert calls[0]["channels"] == (0, 2)
+
+
+def test_bass_levels_attribute_output_changes_and_reject_unmatched_evidence(tmp_path):
+    rate = 48000
+    tone = np.sin(2 * np.pi * 60 * np.arange(rate) / rate)
+    manifests = {}
+    for name, gain in (('baseline', 0), ('full_boost', 9), ('delivered', 2)):
+        directory = tmp_path if name == 'delivered' else tmp_path / name
+        directory.mkdir(exist_ok=True)
+        raw = directory / 'output.f64le'
+        np.column_stack([tone * .01 * 10 ** (gain / 20), np.zeros(rate)]).astype('<f8').tofile(raw)
+        manifests[name] = {'schema': 'jts_dsp_replay/1', 'render': {'output_sha256': sha256_file(raw)},
+            'sample_rate_hz': rate, 'channels': 2, 'graph_sha256': name, 'stimulus_sha256': 'stimulus',
+            'main_db': -16}
+    manifest = manifests.pop('delivered')
+    manifest['bass_attribution'] = {'stages': manifests, 'channels': [0], 'descriptor': {}, 'scope': 'net output'}
+    raw = tmp_path / 'output.f64le'
+    result = replay_bass.bass_replay_levels(manifest, raw, (0, 1))
+    band = next(b for b in result['channels'][0]['bands'] if b['band_hz'] == [50., 63.])
+    assert [band[key] for key in ('full_boost_gain_db', 'compressor_output_change_db', 'delivered_gain_db')] == [9, -7, 2]
+    assert result['channels'][0]['bass_owner'] is True
+    assert result['channels'][1]['bass_owner'] is False
+    assert all(b['delivered_gain_db'] is None for b in result['channels'][1]['bands'])
+    manifests['baseline']['main_db'] = -30
+    with pytest.raises(ValueError):
+        replay_bass.bass_replay_levels(manifest, raw, (0, 1))
+    manifests['baseline']['main_db'] = -16
+    (tmp_path / 'full_boost' / 'output.f64le').write_bytes(b'changed')
+    with pytest.raises(ValueError):
+        replay_bass.bass_replay_levels(manifest, raw, (0, 1))
+
+
+def _stub_subprocess_run(
+    monkeypatch: pytest.MonkeyPatch, responder
+) -> None:
+    def _run(argv, **kwargs):  # type: ignore[no-untyped-def]
+        return responder(argv, kwargs)
+
+    monkeypatch.setattr(subprocess, "run", _run)
+
+
+# --------------------------------------------------------------------------- #
+# binary resolution
+# --------------------------------------------------------------------------- #
+
+
+def test_resolve_render_binary_reads_exec_start_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary_path = tmp_path / "camilladsp"
+    binary_path.write_bytes(b"fake-elf-binary")
+    binary_path.chmod(0o755)
+
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        if argv[:2] == ["systemctl", "show"]:
+            return _FakeCompleted(
+                returncode=0, stdout=f"path={binary_path} ; argv[]={binary_path}\n"
+            )
+        if str(binary_path) in argv and "--version" in argv:
+            return _FakeCompleted(returncode=0, stdout="CamillaDSP 4.1.3\n")
+        raise AssertionError(f"unexpected subprocess call: {argv}")
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    identity = render.resolve_render_binary(env={})
+    assert identity.path == str(binary_path)
+    assert "4.1.3" in identity.version_output
+    assert len(identity.sha256) == 64
+
+
+def test_resolve_render_binary_refuses_on_set_but_different_env_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary_path = tmp_path / "camilladsp"
+    binary_path.write_bytes(b"fake-elf-binary")
+    binary_path.chmod(0o755)
+
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        return _FakeCompleted(returncode=0, stdout=f"path={binary_path} ;\n")
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    with pytest.raises(render.RenderError):
+        render.resolve_render_binary(env={"JASPER_CAMILLADSP_BIN": "/some/other/binary"})
+
+
+def test_resolve_render_binary_accepts_matching_env_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary_path = tmp_path / "camilladsp"
+    binary_path.write_bytes(b"fake-elf-binary")
+    binary_path.chmod(0o755)
+
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        if argv[:2] == ["systemctl", "show"]:
+            return _FakeCompleted(returncode=0, stdout=f"path={binary_path} ;\n")
+        return _FakeCompleted(returncode=0, stdout="CamillaDSP 4.1.3\n")
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    identity = render.resolve_render_binary(env={"JASPER_CAMILLADSP_BIN": str(binary_path)})
+    assert identity.path == str(binary_path)
+
+
+def test_resolve_render_binary_refuses_wrong_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary_path = tmp_path / "camilladsp"
+    binary_path.write_bytes(b"fake-elf-binary")
+    binary_path.chmod(0o755)
+
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        if argv[:2] == ["systemctl", "show"]:
+            return _FakeCompleted(returncode=0, stdout=f"path={binary_path} ;\n")
+        return _FakeCompleted(returncode=0, stdout="CamillaDSP 4.2.0\n")
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    with pytest.raises(render.RenderError):
+        render.resolve_render_binary(env={})
+
+
+def test_resolve_render_binary_refuses_when_systemctl_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        return _FakeCompleted(returncode=1, stdout="", stderr="unit not found")
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    with pytest.raises(render.RenderError):
+        render.resolve_render_binary(env={})
+
+
+def test_resolve_render_binary_refuses_when_resolved_path_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = tmp_path / "nope"
+
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        return _FakeCompleted(returncode=0, stdout=f"path={missing} ;\n")
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    with pytest.raises(render.RenderError):
+        render.resolve_render_binary(env={})
+
+
+# --------------------------------------------------------------------------- #
+# the argv contract
+# --------------------------------------------------------------------------- #
+
+
+def test_render_config_argv_carries_the_bracketed_fader_gain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole argv: one ``=``-joined gain token, and no statefile or websocket flag."""
+
+    output_path = tmp_path / "out.raw"
+    seen_argv: list[Any] = []
+
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        seen_argv.append(argv)
+        output_path.write_bytes(b"\x00" * 16)
+        return _FakeCompleted(returncode=0)
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    bounds = render.RenderBounds(
+        timeout_s=5.0, rlimit_as_bytes=1 << 28, rlimit_cpu_s=5, nice=10
+    )
+    config_path = tmp_path / "cfg.yml"
+    config_path.write_text("devices: {}\n")
+    result = render.render_config(
+        "/opt/camilladsp/camilladsp",
+        config_path,
+        output_path=output_path,
+        bounds=bounds,
+        fader_db=-6.5,
+    )
+    expected = ("/opt/camilladsp/camilladsp", "--gain=-6.5", str(config_path))
+    assert result.argv == expected
+    assert seen_argv == [expected]
+    # Never two separate tokens ("--gain", "-6.5") — the documented-broken form.
+    assert "--gain" not in result.argv
+
+
+def test_render_config_refuses_on_nonzero_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        return _FakeCompleted(returncode=1, stdout=b"", stderr=b"bad config")
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    bounds = render.RenderBounds(timeout_s=5.0, rlimit_as_bytes=1 << 28, rlimit_cpu_s=5, nice=10)
+    with pytest.raises(render.RenderError):
+        render.render_config(
+            "/opt/camilladsp/camilladsp",
+            tmp_path / "cfg.yml",
+            output_path=tmp_path / "out.raw",
+            bounds=bounds,
+            fader_db=0.0,
+        )
+
+
+def test_render_config_refuses_on_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also the ordering guard for ``render_config``'s two ``subprocess`` arms."""
+
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        raise subprocess.TimeoutExpired(cmd=argv, timeout=kwargs.get("timeout", 0))
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    bounds = render.RenderBounds(timeout_s=5.0, rlimit_as_bytes=1 << 28, rlimit_cpu_s=5, nice=10)
+    with pytest.raises(render.RenderError, match=r"^render timed out after"):
+        render.render_config(
+            "/opt/camilladsp/camilladsp",
+            tmp_path / "cfg.yml",
+            output_path=tmp_path / "out.raw",
+            bounds=bounds,
+            fader_db=0.0,
+        )
+
+
+def test_render_config_refuses_when_no_output_produced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        return _FakeCompleted(returncode=0)  # exits 0 but writes nothing
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    bounds = render.RenderBounds(timeout_s=5.0, rlimit_as_bytes=1 << 28, rlimit_cpu_s=5, nice=10)
+    with pytest.raises(render.RenderError):
+        render.render_config(
+            "/opt/camilladsp/camilladsp",
+            tmp_path / "cfg.yml",
+            output_path=tmp_path / "out.raw",
+            bounds=bounds,
+            fader_db=0.0,
+        )
+
+
+_BOUNDS = render.RenderBounds(
+    timeout_s=5.0, rlimit_as_bytes=1 << 28, rlimit_cpu_s=5, nice=10
+)
+
+
+# --------------------------------------------------------------------------- #
+# the module's failure contract: OSError never escapes as itself
+# --------------------------------------------------------------------------- #
+
+#: Three conversion sites are reachable only through an unsearchable directory,
+#: and root ignores the mode bits — so under root these do NOT pass vacuously,
+#: they FAIL: the operation succeeds, and the case either matches the wrong
+#: refusal or gets no refusal at all. A false red is as costly as a false
+#: green, so they skip. (JTS CI runs unprivileged, so they do execute there.)
+_NEEDS_UNPRIVILEGED = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="chmod-based permission triggers do not apply to root",
+)
+
+
+def test_hashing_an_unreadable_file_is_a_render_error(tmp_path: Path) -> None:
+    """``_sha256_file`` is the single conversion site for both of its callers."""
+
+    with pytest.raises(render.RenderError, match="could not read .* to hash it"):
+        render._sha256_file(tmp_path / "absent.raw")
+
+
+def test_a_directory_at_the_render_destination_is_a_render_error(
+    tmp_path: Path,
+) -> None:
+    """The case #2020 measured escaping to exit 1."""
+
+    output_path = tmp_path / "output.raw"
+    output_path.mkdir()
+    with pytest.raises(
+        render.RenderError, match="could not prepare the render destination"
+    ):
+        render.render_config(
+            "/opt/camilladsp/camilladsp",
+            tmp_path / "config.yml",
+            output_path=output_path,
+            bounds=_BOUNDS,
+            fader_db=0.0,
+        )
+
+
+@_NEEDS_UNPRIVILEGED
+def test_a_child_that_cannot_apply_the_bounds_is_a_render_error(
+    tmp_path: Path,
+) -> None:
+    """A ``preexec_fn`` failure is ``SubprocessError``, NOT ``OSError``."""
+
+    bounds = render.RenderBounds(
+        timeout_s=30.0,
+        rlimit_as_bytes=resource.RLIM_INFINITY,
+        rlimit_cpu_s=600,
+        nice=-5,
+    )
+    with pytest.raises(
+        render.RenderError, match="could not apply the render bounds"
+    ):
+        render.render_config(
+            "/bin/echo",
+            tmp_path / "config.yml",
+            output_path=tmp_path / "out.raw",
+            bounds=bounds,
+            fader_db=0.0,
+        )
+
+
+@_NEEDS_UNPRIVILEGED
+def test_an_unstattable_render_binary_is_a_render_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``is_file()`` on the resolved binary, under an unsearchable parent."""
+
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    binary_path = locked / "camilladsp"
+    binary_path.write_bytes(b"fake-elf-binary")
+    binary_path.chmod(0o755)
+
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        return _FakeCompleted(
+            returncode=0, stdout=f"path={binary_path} ; argv[]={binary_path}\n"
+        )
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    locked.chmod(0o000)
+    try:
+        with pytest.raises(
+            render.RenderError, match="could not stat the resolved render binary"
+        ):
+            render.resolve_render_binary(env={})
+    finally:
+        locked.chmod(0o755)
+
+
+@_NEEDS_UNPRIVILEGED
+def test_an_uninspectable_render_output_is_a_render_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The result block: ``is_file()``/``stat()`` after the binary exited 0."""
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    output_path = bundle / "output.raw"
+
+    def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
+        output_path.write_bytes(b"rendered")
+        bundle.chmod(0o000)
+        return _FakeCompleted(returncode=0)
+
+    _stub_subprocess_run(monkeypatch, _responder)
+    try:
+        with pytest.raises(render.RenderError, match="could not be inspected"):
+            render.render_config(
+                "/opt/camilladsp/camilladsp",
+                tmp_path / "config.yml",
+                output_path=output_path,
+                bounds=_BOUNDS,
+                fader_db=0.0,
+            )
+    finally:
+        bundle.chmod(0o755)

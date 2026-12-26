@@ -65,7 +65,7 @@ OUTPUTD_UNIT = OUTPUTD_SERVICE
 #   this settle wait        <= 10 s + one SYSTEMCTL_QUERY_TIMEOUT_SEC overrun
 #   collect_reference_queue <= 30 s
 #   4 amixer calls          <= 4 s
-# = <= 59 s, under this unit's own TimeoutStartSec; tests/test_aec_init.py pins it.
+# = <= 59 s, under this unit's own TimeoutStartSec; tests/aec/test_aec_init.py pins it.
 OUTPUTD_ENV_SETTLE_SEC = 10.0
 # A timeout is treated as STALE, not as unknown: an unanswerable systemctl is not
 # evidence that outputd is current.

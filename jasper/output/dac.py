@@ -27,7 +27,7 @@ GENERIC_USB_STEREO_ID = "generic_usb_stereo"
 # deploy/udev/99-jasper-apple-dongle.rules, the remove rule in
 # deploy/udev/99-jasper-audio-hardware-reconcile.rules (unpadded "5ac/110a") and
 # systemd-units.sh's pin_attached_apple_dongle_power_control carry their own
-# copies; tests/test_dac_profiles.py pins them to this.
+# copies; tests/output/test_dac_profiles.py pins them to this.
 APPLE_DONGLE_USB_ID = "05ac:110a"
 
 DacConnection = Literal["usb", "i2s"]

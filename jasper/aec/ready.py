@@ -8,7 +8,7 @@
 ``jasper-aec-bridge.service`` gates on the marker's existence (ADR-0224).
 
 The path literal is duplicated in ``deploy/bin/jasper-aec-reconcile`` and that
-unit; ``tests/test_aec_bridge_systemd.py`` pins the agreement.
+unit; ``tests/aec/test_aec_bridge_systemd.py`` pins the agreement.
 ``JASPER_AEC_BRIDGE_READY_MARKER`` overrides it (tests, nonstandard layouts)
 and must match the override the reconciler reads.
 """

@@ -72,7 +72,7 @@ _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2,
 // respawn gets an avoidable -EBUSY; with a tight start limit that loop PARKS
 // the unit. jasper-camilla (RestartSec=2) sits ON the boundary;
 // jasper-snapclient (3 s) clears it, pinned by
-// tests/test_grouping_ring_platform.py. The window is pinned by
+// tests/route/test_grouping_ring_platform.py. The window is pinned by
 // test_writer_lock_survives_a_sigkilled_incumbent.
 //
 // A Rust `RingWriter` does not take the lock (fan-in owns Ring A by

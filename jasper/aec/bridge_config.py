@@ -26,7 +26,7 @@ from jasper.usbsink.usb_mic import (
 from ..mics import xvf3800 as _mic_profile
 
 # `sounddevice` is imported inside the device validator, not here: the doctor
-# reads the constants below. tests/test_lazy_imports.py pins it.
+# reads the constants below. tests/repo/test_lazy_imports.py pins it.
 
 OUTPUTD_REF_UDP_HOST = "127.0.0.1"
 OUTPUTD_REF_UDP_PORT = 9891

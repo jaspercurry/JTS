@@ -4,7 +4,7 @@
 
 // Pins SYS-2 on the /system/ diagnostics disclosure (actions.js): the
 // verdict node leads the table node. Worst-first row order is the doctor's
-// own sort (jasper/cli/doctor/_cli.py, pinned in tests/test_doctor_core.py)
+// own sort (jasper/cli/doctor/_cli.py, pinned in tests/cli/test_doctor_core.py)
 // — the payload arrives pre-sorted, so this harness does not re-pin it.
 //
 //   node tests/js/system_diagnostics_render_test.mjs <actions.js>

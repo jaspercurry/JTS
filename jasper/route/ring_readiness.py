@@ -132,7 +132,7 @@ def load_topology_for_wire():
     """The saved output topology, or None on every error: ``resolve_ring_wire(None)``
     answers the shipped stereo geometry."""
     try:
-        from jasper.output.topology import OutputTopologyError  # lazy: test boundary (tests/test_audio_runtime_plan.py)
+        from jasper.output.topology import OutputTopologyError  # lazy: test boundary (tests/route/test_audio_runtime_plan.py)
         from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
     except ImportError:
         return None

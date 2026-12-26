@@ -53,7 +53,7 @@ class SecretCompartment:
     """One secret compartment's on-disk contract.
 
     ``member_units`` are the non-root daemons that MUST be able to read the secrets;
-    ``tests/test_doctor_secrets.py`` pins them against the units. ``files`` may hold an
+    ``tests/cli/test_doctor_secrets.py`` pins them against the units. ``files`` may hold an
     env-override resolver, read at check time, so the audit stats the path in force
     rather than the compartment default.
     """

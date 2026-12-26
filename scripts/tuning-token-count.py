@@ -68,7 +68,7 @@ def build_fixture(root: Path) -> Path:
     """A speaker with its design saved and nothing applied, and its first round banked under ``root`` with a kept
     driver take; answer the round's directory."""
     from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft  # lazy: fixture env first
-    from tests.test_tune_fit_driver import SHAPES, _driver_round
+    from tests.active_speaker.drivers.test_tune_fit_driver import SHAPES, _driver_round
 
     topology = mono_output_topology()
     (root / _FIXTURE_ENV["JASPER_OUTPUT_TOPOLOGY_PATH"]).write_text(json.dumps(topology.to_dict()))

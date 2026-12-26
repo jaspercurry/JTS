@@ -1,0 +1,886 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import get_args, get_origin, get_type_hints, is_typeddict
+
+import pytest
+
+from jasper import mux as mux_module
+from jasper.volume.assistant_volume import EffectiveVolumeContext
+from jasper.platform import wire
+from jasper.platform.status_types import FaninStatus, OutputdStatus
+from jasper.aec.chip_init import RECENT_WRITES_KEY, _reference_writes
+from jasper.mics import xvf3800
+from jasper.mux import _CONTROL_VERBS
+
+from tests._status_contract import contract_at, contract_key_names
+from tests.aec.test_aec_init import RING_CAPACITY
+
+REPO = Path(__file__).resolve().parents[2]
+FANIN_STATE_RS = REPO / "rust" / "jasper-fanin" / "src" / "state.rs"
+FANIN_CONFIG_RS = REPO / "rust" / "jasper-fanin" / "src" / "config.rs"
+FANIN_MAIN_RS = REPO / "rust" / "jasper-fanin" / "src" / "main.rs"
+OUTPUTD_CONFIG_RS = REPO / "rust" / "jasper-outputd" / "src" / "config.rs"
+
+
+# 1. fan-in STATUS JSON: the Rust emitter against its Python consumers.
+#
+# Every reader is fail-soft, so a renamed Rust key turns into None on /state and
+# in the doctor. The daemons' own tests commit the contract
+# (`tests/_status_contract.py`). These are the reads that the AST walk of 1b
+# cannot resolve: blocks keyed by a runtime label, and payloads passed to another
+# module's helper.
+
+FANIN_STATUS_CONSUMERS: dict[str, set[str]] = {
+    # FaninView.sample
+    "jasper/control/fanin_view.py": {
+        "inputs", "label", "frames_read", "xrun_count",
+        "output", "frames_written", "sample_rate", "period_frames",
+        "input_buffer_frames", "selected_input", "rms_dbfs",
+        "watchdog", "last_progress_age_ms", "pings_skipped",
+    },
+    # Per-lane reads: `fanin_usbsink_input` and the live route's lane lookup.
+    "jasper/local_sources/source_state.py": {"source", "direct", "streaming"},
+    "jasper/usbsink/live_route.py": {
+        "source", "resampler", "locked", "target_fill_frames",
+        "direct", "health", "device", "period_frames", "buffer_frames",
+    },
+    # check_fanin_service
+    "jasper/cli/doctor/audio_runtime_fanin.py": {
+        "output", "frames_written", "xrun_count",
+        "inputs", "label", "input_buffer_frames",
+    },
+    # work_loop_progress, shared by every fan-in reader
+    "jasper/platform/status_socket.py": {"watchdog", "last_progress_age_ms"},
+}
+
+
+def _typed_blocks(shape: type, path: tuple[str, ...] = ()):
+    yield path, shape
+    for key, hint in get_type_hints(shape).items():
+        while get_origin(hint) is list:
+            (hint,) = get_args(hint)
+        if is_typeddict(hint):
+            yield from _typed_blocks(hint, (*path, key))
+
+
+@pytest.mark.parametrize("daemon, shape", [("fanin", FaninStatus), ("outputd", OutputdStatus)])
+def test_status_types_carry_the_contract_keys(daemon, shape):
+    for path, block in _typed_blocks(shape):
+        contract = contract_at(daemon, path)
+        while isinstance(contract, list):
+            (contract,) = contract
+        assert block.__required_keys__ | block.__optional_keys__ == set(contract), path
+
+
+def test_fanin_status_keys_match_python_consumers():
+    emitted = contract_key_names("fanin")
+    problems: list[str] = []
+    for consumer_rel, keys in FANIN_STATUS_CONSUMERS.items():
+        src = (REPO / consumer_rel).read_text()
+        for key in sorted(keys):
+            if key not in emitted:
+                problems.append(
+                    f"{consumer_rel} reads STATUS key {key!r} that "
+                    "fan-in's STATUS contract does not list"
+                )
+            if f'"{key}"' not in src and f"'{key}'" not in src:
+                problems.append(
+                    f"contract pin stale: {consumer_rel} no longer "
+                    f"references {key!r} — update this test's pins"
+                )
+    assert not problems, "\n".join(problems)
+
+
+# 1b. STATUS JSON key paths. The flat check above cannot see where a key sits: a
+# top-level read of outputd's `aec_clock`, which outputd nests under
+# `reference_outputs`, served null with the flat check green. This half walks each
+# consumer's AST for the dotted paths it reads.
+
+#: Single-argument calls that hand back the same mapping (`_mapping` coerces a
+#: non-Mapping to `{}`), and attributes that unwrap an evidence record.
+_TRANSPARENT_CALLS = frozenset({"_mapping", "dict"})
+_TRANSPARENT_ATTRS = frozenset({"payload"})
+
+
+def _dotted_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _dotted_name(node.value)
+        return f"{base}.{node.attr}" if base else None
+    return None
+
+
+def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, ...] | None:
+    if isinstance(node, ast.Name):
+        return env.get(node.id, (node.id,))
+    if isinstance(node, ast.Attribute):
+        if node.attr in _TRANSPARENT_ATTRS:
+            return _resolve_read(node.value, env)
+        return None
+    if isinstance(node, ast.Subscript):
+        base = _resolve_read(node.value, env)
+        key = node.slice
+        if base and isinstance(key, ast.Constant) and isinstance(key.value, str):
+            return base + (key.value,)
+        return None
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+        return _resolve_read(node.values[0], env)
+    if isinstance(node, ast.IfExp):
+        return _resolve_read(node.body, env) or _resolve_read(node.orelse, env)
+    if isinstance(node, ast.Call):
+        name = _dotted_name(node.func)
+        if name in _TRANSPARENT_CALLS and node.args:
+            return _resolve_read(node.args[0], env)
+        # fanin_view's `_block(parent, "key")` is `parent["key"]`.
+        if (
+            name == "_block"
+            and len(node.args) == 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+        ):
+            base = _resolve_read(node.args[0], env)
+            return base + (node.args[1].value,) if base else None
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"get", "pop"}
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            base = _resolve_read(node.func.value, env)
+            return base + (node.args[0].value,) if base else None
+        # A zero-argument producer: `evidence.outputd_status()`.
+        return (name,) if name and not node.args else None
+    return None
+
+
+def _record_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
+    resolved = _resolve_read(node, env)
+    if resolved:
+        out.add(resolved)
+    for child in ast.iter_child_nodes(node):
+        _record_reads(child, env, out)
+
+
+def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        inner = dict(env)
+        args = node.args
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            inner.pop(arg.arg, None)
+        for child in ast.iter_child_nodes(node):
+            _walk_reads(child, inner, out)
+        return
+    if isinstance(node, ast.expr):
+        _record_reads(node, env, out)
+        return
+    if isinstance(node, ast.AnnAssign) and node.value is not None:
+        node = ast.Assign([node.target], node.value)
+    if (
+        isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+    ):
+        _record_reads(node.value, env, out)
+        resolved = _resolve_read(node.value, env)
+        name = node.targets[0].id
+        if resolved is None:
+            env.pop(name, None)
+        else:
+            env[name] = resolved
+        return
+    for child in ast.iter_child_nodes(node):
+        _walk_reads(child, env, out)
+
+
+def _python_status_paths(consumer: str, roots: dict[str, str]) -> dict[str, set[tuple[str, ...]]]:
+    """Grouped by the daemon that emitted them."""
+    rel, _, function = consumer.partition("::")
+    tree: ast.AST = ast.parse((REPO / rel).read_text())
+    if function:
+        tree = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function
+        )
+    reads: set[tuple[str, ...]] = set()
+    _walk_reads(tree, {}, reads)
+    found: dict[str, set[tuple[str, ...]]] = {}
+    for read in reads:
+        target = roots.get(read[0])
+        if target and len(read) > 1:
+            daemon, *prefix = target.split(".")
+            found.setdefault(daemon, set()).add((*prefix, *read[1:]))
+    return found
+
+
+#: Consumer file (or ``file::function`` where the root name is reused) -> where a
+#: STATUS payload enters it (a name, or a zero-argument producer call) -> the
+#: daemon that sent it. ``daemon.path`` marks a root that is one element there.
+STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
+    # `current["fanin"]` is not a root: it is the AirPlay sampler's normalized
+    # model, not what jasper-fanin emitted.
+    "jasper/control/audio_health.py": {"outputd": "outputd"},
+    "jasper/cli/doctor/audio_runtime_fanin.py": {"evidence.fanin_status": "fanin"},
+    "jasper/cli/doctor/audio_runtime_outputd.py": {
+        "evidence.outputd_status": "outputd",
+        "_outputd_status_payload": "outputd",
+        "data": "outputd",
+        "content": "outputd.content",
+        "dac": "outputd.dac",
+    },
+    "jasper/cli/doctor/audio_runtime_ring.py": {"evidence.fanin_status": "fanin"},
+    "jasper/cli/doctor/aec.py": {
+        "evidence.outputd_status": "outputd",
+        "outputd_status": "outputd",
+    },
+    # doctor/usbsink.py is not a root: it reads through `fanin.status`.
+    "jasper/fanin/status.py": {"fanin_status": "fanin"},
+    "jasper/control/fanin_view.py": {"status": "fanin"},
+    "jasper/control/fanin_view.py::_input_observation": {"entry": "fanin.inputs"},
+    # doctor/grouping.py only forwards the payload; the keys are read here.
+    "jasper/multiroom/state.py": {"local_outputd_status": "outputd"},
+    "jasper/control/grouping_supervisor.py": {"status": "outputd"},
+    "jasper/aec/chip_init.py": {"status": "outputd"},
+    "jasper/platform/status_socket.py::work_loop_progress": {"status": "fanin"},
+    "jasper/platform/status_socket.py::outputd_backend": {"status": "outputd"},
+    "jasper/control/state_aggregate.py::outputd_section": {"status": "outputd"},
+}
+
+
+def test_python_status_reads_match_the_rust_emitters_nesting():
+    problems: list[str] = []
+    for consumer_rel, roots in STATUS_PATH_CONSUMERS.items():
+        src = (REPO / consumer_rel.partition("::")[0]).read_text()
+        for root in roots:
+            if root not in src:
+                problems.append(
+                    f"contract pin stale: {consumer_rel} no longer names the "
+                    f"STATUS payload {root!r} — update this test's roots"
+                )
+        found = _python_status_paths(consumer_rel, roots)
+        if not found:
+            problems.append(
+                f"contract pin stale: no STATUS path resolves in "
+                f"{consumer_rel} — its reads moved, or the roots did"
+            )
+        for daemon, paths in sorted(found.items()):
+            for path in sorted(paths):
+                dotted = ".".join(path)
+                if contract_at(daemon, path) is not None:
+                    continue
+                problems.append(
+                    f"{consumer_rel} reads STATUS path {dotted!r} that "
+                    f"{daemon}'s STATUS contract does not list at that depth "
+                    f"— a silently null field"
+                )
+    assert not problems, "\n".join(problems)
+
+
+def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
+    writes = _reference_writes({
+        RECENT_WRITES_KEY: [
+            {
+                "frames_written": 128, "snd_pcm_delay_frames": 400,
+                "reference_sequence": None, "age_ms": 12,
+            },
+            {
+                "frames_written": 256, "snd_pcm_delay_frames": 401,
+                "reference_sequence": 1, "age_ms": 4,
+            },
+        ],
+    })
+    assert [write.frames for write in writes] == [128, 256]
+    assert [write.delay for write in writes] == [400, 401]
+    assert [write.sequence for write in writes] == [None, 1]
+    assert [write.age_ms for write in writes] == [12, 4]
+
+    snapshot = json.loads((REPO / "tests/fixtures/outputd-snapshots.jsonl").read_text().splitlines()[0])
+    capacity = snapshot["reference_outputs"]["chip_ref_writer"]["recent_writes_capacity"]
+    assert capacity == RING_CAPACITY
+
+
+@pytest.mark.parametrize("rust_name, python_value", [
+    ("CHIP_REF_SAMPLE_RATE", xvf3800.CHIP_AEC_REFERENCE_SAMPLE_RATE_HZ),
+    ("CHIP_REF_PERIOD_FRAMES", xvf3800.CHIP_AEC_REFERENCE_PERIOD_FRAMES),
+    ("CHIP_REF_BUFFER_FRAMES", xvf3800.CHIP_AEC_REFERENCE_BUFFER_FRAMES),
+])
+def test_outputd_chip_ref_geometry_matches_the_xvf_profile(rust_name, python_value):
+    match = re.search(
+        rf"pub const {rust_name}: u32 = ([0-9_]+);", OUTPUTD_CONFIG_RS.read_text(),
+    )
+    assert match is not None, rust_name
+    assert int(match.group(1).replace("_", "")) == python_value
+
+
+
+#: Extraction is bounded to this dispatch block, so a verb-shaped match arm or
+#: ``starts_with`` elsewhere in state.rs cannot enter the vocabulary.
+_FANIN_DISPATCH_ANCHOR = "fn response_for_command(&self, command: &str) -> String {"
+_FANIN_DISPATCH_END = "other =>"
+
+#: fan-in's dispatch arms, in both spellings its match uses: an exact-match arm
+#: (``"STATUS" =>``) and a prefix arm (``cmd.starts_with("SELECT ")``).
+_FANIN_VERB_RE = re.compile(
+    r'^\s*"([A-Z_]+)" =>|starts_with\("([A-Z_]+) "\)', re.MULTILINE,
+)
+
+
+def _fanin_dispatch_verbs() -> set[str]:
+    source = FANIN_STATE_RS.read_text()
+    assert _FANIN_DISPATCH_ANCHOR in source, (
+        f"could not locate the control dispatch match in {FANIN_STATE_RS} — if it "
+        "was reshaped, update this parser; do not delete the contract it feeds"
+    )
+    block = source.split(_FANIN_DISPATCH_ANCHOR, 1)[1].split(_FANIN_DISPATCH_END, 1)[0]
+    verbs = {exact or prefixed for exact, prefixed in _FANIN_VERB_RE.findall(block)}
+    assert "STATUS" in verbs, (
+        f"no control verbs extracted from {FANIN_STATE_RS} — extractor broke?"
+    )
+    return verbs
+
+
+async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_path):
+    override = "/tmp/override.sock"
+    sent: list[tuple[str, str]] = []
+
+    async def record(command: str, **kwargs) -> dict:
+        sent.append((command, kwargs["socket_path"]))
+        return {}
+
+    monkeypatch.setattr(mux_module, "fanin_command", record)
+    monkeypatch.setattr(mux_module, "FANIN_STATUS_SOCKET", override)
+    m = mux_module.Mux(librespot_state_path=str(tmp_path / "librespot.state.env"))
+
+    await m._fanin_select(mux_module.Source.AIRPLAY, reason="test")
+    await m._fanin_select_label("correction", reason="test")
+    await m._fanin_none(reason="test")
+
+    verbs = {command.split(" ", 1)[0] for command, _ in sent}
+    assert verbs == {
+        wire.FANIN_NONE,
+        wire.fanin_select("label").split(" ", 1)[0],
+    }
+    assert verbs <= _fanin_dispatch_verbs(), (
+        f"mux sends {sorted(verbs - _fanin_dispatch_verbs())} that "
+        f"{FANIN_STATE_RS.relative_to(REPO)} does not dispatch"
+    )
+    assert {socket_path for _, socket_path in sent} == {override}
+
+
+def test_control_socket_paths_agree_across_processes():
+    """fan-in's path is a hardcoded Rust constant, outputd's unit pins the env,
+    and mux's is hardcoded on both sides."""
+    from jasper import mux
+    from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
+    from jasper.fanin import status as fanin_status
+    from jasper.peering.config import PEERING_UDS_PATH
+    from jasper.platform import status_socket, uds
+
+    fanin_sock = "/run/jasper-fanin/control.sock"
+    outputd_sock = "/run/jasper-outputd/control.sock"
+    mux_sock = "/run/jasper-mux/control.sock"
+
+    assert f'"{fanin_sock}"' in FANIN_CONFIG_RS.read_text()
+    assert f'"{mux_sock}"' in FANIN_MAIN_RS.read_text()
+    unit = (REPO / "deploy" / "systemd" / "jasper-outputd.service").read_text()
+    assert f'Environment="JASPER_OUTPUTD_CONTROL_SOCKET={outputd_sock}"' in unit
+
+    assert {
+        status_socket.FANIN_STATUS_SOCKET,
+        fanin_status.FANIN_STATUS_SOCKET,
+        audio_runtime_fanin.FANIN_STATUS_SOCKET,
+    } == {fanin_sock}
+    assert {
+        status_socket.OUTPUTD_STATUS_SOCKET,
+        audio_runtime_outputd.OUTPUTD_STATUS_SOCKET,
+    } == {outputd_sock}
+    assert {
+        status_socket.MUX_CONTROL_SOCKET_PATH,
+        mux.MUX_CONTROL_SOCKET_PATH,
+        uds.MUX_CONTROL_SOCKET_PATH,
+    } == {mux_sock}
+
+    # jasper-control owns the directory of the peering socket; voice reaches it by group.
+    assert PEERING_UDS_PATH.startswith("/run/jasper-control/")
+    control_unit = (REPO / "deploy/systemd/jasper-control.service").read_text()
+    voice_unit = (REPO / "deploy/systemd/jasper-voice.service").read_text()
+    assert "User=jasper-control" in control_unit
+    assert "Group=jasper" in control_unit
+    assert "RuntimeDirectory=jasper-control" in control_unit
+    assert "RuntimeDirectoryMode=0750" in control_unit
+    assert "Group=jasper" in voice_unit
+
+
+async def test_state_aggregate_probes_both_daemon_control_sockets(
+    monkeypatch, tmp_path,
+):
+    """ADR-0233 rule 2: `/state` forks nothing."""
+    from jasper.control import state_aggregate
+
+    probed: list[str] = []
+
+    async def record_status(path, *_args, **_kwargs):
+        probed.append(path)
+        return None
+
+    async def no_status(*_args, **_kwargs):
+        return None
+
+    spawned: list[tuple] = []
+
+    def record_spawn(*args, **_kwargs):
+        spawned.append(args)
+        raise AssertionError("/state must not spawn a process per request")
+
+    monkeypatch.setattr(subprocess, "run", record_spawn)
+    monkeypatch.setattr(subprocess, "Popen", record_spawn)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", record_spawn)
+    monkeypatch.setattr(asyncio, "create_subprocess_shell", record_spawn)
+    monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
+    await state_aggregate.get_state(
+        voice_socket_path=str(tmp_path / "voice.sock"),
+        voice_socket_command=no_status,
+        mux_socket_command=no_status,
+        local_status_json=record_status,
+    )
+
+    assert "/run/jasper-fanin/control.sock" in probed
+    assert "/run/jasper-outputd/control.sock" in probed
+    assert spawned == []
+
+
+# `/state`'s own key set (ADR-0270). Every reader is fail-soft, so a key that
+# moves a level serves null and throws nowhere. The sets are written out here, not
+# derived from the producer. Bump `schema_version` in `state_aggregate` when a set
+# changes.
+
+#: The daemons' STATUS bodies. The aggregate must publish each one flat and
+#: verbatim.
+_FAKE_FANIN_STATUS = {"inputs": {}, "pings_skipped": 0}
+_FAKE_OUTPUTD_STATUS = {"dac": {"aec_clock": {"offset_ppm": 0.0}}, "xruns": 0}
+
+_STATE_KEY_SETS: dict[tuple[str, ...], set[str]] = {
+    (): {
+        "schema_version", "ts", "voice", "cues", "fanin", "outputd",
+        "source_selection", "audio", "audio_health", "active_source",
+        "resilience", "measurement", "debug",
+    },
+    ("audio",): {
+        "main_volume_db", "listening_level_percent", "playback_rms_dbfs",
+        "playback_peak_dbfs", "clipped_samples", "camilla_active_config_path",
+        "speaker_audition", "output_hardware",
+    },
+    ("fanin",): set(_FAKE_FANIN_STATUS),
+    ("outputd",): set(_FAKE_OUTPUTD_STATUS),
+    ("resilience",): {
+        "shairport", "grouping_supervisor", "system_supervisor",
+        "open_parks", "counts", "last_boot",
+    },
+    ("resilience", "counts"): {"parked", "retried", "recovered"},
+    ("resilience", "last_boot"): {
+        "cause", "detail", "at", "boot_id", "firmware_reset_status",
+    },
+}
+
+
+async def _state_payload(monkeypatch, tmp_path, **overrides):
+    from jasper.control import state_aggregate
+
+    async def no_status(*_args, **_kwargs):
+        return None
+
+    async def daemon_status(path, *_args, **_kwargs):
+        if path.endswith("jasper-fanin/control.sock"):
+            return dict(_FAKE_FANIN_STATUS)
+        return dict(_FAKE_OUTPUTD_STATUS)
+
+    monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
+    return await state_aggregate.get_state(**{
+        "voice_socket_path": str(tmp_path / "voice.sock"),
+        "voice_socket_command": no_status,
+        "mux_socket_command": no_status,
+        "local_status_json": daemon_status,
+        **overrides,
+    })
+
+
+@pytest.mark.parametrize(
+    "path", sorted(_STATE_KEY_SETS),
+    ids=lambda path: ".".join(path) or "top_level",
+)
+async def test_state_payload_key_set_is_pinned(path, monkeypatch, tmp_path):
+    payload = await _state_payload(monkeypatch, tmp_path)
+    block = payload
+    for key in path:
+        block = block[key]
+    assert set(block) == _STATE_KEY_SETS[path]
+
+
+async def test_state_carries_its_schema_version(monkeypatch, tmp_path):
+    payload = await _state_payload(monkeypatch, tmp_path)
+    assert payload["schema_version"] == 8
+
+
+async def test_state_opens_no_secret_compartment(monkeypatch, tmp_path):
+    """No /state section reads a secrets compartment (ADR-0270)."""
+    import builtins
+    from pathlib import Path
+
+    from jasper.voice import provider_state
+
+    monkeypatch.setattr(
+        provider_state, "read_active_provider_state",
+        lambda *a, **k: provider_state.ActiveProviderState(
+            provider="openai", status="configured",
+            path="/var/lib/jasper/voice_provider.env",
+        ),
+    )
+
+    opened: list[str] = []
+    real_open, real_read_text = builtins.open, Path.read_text
+    monkeypatch.setattr(
+        builtins, "open",
+        lambda f, *a, **k: (opened.append(str(f)), real_open(f, *a, **k))[1],
+    )
+    monkeypatch.setattr(
+        Path, "read_text",
+        lambda self, *a, **k: (
+            opened.append(str(self)), real_read_text(self, *a, **k)
+        )[1],
+    )
+
+    await _state_payload(monkeypatch, tmp_path)
+
+    assert [p for p in opened if "secrets" in p] == []
+
+
+# 3. /system/snapshot payload against the dashboard ES modules. renderSection() is
+# fail-soft: a renamed payload key silently blanks a section.
+
+_SYSTEM_STATUS_JS_DIR = REPO / "deploy" / "assets" / "system-status" / "js"
+
+
+def _system_status_js_text() -> str:
+    return "\n".join(
+        p.read_text() for p in sorted(_SYSTEM_STATUS_JS_DIR.glob("*.js"))
+    )
+
+
+def _payload_key_names(payload: object) -> set[str]:
+    names: set[str] = set()
+    if isinstance(payload, dict):
+        for name, child in payload.items():
+            names.add(name)
+            names |= _payload_key_names(child)
+    elif isinstance(payload, list):
+        for item in payload:
+            names |= _payload_key_names(item)
+    return names
+
+
+def _system_snapshot_payload() -> dict:
+    from jasper.control.handlers.system import SystemRoutes
+
+    class _Probe(SystemRoutes):
+        def __init__(self) -> None:
+            self._sampler = None
+            self._audio_health_sampler = None
+            self._ha_status_cache = type(
+                "_HaCache", (), {"snapshot": staticmethod(dict)},
+            )
+
+    return _Probe()._get_system_snapshot()
+
+
+def test_dashboard_snapshot_top_level_keys_exist_in_server_payload():
+    js = _system_status_js_text()
+    snap_keys = set(re.findall(r"\bsnap\.([a-z_0-9]+)\b", js))
+    assert snap_keys, "no snap.* reads found in system-status JS — extractor broke?"
+    payload = _system_snapshot_payload()
+    problems = [
+        f"dashboard JS reads snap.{key} but /system/snapshot builds no {key!r} "
+        f"key — that card goes silently blank"
+        for key in sorted(snap_keys)
+        if key not in payload
+    ]
+    assert not problems, "\n".join(problems)
+
+
+# Read from snap.metrics.current by vitalsCards / networkList / softwareList
+# (sections.js and views.js).
+DASHBOARD_METRICS_CURRENT_KEYS = {
+    "mem_total_mb", "temp_c", "throttled_now", "throttled_history",
+    "fan_present", "fan_rpm", "fan_pwm", "disk_used_pct", "disk_total_gb",
+    "uptime_sec", "net_rx_bytes", "net_tx_bytes", "per_core_cpu_pct",
+    "mem_tone", "mem_psi_tone", "disk_tone",
+}
+
+
+def test_dashboard_metrics_current_keys_exist_in_sampler():
+    from jasper.control.system_metrics import SystemSampler
+
+    js = _system_status_js_text()
+    current = SystemSampler().snapshot()["current"]
+    problems: list[str] = []
+    for key in sorted(DASHBOARD_METRICS_CURRENT_KEYS):
+        if key not in current:
+            problems.append(
+                f"dashboard reads metrics.current.{key} but the system sampler "
+                f"snapshot produces no {key!r}"
+            )
+        if f"cur.{key}" not in js:
+            problems.append(
+                f"contract pin stale: system-status JS no longer reads "
+                f"cur.{key} — update this test's pins"
+            )
+    assert not problems, "\n".join(problems)
+
+
+# Read by audio-view.js and audio-sections.js.
+DASHBOARD_AUDIO_HEALTH_KEYS = {
+    "schema_version", "sampled_at", "overall", "signal_path", "latency",
+    "sources", "technical", "status", "headline", "detail",
+    "active_source", "since", "applicable", "kind",
+    "runtime", "state", "started_at", "last_seen_at", "recovered_at",
+    "current_stream", "current_incident", "recent_incidents", "media",
+    "processing", "output", "signal", "session", "summary", "details",
+    "id", "key", "severity", "title", "source_id",
+    "duration_label", "count", "recurrence", "impact", "observed",
+    "likely_area", "evidence", "first_at", "last_at", "window_seconds",
+    "interruptions", "latency_events", "sync_events", "degraded_seconds",
+    "last_incident_at",
+}
+_HEALTH_SAMPLED_AT = 1000.0
+
+
+def test_dashboard_audio_health_keys_exist_in_normalized_sampler():
+    from jasper.control.audio_incidents import IssueTracker, SessionRollup, issue_row
+    from tests.audio_health_fixtures import compose_audio_health
+
+    # The one box shape that reaches every optional block of the composed contract.
+    candidate = issue_row(
+        "audio.dropout", scope="source", source_id="usbsink",
+        impact="continuity", severity="warn", title="Playback interrupted",
+        detail="The stream stopped briefly.",
+    )
+    tracker = IssueTracker()
+    tracker.update([candidate], _HEALTH_SAMPLED_AT - 300.0)
+    tracker.update([candidate], _HEALTH_SAMPLED_AT - 295.0)
+    tracker.update([], _HEALTH_SAMPLED_AT - 290.0)
+    tracker.update([candidate], _HEALTH_SAMPLED_AT - 10.0)
+    rollup = SessionRollup()
+    rollup.reset("usbsink", _HEALTH_SAMPLED_AT - 300.0)
+    rollup.observe_state([candidate], _HEALTH_SAMPLED_AT - 300.0)
+
+    health = compose_audio_health(
+        airplay={
+            "current": {
+                "fanin": {
+                    "selected_input": "usbsink",
+                    "inputs": {"usbsink": {"rms_dbfs": -20.0}},
+                },
+                "camilla": {"capture_rate": 48000},
+            },
+        },
+        outputd={"backend": "alsa", "dac": {"sample_rate": 48000}},
+        route={"fixed_sample_rate": 48000},
+        issues=tracker.snapshot(),
+        sampled_at=_HEALTH_SAMPLED_AT,
+        session=rollup.snapshot(_HEALTH_SAMPLED_AT),
+        mux_status={"sources": {"usbsink": {"playing": True}}},
+    )
+    missing = sorted(DASHBOARD_AUDIO_HEALTH_KEYS - _payload_key_names(health))
+    assert not missing, (
+        "dashboard Audio view reads keys the composed audio-health snapshot "
+        f"does not build: {missing}"
+    )
+
+
+# The transport-park card (sections.js transportParkCard): JS access spelling ->
+# payload key. The names are nested, so the top-level `snap.*` sweep cannot see
+# them.
+DASHBOARD_TRANSPORT_PARK_READS = {
+    "park.status": "status",
+    "park.parks": "parks",
+    "park.converge_refused": "converge_refused",
+    "park.error": "error",
+    "entry.park_class": "park_class",
+    "entry.issue": "issue",
+    "entry.remedy": "remedy",
+    "entry.detail": "detail",
+}
+
+
+#: Whole tokens, not substrings: `park.converge_refused` is contained in
+#: `park.converge_refused_text`, so containment would pass an appending rename.
+_JS_PROPERTY_ACCESS = re.compile(r"\b([A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*)(?![\w$])")
+
+
+def _js_property_accesses(js: str) -> set[str]:
+    return set(_JS_PROPERTY_ACCESS.findall(js))
+
+
+def test_dashboard_transport_park_keys_exist_in_park_snapshot():
+    from jasper.control import transport_eligibility
+
+    js = _js_property_accesses(_system_status_js_text())
+    names = _payload_key_names(transport_eligibility.snapshot(env={}))
+    # The unavailable branch: an object `_assess` cannot classify.
+    names |= _payload_key_names(
+        transport_eligibility.snapshot(topology=object(), env={})
+    )
+    names |= _payload_key_names(
+        transport_eligibility.TransportPark(
+            park_class="a_shape", issue="#1", remedy="run this", detail="why",
+        ).to_dict()
+    )
+
+    problems: list[str] = []
+    for spelling, key in sorted(DASHBOARD_TRANSPORT_PARK_READS.items()):
+        if spelling not in js:
+            problems.append(
+                f"contract pin stale: system-status JS no longer reads "
+                f"{spelling} — update this test's pins"
+            )
+        if key not in names:
+            problems.append(
+                f"the park card reads {spelling} but transport_eligibility.snapshot() "
+                f"builds no {key!r} key — that row goes silently blank"
+            )
+    assert not problems, "\n".join(problems)
+
+
+TTS_PROTOCOL_RS = REPO / "rust" / "jasper-tts-protocol" / "src" / "lib.rs"
+VOICE_CONTROL_SOCKET_PY = REPO / "jasper" / "voice" / "control_socket.py"
+
+_CONTEXT = EffectiveVolumeContext(
+    canonical_db=-18.25,
+    downstream_db=-6.5,
+    tts_envelope_lufs=-21.0,
+    muted=True,
+    stamp_boot_ns=1234567890123,
+)
+
+
+@pytest.mark.parametrize("command, expected", [
+    # jasper-fanin control socket (mux's source gate).
+    (wire.STATUS, "STATUS"),
+    (wire.FANIN_NONE, "NONE"),
+    (wire.fanin_select("spotify"), "SELECT spotify"),
+    # jasper-mux control socket.
+    (wire.MUX_AUTO, "AUTO"),
+    (wire.mux_select("airplay"), "SELECT airplay"),
+    (wire.mux_preempt("airplay"), "PREEMPT airplay"),
+    (wire.mux_test_select("correction", "doctor"), "TEST_SELECT correction doctor"),
+    (wire.mux_test_release("doctor"), "TEST_RELEASE doctor"),
+    # TTS playout socket.
+    (wire.TTS_CLOSE, "CLOSE"),
+    (wire.TTS_FLUSH_SYNC, "FLUSH_SYNC"),
+    (wire.TTS_SEGMENT_END, "SEGMENT_END"),
+    (wire.TTS_CONTENT_METER_PAUSE, "CONTENT_METER_PAUSE"),
+    (wire.TTS_CONTENT_METER_RESUME, "CONTENT_METER_RESUME"),
+    (wire.tts_program_duck(True), "PROGRAM_DUCK_ON"),
+    (wire.tts_program_duck(False), "PROGRAM_DUCK_OFF"),
+    (wire.tts_audio(1920), "AUDIO32 1920"),
+    (wire.tts_segment_start("speech", "item-7", None), "SEGMENT_START speech item-7"),
+    (
+        wire.tts_segment_start("speech", "item-7", ("openai", "gpt", "cedar")),
+        "SEGMENT_START speech item-7 openai gpt cedar",
+    ),
+    (
+        wire.tts_volume_context(_CONTEXT),
+        "VOLUME_CONTEXT -18.250 -6.500 -21.000 1 1234567890123",
+    ),
+    (
+        wire.tts_prepare_assistant(
+            provider="openai", model="gpt", voice="cedar",
+            tts_envelope_lufs=-21.0,
+        ),
+        "PREPARE_ASSISTANT openai gpt cedar -21.00",
+    ),
+    (
+        wire.tts_prepare_assistant(
+            provider="openai", model="gpt", voice="cedar",
+            tts_envelope_lufs=-21.0, volume_context=_CONTEXT,
+        ),
+        "PREPARE_ASSISTANT openai gpt cedar -21.00 "
+        "-18.250 -6.500 -21.000 1 1234567890123",
+    ),
+    # jasper-voice control socket (external IPC into the wake loop).
+    (wire.STATUS, "STATUS"),
+    (wire.voice_start(), "START"),
+    (wire.voice_start("airplay"), "START airplay"),
+    (wire.VOICE_END, "END"),
+    (wire.voice_cue_play("doorbell"), "CUE_PLAY doorbell"),
+    (wire.voice_mic_mute(True), "MUTE"),
+    (wire.voice_mic_mute(False), "UNMUTE"),
+    (wire.VOICE_MEASURE_PAUSE, "MEASURE_PAUSE"),
+    (wire.VOICE_MEASURE_RESUME, "MEASURE_RESUME"),
+])
+def test_formatter_bytes_match_the_literal_they_replaced(command, expected):
+    assert command == expected
+    assert wire.encode(command) == (expected + "\n").encode("ascii")
+
+
+def test_unmuted_volume_context_carries_the_zero_token():
+    unmuted = EffectiveVolumeContext(
+        canonical_db=0.0, downstream_db=0.0, tts_envelope_lufs=0.0,
+        muted=False, stamp_boot_ns=0,
+    )
+    assert wire.tts_volume_context(unmuted) == "VOLUME_CONTEXT 0.000 0.000 0.000 0 0"
+
+
+@pytest.mark.parametrize("command, reader", [
+    (wire.STATUS, FANIN_STATE_RS),
+    (wire.FANIN_NONE, FANIN_STATE_RS),
+    (wire.fanin_select("x"), FANIN_STATE_RS),
+    (wire.TTS_CLOSE, TTS_PROTOCOL_RS),
+    (wire.TTS_FLUSH_SYNC, TTS_PROTOCOL_RS),
+    (wire.TTS_SEGMENT_END, TTS_PROTOCOL_RS),
+    (wire.TTS_CONTENT_METER_PAUSE, TTS_PROTOCOL_RS),
+    (wire.TTS_CONTENT_METER_RESUME, TTS_PROTOCOL_RS),
+    (wire.tts_program_duck(True), TTS_PROTOCOL_RS),
+    (wire.tts_program_duck(False), TTS_PROTOCOL_RS),
+    (wire.tts_audio(0), TTS_PROTOCOL_RS),
+    (wire.tts_segment_start("k", "i", None), TTS_PROTOCOL_RS),
+    (wire.tts_volume_context(_CONTEXT), TTS_PROTOCOL_RS),
+    (
+        wire.tts_prepare_assistant(
+            provider="p", model="m", voice="v", tts_envelope_lufs=0.0,
+        ),
+        TTS_PROTOCOL_RS,
+    ),
+    (wire.STATUS, _CONTROL_VERBS),
+    (wire.MUX_AUTO, _CONTROL_VERBS),
+    (wire.mux_select("x"), _CONTROL_VERBS),
+    (wire.mux_preempt("x"), _CONTROL_VERBS),
+    (wire.mux_test_select("l", "o"), _CONTROL_VERBS),
+    (wire.mux_test_release("o"), _CONTROL_VERBS),
+    (wire.STATUS, VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_start(), VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_start("airplay"), VOICE_CONTROL_SOCKET_PY),
+    (wire.VOICE_END, VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_cue_play("doorbell"), VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_mic_mute(True), VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_mic_mute(False), VOICE_CONTROL_SOCKET_PY),
+    (wire.VOICE_MEASURE_PAUSE, VOICE_CONTROL_SOCKET_PY),
+    (wire.VOICE_MEASURE_RESUME, VOICE_CONTROL_SOCKET_PY),
+])
+def test_every_verb_is_still_handled_by_its_reader(command, reader):
+    verb = command.split(" ", 1)[0]
+    if reader is _CONTROL_VERBS:
+        assert verb in reader
+        return
+    handled = re.search(rf'"{re.escape(verb)}[" ]', reader.read_text())
+    assert handled, f"{reader.name} no longer handles {verb}"

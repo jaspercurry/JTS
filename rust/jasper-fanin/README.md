@@ -28,8 +28,8 @@ cargo test
 ```
 
 Unit tests that need no hardware. The systemd unit, the ALSA aliases and the
-doctor checks are tested by pytest: `tests/test_fanin_*.py` and
-`tests/test_doctor_audio_runtime_*.py`.
+doctor checks are tested by pytest: `tests/fanin/` and
+`tests/cli/test_doctor_audio_runtime_*.py`.
 
 ## Control
 

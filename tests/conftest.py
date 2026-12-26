@@ -46,7 +46,7 @@ os.environ["PYTHONPATH"] = os.pathsep.join(
 # socketserver's `shutdown()` blocks until `serve_forever()` checks its flag, once
 # per `poll_interval` (0.5 s by default), and many tests start one server each.
 # This rebinds only the DEFAULT: an explicit `poll_interval=` still wins
-# (tests/test_server_shutdown_latency.py). Production keeps 0.5 s, because idle
+# (tests/web/test_server_shutdown_latency.py). Production keeps 0.5 s, because idle
 # wakeups cost more on a 1 GB Pi.
 SERVER_POLL_INTERVAL_SEC = 0.01
 _stdlib_serve_forever = socketserver.BaseServer.serve_forever

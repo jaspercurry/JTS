@@ -14,7 +14,7 @@ the path and reasons about the daemon's own uid, primary gid and supplementary g
 (from the unit's live ``systemctl show``).
 
 :data:`MANIFEST` is coarse by design and excludes the secret compartments (see
-:mod:`~jasper.cli.doctor.secret_compartments`). ``tests/test_doctor_privsep.py``
+:mod:`~jasper.cli.doctor.secret_compartments`). ``tests/cli/test_doctor_privsep.py``
 drift-pins it against the systemd units.
 """
 from __future__ import annotations

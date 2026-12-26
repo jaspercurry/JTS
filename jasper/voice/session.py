@@ -118,7 +118,7 @@ class ProviderTurn(Protocol):
     """What a provider adapter implements on top of `_base.BaseLiveTurn`.
 
     The base does not enforce these five members: the isinstance checks in
-    tests/test_voice_barge_in_contract.py are the only pin, so this Protocol
+    tests/voice/test_voice_barge_in_contract.py are the only pin, so this Protocol
     must stay `runtime_checkable`."""
 
     async def send_audio(self, pcm_16khz_int16: bytes) -> None:

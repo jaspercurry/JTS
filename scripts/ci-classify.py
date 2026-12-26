@@ -4,37 +4,49 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Choose the fail-closed GitHub Actions lane for a JTS change.
+"""Choose the fail-closed GitHub Actions lane for a JTS change, and the tests a run needs.
 
 The one narrow lane is ``docs``; every other diff runs the complete CI farm.
 The narrow lane needs a *subject* file present, so a companion-test-only diff
 cannot select it on its own.
+
+The tests: one shard of the suite for CI, or the tests of the changed files for
+``scripts/test-fast``.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import html
 import os
+import re
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The tests of deploy/index.html, for scripts/test-fast.
+# The tests of deploy/index.html.
 LANDING_TEST_FILES = (
-    "tests/test_landing_page_html.py",
-    "tests/test_web_design_system.py",
-    "tests/test_web_landing.py",
+    "tests/web/test_landing_page_html.py",
+    "tests/web/test_web_design_system.py",
+    "tests/web/test_web_landing.py",
 )
 LANDING_PYTEST_TARGETS = (
     *LANDING_TEST_FILES,
-    "tests/test_install_helpers.py"
+    "tests/install/test_install_helpers.py"
     "::test_landing_page_app_css_version_uses_resolved_build_sha",
+)
+# An eighth of the test time of CI, so each shard takes one of them.
+SLOW_TEST_FILES = (
+    "tests/active_speaker/rear/test_round_views_rear.py",
+    "tests/audio_measurement/test_audio_measurement_anchor_resolution.py",
+    "tests/audio_measurement/test_audio_measurement_program_analysis.py",
 )
 RUST_PATHS = frozenset((
     "deploy/install.sh",
@@ -44,7 +56,7 @@ RUST_PATHS = frozenset((
     "scripts/check-rust.sh",
 ))
 
-ROUTING_POLICY_PYTEST_TARGETS = ("tests/test_ci_classifier.py",)
+ROUTING_POLICY_PYTEST_TARGETS = ("tests/repo/test_ci_classifier.py",)
 
 DOCS_PROSE_FILES = frozenset((
     ".github/PULL_REQUEST_TEMPLATE.md",
@@ -57,14 +69,14 @@ DOCS_PROSE_FILES = frozenset((
     "README.md",
     "SECURITY.md",
 ))
-# Bundle members whose document read tests/test_ci_classifier.py's AST
+# Bundle members whose document read tests/repo/test_ci_classifier.py's AST
 # discovery structurally cannot see: a generic `rglob("*")` sweep, or a read
 # in a child process.  The value is the reason, held as data so the guard can
 # assert this set is exactly ``DOCS_TEST_FILES - discovered`` in BOTH
 # directions -- an undiscoverable entry cannot arrive with no reason, and a
 # note cannot outlive the entry becoming discoverable.
 DOCS_HAND_REGISTERED_READERS = {
-    "tests/test_launch_blocker_docs_exist.py": (
+    "tests/repo/test_launch_blocker_docs_exist.py": (
         "stats each document for existence and size; reads no text"
     ),
 }
@@ -72,19 +84,106 @@ DOCS_HAND_REGISTERED_READERS = {
 # safe (a few seconds of bundle runtime); under-registering would let a prose
 # edit merge green past a contract it breaks.
 DOCS_TEST_FILES = (
-    "tests/test_build_and_ci_contracts.py",
-    "tests/test_ci_classifier.py",
-    "tests/test_docs_linkcheck.py",
-    "tests/test_launch_blocker_docs_exist.py",
-    "tests/test_restart_classes.py",
-    "tests/test_tune_docs.py",
-    "tests/test_voice_eval_registry.py",
+    "tests/cli/test_tune_docs.py",
+    "tests/install/test_restart_classes.py",
+    "tests/repo/test_build_and_ci_contracts.py",
+    "tests/repo/test_ci_classifier.py",
+    "tests/repo/test_docs_linkcheck.py",
+    "tests/repo/test_launch_blocker_docs_exist.py",
+    "tests/voice/test_voice_eval_registry.py",
 )
 # The bundle RUNS the routing-policy test, so every docs PR re-validates its
 # own registration guard.  Admitting it as a COMPANION as well would let a
 # docs PR weaken the guard with only the weakened guard running.
 DOCS_POLICY_TEST_FILES = frozenset(ROUTING_POLICY_PYTEST_TARGETS)
 DOCS_COMPANION_TEST_FILES = frozenset(DOCS_TEST_FILES) - DOCS_POLICY_TEST_FILES
+
+# Scanners of the whole repository. No file owns one, so no changed file selects one.
+# test_lazy_imports is one too, but slow: only the merge lane runs it.
+ALWAYS_ON_TEST_FILES = (
+    "tests/install/test_deploy_wiring_guards.py",
+    "tests/platform/test_shell_env_source_convention.py",
+    "tests/repo/test_dependency_groups.py",
+    "tests/repo/test_lint_contracts.py",
+    "tests/repo/test_log_event_conventions.py",
+    "tests/repo/test_runtime_import_closure.py",
+    "tests/repo/test_shell_awk_environ_convention.py",
+)
+# Changed paths, and the tests that no import and no name leads to. The first row that fits
+# counts. ``*`` also spans ``/``.
+GUARDED_PATHS = (
+    # The Python and the bash redactor share one case table. The rest run redact_secrets on the
+    # surfaces of non-negotiable 3, or pin its key vocabulary.
+    (
+        (
+            "jasper/platform/secret_redaction.py",
+            "scripts/_diagnostic_redaction.sh",
+            "scripts/fetch-pi-logs.sh",
+            "scripts/pi-bundle.sh",
+            "scripts/pi-run-diagnostic.sh",
+            "scripts/tail-pi-logs.sh",
+        ),
+        (
+            "tests/cli/test_diagnostic_redaction_scripts.py",
+            "tests/cli/test_doctor_core.py",
+            "tests/cli/test_doctor_env.py",
+            "tests/net/test_wifi.py",
+            "tests/platform/test_flight_recorder.py",
+            "tests/platform/test_logging_setup.py",
+            "tests/platform/test_secret_redaction.py",
+            "tests/voice/test_failure_detail.py",
+            "tests/web/test_voice_setup.py",
+            "tests/web/test_web_transit_setup.py",
+            "tests/web/test_web_wifi_setup.py",
+        ),
+    ),
+    # It loads the vendored script by its path.
+    (("jasper/turntable/*",), ("tests/active_speaker/run/test_arm_walk.py",)),
+    # Their tests reach them only through the WakeLoop and through the control server.
+    (
+        ("jasper/voice/wake_telemetry.py",),
+        ("tests/voice/test_voice_daemon_wake_funnel_telemetry.py",),
+    ),
+    (
+        ("jasper/control/handlers/measurement.py",),
+        ("tests/measurement_window/test_measurement_hold.py",),
+    ),
+    (
+        (
+            ".github/CONTRIBUTING.md",
+            ".github/workflows/tests.yml",
+            "AGENTS.md",
+            "pyproject.toml",
+            "scripts/_test_lane.sh",
+            "scripts/check-rust.sh",
+            "scripts/ci-classify.py",
+            "scripts/test-*",
+            "uv.lock",
+        ),
+        (
+            "tests/repo/test_check_rust_script.py",
+            "tests/repo/test_dependency_groups.py",
+            "tests/repo/test_test_lane_tool_resolution.py",
+        ),
+    ),
+    (
+        ("deploy/assets/*/js/*.js", "tests/js/*.mjs"),
+        ("tests/web/test_dialog_helper.py", "tests/web/test_local_web_host_js.py"),
+    ),
+    (("deploy/index.html", "deploy/assets/*"), LANDING_PYTEST_TARGETS),
+    (("deploy/systemd/jasper-wifi-guardian*",), ("tests/net/test_wifi_guardian_script.py",)),
+    # The static guards of the Rust sources: not every machine can run cargo.
+    (
+        ("rust/*",),
+        (
+            "tests/fanin/test_outputd_wiring.py",
+            "tests/fanin/test_route_health_counter_contract.py",
+            "tests/repo/test_rust_runtime_panic_freedom.py",
+        ),
+    ),
+)
+# A test runs these by path, so its text holds the file name.
+NAMED_PATHS = (".env.example", "deploy/*.sh", "deploy/bin/*", "scripts/*")
 
 
 def is_docs_subject(path: str) -> bool:
@@ -98,10 +197,6 @@ def is_docs_lane_path(path: str) -> bool:
 
 
 TARGET_REGISTRIES = {
-    "landing-pytest-targets": (
-        LANDING_PYTEST_TARGETS,
-        "landing-page pytest targets",
-    ),
     "docs-pytest-targets": (
         DOCS_TEST_FILES,
         "registered documentation-contract pytest targets",
@@ -113,11 +208,115 @@ TARGET_REGISTRIES = {
 }
 
 
-def pytest_shard(index: int, count: int) -> tuple[str, ...]:
-    """Every ``count``-th file of the hardware-free suite, from ``index``."""
+_FROM_IMPORT = re.compile(
+    r"^[ \t]*from[ \t]+(\S+)[ \t]+import[ \t]+(\([^)]*|[^\n]*)", re.MULTILINE
+)
 
-    names = sorted(path.name for path in (ROOT / "tests").glob("test_*.py"))
-    return tuple(f"tests/{name}" for name in names[index::count])
+
+@functools.cache
+def _suite() -> dict[str, str]:
+    """The text of each test file and each helper of the hardware-free suite, in path order.
+
+    A line ``a.b`` stands after the text for each ``from a import b``.
+    """
+
+    suite = {}
+    for path in sorted((ROOT / "tests").rglob("*.py")):
+        relative = path.relative_to(ROOT)
+        if "voice_eval" not in relative.parts:
+            text = path.read_text(encoding="utf-8")
+            names = [
+                f"{module}.{name}"
+                for module, imported in _FROM_IMPORT.findall(text)
+                for name in re.findall(r"\w+", imported)
+            ]
+            suite[relative.as_posix()] = "\n".join((text, *names))
+    return suite
+
+
+def _is_test(path: str) -> bool:
+    return path.rpartition("/")[2].startswith("test_")
+
+
+def _module(path: str) -> str:
+    return path[: -len(".py")].replace("/", ".")
+
+
+def _holders(needle: str) -> set[str]:
+    """The files of the suite that hold ``needle``, and not only as the start of a longer word."""
+
+    holds = re.compile(re.escape(needle) + r"(?!\w)").search
+    return {path for path, text in _suite().items() if holds(text)}
+
+
+def _holders_or_borrowers(needle: str) -> set[str]:
+    """Also the files that import a helper that holds ``needle``."""
+
+    holders = _holders(needle)
+    helpers = [path for path in holders if not _is_test(path)]
+    return holders.union(*(_holders(_module(helper)) for helper in helpers))
+
+
+def _tests_of_module(path: str) -> set[str]:
+    """The tests that import a product module, and the tests of its folder that have its name.
+
+    A module without such a test gets every test of its folder. That is the deepest folder of
+    ``tests/`` on the path of the module. Two groups come on top: ``test_<module>.py`` of any
+    folder, and the tests of its folder that import a helper that imports it.
+    """
+
+    folder, stem = "tests/" + path[len("jasper/") : -len(".py")], Path(path).stem
+    siblings: set[str] = set()
+    while not siblings and "/" in folder:
+        siblings = {test for test in filter(_is_test, _suite()) if test.startswith(f"{folder}/")}
+        folder = folder.rpartition("/")[0]
+    own = set(filter(_is_test, _holders(_module(path))))
+    own |= {test for test in siblings if stem in test.rpartition("/")[2]}
+    namesakes = {test for test in _suite() if test.endswith(f"/test_{stem}.py")}
+    return (own or siblings) | namesakes | siblings & _holders_or_borrowers(_module(path))
+
+
+def _tests_of(path: str) -> set[str]:
+    found: set[str] = set()
+    for patterns, targets in GUARDED_PATHS:
+        if any(fnmatchcase(path, pattern) for pattern in patterns):
+            found.update(targets)
+            break
+    if fnmatchcase(path, "jasper/*.py"):
+        found |= _tests_of_module(path)
+    elif fnmatchcase(path, "tests/*.py"):
+        found |= _holders_or_borrowers(_module(path)) | ({path} & _suite().keys())
+    elif any(fnmatchcase(path, pattern) for pattern in NAMED_PATHS):
+        name = path.rpartition("/")[2]
+        if name.endswith(".py"):
+            name = name[: -len(".py")]
+        elif "." not in name and "-" not in name:
+            # A bare word such as ``use`` is in most test files.
+            name = f'"{name}"'
+        found |= _holders_or_borrowers(name)
+        if path.startswith("deploy/lib/install/"):
+            # install.sh sources these files, and most of their tests name install.sh.
+            found |= _holders_or_borrowers("install.sh")
+    return set(filter(_is_test, found))
+
+
+def changed_pytest_targets(paths: Iterable[str]) -> tuple[str, ...]:
+    """The tests of the changed ``paths`` and the guards that every run needs."""
+
+    targets = set(ALWAYS_ON_TEST_FILES)
+    for path in sorted(set(filter(None, paths))):
+        found = _tests_of(path)
+        if not found:
+            print(f"==> no test found for {path}", file=sys.stderr)
+        targets |= found
+    return tuple(sorted(targets))
+
+
+def pytest_shard(index: int, count: int) -> tuple[str, ...]:
+    """Every ``count``-th file of the hardware-free suite, from ``index``: the slow files first."""
+
+    tests = sorted(filter(_is_test, _suite()), key=lambda path: path not in SLOW_TEST_FILES)
+    return tuple(tests[index::count])
 
 
 def _print_pytest_targets(targets: Sequence[str]) -> int:
@@ -329,6 +528,11 @@ def _parser() -> argparse.ArgumentParser:
             f"--{flag}", action="store_true", help=f"print the {label} and exit"
         )
     parser.add_argument(
+        "--changed-pytest-targets",
+        action="store_true",
+        help="read changed paths from stdin, print the pytest targets they need and exit",
+    )
+    parser.add_argument(
         "--pytest-shard",
         nargs=2,
         type=int,
@@ -343,6 +547,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for flag, (targets, _) in TARGET_REGISTRIES.items():
         if getattr(args, flag.replace("-", "_")):
             return _print_pytest_targets(targets)
+    if args.changed_pytest_targets:
+        return _print_pytest_targets(changed_pytest_targets(sys.stdin.read().splitlines()))
     if args.pytest_shard:
         return _print_pytest_targets(pytest_shard(*args.pytest_shard))
 

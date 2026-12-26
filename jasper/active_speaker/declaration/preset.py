@@ -501,7 +501,7 @@ class SafetyEnvelope:
     """Commissioning bounds that keep hardware bring-up conservative."""
 
     # The commissioning SPL stop rides this default, and no construction site may restate it: a restated stop hides
-    # this one. ``tests/test_active_speaker_safety_envelope_ssot.py`` guards it.
+    # this one. ``tests/active_speaker/declaration/test_safety_envelope_ssot.py`` guards it.
     max_commissioning_level_db_spl: float = 85.0
     require_physical_tweeter_protection: bool = True
     emergency_stop_required: bool = True

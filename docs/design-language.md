@@ -24,7 +24,7 @@ A session that proposes a new palette, a typeface pairing, a per-screen
 - **Palette and fonts** — the oklch sage/beige tokens, Figtree (body) and
   Outfit (display), declared once in
   [`deploy/assets/app.css`](../deploy/assets/app.css), the single source of
-  truth. `tests/test_web_design_system.py` fails a page sheet that redeclares
+  truth. `tests/web/test_web_design_system.py` fails a page sheet that redeclares
   a shared component class (`.toggle`, `.badge`, `.settings-list` and more).
 - **Radius scale** — `--radius` 10px, `-sm` 6px / `-md` 8px / `-lg` 10px.
 - **Light only** — `color-scheme: light`. No dark mode, none planned.
@@ -59,7 +59,7 @@ before reaching for a bigger number.
   text. `app.css` draws every field; a page sets only its layout and font.
 - **No off-ladder rem values.** `0.92rem` is 14.72px — a sixth size nobody
   chose, invisible in review and impossible to keep consistent. Held
-  off-ladder values are listed per sheet in `tests/test_web_design_system.py`
+  off-ladder values are listed per sheet in `tests/web/test_web_design_system.py`
   and are shrink-only — a page's own pass may delete an entry there, never add
   one un-reviewed.
 

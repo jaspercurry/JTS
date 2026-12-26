@@ -387,7 +387,7 @@ fn configure_pcm(config: PcmConfig<'_>) -> Result<NegotiatedPcm> {
     if is_final_edge_role(role) {
         // `hw_params_current` returns the CLIENT-side params. On a raw `hw:` device
         // that IS the hardware edge; through a `plug` it would agree BY CONSTRUCTION.
-        // tests/test_outputd_wiring.py::test_every_single_dac_profile_renders_raw_hw_with_no_plug
+        // tests/fanin/test_outputd_wiring.py::test_every_single_dac_profile_renders_raw_hw_with_no_plug
         // keeps a plug out.
 
         let current = pcm

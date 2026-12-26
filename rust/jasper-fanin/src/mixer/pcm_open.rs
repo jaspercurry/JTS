@@ -15,7 +15,7 @@ use super::*;
 ///
 /// snd-aloop pins both halves of a cable to one format, so the renderer aliases' slaves
 /// in `deploy/alsa/asoundrc.jasper` declare the same width;
-/// `tests/test_fanin_wiring.py` and `check_fanin_asound_wiring` pin that side.
+/// `tests/fanin/test_fanin_wiring.py` and `check_fanin_asound_wiring` pin that side.
 pub(super) const LANE_CAPTURE_FORMAT: Format = Format::S32LE;
 
 /// Floor for the direct capture buffer: `≥ max(3×period, 768)` and period-aligned.

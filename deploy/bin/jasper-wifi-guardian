@@ -128,7 +128,7 @@ nm_unescape() {
 # Autoconnect on, retry forever (0, not NetworkManager's small default), power save off,
 # link-local IPv6 for fast `.local` names. A failure must not undo the recovery. The same
 # keys are in jasper.net.wifi._harden_wifi_profile
-# (tests/test_wifi_profile_hardening_contract.py).
+# (tests/net/test_wifi_profile_hardening_contract.py).
 harden_profile() {
     "$NMCLI" connection modify "$1" \
         connection.autoconnect yes \

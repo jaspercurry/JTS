@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Conductor W5a: happy path, predicted-ripple disclosure (G1)."""
+
+from __future__ import annotations
+
+
+import numpy as np
+import pytest
+from jasper.active_speaker.plan.stimuli import GAIN_CAP_BACKOFF_DB, back_off_gain
+from jasper.active_speaker.crossover.alignment_prescription import alignment_delay_search_bounds_us
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE
+from jasper.active_speaker.graph.branch_chain import crossover_response_complex
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection, sections_by_role
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
+from tests.active_speaker_fixtures import _two_way_preset
+from tests.measurement_session_fixtures import (
+    CAPS,
+    FakeSeams,
+    _capture,
+    _conductor,
+    _phase_program,
+    _preset,
+    _run_phase,
+)
+
+
+#
+# These four tests pinned the OPPOSITE behaviour until the owner's 2026-08-03
+# ruling (#2087): crossing the threshold refused the capture and reused
+# ``low_alignment_confidence``. They are transformed rather than deleted, so
+# every boundary the old gate was pinned at is still pinned — the threshold,
+# its exclusive ``>``, and the trims-only skip all survive; only the
+# consequence of crossing it changed from a refusal to a disclosure.
+
+
+def test_measure_priors_thread_declared_delay_magnitudes_without_applied_target():
+    """T2 threads declared magnitudes even before a target is applied."""
+    c = _conductor(FakeSeams())
+    expected = (0.0, 400.0)
+    assert alignment_delay_search_bounds_us(_preset()) == expected
+    assert c.measure_priors().alignment_delay_bounds_us == expected
+
+    raw = _two_way_preset()
+    raw["crossover_regions"][0]["delay_target_driver"] = None
+    fresh = ActiveSpeakerPreset.from_mapping(raw)
+    assert alignment_delay_search_bounds_us(fresh) == expected
+
+
+def test_measure_priors_carry_the_applied_alignment_and_no_other_phase_does(
+    monkeypatch,
+):
+    """The seam: the session reads Layer-A state, the analysis is handed it."""
+    monkeypatch.setattr(
+        "jasper.active_speaker.tune.applied.load_applied_baseline_profile_state",
+        lambda *a, **k: {"timing": {"delay_us": 59.6, "polarity": "normal", "provenance": "authored_by_model"}},
+    )
+    c = _conductor(FakeSeams())
+
+    applied = c.measure_priors().applied_alignment
+    assert applied is not None and applied.delay_us == pytest.approx(59.6)
+    for factory in (c.check_priors, c.lateral_priors):
+        assert factory().applied_alignment is None, factory.__name__
+
+
+def test_measure_priors_compose_configured_path_from_ssots_and_freeze_input():
+    raw = _two_way_preset()
+    raw["crossover_regions"][0]["upper_polarity"] = "inverted"
+    preset = ActiveSpeakerPreset.from_mapping(raw)
+    woofer = CrossoverSection(6000.0, 4, False)
+    tweeter = CrossoverSection(300.0, 4, True)
+    supplied = {"woofer": [woofer], "tweeter": [tweeter]}
+    c = _conductor(
+        FakeSeams(), source_preset=preset,
+        measurement_protection_sections_by_role=supplied,
+    )
+    supplied["woofer"].clear()
+    supplied["tweeter"] = [woofer]
+    priors = c.measure_priors()
+    # The measurement kernel may not import this package, so priors carry an
+    # evaluated `freqs -> complex response` rather than CrossoverSections. The
+    # transfer must still come from the sections the conductor copied at
+    # construction, NOT from the caller's list mutated above.
+    freqs = np.array([100.0, 1000.0, 8000.0])
+    assert priors.measurement_protection_response_by_role.keys() == {
+        "woofer", "tweeter",
+    }
+    for role, section in (("woofer", woofer), ("tweeter", tweeter)):
+        np.testing.assert_allclose(
+            priors.measurement_protection_response_by_role[role](freqs),
+            crossover_response_complex(freqs, (section,)),
+        )
+    for role, sections in sections_by_role(preset.crossover_regions).items():
+        np.testing.assert_allclose(
+            priors.configured_crossover_response_by_role[role](freqs),
+            crossover_response_complex(freqs, sections),
+        )
+    assert priors.configured_polarity_sign_by_role == {"woofer": 1, "tweeter": -1}
+    # Pins the WIRING of §4.2's candidate-required mask: every role's band must
+    # be derived, and must cover the overlap band it is unioned with (a None
+    # derivation silently returns the policy to the whole driven band).
+    overlap = overlap_band_hz(priors.crossover_fc_hz)
+    required = priors.candidate_required_band_hz_by_role
+    assert required is not None and required.keys() == {"woofer", "tweeter"}
+    for role, (lo, hi) in required.items():
+        assert lo <= overlap[0] and hi >= overlap[1], role
+
+
+def test_measure_program_gains_back_off_from_caps():
+    """W2 gate: the solver backs off ≥0.01 dB from exact per-driver caps."""
+    fakes = FakeSeams()
+    c = _conductor(fakes)
+    _run_phase(c, 1, 1)
+    program = _phase_program(c, PHASE_MEASURE)
+    sweep_t = program.segment("sweep_t")
+    # tweeter cap −65, session −20 ⇒ ceiling −45 − backoff.
+    assert sweep_t.gain_db == pytest.approx(-45.0 - GAIN_CAP_BACKOFF_DB)
+    assert sweep_t.effective_peak_dbfs <= CAPS["tweeter"] - GAIN_CAP_BACKOFF_DB + 1e-9
+    # Woofer's solved gain is far under its cap and passes through unchanged.
+    assert program.segment("sweep_w").gain_db == pytest.approx(-11.0)
+    # MEASURE opens with the pilot pair riding the woofer's solved level.
+    pilot_hi = program.segment("pilot_woofer_hi")
+    assert pilot_hi.gain_db == pytest.approx(-11.0)
+    assert program.segment("pilot_woofer_lo").gain_db == pytest.approx(-21.0)
+
+
+def test_back_off_gain_at_cap():
+    assert back_off_gain(-45.0, -20.0, -65.0) == pytest.approx(-45.01)
+    assert back_off_gain(-50.0, -20.0, -65.0) == pytest.approx(-50.0)
+
+
+def test_conductor_threads_geometry_and_result_to_analyze():
+    """The declared driver spacing + prescribed 1 m mic distance reach the
+    analyze seam (so the §3.2 parallax correction is live, not dead config),
+    and the WHOLE CaptureResult crosses it (the production binding resolves
+    the mic calibration from result.setup/device)."""
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
+
+    fakes = FakeSeams()
+    c = _conductor(fakes)  # driver_spacing_m=0.15
+    result = _capture()
+    _run_phase(c, 1, 1, result)
+    assert len(fakes.analyzed) == 1
+    phase, _prog_phase, seen_result, _priors, geometry = fakes.analyzed[0]
+    assert phase == PHASE_CHECK
+    assert seen_result is result  # the CaptureResult itself, not just bytes
+    assert isinstance(geometry, MeasurementGeometry)
+    assert geometry.driver_spacing_m == pytest.approx(0.15)
+    # This literal is the only tripwire for
+    # ``run.analysis_session.MEASUREMENT_DISTANCE_M``, which nothing in the tree
+    # imports — importing it here would make the assertion pass at any value.
+    assert geometry.mic_distance_m == pytest.approx(1.0)
+    assert geometry.parallax_us() > 0.0

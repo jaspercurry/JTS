@@ -310,7 +310,7 @@ def ring_ioplug_wire_supported(
 
 def _load_topology_for_ring_wire(path: str | None) -> tuple[OutputTopology | None, str]:
     """Unreadable topology keeps the shipped stereo wire; arm preflights reject it."""
-    from jasper.output.topology import OutputTopologyError  # lazy: test boundary (tests/test_audio_runtime_plan.py)
+    from jasper.output.topology import OutputTopologyError  # lazy: test boundary (tests/route/test_audio_runtime_plan.py)
     from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
 
     try:

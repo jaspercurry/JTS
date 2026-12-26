@@ -6,7 +6,7 @@
 
 Every process that installs a journal handler goes through
 :func:`configure_logging` and carries :class:`RedactingFilter` (non-negotiable 3;
-ADR-0243 owns what "credential-shaped" means). ``tests/test_logging_setup.py``
+ADR-0243 owns what "credential-shaped" means). ``tests/platform/test_logging_setup.py``
 fails on a handler installed elsewhere.
 """
 from __future__ import annotations

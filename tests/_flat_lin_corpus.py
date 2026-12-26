@@ -45,7 +45,7 @@ requires_cdhorn = pytest.mark.skipif(
 # fixed 2026-07-27). The 2026-07-24/25 analyses were performed on the parser's
 # "correction" default, so every pinned number downstream of this module is
 # that analysis -- including PR-L3's L3_RUN5_* pins in
-# tests/test_audio_measurement_program_analysis.py. The re-baseline is tracked
+# tests/audio_measurement/test_audio_measurement_program_analysis.py. The re-baseline is tracked
 # as jaspercurry/JTS#1774. Named here, once, so flipping it later is one edit
 # and so no call site inherits a convention silently.
 CORPUS_CALIBRATION_SIGN_CONVENTION = "correction"

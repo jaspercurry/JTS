@@ -45,7 +45,7 @@ own transcript, tool result or cost truth.
 
 ## Offline replay
 
-Run `python -m pytest tests/test_voice_replay.py` for hardware-free composition
+Run `python -m pytest tests/voice/test_voice_replay.py` for hardware-free composition
 checks. Install the production `openwakeword==0.6.0` package with `--no-deps`
 and its locked `openwakeword-onnx` dependency group for input replay. Missing
 openWakeWord explicitly skips input cases; playback cases can still run.

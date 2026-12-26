@@ -1,0 +1,621 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import ast
+import functools
+import html
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW_PATH = ROOT / ".github" / "workflows" / "tests.yml"
+
+
+def _load_classifier():
+    spec = importlib.util.spec_from_file_location(
+        "ci_classifier", ROOT / "scripts" / "ci-classify.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ci_classifier = _load_classifier()
+
+
+def _changes(*paths: str, status: str = "M") -> tuple:
+    return tuple(ci_classifier.Change(status, (path,)) for path in paths)
+
+
+# ---------------------------------------------------------------- lane policy
+
+_DOC = "docs/HANDOFF-aec.md"
+_POLICY_TEST = "tests/repo/test_ci_classifier.py"
+# Markdown shipped inside the package tree is product, not prose (#2981), so
+# nothing under jasper/ is a docs subject however it is spelled.
+_PACKAGE_MD = "jasper/mics/README.md"
+
+
+@pytest.mark.parametrize(
+    ("expected_lane", "event_name", "paths"),
+    [
+        # docs: a prose subject, alone or with registered companions only.
+        ("docs", "pull_request", (_DOC,)),
+        ("docs", "pull_request", ("docs/bass-extension-waves/protocol.md",)),
+        ("docs", "pull_request", ("README.md", "AGENTS.md", ".github/CONTRIBUTING.md")),
+        ("docs", "pull_request", ("docs/README.md", ".github/CODE_OF_CONDUCT.md")),
+        ("docs", "pull_request", (".github/PULL_REQUEST_TEMPLATE.md",)),
+        ("docs", "pull_request", (_DOC, "tests/repo/test_docs_linkcheck.py")),
+        (
+            "docs",
+            "pull_request",
+            ("README.md", *sorted(ci_classifier.DOCS_COMPANION_TEST_FILES)),
+        ),
+        # full: no subject, or any unregistered companion.
+        ("full", "pull_request", ()),
+        ("full", "pull_request", ("mystery/new-surface.txt",)),
+        ("full", "pull_request", ("tests/repo/test_docs_linkcheck.py",)),
+        ("full", "pull_request", (_DOC, "mystery/new-surface.txt")),
+        ("full", "pull_request", (_DOC, "jasper/control/server.py")),
+        ("full", "pull_request", (_DOC, "pyproject.toml")),
+        ("full", "pull_request", (_DOC, ".github/workflows/tests.yml")),
+        ("full", "pull_request", (_DOC, "scripts/ci-classify.py")),
+        ("full", "pull_request", (_DOC, "deploy/install.sh")),
+        ("full", "pull_request", (_DOC, "rust/jasper-fanin/src/main.rs")),
+        ("full", "pull_request", (_DOC, "docs/assets/diagram.png")),
+        ("full", "pull_request", (_DOC, "tests/mux/test_mux.py")),
+        # The registration guard is a bundle member, never a companion.
+        ("full", "pull_request", (_DOC, _POLICY_TEST)),
+        # Markdown outside the prose trees is not a subject.
+        ("full", "pull_request", (_PACKAGE_MD,)),
+        ("full", "pull_request", (_DOC, _PACKAGE_MD)),
+        ("full", "pull_request", ("jasper/README.md",)),
+        # Non-PR events never take a narrow lane.
+        ("full", "push", ()),
+        ("full", "workflow_dispatch", ()),
+        ("full", "", ()),
+    ],
+)
+def test_lane_decision_table(
+    expected_lane: str, event_name: str, paths: tuple[str, ...]
+) -> None:
+    assert ci_classifier.classify(event_name, _changes(*paths)).lane == expected_lane
+
+
+@pytest.mark.parametrize(
+    ("event", "paths", "expected"),
+    [
+        ("pull_request", (), False),
+        ("pull_request", ("docs/noop.md",), False),
+        ("pull_request", ("jasper/mux.py",), False),
+        ("pull_request", ("rust/jasper-outputd/src/main.rs",), True),
+        ("pull_request", ("c/jts-ring-ioplug/pcm_jts_ring.c",), True),
+        ("pull_request", ("deploy/install.sh",), True),
+        ("pull_request", ("deploy/systemd/jasper-fanin.service",), True),
+        ("pull_request", ("deploy/systemd/jasper-outputd.service",), True),
+        ("pull_request", (".github/workflows/tests.yml",), True),
+        ("pull_request", ("scripts/check-rust.sh",), True),
+        ("pull_request", ("rusty/main.rs", "c/jts-ring-ioplug-other/a.c"), False),
+        ("pull_request", ("deploy/install.sh.bak", "scripts/check-rust.sh.bak"), False),
+        ("pull_request", (_DOC, "rust/Cargo.toml"), True),
+        ("push", ("docs/noop.md",), True),
+        ("workflow_dispatch", (), True),
+        ("", (), True),
+    ],
+)
+def test_rust_decision_table(event: str, paths: tuple[str, ...], expected: bool) -> None:
+    assert ci_classifier.classify(event, _changes(*paths)).rust is expected
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (b"M\0docs/noop.md\0", "false"),
+        (b"D\0rust/old.rs\0", "true"),
+        (b"R100\0rust/old.rs\0archive/old.rs\0", "true"),
+        (b"R100\0archive/old.rs\0rust/new.rs\0", "true"),
+        (b"M\0rust/invalid\npath\0", "true"),
+    ],
+)
+def test_rust_output_uses_the_classifier_comparison(
+    payload: bytes, expected: str, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=payload)
+
+    monkeypatch.setattr(ci_classifier, "decision_from_git", functools.partial(
+        ci_classifier.decision_from_git, runner=runner,
+    ))
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert ci_classifier.main(["--event", "pull_request", "--base", "base",
+                               "--head", "head"]) == 0
+    assert calls == [["git", "diff", "--name-status", "-z", "--find-renames",
+                      "base...head", "--"]]
+    emitted = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert emitted["rust"] == expected
+    assert emitted.items() <= dict(
+        line.split("=", 1) for line in capsys.readouterr().out.splitlines()
+    ).items()
+
+
+@pytest.mark.parametrize(
+    ("status", "paths", "expected_lane"),
+    [
+        # A docs-only delete/rename is still docs-lane-safe (#4036).
+        ("D", ("docs/HANDOFF-aec.md",), "docs"),
+        ("D", ("README.md",), "docs"),
+        ("T", ("README.md",), "full"),
+        ("U", ("README.md",), "full"),
+        ("X", ("README.md",), "full"),
+        ("R100", ("docs/HANDOFF-old.md", "docs/HANDOFF-new.md"), "docs"),
+        # A rename whose content also changed (similarity < 100%) is gated
+        # the same as a pure rename.
+        ("R087", ("docs/HANDOFF-old.md", "docs/HANDOFF-changed.md"), "docs"),
+        ("R100", (_DOC, "jasper/control/server.py"), "full"),
+        ("C100", ("docs/source.md", "docs/copy.md"), "full"),
+    ],
+)
+def test_change_status_gates_narrow_lane_eligibility(
+    status: str, paths: tuple[str, ...], expected_lane: str
+) -> None:
+    change = ci_classifier.Change(status, paths)
+    assert ci_classifier.classify("pull_request", (change,)).lane == expected_lane
+
+
+@pytest.mark.parametrize(
+    ("event_name", "base", "head", "runner_fails"),
+    [
+        ("pull_request", "base", "head", True),
+        ("pull_request", "", "", False),
+        ("pull_request", "base", "", False),
+        ("push", "", "", False),
+        ("workflow_dispatch", "base", "head", False),
+    ],
+)
+def test_an_unusable_diff_comparison_falls_back_to_full(
+    event_name: str, base: str, head: str, runner_fails: bool
+) -> None:
+    def runner(*args, **kwargs):
+        if runner_fails:
+            raise subprocess.CalledProcessError(128, args[0])
+        raise AssertionError("no git comparison should have been attempted")
+
+    decision = ci_classifier.decision_from_git(event_name, base, head, runner=runner)
+    assert decision.lane == "full"
+    assert decision.rust is True
+
+
+def test_name_status_parser_keeps_rename_sources() -> None:
+    payload = (
+        b"M\0deploy/index.html\0"
+        b"D\0tests/old.py\0"
+        b"R100\0tests/before.py\0tests/after.py\0"
+    )
+
+    assert ci_classifier.parse_name_status_z(payload) == (
+        ci_classifier.Change("M", ("deploy/index.html",)),
+        ci_classifier.Change("D", ("tests/old.py",)),
+        ci_classifier.Change("R100", ("tests/before.py", "tests/after.py")),
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"M\0/absolute/path\0",
+        b"M\0deploy/index.html\nforged-summary\0",
+        b"M\0deploy/index.html\x1b[31m\0",
+        b"M\x1b\0deploy/index.html\0",
+        b"M\0\xff\0",
+        b"M\0\0",
+        b"R100\0only-one-path\0",
+        # An empty status is ascii and printable, so it reaches Change unless
+        # the parser rejects it explicitly.
+        b"\0README.md\0",
+    ],
+)
+def test_name_status_parser_rejects_unsafe_or_malformed_records(
+    payload: bytes,
+) -> None:
+    with pytest.raises(ci_classifier.ChangedFileError):
+        ci_classifier.parse_name_status_z(payload)
+
+
+def test_summary_escapes_markup_carried_by_a_changed_path() -> None:
+    hostile = 'docs/<img src="x" onerror=alert(1)>.md'
+
+    summary = ci_classifier.render_summary(
+        ci_classifier.classify("pull_request", _changes("deploy/index.html", hostile))
+    )
+
+    assert html.escape(hostile) in summary
+    assert hostile not in summary
+
+
+# ------------------------------------------------------------- bundle guards
+#
+# The registries are only as good as the discovery they are checked against:
+# a test that READS a document (or the landing page) must be in the matching
+# bundle, and a bundle entry that discovery cannot see must carry a reason.
+
+_READ_CALLS = frozenset({
+    "Path",
+    "PurePath",
+    "PurePosixPath",
+    "absolute",
+    "join",
+    "joinpath",
+    "open",
+    "read_bytes",
+    "read_text",
+    "resolve",
+})
+# A doc reader is as likely to sweep a directory as to name one file.
+_DOC_READ_CALLS = _READ_CALLS | {"glob", "rglob"}
+
+
+def _path_parts(node: ast.AST, calls: frozenset[str]) -> tuple[str, ...]:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return (*_path_parts(node.left, calls), *_path_parts(node.right, calls))
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return tuple(part for part in node.value.split("/") if part)
+    if not isinstance(node, ast.Call):
+        return ()
+    func = node.func
+    name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+    if name not in calls:
+        return ()
+    receiver = _path_parts(func.value, calls) if isinstance(func, ast.Attribute) else ()
+    return (
+        *receiver,
+        *(part for argument in node.args for part in _path_parts(argument, calls)),
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _parsed_tests(tests_root: Path) -> tuple[tuple[str, tuple[ast.AST, ...]], ...]:
+    """Parse the tree once; three scans share it."""
+
+    return tuple(
+        (
+            str(path.relative_to(tests_root.parent)),
+            tuple(
+                node
+                for node in ast.walk(
+                    ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+                )
+                if isinstance(node, (ast.BinOp, ast.Call))
+            ),
+        )
+        for path in sorted(tests_root.rglob("test_*.py"))
+    )
+
+
+def _scan(
+    reads: Callable[[tuple[str, ...]], bool],
+    calls: frozenset[str],
+    tests_root: Path = ROOT / "tests",
+) -> tuple[str, ...]:
+    return tuple(
+        relpath
+        for relpath, nodes in _parsed_tests(tests_root)
+        if any(reads(_path_parts(node, calls)) for node in nodes)
+    )
+
+
+def _reads_landing(parts: tuple[str, ...]) -> bool:
+    return parts[-2:] == ("deploy", "index.html")
+
+
+def _reads_a_document(parts: tuple[str, ...]) -> bool:
+    if not parts:
+        return False
+    return parts[-1].endswith(".md")
+
+
+@pytest.mark.parametrize(
+    ("body", "landing", "document"),
+    [
+        ('(ROOT / "deploy" / "index.html").read_text()', True, False),
+        ('ROOT.joinpath("deploy", "index.html").open()', True, False),
+        ('open(ROOT / Path("deploy/index.html"))', True, False),
+        ('(ROOT / "docs" / "HANDOFF-x.md").read_text()', False, True),
+        ('list((ROOT / "docs").rglob("HANDOFF-*.md"))', False, True),
+        ('NOTE = "deploy/index.html"', False, False),
+        ('NOTE = "docs/HANDOFF-x.md"', False, False),
+    ],
+)
+def test_discovery_sees_reads_and_ignores_mentions(
+    tmp_path: Path, body: str, landing: bool, document: bool
+) -> None:
+    nested = tmp_path / "tests" / "web"
+    nested.mkdir(parents=True)
+    (nested / "test_probe.py").write_text(
+        f'from pathlib import Path\nROOT = Path("/repo")\ndef test_x():\n    {body}\n',
+        encoding="utf-8",
+    )
+    tests_root = tmp_path / "tests"
+
+    assert bool(_scan(_reads_landing, _READ_CALLS, tests_root)) is landing
+    assert bool(_scan(_reads_a_document, _DOC_READ_CALLS, tests_root)) is document
+
+
+def test_landing_bundle_is_exactly_the_tests_that_read_the_landing_page() -> None:
+    files = ci_classifier.LANDING_TEST_FILES
+
+    assert _scan(_reads_landing, _READ_CALLS) == files
+    # Plus exactly one function-scoped node id (an install contract), which
+    # scripts/test-fast splits on `::` before its existence check.
+    assert ci_classifier.LANDING_PYTEST_TARGETS[: len(files)] == files
+    extra = ci_classifier.LANDING_PYTEST_TARGETS[len(files) :]
+    assert len(extra) == 1 and "::" in extra[0]
+
+
+def test_docs_bundle_registers_every_discoverable_doc_reading_test() -> None:
+    discovered = set(_scan(_reads_a_document, _DOC_READ_CALLS))
+
+    missing = sorted(discovered - set(ci_classifier.DOCS_TEST_FILES))
+
+    assert not missing, missing
+
+
+def test_hand_registered_readers_are_exactly_what_discovery_cannot_see() -> None:
+    """Set EQUALITY, both directions, so neither side can rot silently."""
+
+    discovered = set(_scan(_reads_a_document, _DOC_READ_CALLS))
+    registered = set(ci_classifier.DOCS_TEST_FILES)
+    documented = set(ci_classifier.DOCS_HAND_REGISTERED_READERS)
+
+    assert registered - discovered == documented, {
+        "undocumented": sorted((registered - discovered) - documented),
+        "now discoverable (delete the note)": sorted(
+            documented - (registered - discovered)
+        ),
+    }
+    assert all(
+        reason.strip()
+        for reason in ci_classifier.DOCS_HAND_REGISTERED_READERS.values()
+    )
+
+
+def test_each_test_has_a_folder_and_each_registry_names_tests_that_exist() -> None:
+    flat = sorted(path.name for path in (ROOT / "tests").glob("test_*.py"))
+    assert not flat, f"move into the folder of the package, such as tests/web/: {flat}"
+
+    registries = (
+        ci_classifier.DOCS_TEST_FILES,
+        ci_classifier.ALWAYS_ON_TEST_FILES,
+        ci_classifier.SLOW_TEST_FILES,
+        *(targets for _, targets in ci_classifier.GUARDED_PATHS),
+    )
+    for registry in registries:
+        assert len(set(registry)) == len(registry)
+        for target in registry:
+            assert (ROOT / target.partition("::")[0]).is_file(), target
+
+
+def test_the_registration_guard_is_a_bundle_member_not_a_companion() -> None:
+    policy = "tests/repo/test_ci_classifier.py"
+
+    assert ci_classifier.ROUTING_POLICY_PYTEST_TARGETS == (policy,)
+    assert policy in ci_classifier.DOCS_TEST_FILES
+    assert policy not in ci_classifier.DOCS_COMPANION_TEST_FILES
+    assert not ci_classifier.is_docs_lane_path(policy)
+
+
+def test_the_prose_registries_still_name_things_that_exist() -> None:
+    """The rglob below also keeps THIS file discoverable as a doc reader,
+    which its own bundle registration depends on."""
+
+    for path in ci_classifier.DOCS_PROSE_FILES:
+        assert (ROOT / path).is_file(), path
+    assert list((ROOT / "docs").rglob("*.md")), "no prose left under docs/"
+
+
+def test_cli_target_flags_print_their_registry(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """scripts/test-fast and the workflow consume these flags verbatim."""
+
+    for flag, targets in (
+        ("--docs-pytest-targets", ci_classifier.DOCS_TEST_FILES),
+        (
+            "--routing-policy-pytest-targets",
+            ci_classifier.ROUTING_POLICY_PYTEST_TARGETS,
+        ),
+    ):
+        assert ci_classifier.main([flag]) == 0
+        assert capsys.readouterr().out.splitlines() == list(targets)
+
+
+def test_a_paid_test_never_reaches_a_pytest_command_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        ci_classifier,
+        "pytest_shard",
+        lambda index, count: ("tests/test_a.py", "tests/voice_eval/regression/test_b.py"),
+    )
+
+    assert ci_classifier.main(["--pytest-shard", "0", "1"]) != 0
+    assert capsys.readouterr().out == ""
+
+
+# ------------------------------------------------------------------- workflow
+
+
+def test_rust_workflow_steps_use_the_classify_output() -> None:
+    jobs = yaml.safe_load(WORKFLOW_PATH.read_text())["jobs"]
+    assert jobs["classify"]["outputs"]["rust"] == "${{ steps.classifier.outputs.rust }}"
+    rust = jobs["rust"]
+    assert rust["needs"] == "classify"
+    assert rust["if"] == "${{ needs.classify.outputs.lane == 'full' }}"
+    assert any(step.get("run") == "scripts/check-rust.sh" for step in rust["steps"])
+    for step in rust["steps"]:
+        if step.get("uses", "").startswith("actions/checkout@"):
+            continue
+        expected = "!=" if step.get("name") == "Skip Rust gate when unrelated" else "=="
+        assert step["if"] == f"needs.classify.outputs.rust {expected} 'true'"
+
+
+def test_workflow_keeps_one_fail_closed_required_aggregate() -> None:
+    workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+    parsed = yaml.safe_load(workflow)
+    jobs = parsed["jobs"]
+    triggers = parsed.get("on", parsed.get(True))
+
+    # An unfiltered trigger: a workflow-level `paths:`/`paths-ignore:` skip
+    # leaves the required check Pending forever, while a job skipped by
+    # conditional reports success.
+    assert triggers["pull_request"] is None
+    assert triggers["push"] == {"branches": ["main"]}
+
+    assert "python3 scripts/ci-classify.py --docs-pytest-targets" in workflow
+    # The pytest shards leave the static gates to this job.
+    static = "\n".join(step.get("run", "") for step in jobs["python-policy"]["steps"])
+    for gate in ("bin/ruff check .", "bin/lint-imports", "bin/mypy", "scripts/docs-linkcheck.py"):
+        assert gate in static
+
+    # Branch protection requires the check named `ci`, and it must be able to
+    # observe every conditional lane and preflight.
+    assert jobs["ci"]["name"] == "ci"
+    assert jobs["ci"]["if"] == "${{ always() }}"
+    assert jobs["ci"]["needs"] == [
+        "classify",
+        "docs",
+        "shell",
+        "python-policy",
+        "pytest",
+        "js",
+        "rust",
+    ]
+    for job in jobs.keys() - {"classify", "ci"}:
+        assert jobs[job]["needs"] == "classify", job
+        assert "needs.classify.outputs.lane ==" in jobs[job]["if"], job
+
+
+def test_every_workflow_run_script_parses() -> None:
+    """An embedded preflight must parse before it can protect anything."""
+
+    parsed = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    scripts = [
+        step["run"]
+        for job in parsed["jobs"].values()
+        for step in job.get("steps", ())
+        if "run" in step
+    ]
+    assert scripts
+
+    for script in scripts:
+        result = subprocess.run(
+            ["bash", "-n"],
+            input=script,
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert result.returncode == 0, result.stderr
+
+
+def test_every_workflow_cancels_superseded_pull_request_runs() -> None:
+    """A superseded run must not keep occupying a finite runner slot."""
+
+    workflows = sorted(
+        path
+        for suffix in ("*.yml", "*.yaml")
+        for path in (ROOT / ".github" / "workflows").glob(suffix)
+    )
+    assert workflows
+
+    for path in workflows:
+        parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+        concurrency = parsed.get("concurrency")
+        assert concurrency, f"{path.name} has no concurrency group"
+
+        group = concurrency["group"]
+        assert "github.workflow" in group, path.name
+        assert "github.ref" in group, path.name
+
+        cancel = str(concurrency.get("cancel-in-progress", ""))
+        if "pull_request" in (parsed.get("on", parsed.get(True)) or {}):
+            assert "pull_request" in cancel, path.name
+            assert cancel not in ("True", "true"), path.name
+
+
+# The aggregate's own result table: the one required check must fail closed on
+# a failure, a cancellation, or an unexpectedly skipped or started job.
+_FULL_FARM = ("shell", "python-policy", "pytest", "js", "rust")
+_AGGREGATE_SHAPES = {
+    "full": {
+        "classify": "success",
+        "docs": "skipped",
+        **dict.fromkeys(_FULL_FARM, "success"),
+    },
+    "docs": {
+        "classify": "success",
+        "docs": "success",
+        **dict.fromkeys(_FULL_FARM, "skipped"),
+    },
+}
+_JOB_RESULTS = frozenset({
+    "",
+    "action_required",
+    "cancelled",
+    "failure",
+    "neutral",
+    "skipped",
+    "success",
+    "timed_out",
+})
+
+
+def _run_aggregate(lane: str, results: dict[str, str]) -> int:
+    ci = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]["ci"]
+    [script] = [step["run"] for step in ci["steps"] if "run" in step]
+    rendered = re.sub(
+        r"\$\{\{ needs\.([\w-]+)\.result \}\}",
+        lambda match: results[match[1]],
+        ci["env"]["RESULTS"],
+    )
+    return subprocess.run(
+        ["bash", "-c", script],
+        env={**os.environ, "LANE": lane, "RESULTS": rendered},
+        check=False,
+        capture_output=True,
+    ).returncode
+
+
+@pytest.mark.parametrize("lane", sorted(_AGGREGATE_SHAPES))
+def test_ci_aggregate_accepts_only_its_lane_complete_result_shape(lane: str) -> None:
+    shape = _AGGREGATE_SHAPES[lane]
+    assert _run_aggregate(lane, shape) == 0
+
+    for job, expected in shape.items():
+        for mutated in _JOB_RESULTS - {expected}:
+            assert _run_aggregate(lane, {**shape, job: mutated}) != 0, (job, mutated)
+
+
+@pytest.mark.parametrize("lane", ["", "unexpected"])
+def test_ci_aggregate_rejects_an_unknown_lane(lane: str) -> None:
+    assert _run_aggregate(lane, _AGGREGATE_SHAPES["full"]) != 0

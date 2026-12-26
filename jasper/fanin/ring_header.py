@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 
 # Offsets are owned by rust/jasper-ring/src/layout.rs; Python cannot link the
-# Rust const, so tests/test_ring_header.py compares these copies with it.
+# Rust const, so tests/fanin/test_ring_header.py compares these copies with it.
 #
 # ALL SIX declared geometry fields are read: the Rust/C attach compares every one
 # field-by-field, so a guard reading fewer would report a coherent ring where the

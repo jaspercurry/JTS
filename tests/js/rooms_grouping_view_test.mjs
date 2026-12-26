@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Pure /rooms bond-card helpers; run via tests/test_web_rooms_setup.py.
+// Pure /rooms bond-card helpers; run via tests/web/test_web_rooms_setup.py.
 import assert from "node:assert/strict";
 
 import {

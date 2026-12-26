@@ -1,0 +1,1265 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+from jasper.control.service_restart import RestartResult
+
+import json
+import logging
+import shutil
+import subprocess
+import threading
+import time
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+
+from jasper.multiroom import household_credential
+from jasper.net.mdns import DiscoveredService
+from jasper.platform.control_client import (
+    PEER_DETAIL_MAX_CHARS,
+    PEER_RESPONSE_MAX_BYTES,
+    ControlError,
+    ControlResponse,
+    ControlResponseTooLarge,
+)
+from jasper.platform.env_file import parse_env_mapping
+from jasper.multiroom import peers as rooms_peers
+from jasper.web import _common, rooms_setup
+
+from tests._log_events import event_field_maps
+from tests._web_test_helpers import assert_canonical_page, make_real_handler
+
+_REPO = Path(__file__).resolve().parents[2]
+_ROOMS_LOGGER = "jasper.web.rooms_setup"
+
+# As jasper.multiroom.state.read_grouping_state returns it.
+_OFF_GROUPING = {
+    "enabled": False,
+    "role": "",
+    "channel": "stereo",
+    "bond_id": "",
+    "leader_addr": "",
+    "buffer_ms": 400,
+    "codec": "flac",
+    "error": None,
+}
+
+
+def _leader(**fields) -> dict:
+    return {**_OFF_GROUPING, "enabled": True, "role": "leader", "channel": "left",
+            "bond_id": "bond-1", "leader_addr": "", **fields}
+
+
+def _follower(**fields) -> dict:
+    return {**_OFF_GROUPING, "enabled": True, "role": "follower", "channel": "right",
+            "bond_id": "bond-1", "leader_addr": "jts.local", **fields}
+
+
+def _identity(hostname: str = "jts-living.local"):
+    return rooms_setup.identity.SpeakerIdentity(
+        name="JTS", room="living", hostname=hostname, peer_id="test-peer-id",
+    )
+
+
+_RIGHT = {"peer_addr": "192.168.1.9", "peer_name": "Right"}
+_DISABLE = {"enabled": False, "trim_db": 0.0, "left_delay_ms": 0.0, "right_delay_ms": 0.0}
+
+
+class _Lan:
+    def __init__(self) -> None:
+        self.identity = _identity()
+        self.own = {"192.168.1.5"}
+        self.grouping = dict(_OFF_GROUPING)
+        self.speakers: list[dict] = []
+        self.browses = 0
+        self.peer_groupings: dict[str, dict | None] = {}
+        self.read_timeouts: list[float] = []
+        self.readiness: dict[str, tuple] = {}
+        self.replies: dict[str, object] = {}
+        self.posts: list[tuple[str, dict, str | None, str | None]] = []
+
+    def discover(self) -> list[dict]:
+        self.browses += 1
+        return list(self.speakers)
+
+    def read_grouping(
+        self, addr, known=None, *, timeout=rooms_peers.CONTROL_HTTP_TIMEOUT_SEC,
+    ):
+        self.read_timeouts.append(timeout)
+        return self.peer_groupings.get(addr)
+
+    def read_readiness(self, addr, known=None, **_kwargs):
+        return self.readiness.get(addr, ({"allowed": True, "detail": "ready"}, None))
+
+    def post(self, addr, body, known=None, *, household=None):
+        self.posts.append((addr, body, household))
+        reply = self.replies.get(addr, (True, "HTTP 200"))
+        return reply.pop(0) if isinstance(reply, list) else reply
+
+    def posted(self) -> dict[str, dict]:
+        return {addr: body for addr, body, *_ in self.posts}
+
+
+@pytest.fixture
+def lan(monkeypatch) -> _Lan:
+    fake = _Lan()
+    monkeypatch.setattr(rooms_setup.identity, "read_identity", lambda: fake.identity)
+    monkeypatch.setattr(rooms_peers, "self_addresses", lambda: set(fake.own))
+    monkeypatch.setattr(
+        rooms_setup, "read_grouping_state", lambda *_a, **_k: dict(fake.grouping),
+    )
+    # The real composer reads /var/lib/jasper.
+    monkeypatch.setattr(
+        rooms_setup, "with_airplay_latency_fit",
+        lambda g: {**g, "airplay_latency_fit": {"applicable": False}},
+    )
+    monkeypatch.setattr(rooms_peers, "discover_speakers_cached", fake.discover)
+    monkeypatch.setattr(rooms_peers, "get_member_grouping", fake.read_grouping)
+    monkeypatch.setattr(
+        rooms_peers, "_get_member_grouping_readiness", fake.read_readiness,
+    )
+    monkeypatch.setattr(rooms_peers, "post_grouping_to_member", fake.post)
+    return fake
+
+
+@pytest.fixture
+def restarts(monkeypatch) -> list[str]:
+    seen: list[str] = []
+    monkeypatch.setattr(
+        rooms_setup, "restart_voice_daemon", lambda: RestartResult(seen.append("jasper-voice")),
+    )
+    monkeypatch.setattr(
+        rooms_setup, "restart_systemd_units", lambda *units: seen.extend(units),
+    )
+    return seen
+
+
+@pytest.fixture(autouse=True)
+def _hermetic(monkeypatch, tmp_path, restarts):
+    """CSRF is granted here: its gate is pinned for every wizard route elsewhere."""
+    monkeypatch.setattr(
+        household_credential, "SECRET_FILE", str(tmp_path / "household_secret"),
+    )
+    monkeypatch.setattr(
+        rooms_setup.peering_config, "PEERING_ENV_FILE", str(tmp_path / "peering.env"),
+    )
+    monkeypatch.setattr(rooms_setup, "GROUPING_ENV_FILE", str(tmp_path / "grouping.env"))
+    for name in ("JASPER_PEERING", "JASPER_PEER_PRIMARY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a, **_k: True)
+
+
+@pytest.fixture
+def effects(monkeypatch, restarts) -> list[str]:
+    for owner, name in (
+        (household_credential, "ensure"),
+        (rooms_peers, "fan_out_grouping"),
+        (rooms_peers, "post_grouping_to_member"),
+        (rooms_setup, "read_grouping_state"),
+        (rooms_setup, "_set_pair_balance"),
+        (rooms_setup, "locked_transform_env_file"),
+    ):
+        monkeypatch.setattr(
+            owner, name, lambda *_a, _name=name, **_k: restarts.append(_name),
+        )
+    return restarts
+
+
+class _TrackingReader(BytesIO):
+    def __init__(self, body: bytes, *, fail: bool = False) -> None:
+        super().__init__(body)
+        self.fail = fail
+        self.read_calls: list[int | None] = []
+
+    def read(self, size: int | None = -1) -> bytes:
+        self.read_calls.append(size)
+        if self.fail:
+            raise OSError("request body read failed")
+        return super().read(size)
+
+
+def _get(path: str):
+    handler, _ = make_real_handler(rooms_setup._make_handler(), path, body=None)
+    handler.do_GET()
+    return handler
+
+
+def _rooms() -> dict:
+    return json.loads(_get("/rooms.json").wfile.getvalue())
+
+
+def _post(path: str, body: dict | bytes = b"{}", *, headers=None):
+    raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+    handler, _ = make_real_handler(
+        rooms_setup._make_handler(), path, body=raw, content_type=None,
+        headers=headers,
+    )
+    handler.do_POST()
+    return handler
+
+
+def _reply(handler) -> dict:
+    return json.loads(handler.wfile.getvalue())
+
+
+def test_the_page_is_a_static_shell_that_carries_no_discovered_data(lan):
+    lan.speakers = [{
+        "name": "<script>alert(1)</script>",
+        "room": "<img src=x onerror=alert(2)>",
+        "address": "10.0.0.7",
+    }]
+    lan.grouping = _leader(bond_id="ZZBONDZZ")
+
+    handler = _get("/")
+
+    out = handler.wfile.getvalue().decode()
+    assert handler.status == 200
+    assert handler.header_values("Content-Type") == ["text/html; charset=utf-8"]
+    assert_canonical_page(out)
+    for marker in (
+        '<h1 class="app-header__title">Stereo pair</h1>',
+        '<use href="#icon-back"></use>',
+        'meta name="jts-csrf"',
+        "/assets/rooms/rooms.css?v=",
+        '<script type="module" src="/assets/rooms/js/main.js"></script>',
+        'id="app"',
+    ):
+        assert marker in out
+    # A page open never waits on a 2 s mDNS browse; /rooms.json carries the peer data.
+    assert lan.browses == 0
+    for leaked in ("alert(1)", "onerror=alert(2)", "10.0.0.7", "ZZBONDZZ"):
+        assert leaked not in out
+
+
+def test_rooms_json_is_live_json_self_plus_every_sibling(lan):
+    lan.speakers = [
+        {"name": "jts-bedroom", "room": "bedroom", "hostname": "jts-bedroom",
+         "address": "192.168.1.9"},
+        {"name": "Kitchen", "room": "kitchen", "hostname": "",
+         "address": "192.168.1.10"},
+    ]
+
+    handler = _get("/rooms.json")
+
+    body = handler.wfile.getvalue()
+    assert handler.status == 200
+    assert handler.header_values("Content-Type") == ["application/json"]
+    assert handler.header_values("Content-Length") == [str(len(body))]
+    assert "no-store" in handler.header_values("Cache-Control")[0]
+    data = json.loads(body)
+    assert data["self"] == {
+        "name": "JTS",
+        "hostname": "jts-living.local",
+        "room": "living",
+        "address": "192.168.1.5",
+        "grouping": {**_OFF_GROUPING, "airplay_latency_fit": {"applicable": False}},
+        "peering": {"enabled": False, "primary": False},
+    }
+    # Browser links use the .local host and never fall back to the raw IP.
+    assert data["peers"] == [
+        {"name": "jts-bedroom", "room": "bedroom", "address": "192.168.1.9",
+         "home_url": "http://jts-bedroom.local/",
+         "system_url": "http://jts-bedroom.local/system/"},
+        {"name": "Kitchen", "room": "kitchen", "address": "192.168.1.10",
+         "home_url": "", "system_url": ""},
+    ]
+    assert data["view"] == {
+        "state": "solo", "bonded": False,
+        "can_create_pair": True, "can_balance_pair": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("grouping", "view"),
+    [
+        (_OFF_GROUPING, {"state": "solo", "bonded": False,
+                         "can_create_pair": False, "can_balance_pair": False}),
+        (_follower(leader_addr="",
+                   error="JASPER_GROUPING_LEADER_ADDR is empty for role=follower"),
+         {"state": "degraded", "bonded": True,
+          "can_create_pair": False, "can_balance_pair": False}),
+        (_leader(channel="mono"), {"state": "paired", "bonded": True,
+                                   "can_create_pair": False, "can_balance_pair": False}),
+    ],
+    ids=["alone-cannot-pair", "invalid-config-is-degraded", "mono-bond-has-no-balance"],
+)
+def test_the_view_model_follows_the_grouping_state(lan, grouping, view):
+    lan.grouping = grouping
+
+    data = _rooms()
+
+    assert data["view"] == view
+    assert data["self"]["grouping"]["error"] == grouping["error"]
+    assert "balance" not in data["self"]["grouping"]
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["by-bond-id", "by-record"])
+def test_rooms_json_carries_the_live_pair_balance(lan, recorded):
+    """A powered-off peer must not stall the 7 s poll, hence the short snapshot timeout."""
+    lan.grouping = _leader(trim_db=-3.0, **(_RIGHT if recorded else {}))
+    if not recorded:
+        lan.speakers = [{"name": "Right", "hostname": "jts3", "address": "192.168.1.9"}]
+    lan.peer_groupings = {"192.168.1.9": _follower(trim_db=0.0)}
+
+    data = _rooms()
+
+    assert data["self"]["grouping"]["balance"] == {
+        "applicable": True, "ok": True,
+        "left_trim_db": -3.0, "right_trim_db": 0.0, "balance_db": 3.0,
+        "self_channel": "left", "peer_channel": "right",
+        "peer_addr": "192.168.1.9",
+    }
+    assert lan.read_timeouts == [rooms_setup.BALANCE_SNAPSHOT_PEER_TIMEOUT_SEC]
+    assert data["view"] == {
+        "state": "paired", "bonded": True,
+        "can_create_pair": False, "can_balance_pair": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("hostname", "own", "speakers", "peers"),
+    [
+        pytest.param(
+            "jts.local", {"192.168.1.74"},
+            [{"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.50"}],
+            ["JTS3"],
+            id="substring-must-not-exclude",
+        ),
+        pytest.param(
+            "jts.local", {"192.168.1.74"},
+            [{"name": "JTS", "hostname": "jts", "room": "", "address": "127.0.1.1"},
+             {"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.50"}],
+            ["JTS3"],
+            id="exact-hostname-excludes-despite-address-miss",
+        ),
+        pytest.param(
+            "jts-living.local", {"192.168.1.5"},
+            [{"name": "Living Room", "hostname": "jts-living", "room": "",
+              "address": "192.168.1.99"},
+             {"name": "jts-bedroom", "hostname": "jts-bedroom", "room": "bedroom",
+              "address": "192.168.1.9"}],
+            ["jts-bedroom"],
+            id="exact-hostname-beats-decoy-display-name",
+        ),
+        pytest.param(
+            "jts-living.local", {"192.168.1.5"},
+            [{"name": "jts-living", "room": "", "address": "192.168.1.5"},
+             {"name": "jts-kitchen", "room": "kitchen", "address": "192.168.1.8"}],
+            ["jts-kitchen"],
+            id="own-address-excludes",
+        ),
+    ],
+)
+def test_self_is_dropped_by_address_or_exact_hostname_label(
+    lan, hostname, own, speakers, peers,
+):
+    """Never by substring or display name: "jts" would drop a peer "jts3"."""
+    lan.identity = _identity(hostname)
+    lan.own = own
+    lan.speakers = speakers
+
+    assert [p["name"] for p in _rooms()["peers"]] == peers
+
+
+def test_a_hostile_peer_name_stays_a_json_string_value(lan):
+    lan.speakers = [{"name": "</script><script>alert(1)</script>",
+                     "room": "<b>x</b>", "address": "10.0.0.2"}]
+
+    assert [(p["name"], p["room"]) for p in _rooms()["peers"]] == [
+        ("</script><script>alert(1)</script>", "<b>x</b>"),
+    ]
+
+
+def test_a_slow_snapshot_logs_its_stage_timings(lan, monkeypatch, caplog):
+    monkeypatch.setattr(rooms_setup, "ROOMS_SNAPSHOT_SLOW_MS", 0)
+
+    with caplog.at_level(logging.INFO, logger=_ROOMS_LOGGER):
+        assert _get("/rooms.json").status == 200
+
+    (fields,) = event_field_maps(caplog, "rooms.snapshot")
+    assert fields["peer_count"] == "0"
+    assert {
+        "identity_ms", "self_addr_ms", "grouping_ms", "balance_ms",
+        "peering_ms", "discovery_ms", "total_ms",
+    } <= set(fields)
+
+
+def test_unknown_get_route_404s(lan):
+    assert _get("/does-not-exist").status == 404
+
+
+@pytest.mark.parametrize(
+    ("seeded", "request_body", "written"),
+    [
+        ("JASPER_PEERING=off\nJASPER_PEER_BREAK_THRESHOLD=0.9\n"
+         "JASPER_PEER_ARB_WINDOW_MS=250\n",
+         {"enabled": True, "primary": True},
+         {"JASPER_PEERING": "on", "JASPER_PEER_PRIMARY": "1",
+          "JASPER_PEER_BREAK_THRESHOLD": "0.9", "JASPER_PEER_ARB_WINDOW_MS": "250"}),
+        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_BREAK_THRESHOLD=0.9\n",
+         {"enabled": True, "primary": False},
+         {"JASPER_PEERING": "on", "JASPER_PEER_BREAK_THRESHOLD": "0.9"}),
+        ("JASPER_PEERING=on\nJASPER_PEER_PRIMARY=1\nJASPER_PEER_BREAK_THRESHOLD=0.9\n",
+         {"enabled": False, "primary": False},
+         {"JASPER_PEERING": "off", "JASPER_PEER_BREAK_THRESHOLD": "0.9"}),
+    ],
+    ids=["enable-primary", "drop-primary", "disable"],
+)
+def test_post_peering_rewrites_only_the_wake_response_keys(
+    lan, restarts, tmp_path, seeded, request_body, written,
+):
+    """Operator tuning keys survive."""
+    env = tmp_path / "peering.env"
+    env.write_text(seeded)
+
+    handler = _post("/peering", request_body)
+
+    assert (handler.status, _reply(handler)) == (
+        200, {"ok": True, "peering": request_body},
+    )
+    assert restarts == ["jasper-voice", "jasper-control"]
+    assert rooms_setup.peering_config.read_state(str(env)) == written
+    assert _rooms()["self"]["peering"] == request_body
+
+
+_BOND_BODY = b'{"peer_addr":"192.168.1.9"}'
+_TRIM_BODY = b'{"target":"pair","balance_db":1.5}'
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "declared", "reads"),
+    [
+        ("/peering", b"{", "1", [1]),
+        ("/peering", b"{}", "invalid", []),
+        ("/peering", b"{}", str(rooms_setup._PEERING_BODY_LIMIT + 1), []),
+        ("/bond", _BOND_BODY, str(len(_BOND_BODY) + 1), [len(_BOND_BODY) + 1]),
+        ("/trim", _TRIM_BODY, str(len(_TRIM_BODY) + 1), [len(_TRIM_BODY) + 1]),
+    ],
+    ids=["not-json", "bad-length", "over-the-limit", "short-bond", "short-trim"],
+)
+def test_a_malformed_body_is_refused_before_any_write(
+    effects, path, body, declared, reads,
+):
+    """The bond and trim bodies are valid but for their length."""
+    handler, _ = make_real_handler(
+        rooms_setup._make_handler(), path, body=body, content_type=None,
+        content_length=declared,
+    )
+    handler.rfile = _TrackingReader(body)
+
+    handler.do_POST()
+
+    assert handler.status == 400
+    reply = _reply(handler)
+    assert reply["ok"] is False and isinstance(reply["error"], str)
+    assert handler.rfile.read_calls == reads
+    assert effects == []
+
+
+def test_a_failed_body_read_is_not_a_bad_request(effects):
+    handler, _ = make_real_handler(
+        rooms_setup._make_handler(), "/peering", body=b"{}", content_type=None,
+    )
+    handler.rfile = _TrackingReader(b"{}", fail=True)
+
+    with pytest.raises(OSError):
+        handler.do_POST()
+
+    assert handler.status is None
+    assert effects == []
+
+
+@pytest.mark.parametrize("path", ["/bond", "/bond/", "/bond?x=1"])
+def test_post_bond_route_matches_regardless_of_slash_or_query(monkeypatch, path):
+    reached = []
+    monkeypatch.setitem(
+        rooms_setup._POST_ROUTES, "/bond", lambda h: reached.append(h.path),
+    )
+
+    _post(path)
+
+    assert reached == [path]
+
+
+def test_a_new_bond_configures_both_speakers(lan):
+    lan.speakers = [{"address": "192.168.1.9", "name": "Right Box"}]
+    assert household_credential.is_paired() is False
+
+    handler = _post("/bond", {"peer_addr": "192.168.1.9"})
+
+    reply = _reply(handler)
+    assert (handler.status, reply["ok"]) == (200, True)
+    assert reply["bond_id"].startswith("bond-")
+    common = {**_DISABLE, "enabled": True, "bond_id": reply["bond_id"]}
+    assert lan.posted() == {
+        "": {**common, "role": "leader", "channel": "left", "leader_addr": "",
+             "peer_addr": "192.168.1.9", "peer_name": "Right Box"},
+        "192.168.1.9": {**common, "role": "follower", "channel": "right",
+                        "leader_addr": "jts-living.local", "peer_addr": "", "peer_name": ""},
+    }
+    assert household_credential.is_paired() is True
+
+
+@pytest.mark.parametrize(
+    "readiness",
+    [
+        ({"allowed": False, "detail": "validate the combined crossover first"}, None),
+        (None, "speaker software does not provide grouping readiness"),
+    ],
+    ids=["not-allowed", "verdict-unavailable"],
+)
+def test_a_member_that_is_not_ready_blocks_the_whole_bond(lan, readiness):
+    lan.readiness["192.168.1.9"] = readiness
+    verdict, error = readiness
+
+    handler = _post("/bond", {"peer_addr": "192.168.1.9"})
+
+    reply = _reply(handler)
+    assert (handler.status, reply["ok"]) == (409, False)
+    assert reply["results"] == [{
+        "addr": "192.168.1.9", "role": "follower", "ok": False,
+        "detail": verdict["detail"] if verdict else error,
+    }]
+    assert lan.posts == []
+
+
+@pytest.mark.parametrize("request_body", [{"peer_addr": " "}, {}], ids=["blank", "absent"])
+def test_a_bond_without_a_peer_is_refused(lan, request_body):
+    assert _post("/bond", request_body).status == 400
+    assert lan.posts == []
+
+
+def test_a_half_formed_bond_is_a_502_that_names_the_failed_member(lan, caplog):
+    """Nobody sees the HTTP reply on a headless speaker, so the journal names the member."""
+    lan.replies["192.168.1.9"] = (False, "Connection refused")
+
+    with caplog.at_level(logging.WARNING, logger=_ROOMS_LOGGER):
+        handler = _post("/bond", {"peer_addr": "192.168.1.9"})
+
+    reply = _reply(handler)
+    assert (handler.status, reply["ok"]) == (502, False)
+    assert [(r["addr"], r["ok"], r["detail"]) for r in reply["results"]] == [
+        ("", True, "HTTP 200"),
+        ("192.168.1.9", False, "Connection refused"),
+    ]
+    assert [
+        (fields["addr"], fields["detail"])
+        for fields in event_field_maps(caplog, "rooms.bond.member_failed")
+    ] == [("192.168.1.9", "Connection refused")]
+
+
+@pytest.mark.parametrize("path", ["/unbond", "/swap", "/trim"])
+@pytest.mark.parametrize(
+    "grouping", [_OFF_GROUPING, _leader(bond_id="")],
+    ids=["solo", "enabled-without-bond-id"],
+)
+def test_a_speaker_outside_a_bond_has_nothing_to_dissolve_swap_or_balance(
+    lan, path, grouping,
+):
+    lan.grouping = grouping
+    lan.speakers = [{"address": "192.168.1.9"}]
+
+    handler = _post(path, {"target": "pair", "balance_db": 1.0})
+
+    assert (handler.status, _reply(handler)["ok"]) == (400, False)
+    assert lan.posts == []
+
+
+@pytest.mark.parametrize(
+    ("grouping", "speakers", "peer_groupings", "disabled"),
+    [
+        pytest.param(
+            _leader(**_RIGHT), {"192.168.1.9": "Right", "192.168.1.162": "Foreign"},
+            {"192.168.1.9": _follower(), "192.168.1.162": _follower()},
+            "192.168.1.9", id="recorded-peer-never-a-foreign-claimer",
+        ),
+        pytest.param(
+            _leader(**_RIGHT), {"192.168.1.77": "Right"}, {"192.168.1.77": _follower()},
+            "192.168.1.77", id="recorded-peer-that-moved",
+        ),
+        pytest.param(
+            _leader(**_RIGHT), {"192.168.1.162": "Foreign"}, {"192.168.1.162": _follower()},
+            "192.168.1.9", id="offline-peer-still-gets-its-disable",
+        ),
+        pytest.param(
+            _leader(**_RIGHT), {}, {"192.168.1.9": _follower(bond_id="bond-OTHER")},
+            None, id="another-pair-has-the-recorded-address",
+        ),
+        pytest.param(
+            _follower(), {"192.168.1.9": "Left", "192.168.1.20": "Other", "192.168.1.30": "Off"},
+            {"192.168.1.9": _leader(), "192.168.1.20": _leader(bond_id="bond-OTHER")},
+            "192.168.1.9", id="follower-finds-its-leader",
+        ),
+        pytest.param(
+            _follower(), {"192.168.1.9": "Left", "192.168.1.20": "Other"},
+            {"192.168.1.9": _leader(), "192.168.1.20": _leader()},
+            None, id="follower-with-two-claimants-guesses-none",
+        ),
+    ],
+)
+def test_unbond_disables_self_and_its_one_sibling(
+    lan, grouping, speakers, peer_groupings, disabled,
+):
+    """A foreign device can claim our bond_id; to disable it would be cross-household sabotage."""
+    secret = household_credential.ensure()
+    lan.grouping = grouping
+    lan.speakers = [{"address": addr, "name": name} for addr, name in speakers.items()]
+    lan.peer_groupings = peer_groupings
+
+    handler = _post("/unbond")
+
+    reply = _reply(handler)
+    assert (handler.status, reply["ok"], reply["bond_id"]) == (200, True, "bond-1")
+    assert lan.posted() == dict.fromkeys(["", disabled] if disabled else [""], _DISABLE)
+    assert {household for *_, household in lan.posts} == {secret}
+    assert ("unconfirmed" in reply) is (disabled is None)
+
+
+@pytest.mark.parametrize(
+    ("grouping", "replies", "status", "unconfirmed", "failed"),
+    [
+        (_leader(**_RIGHT), {"": (False, "write failed")}, 502, None, "(self)"),
+        (_leader(**_RIGHT), {"192.168.1.9": (False, "Connection refused")},
+         200, "Right", "192.168.1.9"),
+        (_follower(), {"192.168.1.9": (False, "Connection refused")},
+         200, "The other speaker", "192.168.1.9"),
+    ],
+    ids=["self-disable-failed", "named-peer-disable-failed", "peer-disable-failed"],
+)
+def test_unbond_succeeds_exactly_when_self_is_disabled(
+    lan, caplog, grouping, replies, status, unconfirmed, failed,
+):
+    """Leaving the bond always works locally; the answer and the journal name a stranded member."""
+    lan.grouping = grouping
+    lan.speakers = [{"address": "192.168.1.9"}]
+    lan.peer_groupings = {"192.168.1.9": {"enabled": True, "bond_id": "bond-1"}}
+    lan.replies = replies
+
+    with caplog.at_level(logging.WARNING, logger=_ROOMS_LOGGER):
+        handler = _post("/unbond")
+
+    reply = _reply(handler)
+    assert (handler.status, reply["ok"], reply.get("unconfirmed")) == (
+        status, status == 200, unconfirmed,
+    )
+    assert [
+        fields["addr"] for fields in event_field_maps(caplog, "rooms.unbond.member_failed")
+    ] == [failed]
+
+
+@pytest.mark.parametrize(
+    ("saved", "then"), [("192.168.1.9", "192.168.1.77"), ("192.168.1.20", "192.168.1.20")],
+    ids=["moved", "paired-again-meanwhile"],
+)
+def test_the_page_saves_the_address_of_a_sibling_that_moved(lan, tmp_path, saved, then):
+    env = tmp_path / "grouping.env"
+    env.write_text(f"JASPER_GROUPING=on\nJASPER_GROUPING_PEER_ADDR={saved}\n")
+    lan.grouping = _leader(**_RIGHT)
+    lan.speakers = [{"address": "192.168.1.77", "name": "Right"}]
+    lan.peer_groupings = {"192.168.1.77": _follower()}
+
+    assert _rooms()["self"]["grouping"]["balance"]["peer_addr"] == "192.168.1.77"
+
+    assert parse_env_mapping(env.read_text()) == {
+        "JASPER_GROUPING": "on", "JASPER_GROUPING_PEER_ADDR": then,
+    }
+
+
+@pytest.mark.parametrize(
+    ("peer_channel", "self_to", "peer_to", "repaired"),
+    [("right", "right", "left", False), ("left", "left", "right", True)],
+    ids=["swapped", "same-channel-pair-repaired"],
+)
+def test_swap_exchanges_the_pairs_channels_and_keeps_roles(
+    lan, peer_channel, self_to, peer_to, repaired,
+):
+    """A {left, left} pair, from an interrupted swap whose rollback failed too, must be
+    repairable by swap itself."""
+    lan.grouping = _leader()
+    lan.speakers = [{"address": "192.168.1.9"}]
+    lan.peer_groupings = {"192.168.1.9": _follower(channel=peer_channel)}
+
+    handler = _post("/swap")
+
+    reply = _reply(handler)
+    assert (handler.status, reply["ok"], reply.get("repaired", False)) == (
+        200, True, repaired,
+    )
+    assert lan.posted() == {
+        "": {"enabled": True, "role": "leader", "channel": self_to,
+             "bond_id": "bond-1", "leader_addr": ""},
+        "192.168.1.9": {"enabled": True, "role": "follower", "channel": peer_to,
+                        "bond_id": "bond-1", "leader_addr": "jts.local"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("speakers", "peer_groupings", "sibling"),
+    [
+        ([{"address": "192.168.1.9", "name": "JTS3"},
+          {"address": "192.168.1.162", "name": "JTS Endpoint"}],
+         {"192.168.1.9": _follower(), "192.168.1.162": _follower()},
+         "192.168.1.9"),
+        ([{"address": "192.168.1.77", "name": "JTS3"}],
+         {"192.168.1.9": None, "192.168.1.77": _follower()},
+         "192.168.1.77"),
+    ],
+    ids=["foreign-claimer-ignored", "sibling-found-by-name-after-dhcp-move"],
+)
+def test_swap_resolves_the_recorded_sibling(lan, speakers, peer_groupings, sibling):
+    """Two devices can claim our bond_id; the leader's record names the household's choice."""
+    lan.grouping = _leader(peer_addr="192.168.1.9", peer_name="JTS3")
+    lan.speakers = speakers
+    lan.peer_groupings = peer_groupings
+
+    handler = _post("/swap")
+
+    assert _reply(handler)["ok"] is True
+    assert sorted(lan.posted()) == ["", sibling]
+
+
+@pytest.mark.parametrize(
+    ("grouping", "speakers", "peer_groupings"),
+    [
+        pytest.param(_leader(), [{"address": "192.168.1.9"}], {"192.168.1.9": None},
+                     id="peer-unreachable"),
+        pytest.param(
+            _leader(), [{"address": "192.168.1.9"}, {"address": "192.168.1.10"}],
+            {"192.168.1.9": _follower(), "192.168.1.10": _follower()},
+            id="two-same-bond-peers",
+        ),
+        pytest.param(
+            _leader(channel="mono"), [{"address": "192.168.1.9"}],
+            {"192.168.1.9": _follower(channel="mono")},
+            id="not-a-left-right-pair",
+        ),
+        pytest.param(
+            _leader(peer_addr="192.168.1.9", peer_name="JTS3"),
+            [{"address": "192.168.1.162", "name": "JTS Endpoint"}],
+            {"192.168.1.9": None, "192.168.1.162": _follower()},
+            id="recorded-sibling-offline-never-inferred",
+        ),
+    ],
+)
+def test_swap_without_one_reachable_left_right_sibling_writes_nothing(
+    lan, grouping, speakers, peer_groupings,
+):
+    """Never half-swapped, and never a bond_id claimer in place of an offline sibling."""
+    lan.grouping = grouping
+    lan.speakers = speakers
+    lan.peer_groupings = peer_groupings
+
+    handler = _post("/swap")
+
+    assert (handler.status, _reply(handler)["ok"]) == (400, False)
+    assert lan.posts == []
+
+
+@pytest.mark.parametrize(
+    ("self_replies", "rolled_back"),
+    [
+        ([(True, "HTTP 200"), (True, "HTTP 200")], True),
+        ([(True, "HTTP 200"), (False, "control restarting")], False),
+    ],
+    ids=["rolled-back", "rollback-failed"],
+)
+def test_a_half_applied_swap_rolls_the_flipped_member_back(
+    lan, self_replies, rolled_back,
+):
+    """Both speakers on one channel would block a retry."""
+    lan.grouping = _leader()
+    lan.speakers = [{"address": "192.168.1.9"}]
+    lan.peer_groupings = {"192.168.1.9": _follower()}
+    lan.replies = {"": list(self_replies), "192.168.1.9": (False, "connection refused")}
+
+    handler = _post("/swap")
+
+    reply = _reply(handler)
+    assert (handler.status, reply["ok"], reply["rolled_back"]) == (502, False, rolled_back)
+    assert len(lan.posts) == 3
+    addr, body, *_ = lan.posts[-1]
+    assert (addr, body["role"], body["channel"]) == ("", "leader", "left")
+
+
+@pytest.mark.parametrize(
+    ("balance_db", "left", "clamped"),
+    [(3.0, -3.0, False), (30.0, -24.0, True)],
+    ids=["within-range", "clamped-at-the-attenuation-floor"],
+)
+def test_pair_balance_writes_absolute_attenuate_only_trims(
+    lan, balance_db, left, clamped,
+):
+    """Positive balance_db means that right is louder. The peer is written first."""
+    lan.grouping = _leader(trim_db=0.0)
+    lan.speakers = [{"address": "192.168.1.9"}]
+    lan.peer_groupings = {"192.168.1.9": _follower(trim_db=-12.0)}
+
+    handler = _post("/trim", {"target": "pair", "balance_db": balance_db})
+
+    balance = _reply(handler)["balance"]
+    assert handler.status == 200
+    assert (balance["left_trim_db"], balance["right_trim_db"], balance["clamped"]) == (
+        left, 0.0, clamped,
+    )
+    assert balance["balance_db"] == -left
+    assert [(addr, body["trim_db"]) for addr, body, *_ in lan.posts] == [
+        ("192.168.1.9", 0.0), ("", left),
+    ]
+
+
+def test_a_failed_local_trim_restores_the_peer(lan):
+    lan.grouping = _leader(trim_db=-1.0)
+    lan.speakers = [{"address": "192.168.1.9"}]
+    lan.peer_groupings = {"192.168.1.9": _follower(trim_db=-2.0)}
+    lan.replies = {"": (False, "loopback busy")}
+
+    handler = _post("/trim", {"target": "pair", "balance_db": 3.0})
+
+    reply = _reply(handler)
+    assert (handler.status, reply["ok"]) == (502, False)
+    assert [(addr, body["trim_db"]) for addr, body, *_ in lan.posts] == [
+        ("192.168.1.9", 0.0), ("", -3.0), ("192.168.1.9", -2.0),
+    ]
+    assert reply["rollbacks"] == [{
+        "addr": "192.168.1.9", "channel": "right", "trim_db": -2.0,
+        "ok": True, "detail": "HTTP 200",
+    }]
+
+
+@pytest.mark.parametrize(("balance_db", "left", "right", "clamped"), [
+    (0.0, 0.0, 0.0, False),
+    (3.0, -3.0, 0.0, False),
+    (-2.5, 0.0, -2.5, False),
+    (12.7, -12.7, 0.0, False),
+    (30.0, -24.0, 0.0, True),
+    (-30.0, 0.0, -24.0, True),
+])
+def test_the_balance_only_attenuates_the_quieter_side(balance_db, left, right, clamped):
+    assert rooms_setup._balance_trims_from_db(balance_db) == (left, right, clamped)
+
+
+def _service(host: str, address: str, **txt: str) -> DiscoveredService:
+    return DiscoveredService(
+        name=f"{host}._jasper-control._tcp.local.", server=f"{host}.local.",
+        addresses=(address,) if address else (), port=8780, txt=txt,
+    )
+
+
+def test_discovery_is_cached_for_its_ttl_and_never_blanked_by_an_empty_browse(
+    monkeypatch,
+):
+    """/rooms.json polls every 7 s; a browse per poll would churn a multicast listener ~8x/min.
+    An empty scan does not restart the TTL, so the next poll browses again."""
+    monkeypatch.setitem(rooms_peers._disc_cache, "at", 0.0)
+    monkeypatch.setitem(rooms_peers._disc_cache, "result", [])
+    browses = [
+        [_service("jts3", "192.168.1.9", name="JTS3", room="den"),
+         _service("no-address", "")],
+        [],
+        [_service("jts4", "192.168.1.10")],
+    ]
+    monkeypatch.setattr(rooms_peers, "browse_once", lambda *_a, **_k: browses.pop(0))
+    jts3 = [{"name": "JTS3", "hostname": "jts3", "room": "den", "address": "192.168.1.9"}]
+
+    assert rooms_peers.discover_speakers_cached() == jts3
+    assert rooms_peers.discover_speakers_cached() == jts3
+    rooms_peers._disc_cache["at"] -= rooms_peers.DISCOVERY_CACHE_TTL_SEC
+    assert rooms_peers.discover_speakers_cached() == jts3
+    assert rooms_peers.discover_speakers_cached()[0]["address"] == "192.168.1.10"
+    assert browses == []
+
+
+@pytest.mark.parametrize(
+    ("txt", "server", "label"),
+    [
+        ({"name": "Living Room"}, "jts.local.", "Living Room"),
+        ({}, "jts3.local.", "jts3"),
+        ({}, "speaker.local", "speaker"),
+        ({}, "", "Kitchen"),
+    ],
+    ids=["txt-name", "srv-host", "srv-host-without-root-dot", "instance-name"],
+)
+def test_a_peer_is_labelled_by_txt_name_then_host_then_instance(txt, server, label):
+    assert rooms_peers._peer_label(
+        txt, server, "Kitchen._jasper-control._tcp.local.",
+    ) == label
+
+
+def test_self_addresses_never_include_loopback():
+    addresses = rooms_peers.self_addresses()
+
+    assert all(isinstance(a, str) and not a.startswith("127.") for a in addresses)
+
+
+def _stub_control_post(monkeypatch, result):
+    """``result`` is the ControlResponse to return, or an exception to raise."""
+    calls: list[dict] = []
+
+    def fake_post(path, body=None, *, base_url, timeout, headers, max_bytes=None):
+        calls.append({
+            "path": path, "body": body, "base_url": base_url, "timeout": timeout,
+            "headers": {k.lower(): v for k, v in headers.items()},
+        })
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(rooms_peers, "control_post", fake_post)
+    return calls
+
+
+def _stub_control_get(monkeypatch, result):
+    calls: list[dict] = []
+
+    def fake_get(path, *, base_url, timeout, max_bytes=None):
+        calls.append({
+            "path": path, "base_url": base_url, "timeout": timeout,
+            "max_bytes": max_bytes,
+        })
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(rooms_peers, "control_get", fake_get)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("address", "known", "expected"),
+    [
+        ("", set(), "127.0.0.1"),
+        ("192.168.1.5", {"192.168.1.5"}, "127.0.0.1"),
+        ("192.168.1.9", set(), "192.168.1.9"),
+        ("10.0.0.9", set(), "10.0.0.9"),
+        ("127.0.0.2", set(), "127.0.0.2"),
+        ("8.8.8.8", set(), None),
+        ("jts3.local", set(), None),
+        ("::1", set(), None),
+        ("::1", {"::1"}, None),
+        ("fd00::7", set(), None),
+        ("fe80::7", set(), None),
+        ("::ffff:192.168.1.9", set(), None),
+    ],
+)
+def test_lan_target_acceptance_is_ipv4_only(address, known, expected):
+    assert rooms_peers.lan_target(address, known) == expected
+
+
+@pytest.mark.parametrize("address", ["8.8.8.8", "evil.example.com", "fd00::7"])
+def test_a_refused_target_is_never_contacted(monkeypatch, address):
+    never = AssertionError("a refused target must never reach the control client")
+    _stub_control_post(monkeypatch, never)
+    _stub_control_get(monkeypatch, never)
+
+    assert rooms_peers.post_grouping_to_member(address, {}, known=set())[0] is False
+    assert rooms_peers.get_member_grouping(address, known=set()) is None
+
+
+@pytest.mark.parametrize(
+    ("address", "base_url"),
+    [
+        ("192.168.1.5", "http://127.0.0.1:8780"),
+        ("192.168.1.9", "http://192.168.1.9:8780"),
+    ],
+    ids=["self-over-loopback", "peer"],
+)
+def test_member_post_targets_the_control_port(monkeypatch, address, base_url):
+    monkeypatch.setattr(rooms_peers, "self_addresses", lambda: {"192.168.1.5"})
+    calls = _stub_control_post(monkeypatch, ControlResponse(200, b""))
+
+    ok, _detail = rooms_peers.post_grouping_to_member(address, {"x": 1})
+
+    assert ok is True
+    assert [(c["base_url"], c["path"]) for c in calls] == [(base_url, "/grouping/set")]
+
+
+@pytest.mark.parametrize("status", [303, 307])
+def test_member_post_never_reports_a_redirect_as_applied(monkeypatch, status):
+    """A followed redirect drops the body (POST becomes GET) and can answer 200."""
+    _stub_control_post(monkeypatch, ControlResponse(status, b""))
+
+    ok, _detail = rooms_peers.post_grouping_to_member(
+        "192.168.1.9", {"enabled": True}, known=set(), household="house-secret",
+    )
+
+    assert ok is False
+
+
+@pytest.mark.parametrize(
+    ("paired", "household", "sent"),
+    [
+        (True, None, {"x-jts-household": "<on disk>"}),
+        (False, None, {}),
+        (True, "pre-read-secret", {"x-jts-household": "pre-read-secret"}),
+    ],
+    ids=["read-from-disk", "unpaired-sends-none", "explicit-household-wins"],
+)
+def test_member_post_presents_the_household_credential(
+    monkeypatch, paired, household, sent,
+):
+    """The device-to-device credential that each member verifies."""
+    secret = household_credential.ensure() if paired else None
+    calls = _stub_control_post(monkeypatch, ControlResponse(200, b""))
+
+    ok, _detail = rooms_peers.post_grouping_to_member(
+        "192.168.1.9", {"x": 1}, known=set(), household=household,
+    )
+
+    assert ok is True
+    headers = calls[0]["headers"]
+    assert {k: v for k, v in headers.items() if k.startswith("x-jts-")} == {
+        k: secret if v == "<on disk>" else v for k, v in sent.items()
+    }
+
+
+def test_member_post_fails_soft_and_redacts_a_transport_failure(monkeypatch):
+    """A malformed reply and a body over the cap arrive as ControlError too."""
+    household = "house-secret"
+    _stub_control_post(
+        monkeypatch,
+        ControlError(f"jasper-control POST /grouping/set: sent {household}"),
+    )
+
+    ok, detail = rooms_peers.post_grouping_to_member(
+        "192.168.1.9", {"enabled": False}, known=set(), household=household,
+    )
+    assert ok is False
+    assert household not in detail
+    assert "<redacted>" in detail
+
+
+def test_member_post_redacts_echoed_credentials_from_http_error(monkeypatch):
+    household = "house-secret"
+    _stub_control_post(
+        monkeypatch,
+        ControlResponse(403, f"denied {household}".encode()),
+    )
+
+    ok, detail = rooms_peers.post_grouping_to_member(
+        "192.168.1.9", {}, known=set(), household=household,
+    )
+    assert ok is False
+    assert detail == "HTTP 403: denied <redacted>"
+
+
+def test_member_post_redacts_before_capping_the_http_error_body(monkeypatch):
+    """No ``redact_secrets`` pattern matches a bare JSON field, so only the literal pass removes
+    this credential. It straddles the detail cap: cap-then-redact would leak its head."""
+    household = "kR3n9QpZ7sT2vX8b"
+    prefix = '{"error":"household_mismatch","presented":"'
+    pad = "f" * (PEER_DETAIL_MAX_CHARS - len(prefix) - len("<redacted>"))
+    body = (prefix + pad + household + '"}').encode()
+    _stub_control_post(monkeypatch, ControlResponse(403, body))
+
+    ok, detail = rooms_peers.post_grouping_to_member(
+        "192.168.1.9", {}, known=set(), household=household,
+    )
+    assert ok is False
+    assert household[:8] not in detail
+    assert len(detail) == len("HTTP 403: ") + PEER_DETAIL_MAX_CHARS
+
+
+@pytest.mark.parametrize(
+    ("body", "detail"),
+    [
+        (b'{"ok":true,"live_apply":{"applied":true,"mode":"outputd","trim_db":-2.5}}',
+         "Applied live."),
+        (b'{"ok":true,"reconciler_kicked":true,'
+         b'"live_apply":{"applied":false,"mode":"outputd","trim_db":-2.5}}',
+         "Saved; audio update scheduled."),
+        (b"", "HTTP 200"),
+    ],
+    ids=["applied-live", "apply-scheduled", "no-body"],
+)
+def test_grouping_set_success_detail_tells_live_from_scheduled_apply(body, detail):
+    assert rooms_peers._grouping_set_success_detail(200, body) == detail
+
+
+def test_fan_out_grouping_computes_self_addresses_once_not_per_member(monkeypatch):
+    """self_addresses is a socket probe plus getaddrinfo."""
+    calls = {"n": 0}
+
+    def counting_self_addresses():
+        calls["n"] += 1
+        return {"192.168.1.5"}
+
+    monkeypatch.setattr(rooms_peers, "self_addresses", counting_self_addresses)
+    monkeypatch.setattr(
+        rooms_peers, "post_grouping_to_member",
+        lambda addr, body, known=None, *, household=None: (True, "HTTP 200"),
+    )
+
+    out = rooms_peers.fan_out_grouping([(f"192.168.1.{i}", {}) for i in (10, 11, 12)])
+
+    assert len(out) == 3
+    assert calls["n"] == 1
+
+
+def test_map_peers_runs_concurrently_and_preserves_input_order():
+    started = threading.Event()
+
+    def fn(i):
+        if i == 0:
+            started.set()
+            time.sleep(0.05)
+            return "a"
+        started.wait(timeout=1.0)
+        return "b"
+
+    t0 = time.monotonic()
+    out = rooms_peers.map_peers(fn, [0, 1])
+    elapsed = time.monotonic() - t0
+
+    assert out == ["a", "b"]
+    assert elapsed < 0.2
+    assert rooms_peers.map_peers(fn, []) == []
+
+
+def test_map_peers_caps_worker_count():
+    peak = {"n": 0}
+    live = {"n": 0}
+    lock = threading.Lock()
+    release = threading.Event()
+
+    def fn(_i):
+        with lock:
+            live["n"] += 1
+            peak["n"] = max(peak["n"], live["n"])
+        release.wait(timeout=1.0)
+        with lock:
+            live["n"] -= 1
+
+    worker = threading.Thread(target=rooms_peers.map_peers, args=(fn, range(20)))
+    worker.start()
+    time.sleep(0.1)
+    release.set()
+    worker.join(timeout=2.0)
+
+    assert peak["n"] <= rooms_peers._PEER_FANOUT_MAX_WORKERS
+
+
+def test_a_peer_read_forwards_the_request_under_the_peer_cap(monkeypatch):
+    calls = _stub_control_get(monkeypatch, ControlResponse(200, b'{"ok": true}'))
+
+    assert rooms_peers._get_remote_json_result(
+        "192.168.1.9", "/state", timeout=0.375,
+    ) == ({"ok": True}, None)
+    # A peer gets the small cap, not the local one.
+    assert calls == [{
+        "path": "/state", "base_url": "http://192.168.1.9:8780",
+        "timeout": 0.375, "max_bytes": PEER_RESPONSE_MAX_BYTES,
+    }]
+
+
+def test_a_failed_peer_read_fails_soft_with_one_reason_per_failure_class(monkeypatch):
+    """An oversized reply means that the speaker answered: power and cabling are fine."""
+    failures = {
+        "unreachable": ControlError("connection refused"),
+        "oversized": ControlResponseTooLarge("over cap", status=200),
+        "http-status": ControlResponse(503, b'{"ok": true}'),
+        "not-json": ControlResponse(200, b"not-json"),
+        "not-an-object": ControlResponse(200, b"[]"),
+        "not-utf8": ControlResponse(200, b"\xff"),
+    }
+    reasons = {}
+    for kind, result in failures.items():
+        _stub_control_get(monkeypatch, result)
+        parsed, reasons[kind] = rooms_peers._get_remote_json_result(
+            "192.168.1.9", "/grouping", timeout=0.5,
+        )
+        assert parsed is None
+
+    assert reasons["not-json"] == reasons["not-an-object"] == reasons["not-utf8"]
+    distinct = {reasons[k] for k in ("unreachable", "oversized", "http-status", "not-json")}
+    assert len(distinct) == 4 and all(distinct)
+    assert "503" in reasons["http-status"]
+
+
+@pytest.mark.parametrize(
+    ("body", "grouping"),
+    [
+        ({"grouping": {"enabled": True, "role": "follower", "bond_id": "bond-abc"}},
+         {"enabled": True, "role": "follower", "bond_id": "bond-abc"}),
+        ({"grouping": None}, None),
+        ({"enabled": True, "bond_id": "x"}, None),
+    ],
+    ids=["envelope-unwrapped", "null-envelope", "flat-body"],
+)
+def test_get_member_grouping_reads_inside_the_grouping_envelope(
+    monkeypatch, body, grouping,
+):
+    """/unbond compares this bond_id: from the raw body it would match no real peer."""
+    calls = _stub_control_get(
+        monkeypatch, ControlResponse(200, json.dumps(body).encode()),
+    )
+
+    assert rooms_peers.get_member_grouping(
+        "192.168.1.9", known=set(), timeout=0.625,
+    ) == grouping
+    assert [(c["base_url"], c["path"], c["timeout"]) for c in calls] == [
+        ("http://192.168.1.9:8780", "/grouping", 0.625),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("addr", "target"),
+    [("192.168.1.9", "192.168.1.9"), ("", "127.0.0.1")],
+    ids=["peer", "self-over-loopback"],
+)
+def test_grouping_readiness_is_the_members_own_verdict(monkeypatch, addr, target):
+    verdict = {"allowed": False, "detail": "finish commissioning"}
+    calls = _stub_control_get(
+        monkeypatch, ControlResponse(200, json.dumps({"readiness": verdict}).encode()),
+    )
+
+    assert rooms_peers._get_member_grouping_readiness(
+        addr, known=set(), timeout=0.75,
+    ) == (verdict, None)
+    assert [(c["base_url"], c["path"], c["timeout"]) for c in calls] == [
+        (f"http://{target}:8780", "/grouping", 0.75),
+    ]
+
+
+def test_missing_or_undeterminable_readiness_fails_closed_with_distinct_reasons(
+    monkeypatch,
+):
+    """No readiness key: an old peer that needs an update. Null: a current one that needs its
+    diagnostics. Neither may join."""
+    reasons = []
+    for body in ({"grouping": {"enabled": False}}, {"grouping": None, "readiness": None}):
+        _stub_control_get(monkeypatch, ControlResponse(200, json.dumps(body).encode()))
+        readiness, reason = rooms_peers._get_member_grouping_readiness(
+            "192.168.1.9", known=set(),
+        )
+        assert readiness is None
+        reasons.append(reason)
+
+    assert all(reasons) and reasons[0] != reasons[1]
+
+
+_NODE = shutil.which("node")
+
+
+@pytest.mark.skipif(_NODE is None, reason="node not on PATH")
+@pytest.mark.parametrize(
+    "script",
+    [
+        # appendChildren must stay exported: without it every bonded poll throws.
+        "dom_test.mjs",
+        # No bond-card anchor leaves the household's origin (#1842, #2632).
+        "rooms_bond_card_dissolve_test.mjs",
+        "rooms_grouping_view_test.mjs",
+        "rooms_pair_balance_controller_test.mjs",
+    ],
+)
+def test_rooms_page_modules_via_node(script):
+    proc = subprocess.run(
+        [_NODE, str(_REPO / "tests" / "js" / script)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout.strip().splitlines()[-1]) == {"ok": True}

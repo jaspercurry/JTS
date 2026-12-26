@@ -10,7 +10,7 @@ Stdlib-only, so lightweight surfaces can import it without the full speaker stac
 into the static landing page and hubs once, so a capability that read hardware, the
 environment or a file would freeze its install-time answer, and the page's
 ``initSettingsStatus`` fails closed: it would hide a section forever with no error. Pinned by
-tests/test_install_profile_capabilities.py.
+tests/identity/test_install_profile_capabilities.py.
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class Capability(str, Enum):
     WAKE_DETECTION = "wake_detection"
 
 
-# tests/test_install_profile_capabilities.py fails if the rows and VALID_INSTALL_PROFILES
+# tests/identity/test_install_profile_capabilities.py fails if the rows and VALID_INSTALL_PROFILES
 # disagree, so a new tier cannot ship without stating its grants.
 PROFILE_CAPABILITIES: Mapping[str, frozenset[Capability]] = {
     FULL_INSTALL_PROFILE: frozenset({Capability.WAKE_DETECTION}),

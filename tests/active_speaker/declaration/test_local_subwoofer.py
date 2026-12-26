@@ -1,0 +1,452 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Keystone safety net for the LOCAL subwoofer + bass-management feature."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+
+import pytest
+import yaml
+
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.declaration.preset import (
+    ActiveSpeakerConfigError,
+    ActiveSpeakerPreset,
+    LocalSubwoofer,
+    lowest_driver_role,
+)
+from jasper.output.speaker_layout import DEFAULT_SUB_CROSSOVER_HZ
+from jasper.active_speaker.graph.output_contract import classify_output_contract
+from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
+from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
+from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
+from jasper.output.topology import OutputTopology
+from tests.active_speaker.graph.test_runtime_contract import _dynamic_bass_descriptor
+from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
+
+ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
+
+
+def test_local_sub_owns_dynamic_bass_and_preserves_mains():
+    topology = _active_2way_sub_topology()
+    descriptor = _dynamic_bass_descriptor()
+    applied = {"recomposition_snapshot": {"bass_extension": descriptor}}
+    preset = _active_2way_sub_preset()
+    base = yaml.safe_load(emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM))
+    text = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, bass_extension=descriptor)
+    payload = yaml.safe_load(text)
+    assert validated_base_graph(payload, descriptor, (4,)) == base
+    assert set(payload["processors"]) == {f"{PREFIX}_compress_4"}
+    proof = classify_bass_extension_graph(
+        topology, evidence_source="desired", graph_text=text, applied_baseline_state=applied,
+    )
+    assert proof.allowed and proof.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
+    assert proof.details["bass_output_channels"] == [4]
+    payload["filters"]["as_sub_baseline_limiter"]["parameters"]["clip_limit"] = 0.0
+    source = next(line for line in text.splitlines() if line.startswith("# Source:"))
+    tampered = classify_bass_extension_graph(
+        topology, evidence_source="desired", graph_text=f"{source}\n{yaml.safe_dump(payload, sort_keys=False)}",
+        applied_baseline_state=applied,
+    )
+    assert not tampered.allowed
+    assert "active_output_driver_chain_unrecognized" in {issue["code"] for issue in tampered.issues}
+
+
+# --------------------------------------------------------------------------- #
+# Topology + preset fixtures (active-2way+sub and passive-1way+sub).
+# --------------------------------------------------------------------------- #
+
+
+def _stereo_topology(
+    *,
+    mode: str = "full_range_passive",
+    subwoofer: bool = True,
+    sub_crossover_fc_hz: float | None = None,
+) -> OutputTopology:
+    """Stereo mains on the bench DAC8x, with an optional local sub."""
+
+    width = 2 if mode == "active_2_way" else 1
+    groups = [saved_group("left", mode), saved_group("right", mode, width)]
+    if subwoofer:
+        # The sub always takes the next contiguous output after the mains.
+        corner = {} if sub_crossover_fc_hz is None else {"crossover_fc_hz": sub_crossover_fc_hz}
+        groups.append(saved_group("subwoofer", first=2 * width, **corner))
+    return saved_topology(*groups, hardware=saved_hardware(card_id="DAC8"))
+
+
+def _active_2way_sub_topology() -> OutputTopology:
+    return _stereo_topology(mode="active_2_way")
+
+
+def _passive_1way_sub_topology() -> OutputTopology:
+    return _stereo_topology()
+
+
+def _passive_1way_sub_topology_fc(fc: float | None) -> OutputTopology:
+    return _stereo_topology(sub_crossover_fc_hz=fc)
+
+
+def _active_2way_sub_preset() -> ActiveSpeakerPreset:
+    return ActiveSpeakerPreset.from_mapping({
+        "artifact_schema_version": 1,
+        "kind": "jts_active_speaker_preset",
+        "preset_id": "sub-2way",
+        "name": "2-way + local sub",
+        "way_count": 2,
+        "channel_map": {
+            "layout": "stereo",
+            "outputs": [
+                {"index": 0, "side": "left", "driver_role": "woofer", "label": "L woofer"},
+                {"index": 1, "side": "left", "driver_role": "tweeter", "label": "L tweeter"},
+                {"index": 2, "side": "right", "driver_role": "woofer", "label": "R woofer"},
+                {"index": 3, "side": "right", "driver_role": "tweeter", "label": "R tweeter"},
+            ],
+        },
+        "drivers": {
+            "woofer": {"manufacturer": "Example", "model": "Woofer"},
+            "tweeter": {"manufacturer": "Example", "model": "Tweeter"},
+        },
+        "crossover_regions": [{
+            "id": "woofer_tweeter",
+            "lower_driver": "woofer",
+            "upper_driver": "tweeter",
+            "fc_hz": 1600,
+            "order": 4,
+        }],
+        "local_subwoofer": {"physical_output_index": 4, "label": "Sub"},
+    })
+
+
+def _passive_1way_sub_preset() -> ActiveSpeakerPreset:
+    return ActiveSpeakerPreset.from_mapping({
+        "artifact_schema_version": 1,
+        "kind": "jts_active_speaker_preset",
+        "preset_id": "sub-passive",
+        "name": "passive full-range + local sub",
+        "way_count": 1,
+        "channel_map": {
+            "layout": "stereo",
+            "outputs": [
+                {"index": 0, "side": "left", "driver_role": "full_range", "label": "L full"},
+                {"index": 1, "side": "right", "driver_role": "full_range", "label": "R full"},
+            ],
+        },
+        "drivers": {"full_range": {"manufacturer": "Example", "model": "Full-range"}},
+        "local_subwoofer": {"physical_output_index": 2, "label": "Sub", "crossover_fc_hz": 100.0},
+    })
+
+
+def _baseline(preset: ActiveSpeakerPreset) -> str:
+    return emit_active_speaker_baseline_config(
+        preset, playback_device=ACTIVE_PCM
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Profile model.
+# --------------------------------------------------------------------------- #
+
+
+def test_local_sub_defaults_to_80hz() -> None:
+    sub = LocalSubwoofer.from_mapping({"physical_output_index": 4})
+    assert sub.crossover_fc_hz == 80.0
+    assert sub.startup_muted is True
+
+
+@pytest.mark.parametrize("fc", [39.0, 201.0, 0.0])
+def test_local_sub_rejects_out_of_range_corner(fc: float) -> None:
+    with pytest.raises(ActiveSpeakerConfigError):
+        LocalSubwoofer(physical_output_index=4, label="Sub", crossover_fc_hz=fc).validate()
+
+
+def test_subless_one_way_preset_is_valid() -> None:
+    # A subless 1-way passive main is the recommissioning session's plant. It
+    # declares no crossover region and no sub, and that is the whole of its
+    # shape.
+    preset = ActiveSpeakerPreset.from_mapping({
+        "artifact_schema_version": 1,
+        "kind": "jts_active_speaker_preset",
+        "preset_id": "passive-subless",
+        "name": "passive subless",
+        "way_count": 1,
+        "channel_map": {
+            "layout": "stereo",
+            "outputs": [
+                {"index": 0, "side": "left", "driver_role": "full_range", "label": "L"},
+                {"index": 1, "side": "right", "driver_role": "full_range", "label": "R"},
+            ],
+        },
+        "drivers": {"full_range": {"manufacturer": "X", "model": "FR"}},
+    })
+
+    assert preset.way_count == 1
+    assert preset.crossover_regions == ()
+    assert preset.local_subwoofer is None
+
+
+def test_sub_output_index_must_be_next_contiguous_channel() -> None:
+    with pytest.raises(ActiveSpeakerConfigError, match="contiguous"):
+        ActiveSpeakerPreset.from_mapping({
+            "artifact_schema_version": 1,
+            "kind": "jts_active_speaker_preset",
+            "preset_id": "bad-sub-index",
+            "name": "bad sub index",
+            "way_count": 1,
+            "channel_map": {
+                "layout": "stereo",
+                "outputs": [
+                    {"index": 0, "side": "left", "driver_role": "full_range", "label": "L"},
+                    {"index": 1, "side": "right", "driver_role": "full_range", "label": "R"},
+                ],
+            },
+            "drivers": {"full_range": {"manufacturer": "X", "model": "FR"}},
+            # Should be 2 (next contiguous channel), not 5.
+            "local_subwoofer": {"physical_output_index": 5, "label": "Sub"},
+        })
+
+
+def test_lowest_driver_role() -> None:
+    assert lowest_driver_role(1) == "full_range"
+    assert lowest_driver_role(2) == "woofer"
+    assert lowest_driver_role(3) == "woofer"
+
+
+def test_preset_round_trips_local_subwoofer() -> None:
+    preset = _active_2way_sub_preset()
+    again = ActiveSpeakerPreset.from_mapping(preset.to_dict())
+    assert again.local_subwoofer is not None
+    assert again.local_subwoofer.physical_output_index == 4
+
+
+# --------------------------------------------------------------------------- #
+# Emit shape (the structural half of the keystone).
+# --------------------------------------------------------------------------- #
+
+
+def _parse(text: str) -> dict:
+    return yaml.safe_load(text)
+
+
+def _pipeline_step(
+    payload: dict, channels: set[int], *, contains: str | None = None
+) -> dict | None:
+    target = sorted(channels)
+    for step in payload.get("pipeline", []):
+        if step.get("type") != "Filter" or sorted(step.get("channels", [])) != target:
+            continue
+        if contains is not None and contains not in step.get("names", []):
+            continue
+        return step
+    return None
+
+
+def test_active_2way_sub_emit_shape() -> None:
+    payload = _parse(_baseline(_active_2way_sub_preset()))
+
+    # output_count grew by the sub output: 4 mains + 1 sub = 5.
+    assert payload["devices"]["playback"]["channels"] == 5
+    assert payload["devices"]["volume_limit"] == 0.0
+    assert payload["mixers"]["split_active_2way"]["channels"] == {"in": 2, "out": 5}
+
+    # The sub dest is the clip-safe mono sum (L+R at -6.0206 dB each).
+    sub_dest = next(
+        d for d in payload["mixers"]["split_active_2way"]["mapping"] if d["dest"] == 4
+    )
+    sub_srcs = sorted((s["channel"], round(s["gain"], 4)) for s in sub_dest["sources"])
+    assert sub_srcs == [(0, -6.0206), (1, -6.0206)]
+
+    # The mains' lowest driver (woofer, outputs 0+2) carries the LR4 bass-mgmt HP.
+    woofer_step = _pipeline_step(payload, {0, 2})
+    assert woofer_step is not None
+    assert "as_woofer_bass_mgmt_hp" in woofer_step["names"]
+    hp = payload["filters"]["as_woofer_bass_mgmt_hp"]
+    assert hp["type"] == "BiquadCombo"
+    assert hp["parameters"]["type"] == "LinkwitzRileyHighpass"
+    assert hp["parameters"]["freq"] == DEFAULT_SUB_CROSSOVER_HZ
+    assert hp["parameters"]["order"] == 4
+
+    # The sub output is band-limited (LP) + gain<=0 + limiter.
+    sub_step = _pipeline_step(payload, {4})
+    assert sub_step is not None
+    assert sub_step["names"] == [
+        "as_sub_lowpass",
+        "as_sub_baseline_gain",
+        "as_sub_baseline_limiter",
+    ]
+    lp = payload["filters"]["as_sub_lowpass"]
+    assert lp["parameters"]["type"] == "LinkwitzRileyLowpass"
+    assert lp["parameters"]["freq"] == DEFAULT_SUB_CROSSOVER_HZ
+    assert payload["filters"]["as_sub_baseline_gain"]["parameters"]["gain"] <= 0.0
+    lim = payload["filters"]["as_sub_baseline_limiter"]
+    assert lim["type"] == "Limiter"
+    assert lim["parameters"]["soft_clip"] is False
+    assert lim["parameters"]["clip_limit"] <= 0.0
+
+    # The sub LP and the mains HP share ONE corner — two halves of one crossover.
+    assert lp["parameters"]["freq"] == hp["parameters"]["freq"]
+
+
+def test_subless_active_main_folds_no_mains_bass_management_highpass() -> None:
+    # The mains bass-management high-pass is folded ONLY for a preset that
+    # declares a LocalSubwoofer — the other half of the rule pinned by
+    # test_active_2way_sub_emit_shape. Without one the mains stay full-range
+    # below the driver crossover and no bass-management filter is emitted.
+    subless = replace(_active_2way_sub_preset(), local_subwoofer=None)
+    payload = _parse(_baseline(subless))
+
+    assert payload["devices"]["playback"]["channels"] == 4
+    assert not [n for n in payload["filters"] if n.endswith("_bass_mgmt_hp")]
+
+
+def test_passive_1way_sub_emit_shape() -> None:
+    payload = _parse(_baseline(_passive_1way_sub_preset()))
+
+    assert payload["devices"]["playback"]["channels"] == 3
+    assert payload["mixers"]["split_active_1way"]["channels"] == {"in": 2, "out": 3}
+
+    # The degenerate full-range main carries the bass-mgmt HP at the sub corner.
+    # (Both the program headroom step and the driver chain ride [0, 1]; the driver
+    # chain is the one carrying the HP.)
+    main_step = _pipeline_step(payload, {0, 1}, contains="as_full_range_bass_mgmt_hp")
+    assert main_step is not None
+    assert payload["filters"]["as_full_range_bass_mgmt_hp"]["parameters"]["freq"] == 100.0
+    assert payload["filters"]["as_sub_lowpass"]["parameters"]["freq"] == 100.0
+
+    # No positive gain anywhere.
+    for name, fdef in payload["filters"].items():
+        if fdef.get("type") == "Gain":
+            assert fdef["parameters"]["gain"] <= 0.0, name
+
+
+# --------------------------------------------------------------------------- #
+# The keystone: emit -> re-proof allowed; tamper -> blocked.
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "topology_fn,preset_fn",
+    [
+        (_active_2way_sub_topology, _active_2way_sub_preset),
+        (_passive_1way_sub_topology, _passive_1way_sub_preset),
+    ],
+)
+def test_sub_baseline_reproof_allows_well_formed_graph(topology_fn, preset_fn) -> None:
+    topology = topology_fn()
+    contract = classify_output_contract(topology)
+    assert contract.subwoofer_present is True
+    assert contract.requires_roleful_graph is True
+
+    graph = classify_camilla_graph(topology=topology, text=_baseline(preset_fn()))
+    assert graph.allowed is True, [i["code"] for i in graph.issues]
+    assert graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
+    assert graph.details["subwoofer_present"] is True
+
+
+def _unwire(graph: dict, name: str) -> None:
+    for step in graph["pipeline"]:
+        if name in step.get("names", ()):
+            step["names"].remove(name)
+
+
+def _set(graph: dict, value: object, key: str, *names: str) -> None:
+    for name in names:
+        graph["filters"][name]["parameters"][key] = value
+
+
+def _filter_after_the_sub_limiter(graph: dict, _highpass: str) -> None:
+    graph["filters"]["forged_peq"] = {
+        "type": "Biquad", "parameters": {"type": "Peaking", "freq": 2000.0, "q": 1.0, "gain": 60.0},
+    }
+    graph["pipeline"].append({
+        "type": "Filter", "channels": [graph["devices"]["playback"]["channels"] - 1], "names": ["forged_peq"],
+    })
+
+
+@pytest.mark.parametrize("topology_fn,preset_fn,highpass", [
+    (_active_2way_sub_topology, _active_2way_sub_preset, "as_woofer_bass_mgmt_hp"),
+    (_passive_1way_sub_topology, _passive_1way_sub_preset, "as_full_range_bass_mgmt_hp"),
+])
+@pytest.mark.parametrize("change,code", [
+    pytest.param(change, code, id=name) for name, change, code in (
+        ("missing_sub_lowpass", lambda g, hp: _unwire(g, "as_sub_lowpass"), "active_output_driver_chain_unrecognized"),
+        ("missing_mains_highpass", lambda g, hp: _unwire(g, hp), "active_output_driver_chain_unrecognized"),
+        ("undefined_mains_highpass", lambda g, hp: g["filters"].pop(hp), "active_output_driver_chain_unrecognized"),
+        ("positive_sub_gain", lambda g, hp: _set(g, 3.0, "gain", "as_sub_baseline_gain"), "active_output_driver_chain_unrecognized"),
+        ("undefined_sub_limiter", lambda g, hp: g["filters"].pop("as_sub_baseline_limiter"), "active_output_driver_chain_unrecognized"),
+        # The mains half stays legal, so only the sub's own check can refuse.
+        ("sub_lowpass_alone_order_2", lambda g, hp: _set(g, 2, "order", "as_sub_lowpass"), "active_output_driver_chain_unrecognized"),
+        ("order_2", lambda g, hp: _set(g, 2, "order", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
+        ("order_8", lambda g, hp: _set(g, 8, "order", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
+        ("corner_39_hz", lambda g, hp: _set(g, 39.0, "freq", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
+        ("corner_201_hz", lambda g, hp: _set(g, 201.0, "freq", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
+        # Both halves stand, at two legal corners: not one crossover.
+        ("split_corner", lambda g, hp: _set(g, 150.0, "freq", "as_sub_lowpass"), "active_baseline_bass_mgmt_corner_split"),
+        ("filter_after_the_sub_limiter", _filter_after_the_sub_limiter, "active_output_post_limiter_filter_unsafe"),
+        ("positive_volume_limit", lambda g, hp: g["devices"].update(volume_limit=3.0), "volume_limit_positive"),
+    )
+])
+def test_a_tampered_sub_baseline_is_refused(topology_fn, preset_fn, highpass, change, code) -> None:
+    baseline = _baseline(preset_fn())
+    payload = yaml.safe_load(baseline)
+    change(payload, highpass)
+    source = next(line for line in baseline.splitlines() if line.startswith("# Source:"))
+
+    graph = classify_camilla_graph(
+        topology=topology_fn(), text=f"{source}\n{yaml.safe_dump(payload, sort_keys=False)}",
+    )
+
+    assert graph.allowed is False
+    assert code in {issue["code"] for issue in graph.issues}
+
+
+def test_every_limiter_needs_its_clip_limit_and_may_carry_either_clip_shape() -> None:
+    """A speaker keeps a ``soft_clip: true`` graph until its next emission (ADR-0502)."""
+    text = _baseline(_active_2way_sub_preset())
+    limiters = {name: spec["parameters"]["clip_limit"]
+                for name, spec in yaml.safe_load(text)["filters"].items() if spec["type"] == "Limiter"}
+    assert len(limiters) == 3
+
+    def allowed(limiter: str, shape: str, clip: str) -> bool:
+        edited, count = re.subn(
+            rf"(  {limiter}:\n    type: Limiter\n    parameters:\n)      soft_clip: false\n(      clip_limit: .*\n)",
+            rf"\g<1>{shape}{clip}", text)
+        assert count == 1
+        return classify_camilla_graph(topology=_active_2way_sub_topology(), text=edited).allowed
+
+    for limiter, emitted in limiters.items():
+        too_high = emitted + 0.5
+        for shape in ("      soft_clip: false\n", "      soft_clip: true\n", ""):
+            assert allowed(limiter, shape, r"\g<2>"), (limiter, shape)
+            assert not allowed(limiter, shape, f"      clip_limit: {too_high}\n"), (limiter, shape)
+        assert not allowed(limiter, "      soft_clip: false\n", ""), limiter
+
+
+# --------------------------------------------------------------------------- #
+# User-settable crossover Fc threading + passive-mains+sub build path.
+# --------------------------------------------------------------------------- #
+
+
+def test_local_subwoofer_uses_topology_crossover_fc() -> None:
+    from jasper.active_speaker.declaration.preset_binding import _local_subwoofer_from_topology
+
+    topology = _passive_1way_sub_topology_fc(120.0)
+    sub, issues = _local_subwoofer_from_topology(topology, main_output_count=2)
+    assert issues == []
+    assert sub is not None
+    # The user-set 120 Hz corner wins, NOT the 80 Hz default.
+    assert sub.crossover_fc_hz == 120.0
+
+
+def test_local_subwoofer_falls_back_to_default_corner() -> None:
+    from jasper.active_speaker.declaration.preset_binding import _local_subwoofer_from_topology
+
+    topology = _passive_1way_sub_topology_fc(None)
+    sub, issues = _local_subwoofer_from_topology(topology, main_output_count=2)
+    assert issues == []
+    assert sub is not None
+    assert sub.crossover_fc_hz == DEFAULT_SUB_CROSSOVER_HZ == 80.0

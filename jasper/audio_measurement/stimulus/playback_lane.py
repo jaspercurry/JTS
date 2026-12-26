@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""SSOT for the correction/commissioning ``aplay`` lane (``WAV -> correction_substream -> jasper-fanin -> CamillaDSP -> outputd``, snd-aloop on ``hw:Loopback,0,4``); drift guard ``tests/test_correction_substream_ssot.py``.
+"""SSOT for the correction/commissioning ``aplay`` lane (``WAV -> correction_substream -> jasper-fanin -> CamillaDSP -> outputd``, snd-aloop on ``hw:Loopback,0,4``); drift guard ``tests/audio_measurement/test_correction_substream_ssot.py``.
 
 Stdlib-only, so the socket-activated wizard consumers never pay for numpy."""
 from __future__ import annotations

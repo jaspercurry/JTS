@@ -21,7 +21,7 @@ _IGNORED_DELTA_LEAF_KEYS = frozenset({"captured_at_monotonic_ns", "uptime_second
 # reorder with the topology; the caller reads them on the measurement lane, the
 # only lane that sounds during a take, where one catch-up drops ~70 ms of sweep.
 # Every name is cross-checked against the Rust STATUS serializers by
-# tests/test_route_health_counter_contract.py.
+# tests/fanin/test_route_health_counter_contract.py.
 TAKE_FAULT_COUNTER_PATHS: tuple[tuple[str, ...], ...] = (
     ("outputd", "dac", "xrun_count"),
     ("outputd", "shm_ring", "empty_reads"),

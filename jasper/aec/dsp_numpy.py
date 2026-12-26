@@ -8,7 +8,7 @@
 smallest supported box is a 415 MB Pi Zero 2 W, and the mic daemons run under
 `jts-mic.slice`, whose `MemorySwapMax=0` keeps those pages in RAM (issue #3697).
 
-`tests/test_dsp_numpy.py` pins the agreement with scipy on the inputs the daemons
+`tests/aec/test_dsp_numpy.py` pins the agreement with scipy on the inputs the daemons
 feed it. This is not a general DSP library.
 """
 from __future__ import annotations

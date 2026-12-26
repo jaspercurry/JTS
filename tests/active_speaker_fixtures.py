@@ -18,6 +18,9 @@ from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseli
 from jasper.active_speaker.graph.emit.dynamic_bass import _dynamic_bass_graph
 from jasper.active_speaker.graph.emit.document import _reserialize_keeping_header
 from jasper.active_speaker.tune.bank import BankedCandidate, bank_candidate
+from jasper.active_speaker.tune.candidate import (
+    MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, driver_corrections,
+)
 from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
 from jasper.active_speaker.declaration.draft import build_design_draft
 from jasper.active_speaker.declaration.driver_safety import driver_research_targets
@@ -195,7 +198,7 @@ def standard_driver_research(*, tweeter_gain_db: float = -18.5) -> dict:
             # (graph.emit.gates._assert_tweeter_crossover_honours_declared_floor)
             # will refuse it. That is not a bug in the gate; it is this fixture
             # declaring a floor it does not itself leave room under. The twin of
-            # this block in tests/test_active_speaker_baseline_profile.py::_research
+            # this block in tests/active_speaker/tune/test_baseline_profile.py::_research
             # hit exactly that and now declares 2000; do the same here rather
             # than re-deriving the diagnosis, if you need downward room.
             # Left at 2500 because nothing currently CONSUMES this floor —
@@ -262,11 +265,6 @@ def snapshot_candidate(snapshot):
     """The candidate an applied record's snapshot describes: its preset, trims, layers, and the
     alignment whose driver corrections equal the snapshot's."""
     from dataclasses import replace
-    from jasper.active_speaker.tune.candidate import (
-        MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
-        driver_corrections,
-    )
-    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
     preset = ActiveSpeakerPreset.from_mapping(snapshot["preset"])
     corrections = snapshot["corrections"]
@@ -399,3 +397,198 @@ def declared_graph_fixture(topology, draft):
 def base_is(monkeypatch: pytest.MonkeyPatch, candidate) -> None:
     """``candidate`` is the base a tuning call that names none reads (ADR-0465): what ``schema`` and ``check`` build on."""
     monkeypatch.setattr(tune_document, "unnamed_base", lambda: (BankedCandidate(candidate, "", "", Path()), None))
+
+
+def _two_way_preset(layout: str = "mono") -> dict:
+    sides = ["mono"] if layout == "mono" else ["left", "right"]
+    outputs = []
+    index = 0
+    for side in sides:
+        for role in ("woofer", "tweeter"):
+            outputs.append({
+                "index": index,
+                "side": side,
+                "driver_role": role,
+                "label": f"{side} {role}",
+                "startup_muted": True,
+            })
+            index += 1
+    return {
+        "artifact_schema_version": 1,
+        "kind": "jts_active_speaker_preset",
+        "preset_id": "DE250-E150HE44-v1",
+        "name": "DE250 + E150HE-44 test preset",
+        "way_count": 2,
+        "channel_map": {
+            "layout": layout,
+            "outputs": outputs,
+        },
+        "drivers": {
+            "woofer": {
+                "manufacturer": "Dayton Audio",
+                "model": "Epique E150HE-44",
+            },
+            "tweeter": {
+                "manufacturer": "B&C Speakers",
+                "model": "DE250",
+            },
+        },
+        "crossover_regions": [{
+            "id": "woofer_tweeter",
+            "lower_driver": "woofer",
+            "upper_driver": "tweeter",
+            "fc_hz": 1600,
+            "target_type": "LinkwitzRiley",
+            "order": 4,
+            "lower_polarity": "non-inverted",
+            "upper_polarity": "non-inverted",
+            "delay_target_driver": "woofer",
+            "delay_range_ms": [0.05, 0.30],
+            "null_depth_threshold_db": 25,
+        }],
+        "safety": {
+            "max_commissioning_level_db_spl": 85,
+            "require_physical_tweeter_protection": True,
+            "require_channel_identity_before_drivers": True,
+            "emergency_stop_required": True,
+        },
+    }
+
+
+def _three_way_preset(layout: str = "stereo") -> dict:
+    sides = ["mono"] if layout == "mono" else ["left", "right"]
+    outputs = []
+    index = 0
+    for side in sides:
+        for role in ("woofer", "mid", "tweeter"):
+            outputs.append({
+                "index": index,
+                "side": side,
+                "driver_role": role,
+                "label": f"{side} {role}",
+                "startup_muted": True,
+            })
+            index += 1
+    return {
+        "artifact_schema_version": 1,
+        "kind": "jts_active_speaker_preset",
+        "preset_id": "test-3way-v1",
+        "name": "Test 3-way preset",
+        "way_count": 3,
+        "channel_map": {"layout": layout, "outputs": outputs},
+        "drivers": {
+            "woofer": {"manufacturer": "Example", "model": "Woofer"},
+            "mid": {"manufacturer": "Example", "model": "Midrange"},
+            "tweeter": {"manufacturer": "Example", "model": "Tweeter"},
+        },
+        "crossover_regions": [
+            {
+                "id": "woofer_mid",
+                "lower_driver": "woofer",
+                "upper_driver": "mid",
+                "fc_hz": 350,
+                "target_type": "LinkwitzRiley",
+                "order": 4,
+                "lower_polarity": "non-inverted",
+                "upper_polarity": "non-inverted",
+                "delay_range_ms": [0.0, 0.5],
+                "null_depth_threshold_db": 25,
+            },
+            {
+                "id": "mid_tweeter",
+                "lower_driver": "mid",
+                "upper_driver": "tweeter",
+                "fc_hz": 2500,
+                "target_type": "LinkwitzRiley",
+                "order": 4,
+                "lower_polarity": "non-inverted",
+                "upper_polarity": "non-inverted",
+                "delay_range_ms": [0.0, 0.5],
+                "null_depth_threshold_db": 25,
+            },
+        ],
+        "safety": _two_way_preset()["safety"],
+    }
+
+
+def _rear_pair(layout):
+    raw = _two_way_preset(layout)
+    topology = _active_topology(layout, "active_2_way").to_dict()
+    raw["artifact_schema_version"] = topology["artifact_schema_version"] = 2
+    outputs = raw["channel_map"]["outputs"]
+    # Synthetic wiring, preserving the original primary indices.
+    for group in topology["speaker_groups"]:
+        index = len(outputs)
+        outputs.append({
+            "index": index, "side": group["kind"], "driver_role": "woofer",
+            "output_variant": "rear", "label": f"{group['kind']} rear", "startup_muted": True,
+        })
+        group["channels"].append({
+            "role": "woofer", "output_variant": "rear", "physical_output_index": index,
+            "startup_muted": True, "identity_verified": False,
+        })
+    return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(topology)
+
+
+def _one_sided_stereo_cardioid() -> tuple[ActiveSpeakerPreset, OutputTopology]:
+    preset, topology = _rear_pair("stereo")
+    raw, saved = preset.to_dict(), topology.to_dict()
+    raw["channel_map"]["outputs"] = [output for output in raw["channel_map"]["outputs"]
+                                     if (output["side"], output.get("output_variant")) != ("right", "rear")]
+    for group in saved["speaker_groups"]:
+        group["channels"] = [channel for channel in group["channels"]
+                             if (group["id"], channel.get("output_variant")) != ("right", "rear")]
+    return ActiveSpeakerPreset.from_mapping(raw), OutputTopology.from_mapping(saved)
+
+
+def _rear_document(**overrides) -> dict:
+    """The computed recipe, audible unless a case asks otherwise; its cancellation branch is delayed 1 ms
+    unless the case sets ``rear``."""
+    document = rear_recipe_document(**overrides)
+    if "rear" not in overrides:
+        document["rear"]["cancellation"]["delay_ms"] = 1.0
+    return document
+
+
+def _cardioid_baseline(document: dict | None = None, layout: str = "mono",
+                       **kwargs) -> tuple[ActiveSpeakerPreset, OutputTopology, str]:
+    preset, topology = _rear_pair(layout)
+    return preset, topology, emit_active_speaker_baseline_config(
+        preset, playback_device="jts_ring_active_playback", rear_calibration=document or _rear_document(), **kwargs,
+    )
+
+
+def _candidate(*, preset: ActiveSpeakerPreset | None = None, trims: dict[str, float] | None = None,
+               program_id: str = "prog-abc123", **layers) -> MeasuredCrossoverCandidate:
+    """A 2-way candidate with the given optional layers. A layer that is ``None`` stays out."""
+    return MeasuredCrossoverCandidate(
+        program_id=program_id,
+        analysis={"drift_ppm": 12.5, "sweeps": ["w", "t", "w"]},
+        source_preset=preset or ActiveSpeakerPreset.from_mapping(_two_way_preset()),
+        role_attenuations_db={"woofer": 0.0, "tweeter": -3.5} if trims is None else trims,
+        **{name: layer for name, layer in layers.items() if layer is not None},
+    )
+
+
+def _room_basis(**overrides: object) -> dict:
+    return {
+        "round_id": "round-7",
+        "room_median_sha256": "a" * 64,
+        "admitted_boosts_hz": [45.0],
+        **overrides,
+    }
+
+
+def _room_correction(**overrides: object) -> dict:
+    return {
+        "sides": {"mono": [
+            {"freq": 45.0, "q": 3.0, "gain": -4.0},
+            {"freq": 120.0, "q": 2.0, "gain": -2.0},
+        ]},
+        "ceiling_hz": 300.0,
+        "ceiling_source": "applied_candidate",
+        "basis": _room_basis(),
+        "boost_db_total": 0.0,
+        "level_cost_db": 0.0,
+        **overrides,
+    }

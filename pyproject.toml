@@ -130,7 +130,7 @@ norecursedirs = ["voice_eval", "*.egg", ".*", "build", "dist", "node_modules", "
 python_files = ["test_*.py"]
 # `auto` mode applies @pytest.mark.asyncio implicitly to every async
 # def test, so we don't have to repeat the marker on every test.
-# Required by tests/test_gemini_session.py and tests/test_gemini_connection.py.
+# Required by tests/voice/test_gemini_session.py and tests/voice/test_gemini_connection.py.
 asyncio_mode = "auto"
 # Hang backstop. An unbounded await whose producer dies never returns —
 # before this, one such test blocked the entire local suite with no
@@ -327,6 +327,20 @@ layers = [
   "state_paths : tuning_calls",
   "answer_schemas",
 ]
+
+[[tool.importlinter.contracts]]
+name = "The facts of the tuning engine do not read the running CamillaDSP"
+type = "forbidden"
+source_modules = [
+  "jasper.active_speaker.declaration",
+  "jasper.active_speaker.drivers",
+  "jasper.active_speaker.graph",
+  "jasper.active_speaker.state_paths",
+  "jasper.active_speaker.tune.applied",
+  "jasper.active_speaker.tune.applied_record",
+  "jasper.active_speaker.tune.apply.load",
+]
+forbidden_modules = ["jasper.camilla.client"]
 
 [[tool.importlinter.contracts]]
 name = "Audio measurement layers"

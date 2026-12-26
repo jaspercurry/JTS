@@ -50,7 +50,7 @@ _T = TypeVar("_T")
 # sibling probes bound themselves (voice 2 s, mux 1 s, fan-in/outputd 2 s).
 _CAMILLA_PROBE_TIMEOUT_SEC = 2.0
 
-# Bump when the key sets pinned in tests/test_wire_contracts.py change shape,
+# Bump when the key sets pinned in tests/platform/test_wire_contracts.py change shape,
 # so a consumer can branch on the number instead of probing for keys.
 STATE_SCHEMA_VERSION = 8
 
