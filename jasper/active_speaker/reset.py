@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Reset helpers for active-speaker setup evidence.
-
-These helpers clear durable wizard/evidence state after the saved output
-topology is reset to unconfigured. They intentionally do not delete generated
-CamillaDSP YAML files: those are inert without the state/evidence JSON and can
-be useful for forensics, while a loaded runtime graph is reconciled separately.
+"""Clear active-speaker setup state after the output topology is reset. The generated CamillaDSP YAML files stay: they
+are inert without the state JSON, and a loaded graph is reconciled separately.
 """
 
 from __future__ import annotations
@@ -28,8 +24,6 @@ ACTIVE_SPEAKER_SETUP_RESET_KIND = "jts_active_speaker_setup_reset"
 
 
 def active_speaker_setup_state_paths() -> dict[str, Path]:
-    """Return reset-owned active-speaker setup/evidence JSON paths."""
-
     return {
         "design_draft": _design_draft_path(),
         "baseline_profile": baseline_profile_state_path(),
@@ -38,8 +32,6 @@ def active_speaker_setup_state_paths() -> dict[str, Path]:
 
 
 def clear_active_speaker_setup_state() -> dict[str, Any]:
-    """Remove stale active-speaker setup/evidence state after topology reset."""
-
     cleared: list[dict[str, str]] = []
     missing: list[dict[str, str]] = []
     errors: list[dict[str, str]] = []

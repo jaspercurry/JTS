@@ -174,35 +174,20 @@ def _previous_entry(anchor: Mapping[str, Any] | None, applied: Mapping[str, Any]
             **({"timing": anchor["timing"]} if anchor.get("timing") is not None else {})}
 
 
-# Newest-by-mtime content-addressed candidate siblings kept beside the
-# canonical baseline config on every successful promote: promotion is a byte
-# copy, so orphaned candidates would otherwise accumulate. A bounded-I/O floor,
-# not a tunable.
+# The newest candidate siblings kept beside the canonical baseline config.
 _MAX_BASELINE_CANDIDATE_FILES = 20
 
 
 def promote_applied_baseline_candidate(applied: Mapping[str, Any]) -> None:
-    """Publish a just-applied candidate's bytes as the canonical config file.
+    """Copy a just-applied candidate's bytes to the canonical config file.
 
-    Reviewed candidates use content-addressed siblings of ``baseline_config_path()``.
-    Each candidate lands on its own
-    content-addressed sibling, so a candidate that fails validation or
-    activation can never appear at the canonical name. This is the ONLY
-    place that publishes to that name, and every caller runs it AFTER its own
-    ``apply_dsp_config`` + ``persist_applied_baseline_profile`` have already
-    proven ``applied`` is the new applied truth -- the copy is durability
-    convenience for readers of the canonical name (CamillaDSP's own
-    statefile already self-persists the running path independently; the
-    multiroom follower fallback in ``jasper.multiroom.follower_config`` and a
-    human inspecting the box are what this serves), not part of the apply
-    decision.
+    A candidate is written under its own content-addressed sibling name, so one that fails validation or activation
+    can never appear at the canonical name: this is the ONLY place that publishes there, and every caller runs it
+    after the apply is recorded. The copy serves readers of the canonical name, such as the multiroom follower
+    fallback in ``jasper.multiroom.follower_config``; the record's ``config.path`` keeps the sibling's path.
 
-    Fail-soft by design: the running CamillaDSP graph and the JSON SSOT
-    (``config.path``, which keeps the truthful applied sibling path -- this
-    promotes a COPY, it never rewrites the SSOT) are already correct by the
-    time this runs, so a copy failure must never fail an otherwise-successful
-    apply. A failed copy is the ``event=dsp.baseline_promote result=failed``
-    line, and the next apply or restore copies again.
+    Fail-soft: the running graph and the record are already correct, so a copy failure must never fail a successful
+    apply. The next apply or restore copies again.
     """
 
     applied_path_raw = (applied.get("config") or {}).get("path")
@@ -216,10 +201,7 @@ def promote_applied_baseline_candidate(applied: Mapping[str, Any]) -> None:
         text = applied_path.read_text(encoding="utf-8")
         atomic_write_text(canonical, text, mode=0o640)
     except (OSError, UnicodeError) as exc:
-        # UnicodeError (read_text can raise UnicodeDecodeError on a
-        # corrupted-but-present sibling) is a ValueError, not an OSError --
-        # it must be caught here too, or a copy failure could raise out of
-        # this "must never fail an otherwise-successful apply" boundary.
+        # UnicodeError (a corrupt sibling) is a ValueError, not an OSError, and must not escape either.
         log_event(
             logger,
             "dsp.baseline_promote",
@@ -236,26 +218,12 @@ def promote_applied_baseline_candidate(applied: Mapping[str, Any]) -> None:
 def _prune_baseline_candidate_siblings(
     canonical: Path, *, protect: Path,
 ) -> None:
-    """Bound unconditional candidate-sibling growth to the newest K by mtime.
+    """Delete the ``<stem>_candidate_*<suffix>`` siblings beyond the newest :data:`_MAX_BASELINE_CANDIDATE_FILES` by
+    mtime, never ``protect``.
 
-    Deletes ``<stem>_candidate_*<suffix>`` files beside ``canonical`` beyond
-    the newest :data:`_MAX_BASELINE_CANDIDATE_FILES` by mtime. Never deletes
-    the PROTECTED sibling — ``protect``, the candidate
-    :func:`promote_applied_baseline_candidate` just promoted, always the new
-    applied anchor — or the canonical file itself (which never matches the
-    glob below; it carries no ``_candidate_`` suffix). A displaced sibling
-    needs no protection: apply re-emits the banked candidate
-    artifact, never a pruned file.
-
-    BLAST RADIUS, stated because the code cannot show it: since #2572 the
-    CamillaDSP statefile may durably name a candidate sibling. A deploy's
-    reconcile no longer rewrites a content-identical graph to
-    ``sound_current.yml``, so a kept correction stays the running config under
-    its own candidate name — and pruning that file would leave the statefile
-    pointing at nothing, i.e. CamillaDSP failing to start. Safe today only
-    because the one caller is the promote path, which always passes the live
-    anchor as ``protect``. A future caller, or a prune that stops honouring
-    ``protect``, inherits "CamillaDSP starts" as a consequence.
+    ``protect`` must be the applied anchor: the CamillaDSP statefile may durably name a candidate sibling, and pruning
+    that file leaves CamillaDSP unable to start. A displaced sibling needs no protection, because apply re-emits the
+    banked candidate artifact.
     """
 
     pattern = f"{canonical.stem}_candidate_*{canonical.suffix}"
@@ -266,8 +234,7 @@ def _prune_baseline_candidate_siblings(
             key=lambda p: p.stat().st_mtime_ns,
             reverse=True,
         )
-        # The protected sibling always survives and costs one of the K slots,
-        # so the on-disk total stays at K.
+        # The protected sibling costs one of the K slots, so the on-disk total stays at K.
         protected_present = sum(1 for p in siblings if p == protect)
         keep = max(0, _MAX_BASELINE_CANDIDATE_FILES - protected_present)
         for stale in prunable[keep:]:

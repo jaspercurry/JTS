@@ -3,8 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Read exact candidate references, discover candidates, or publish authored tunes.
-
-Candidate integrity belongs to MeasuredCrossoverCandidate.from_mapping.
+``MeasuredCrossoverCandidate.from_mapping`` owns candidate integrity.
 """
 
 from __future__ import annotations
@@ -23,20 +22,16 @@ from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 
-#: Published candidate artifact path, relative to bundle root. First ``*`` is the bundle
-#: id (``bundles.open_bundle``'s 12-hex session id); second is the MINTING capture session
-#: id -- distinct namespaces, do not conflate.
+#: Published candidate artifact path, relative to the bundle root. The first ``*`` is the bundle id; the second is the
+#: MINTING capture session id, a distinct namespace.
 CANDIDATE_ARTIFACT_GLOB = "*/evidence/v1/artifacts/crossover_v2/*/candidate.json"
 
-#: Largest candidate.json this reader will parse (input ceiling, not a contract -- the
-#: publisher's own artifact budget is smaller).
+#: Largest candidate.json this reader will parse: an input ceiling, not a contract.
 MAX_CANDIDATE_BYTES = 4 * 1024 * 1024
 
 
 class CandidateBankRefusal(LookupError):
-    """No single trustworthy banked candidate answers this fingerprint. Carries a machine
-    ``code`` so a door can map it without parsing prose, and its structured ``evidence``.
-    """
+    """No single trustworthy banked candidate answers this fingerprint; ``code`` is machine-readable."""
 
     def __init__(self, code: str, detail: str, *, evidence: Mapping[str, Any] | None = None) -> None:
         super().__init__(detail)
@@ -47,9 +42,7 @@ class CandidateBankRefusal(LookupError):
 
 @dataclass(frozen=True)
 class BankedCandidate:
-    """One banked candidate plus the identity needed to re-open it later. ``bundle_session_id``
-    and ``capture_session_id`` together are the ONLY way back to this artifact.
-    """
+    """``bundle_session_id`` and ``capture_session_id`` together are the ONLY way back to this artifact."""
 
     candidate: Any
     bundle_session_id: str
@@ -81,7 +74,6 @@ def _iter_candidate_paths(root: Path) -> Iterator[Path]:
 
 
 def _bank_root(root: Path | None) -> Path:
-    """Where the bank IS, defaulting to the on-box bundle store both readers scan."""
     from jasper.active_speaker.bundles import sessions_dir  # lazy: import cost — jasper-control loads this module
 
     return Path(root) if root is not None else sessions_dir()
@@ -144,7 +136,6 @@ def banked_candidates(*, root: Path | None = None) -> list[BankedCandidate]:
 
 
 def _verified_candidates(paths: list[Path]) -> list[BankedCandidate]:
-    """Those of ``paths`` that parse, verify, and resolve both halves of an identity."""
     found: list[BankedCandidate] = []
     for path in paths:
         candidate = load_candidate_artifact(path)
@@ -215,10 +206,7 @@ def publish_authored_candidate(candidate: Any, *, root: Path | None = None) -> B
 
 
 def _identity_from_path(path: Path) -> tuple[str, str]:
-    """``(bundle_session_id, capture_session_id)`` for one artifact path. Positional, not parsed:
-    the glob fixes the depth (capture session is the artifact's own directory, bundle is
-    five levels above).
-    """
+    """``(bundle_session_id, capture_session_id)``, positional: the glob fixes the depth."""
     parents = path.parents
     capture_session_id = parents[0].name
     bundle_session_id = parents[5].name if len(parents) > 5 else ""
@@ -226,9 +214,7 @@ def _identity_from_path(path: Path) -> tuple[str, str]:
 
 
 def load_candidate_artifact(path: Path) -> Any | None:
-    """Parse and integrity-check one candidate artifact, or ``None`` (unreadable, oversized,
-    malformed JSON, or a fingerprint mismatch).
-    """
+    """``None`` for an artifact that is unreadable, oversized, malformed, or fails its fingerprint."""
     from jasper.active_speaker.measured_crossover_candidate import (  # lazy: keeps NumPy out of jasper-control
         MeasuredCrossoverCandidate,
         MeasuredCrossoverCandidateError,
@@ -247,10 +233,9 @@ def load_candidate_artifact(path: Path) -> Any | None:
 
 
 def named_candidate_fingerprint(typed: str, *, root: Path | None = None) -> str:
-    """The full fingerprint of the one verified banked candidate that ``typed``
-    names (:func:`~jasper.platform.id_prefix.ids_named`), for an edge where an
-    id is typed. Refuses ``fingerprint_required``, ``not_found`` or
-    :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS`."""
+    """The full fingerprint of the one verified banked candidate that ``typed`` names, for an edge where an id is
+    typed.
+    """
     wanted = str(typed or "").strip()
     if not wanted:
         raise CandidateBankRefusal("fingerprint_required", "a candidate fingerprint is required")
@@ -270,18 +255,9 @@ def named_candidate_fingerprint(typed: str, *, root: Path | None = None) -> str:
 def find_banked_candidate(
     fingerprint: str, *, root: Path | None = None
 ) -> BankedCandidate:
-    """The one banked candidate with exactly this fingerprint, or a typed
-    refusal: ``fingerprint_required`` or ``not_found`` (no artifact both
-    matches and verifies). An edge where a fingerprint is typed expands a
-    start with :func:`named_candidate_fingerprint` before it calls this.
-
-    Copies that carry the same fingerprint are the same candidate, not an
-    ambiguity: the fingerprint hashes every field
-    :class:`~.measured_crossover_candidate.MeasuredCrossoverCandidate`
-    persists. A campaign-store copy wins, as it does for
-    :func:`publish_authored_candidate`: ``bank_round`` copies a bundle there
-    under the same identity, and retention deletes only the live copy. The
-    log event names each matching lineage once.
+    """The one banked candidate with exactly this fingerprint. Copies with the same fingerprint are the same
+    candidate, not an ambiguity: it hashes every field the candidate persists. A campaign-store copy wins, because
+    retention deletes only the live copy.
     """
     wanted = str(fingerprint or "").strip()
     if not wanted:

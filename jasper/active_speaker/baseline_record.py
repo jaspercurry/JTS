@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build the applied-baseline record a graph is applied under, from resolved
-inputs, without reading or writing any store."""
+"""Build the applied-baseline record from resolved inputs, without reading or writing any store."""
 
 from __future__ import annotations
 
@@ -110,11 +109,8 @@ def recomposition_snapshot_for(
     topology_fingerprint: str | None = None,
     provenance: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """THE writer of the section set every graph-safety proof recomposes from.
-
-    The pre-apply proof and the persisted profile must recompose the same
-    sections; one a single caller assembles by hand is a graph the runtime
-    door cannot prove (ADR-0322's ``rear_calibration``).
+    """THE writer of the section set every graph-safety proof recomposes from: the pre-apply proof and the persisted
+    profile must recompose the same sections (ADR-0322's ``rear_calibration``).
     """
     return {
         **((provenance or {}).get("recomposition_snapshot") or {}),
@@ -145,7 +141,6 @@ def prepare_applied_baseline_profile(
     provenance: Mapping[str, Any] | None = None,
     saved_timing: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build an apply record from resolved inputs without reading or writing the bank."""
     candidate = banked.candidate
     protection = protection_projection(design_draft.get("driver_safety_profile"))
     topology = declaration.topology

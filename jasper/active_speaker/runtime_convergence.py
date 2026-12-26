@@ -246,11 +246,8 @@ async def _converge_committed_topology(
         )
     if not decision.ok or not decision.selected_config_path:
         return RuntimeConvergenceResult(decision, False, decision.reason)
-    # Temporary pre-commit park is raw-only, but committed unconfigured intent
-    # must make the proved parked path durable through Camilla's websocket. The
-    # synchronous reconciler that follows can then derive lanes from the same
-    # final state that will survive a restart, rather than the pre-reset path.
-    # `materialise` writes only that generated graph.
+    # The pre-commit park is raw-only. This makes the proved graph durable through CamillaDSP's websocket, so the
+    # reconciler that follows derives lanes from the state that survives a restart.
     try:
         materialise_safe_graph_decision(decision, topology=topology)
         applied = bool(
@@ -331,12 +328,9 @@ async def _park_and_commit_topology(
                 raise RuntimeError(
                     parked.error or "could not safely park audio before changing topology"
                 )
-        # A durable atomic write still raises on a pre-publish content-fsync
-        # failure (nothing published, safe to propagate: the audio stays parked
-        # until jasper-recover restarts CamillaDSP, ADR-0501). A
-        # post-publish directory-fsync failure is fail-soft in atomic_io: the
-        # new topology is already on disk, so it is not reported as a commit
-        # failure here.
+        # A pre-publish content-fsync failure raises: nothing is published, and the audio stays parked until
+        # jasper-recover restarts CamillaDSP (ADR-0501). A post-publish directory-fsync failure is fail-soft in
+        # atomic_io: the new topology is already on disk.
         committed = commit()
         convergence = await _converge_committed_topology(
             committed,

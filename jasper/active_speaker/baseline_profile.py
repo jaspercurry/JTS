@@ -21,7 +21,6 @@ from .environment import read_camilla_statefile_config_path
 SCHEMA_VERSION = 1
 BASELINE_PROFILE_KIND = "jts_active_speaker_baseline_profile_candidate"
 
-# Canonical per-parameter provenance vocabulary (SC-3).
 PROVENANCE_MANUAL = "manual"
 PROVENANCE_MEASURED = "measured"
 PROVENANCE_AUTHORED_BY_MODEL = "authored_by_model"
@@ -37,7 +36,6 @@ def applied_bass_extension(profile: Mapping[str, Any] | None = None) -> dict[str
 
 def baseline_candidate_fingerprint(candidate: Mapping[str, Any]) -> str:
     """Identify the exact immutable Layer-A candidate, not its cache source."""
-
     source = candidate.get("source")
     snapshot = candidate.get("recomposition_snapshot")
     return _fingerprint({
@@ -87,10 +85,7 @@ def _frozen_applied_profile(
     if applied is None:
         return None
     snapshot = applied.get("recomposition_snapshot")
-    # candidate_fingerprint is derived data, not an authority. Older saved
-    # profiles may omit it and a partially written/corrupt profile may carry a
-    # value that no longer identifies its immutable snapshot. Always migrate
-    # or repair it from the exact source + snapshot content consumers trust.
+    # Always recomputed: a saved record may omit it, or carry a value that no longer identifies its snapshot.
     candidate_fingerprint = (
         baseline_candidate_fingerprint(applied)
         if isinstance(snapshot, Mapping)
@@ -111,9 +106,7 @@ def _frozen_applied_profile(
         "linearization": dict(applied.get("linearization") or {}),
         "blend_correction": list(applied.get("blend_correction") or []),
         "tuning_owner": str(applied.get("tuning_owner") or ""),
-        # Quality state belongs to the immutable applied anchor too.  Dropping
-        # it here lets an older sensitivity-only profile masquerade as a
-        # measured profile on every consumer of the frozen view.
+        # Kept, or a sensitivity-only profile reads as a measured one.
         "provisional": bool(applied.get("provisional")),
         "recomposition_snapshot": dict(snapshot) if isinstance(snapshot, Mapping) else None,
     }
@@ -122,11 +115,8 @@ def _frozen_applied_profile(
 def profile_blend_correction(
     profile: Mapping[str, Any] | None,
 ) -> tuple[Any, ...] | None:
-    """The snapshot's blend correction.
-
-    None means unknown; () means no correction. Never turn unknown into zero:
-    that can double-count correction already present in the measured graph.
-    Preserve every entry: the emitter validates them.
+    """The snapshot's blend correction. None means unknown; () means no correction. Never turn unknown into zero: that
+    can double-count correction already present in the measured graph.
     """
 
     if not isinstance(profile, Mapping):
@@ -189,7 +179,6 @@ def profile_driver_corrections(profile: Mapping[str, Any] | None) -> Mapping[str
 def load_baseline_profile_state(
     path: str | Path | None = None,
 ) -> dict[str, Any] | None:
-    """Read one validated baseline artifact without deriving fresh evidence."""
     return _load_saved_state(baseline_profile_state_path(path))
 
 
@@ -211,15 +200,12 @@ def applied_previous(saved: Mapping[str, Any] | None) -> Mapping[str, Any] | Non
     return previous if isinstance(previous, Mapping) and previous.get("tune") else None
 
 
-#: :func:`applied_profile_displacement`'s answers. ``""`` is the fourth and it
-#: means the record is authoritative — an empty string rather than a word so
-#: the check reads as a guard at every call site.
+#: :func:`applied_profile_displacement`'s answers; ``""`` means the record is authoritative.
 APPLIED_PROFILE_DISPLACED = "applied_profile_displaced"
 APPLIED_PROFILE_PATH_UNKNOWN = "applied_profile_path_unknown"
 APPLIED_PROFILE_RUNNING_UNKNOWN = "running_config_path_unknown"
-#: The record names a config file that is no longer on disk. A fifth answer to
-#: the same question, and NOT one of the four above: the record's own
-#: ``config.exists`` is frozen at apply time, so only a fresh stat can say it.
+#: The record names a config file that is no longer on disk. The record's own ``config.exists`` is frozen at apply
+#: time, so only a fresh stat can say it.
 APPLIED_PROFILE_CONFIG_MISSING = "applied_profile_config_missing"
 
 
@@ -230,21 +216,12 @@ def applied_profile_displacement(
 ) -> str:
     """Is this applied-profile record still what the speaker is PLAYING? (#2537)
 
-    ``""`` when the record's own ``config.path`` is the path CamillaDSP's
-    durable statefile selects — the record is authoritative. Otherwise one of
-    the three codes above, naming why it cannot be trusted as "the current
-    sound".
+    ``""`` when the record's ``config.path`` is the path CamillaDSP's durable statefile selects, else one of the three
+    codes above. An out-of-band reconcile (``reconcile-current-dsp``) can move the running graph without touching
+    the record, and the statefile is the one place that says so.
 
-    An out-of-band reconcile (``reconcile-current-dsp``) can move the running
-    graph without touching the record, and the statefile is the one place that
-    says so. This is a reader, never a second writer: the record's only writer
-    stays :func:`~jasper.active_speaker.baseline_apply.persist_applied_baseline_profile`
-    on the apply path, and out-of-band paths stay ignorant of the profile system.
-
-    Fail-soft and reporting, never gating on its own: each caller decides what
-    an unknown provenance means for its question. An unreadable statefile is
-    :data:`APPLIED_PROFILE_RUNNING_UNKNOWN` ("could not check"), a different
-    answer from "checked and it moved".
+    Reporting, never gating on its own: each caller decides what an unknown means. An unreadable statefile is
+    :data:`APPLIED_PROFILE_RUNNING_UNKNOWN` ("could not check"), not "checked and it moved".
     """
 
     config = (applied or {}).get("config")
