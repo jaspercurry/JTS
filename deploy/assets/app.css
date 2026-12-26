@@ -712,6 +712,7 @@ textarea {
 }
 input:hover, select:hover, textarea:hover { border-color: var(--foreground-020); }
 input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+select { text-overflow: ellipsis; }
 select:disabled { opacity: 0.6; cursor: not-allowed; }
 textarea { min-height: 5rem; resize: vertical; }
 .form-actions {
