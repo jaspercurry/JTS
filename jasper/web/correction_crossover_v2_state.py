@@ -65,7 +65,7 @@ def load_v2_state() -> dict[str, Any] | None:
             raw = json.loads(_state_path().read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             log_event(
                 logger,
                 "correction.crossover_v2_state_unreadable",

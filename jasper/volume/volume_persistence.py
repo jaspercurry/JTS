@@ -121,22 +121,17 @@ class VolumePersistence:
         """Read the persisted record. None when it is missing, corrupt or has
         an out-of-range main_volume; the caller decides the default."""
         try:
-            raw = self._path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return None
-        except OSError as e:
-            logger.warning("volume persistence: read failed (%s)", e)
-            return None
-        try:
-            data = json.loads(raw)
+            data = json.loads(self._path.read_text(encoding="utf-8"))
             db = float(data["main_volume_db"])
             ts = data.get("updated_at")
             updated_at = (
                 datetime.fromisoformat(ts.replace("Z", "+00:00"))
                 if ts else datetime.now(timezone.utc)
             )
-        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
-            logger.warning("volume persistence: parse failed (%s)", e)
+        except FileNotFoundError:
+            return None
+        except (OSError, KeyError, TypeError, ValueError) as e:
+            logger.warning("volume persistence: load failed (%s)", e)
             return None
         if not (VOLUME_FLOOR_MIN_DB - 1.0 <= db <= VOLUME_CEILING_DB + 1.0):
             # Refuse rather than restore a loud or silent surprise.

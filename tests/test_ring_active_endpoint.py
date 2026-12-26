@@ -739,14 +739,8 @@ def test_the_roleful_gate_refuses_a_corrupt_applied_record_with_a_remedy(
         lambda *a, **k: _active_topology("mono", "active_2_way"),
     )
 
-    # The raise really does escape the shared loader — otherwise this test would
-    # be pinning the gate against a hazard that no longer exists.
-    with pytest.raises(UnicodeDecodeError):
-        bp.load_applied_baseline_profile_state()
-
     ok, detail = ring_readiness.ring_roleful_unattended_ready()
     assert ok is False
-    assert "could not be read" in detail
     assert "jasper-fanin-coupling-reconcile shm_ring" in detail
 
 

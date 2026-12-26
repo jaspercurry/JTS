@@ -50,12 +50,11 @@ def baseline_candidate_fingerprint(candidate: Mapping[str, Any]) -> str:
 def _load_saved_state(path: Path) -> dict[str, Any] | None:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(raw, dict):
+    except (OSError, ValueError):
         return None
     if (
-        raw.get("artifact_schema_version") != SCHEMA_VERSION
+        not isinstance(raw, dict)
+        or raw.get("artifact_schema_version") != SCHEMA_VERSION
         or raw.get("kind") != BASELINE_PROFILE_KIND
     ):
         return None

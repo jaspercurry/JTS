@@ -10,7 +10,6 @@ or a ``kill -9`` of the owner puts the applied graph back by doing nothing.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import math
 import os
@@ -21,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from jasper.active_speaker.restore_wait import attempt_graph_restore, resilient_restore
-from jasper.platform.atomic_io import atomic_write_json
+from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 from jasper.camilla.client import CamillaUnavailable
 from jasper.camilla.graph_yaml import dump_graph_yaml, load_graph_yaml
 from jasper.platform.log_event import log_event
@@ -85,12 +84,9 @@ def read_audition_state(path: str | Path | None = None) -> dict[str, Any] | None
     than to a parser.
     """
 
-    try:
-        payload = json.loads(audition_state_path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
+    payload = read_json_mapping(audition_state_path(path))
     if (
-        not isinstance(payload, dict)
+        payload is None
         or payload.get("kind") != AUDITION_STATE_KIND
         or payload.get("schema_version") != AUDITION_SCHEMA_VERSION
         or payload.get("layer") != AUDITION_LAYER_REAR_COMPARE

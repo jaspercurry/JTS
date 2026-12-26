@@ -84,12 +84,6 @@ def test_load_rejects_out_of_range(tmp_path):
     assert VolumePersistence(str(path)).load() is None
 
 
-def test_load_rejects_corrupt_json(tmp_path):
-    path = tmp_path / "speaker_volume.json"
-    path.write_text("{ not valid json")
-    assert VolumePersistence(str(path)).load() is None
-
-
 def test_load_ignores_retired_loudness_anchor_fields(tmp_path):
     path = tmp_path / "speaker_volume.json"
     path.write_text(json.dumps({

@@ -91,8 +91,8 @@ def _read_json(path: Path) -> dict[str, Any]:
         data = json.loads(path.read_text())
     except OSError as exc:
         raise BundleError(f"could not read {path.name}: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise BundleError(f"{path.name} is invalid JSON: {exc.msg}") from exc
+    except ValueError as exc:
+        raise BundleError(f"{path.name} is invalid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise BundleError(f"{path.name} must be a JSON object")
     return data
