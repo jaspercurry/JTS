@@ -193,7 +193,7 @@ def test_every_repeat_of_a_fitted_sweep_is_the_same_length():
 
 
 def test_the_fitted_length_closes_its_phase():
-    """The harmonic offsets and the deconvolution need a whole number of cycles at f1."""
+    """A whole number of cycles at f1 keeps each harmonic in phase with the sweep."""
     fitted_s = phase_closing_duration_s(
         *WOOFER_BAND_HZ, at_or_below_s=4.0, sample_rate=PROGRAM_SAMPLE_RATE_HZ,
     )

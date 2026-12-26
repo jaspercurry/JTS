@@ -4,9 +4,9 @@
 
 """Harmonic-distortion read-out from a synchronized-sweep capture.
 
-The program's sweeps are Novak-synchronized by construction, so the order-``N``
-harmonic image sits exactly ``L·ln(N)`` seconds AHEAD of the linear impulse
-response in every deconvolution. The production pre-guard
+The program's sweeps are exponential, so the order-``N`` harmonic image sits
+exactly ``L·ln(N)`` seconds AHEAD of the linear impulse response in every
+deconvolution. The production pre-guard
 (:data:`jasper.audio_measurement.stimulus.excitation.DECONV_PRE_GUARD_S`, 0.25 s) is far
 SMALLER than those advances (the shipped 150-4000 Hz MEASURE woofer sweep has
 ``L = 1.2200 s``: H2 leads by ≈0.85 s, H3 by ≈1.34 s) and deconvolution is
