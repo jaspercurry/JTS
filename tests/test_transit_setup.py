@@ -461,7 +461,7 @@ def test_handler_unknown_route_returns_404(wizard_server):
 
 
 def test_transit_env_file_mode_is_0640(tmp_path: Path):
-    """The BusTime key: narrower than wake (0644), broader than OAuth secrets (0600)."""
+    """The BusTime key: 0640, as ``SECRET_ENV_MODE``, not the wake file's 0644."""
     p = tmp_path / "transit.env"
     atomic_io.write_env_file(str(p), {"K": "v"}, mode=transit_setup.TRANSIT_FILE_MODE)
     assert os.stat(p).st_mode & 0o777 == 0o640

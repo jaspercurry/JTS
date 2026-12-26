@@ -302,8 +302,8 @@ def test_a_hold_reports_its_delivery_rate_once(caplog, packets, spacing, segment
 
 
 async def test_ce_reservation_request_uses_the_start_only_helper(monkeypatch):
-    """The broker allowlist permits only `start`, and only for this exact unit
-    name."""
+    """The broker lets a client only `start` this helper, and the unit name must match
+    its allowlist entry exactly."""
     calls = []
 
     def fake_manage_units(*units, **kwargs):

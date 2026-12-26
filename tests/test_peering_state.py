@@ -209,7 +209,7 @@ def test_active_session_keeps_heartbeating_through_unrelated_claim():
 
 
 def test_wake_propagation_picks_exactly_one_winner_and_suppresses_rest():
-    """README: peering picks exactly one winner per wake event."""
+    """ADR-0127: one speaker hears the wake, so exactly one wins and the rest concede."""
     peers = {pid: _make(pid) for pid in ("alice", "bob", "carol", "dave")}
     t = 1.0
 

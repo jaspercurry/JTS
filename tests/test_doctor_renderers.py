@@ -374,7 +374,7 @@ _ALOOP_OWNER_PID = 4242
 
 
 class _FakeProcPath:
-    """The two /proc reads of the ownership gate."""
+    """The cgroup file of the lane's owner pid, as the ownership gate reads it."""
 
     def __init__(self, text):
         self._text = text

@@ -167,7 +167,7 @@ def test_discover_sync_prefers_resolved_ipv4_address_over_srv_host(monkeypatch):
 
 
 def test_discover_sync_defaults_port_to_8123_when_srv_reports_none(monkeypatch):
-    """zeroconf reports port 0 when the SRV record has none."""
+    """``browse_once`` gives port 0 when zeroconf reported none."""
     import jasper.net.mdns as mdns
     monkeypatch.setattr(
         mdns, "browse_once",
