@@ -33,10 +33,10 @@ from jasper.active_speaker.rounds.prescription import judge
 from jasper.active_speaker.room import selection as room_selection
 from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.diagnosis.view_catalog import CATALOG
+from jasper.active_speaker.diagnosis.view_catalog import CATALOG, PROG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.cli import (
-    _refusal, round_views, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run, tune_status,
+    _refusal, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run, tune_status,
 )
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from tests.active_speaker_fixtures import base_is, deny_reading
@@ -77,14 +77,10 @@ _DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views", "jasper.cli.tune_do
                                     "jasper.cli.mic_calibration", "jasper.cli.declare_geometry", "jasper.cli.basic_profile")}
 
 
-def _modules(module_name: str) -> tuple[str, ...]:
-    return (module_name, *_DISPATCHED.get(module_name, ()))
-
-
 def _sources(module_name: str) -> list[Path]:
     """The tool's own modules, and the packages it dispatches to."""
 
-    leaves = [CLI_DIR / name.rsplit(".", 1)[-1] for name in _modules(module_name)]
+    leaves = [CLI_DIR / name.rsplit(".", 1)[-1] for name in (module_name, *_DISPATCHED.get(module_name, ()))]
     return sorted(path for leaf in leaves
                   for path in (leaf.glob("*.py") if leaf.is_dir() else [leaf.with_suffix(".py")]))
 
@@ -116,7 +112,9 @@ def test_no_tuning_cli_numbers_its_own_exits(module_name: str) -> None:
 
 @pytest.mark.parametrize("module_name", SHARED_RULE)
 def test_every_tuning_cli_exit_name_is_the_shared_constant(module_name: str) -> None:
-    for module in map(importlib.import_module, _modules(module_name)):
+    for path in _sources(module_name):
+        parts = path.relative_to(CLI_DIR).with_suffix("").parts
+        module = importlib.import_module(".".join(("jasper.cli", *parts)).removesuffix(".__init__"))
         for name in (name for name in vars(module) if name.startswith("EXIT_")):
             assert getattr(module, name) is getattr(_refusal, name)
 
@@ -623,8 +621,8 @@ def test_every_view_answers_under_one_envelope(view_answer: _Answered) -> None:
     assert [set(one) for one in subject.get("rounds", [subject])] == [run.subject] * len(subject.get("rounds", [subject]))
     assert set(answer["parameters"]) == run.parameters
     assert run.recorded is None or run.recorded(answer["parameters"], view_answer.artifact)
-    row = CATALOG.get(f"{round_views.PROG} {view_answer.view}") or CATALOG[
-        f"{round_views.PROG} {view_answer.view} --scope {answer['scope']}"]
+    row = CATALOG.get(f"{PROG} {view_answer.view}") or CATALOG[
+        f"{PROG} {view_answer.view} --scope {answer['scope']}"]
     assert answer.keys() - _ENVELOPE <= set(row.answer_fields)
 
 
@@ -742,7 +740,7 @@ def test_every_other_tuning_answer_carries_the_view_envelope(
     assert "take_ids" not in answer["subject"]
     assert "status" not in answer
     assert row not in _OTHER_ENVELOPES or (answer["subject"], answer["parameters"]) == _OTHER_ENVELOPES[row]
-    named = f"{round_views.PROG} {row}" if tool is tune else row
+    named = f"{PROG} {row}" if tool is tune else row
     assert named not in CATALOG or answer.keys() - _ENVELOPE <= set(CATALOG[named].answer_fields)
 
 

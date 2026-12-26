@@ -19,7 +19,7 @@ from jasper.cli.round_views._common import _ROUND_DIR_METAVAR, _ROUND_TOOL_ERROR
 def _cmd_candidates(args: argparse.Namespace) -> int:
     round_dir = Path(args.round_dir)
     inputs = stage(EXIT_UNREADABLE, _ROUND_TOOL_ERRORS, round_inputs, round_dir)
-    # Unstaged on purpose: what the ladder itself raises is ``round_views.run``'s to publish.
+    # Unstaged on purpose: what the ladder itself raises is ``main.run``'s to publish.
     document = candidate_ladder(round_dir, inputs)
     summary = document["summary"]
     spec = ARTIFACT_BY_VIEW[args.command]

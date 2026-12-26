@@ -187,10 +187,6 @@ def _declared_geometry(inputs: RoundInputs) -> tuple[Any, Mapping[str, float], s
     return geometry, walls, reason
 
 
-def _applied_stack(profile: Mapping[str, Any] | None) -> dict[str, bool]:
-    return applied_layer_names(profile)
-
-
 def _changes(grid: np.ndarray, level_db: np.ndarray, reference_db: np.ndarray,
              bands: Sequence[tuple[float, float]], swept_hz: Sequence[float]) -> list[float | None]:
     """Each band's level minus the reference's, by :func:`band_change_db` (ADR-0358);
@@ -293,43 +289,52 @@ def _rear_score(
             "below_trusted_floor_bands": sum(row["below_trusted_floor"] for row in rows), "bands": rows}
 
 
+@dataclass(frozen=True)
+class _ReferencePose:
+    """What the reference candidate froze at one position. ``mean_db`` and
+    ``late_energy`` are a rear-off reference's alone."""
+
+    grid: np.ndarray
+    zero_db: np.ndarray
+    mean_db: np.ndarray | None
+    late_energy: Sequence[Mapping[str, float]]
+
+
 def _position_rows(
-    poses: Mapping[str, Sequence[SeatTake]], zeros: Mapping[str, tuple[np.ndarray, np.ndarray]],
-    reference_late: Mapping[str, Sequence[Mapping[str, float]]],
-    reference_curve: Mapping[str, np.ndarray],
+    poses: Mapping[str, Sequence[SeatTake]], reference: Mapping[str, _ReferencePose],
     *, band_hz: Sequence[float] | None, coverage_hz: Sequence[float], handover_hz: float | None,
     swept_hz: Sequence[float], bearing: set[str], incumbent: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One candidate's figures at every position the batch froze a zero for."""
     rows: dict[str, Any] = {}
     for key, takes in poses.items():
-        if key not in zeros:
+        if key not in reference:
             continue
-        grid, reference_db = zeros[key]
+        frozen = reference[key]
+        grid, mean_db = frozen.grid, frozen.mean_db
         _, curve_db = _mean_curve_db(takes, grid)
         rows[key] = position_figures(
-            grid, curve_db, reference_db=reference_db,
+            grid, curve_db, reference_db=frozen.zero_db,
             band_hz=band_hz, coverage_hz=coverage_hz,
             handover_hz=handover_hz,
             incumbent=None if incumbent is None else incumbent.get(key),
         )
         rows[key]["late_energy"] = late_energy_change(
-            [take.late_energy for take in takes if take.late_energy], reference_late.get(key, []),
+            [take.late_energy for take in takes if take.late_energy], frozen.late_energy,
         )
-        rows[key]["front_guard"] = _front_guard(
-            grid, curve_db, reference_curve[key], swept_hz,
-        ) if key in bearing and key in reference_curve else []
+        rows[key]["front_guard"] = (
+            _front_guard(grid, curve_db, mean_db, swept_hz) if key in bearing and mean_db is not None else [])
         rows[key]["ladder"] = "rear_front_guard" if key in bearing else "rear_level"
         if key not in bearing:
             rows[key].update(trough_fill_db=None, trough_fill_reason=REASON_NON_BEARING)
             measured = band_level_changes(
-                grid, curve_db, reference_db=reference_curve[key], coverage_hz=swept_hz,
+                grid, curve_db, reference_db=mean_db, coverage_hz=swept_hz,
                 bands_hz=LEVEL_BANDS_HZ,
-            ) if key in reference_curve else []
+            ) if mean_db is not None else []
             by_band = {tuple(row["band_hz"]): {**row, "reason": ""} for row in measured}
             rows[key]["bands"] = [by_band.get(band, {
                 "band_hz": list(band), "level_db": None, "reference_db": None, "change_db": None,
-                "reason": REASON_COVERAGE_SHORT if key in reference_curve else REASON_NO_COMPARISON,
+                "reason": REASON_COVERAGE_SHORT if mean_db is not None else REASON_NO_COMPARISON,
             }) for band in LEVEL_BANDS_HZ]
     return rows
 
@@ -473,46 +478,37 @@ def rear_document(
                    if not reason and (not section or rear_is_silent(section)))
     reference_id = next((name for name in muted if name != incumbent_id), incumbent_id)
     reference_muted = reference_id in muted
-    zeros: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    reference_late: dict[str, list[Mapping[str, float]]] = {}
-    reference_curve: dict[str, np.ndarray] = {}
-    reference_on_axis: tuple[np.ndarray, np.ndarray] | None = None
-    for key in captured:
-        group = batch[reference_id].get(key)
-        if not group:
-            continue
+    reference: dict[str, _ReferencePose] = {}
+    for key, group in sorted(batch[reference_id].items()):
         grid, mean_db = _mean_curve_db(group)
-        zeros[key] = (grid, reference_curve_db(grid, mean_db))
-        if reference_muted:
-            reference_late[key] = [take.late_energy for take in group if take.late_energy]
-            reference_curve[key] = mean_db
-        if key in on_axis and reference_on_axis is None:
-            reference_on_axis = (grid, mean_db)
+        reference[key] = _ReferencePose(
+            grid, reference_curve_db(grid, mean_db), mean_db if reference_muted else None,
+            [take.late_energy for take in group if take.late_energy] if reference_muted else [])
     # The advertised positions ARE the key set of every candidate's figures; a
     # position the reference missed is named with its reason instead.
-    positions = sorted(zeros)
-    unscored = {key: REASON_NO_REFERENCE_TAKE for key in captured if key not in zeros}
+    positions = list(reference)
+    unscored = {key: REASON_NO_REFERENCE_TAKE for key in captured if key not in reference}
 
     geometry, walls, geometry_reason = _declared_geometry(inputs)
     band = comparison_band(
         coverage_hz=coverage_hz, ceiling_hz=ceiling.ceiling_hz,
-        reference_take=reference_on_axis, geometric_dip_hz=_wall_dip_hz(walls),
+        reference_take=next((_mean_curve_db(batch[reference_id][key]) for key in positions if key in on_axis), None),
+        geometric_dip_hz=_wall_dip_hz(walls),
         section_band_hz=stage["band_hz"], handover_hz=stage["handover_hz"],
     )
     figures = {
         "band_hz": band["band_hz"], "coverage_hz": coverage_hz, "handover_hz": stage["handover_hz"],
         "swept_hz": swept_hz, "bearing": bearing,
     }
-    incumbent_rows = _position_rows(
-        batch[incumbent_id], zeros, reference_late, reference_curve, **figures)
+    incumbent_rows = _position_rows(batch[incumbent_id], reference, **figures)
     # The batch's spread is the incumbent's at its repeated pose: nothing else
     # can call a difference inconclusive.
     repeated = max(batch[incumbent_id], key=lambda key: (len(batch[incumbent_id][key]), key in bearing, key))
     repeats: list[Mapping[str, Any]] = []
-    if repeated in zeros and repeated in bearing:
-        grid, reference_db = zeros[repeated]
-        repeats = [position_figures(grid, np.interp(grid, take.freqs_hz, take.magnitude_db),
-                                    reference_db=reference_db, band_hz=band["band_hz"],
+    if repeated in reference and repeated in bearing:
+        frozen = reference[repeated]
+        repeats = [position_figures(frozen.grid, np.interp(frozen.grid, take.freqs_hz, take.magnitude_db),
+                                    reference_db=frozen.zero_db, band_hz=band["band_hz"],
                                     coverage_hz=coverage_hz, handover_hz=stage["handover_hz"])
                    for take in batch[incumbent_id][repeated]]
     spread = {**repeat_spread(repeats), "candidate_id": incumbent_id, "position": repeated}
@@ -523,7 +519,7 @@ def rear_document(
         changed = ([] if name == incumbent_id or not section
                    else changed_section_paths(section, incumbent_section))
         rows = incumbent_rows if name == incumbent_id else _position_rows(
-            batch[name], zeros, reference_late, reference_curve, incumbent=incumbent_rows, **figures)
+            batch[name], reference, incumbent=incumbent_rows, **figures)
         candidates.append({
             "candidate_id": name, "set_id": (sets.get(name) or {}).get("set_id"),
             "role": ROLE_INCUMBENT if name == incumbent_id
@@ -560,7 +556,7 @@ def rear_document(
         "stage": stage,
         "geometry": geometry.to_dict() if geometry else None,
         "geometry_reason": geometry_reason,
-        "stack": _applied_stack(profile),
+        "stack": applied_layer_names(profile),
     }
 
 
@@ -790,7 +786,7 @@ def _pair_document(
         },
         "geometry": geometry.to_dict() if geometry else None,
         "geometry_reason": geometry_reason,
-        "stack": _applied_stack(profile),
+        "stack": applied_layer_names(profile),
     }
 
 

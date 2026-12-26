@@ -27,8 +27,9 @@ from jasper.active_speaker.rounds.facts import BASS_FIT_ASSUMES_SEALED, SHORT_ID
 from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
-from jasper.cli import round_views, tune
+from jasper.cli import tune
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, tune_answers
+from jasper.cli.round_views import main as round_views
 from jasper.cli.round_views._common import expand_ids
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft

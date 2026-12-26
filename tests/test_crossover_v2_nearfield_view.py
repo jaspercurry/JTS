@@ -17,7 +17,7 @@ from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
 from jasper.audio_measurement.response.gating import f_trusted_floor_hz
 from jasper.audio_measurement.response.level import piston_step_db
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry
-from jasper.cli import round_views
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED
 from jasper.cli import tune
 from tests.run_manifest_fixture import write_manifest
 
@@ -205,13 +205,13 @@ def test_a_placement_states_the_band_its_take_banked_and_a_curve_without_a_field
     out = ["--out", str(tmp_path / "nearfield.json")]
 
     write_manifest(bundle, program="drivers/each", groups=[{"set_id": "drivers", "capture_basis": {}, "takes": [take]}])
-    assert tune.main(["view", "nearfield", "--round", str(bundle), *out]) == round_views.EXIT_OK
+    assert tune.main(["view", "nearfield", "--round", str(bundle), *out]) == EXIT_OK
     driver, = json.loads(capsys.readouterr().out)["drivers"]
     assert driver["placements"][0]["trusted_band"] == banked
 
     write_manifest(bundle, program="drivers/each",
                    groups=[{"set_id": "drivers", "capture_basis": {}, "takes": [take, unbanked]}])
-    assert tune.main(["view", "nearfield", "--round", str(bundle), *out]) == round_views.EXIT_REFUSED
+    assert tune.main(["view", "nearfield", "--round", str(bundle), *out]) == EXIT_REFUSED
     refusal = json.loads(capsys.readouterr().out)
     assert (refusal["code"], {key: refusal["evidence"][key] for key in ("field", "take_id", "window")}) == (
         TAKE_CURVES_NOT_BANKED, {"field": field, "take_id": "w1000", "window": "gated"})

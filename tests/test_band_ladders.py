@@ -99,7 +99,7 @@ def test_band_payloads_name_the_registry_edges(builder, ladder, rows_key, edge_k
         zero = np.zeros_like(grid)
         take = SeatTake("take", "pose", grid, zero, (20, 5000))
         payload = rear_views._position_rows(
-            {"pose": [take]}, {"pose": (grid, zero)}, {}, {"pose": zero},
+            {"pose": [take]}, {"pose": rear_views._ReferencePose(grid, zero, zero, [])},
             band_hz=(90, 250), coverage_hz=(20, 5000), handover_hz=None,
             swept_hz=(20, 5000), bearing={"pose"} if builder == "rear_front_guard" else set(),
         )["pose"]

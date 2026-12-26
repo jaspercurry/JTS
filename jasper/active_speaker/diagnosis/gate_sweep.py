@@ -16,7 +16,7 @@ re-apply the thresholds. Offline and read-only.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -304,83 +304,6 @@ def null_model_hosts(
     return {"real": (real, lead), "synthetic": (synthetic, lead)}
 
 
-def window_bias_db(
-    host: np.ndarray,
-    sample_rate: int,
-    *,
-    peak_idx: int,
-    grid: np.ndarray,
-    fit: NotchFit,
-    rungs_ms: Sequence[float],
-    host_detrended_by_rung: Mapping[float, np.ndarray] | None = None,
-) -> dict[float, float]:
-    """How much of a feature of ``fit``'s shape each rung's WINDOW invents.
-
-    The fitted notch is synthesized as a minimum-phase RBJ peaking section
-    (:func:`.feature_optics.biquad_peaking`), injected into ``host`` and
-    re-read at every rung; with-notch minus without-notch through identical
-    windows leaves the window's doing. ``host_detrended_by_rung`` supplies the
-    without-notch half when the caller already holds it.
-    """
-    from scipy.signal import lfilter
-
-    b, a = biquad_peaking(fit.centre_hz, fit.depth_db, fit.q, sample_rate)
-    clean = np.asarray(host, dtype=np.float64)
-    notched = np.asarray(lfilter(b, a, clean), dtype=np.float64)
-
-    bias: dict[float, float] = {}
-    for rung in rungs_ms:
-        with_notch = gated_curve(
-            notched, sample_rate, gate_ms=rung, peak_idx=peak_idx, grid=grid
-        )
-        if host_detrended_by_rung is None:
-            without = detrend(
-                gated_curve(
-                    clean, sample_rate, gate_ms=rung, peak_idx=peak_idx, grid=grid
-                ),
-                grid,
-            )
-        else:
-            without = host_detrended_by_rung[rung]
-        read_with = float(np.interp(fit.centre_hz, grid, detrend(with_notch, grid)))
-        read_without = float(np.interp(fit.centre_hz, grid, without))
-        bias[rung] = read_with - read_without
-    return bias
-
-
-#: Memo of the without-notch host reads, keyed by (host name, host rung, rung).
-HostCurves = dict[tuple[str, float, float], np.ndarray]
-
-
-def _host_detrended(
-    cache: HostCurves,
-    name: str,
-    host: np.ndarray,
-    sample_rate: int,
-    *,
-    peak_idx: int,
-    grid: np.ndarray,
-    host_rung_ms: float,
-    rungs_ms: Sequence[float],
-) -> dict[float, np.ndarray]:
-    """The without-notch host reads, detrended, memoised for the round: they do
-    not depend on the feature."""
-    out: dict[float, np.ndarray] = {}
-    for rung in rungs_ms:
-        key = (name, host_rung_ms, rung)
-        curve = cache.get(key)
-        if curve is None:
-            curve = detrend(
-                gated_curve(
-                    host, sample_rate, gate_ms=rung, peak_idx=peak_idx, grid=grid
-                ),
-                grid,
-            )
-            cache[key] = curve
-        out[rung] = curve
-    return out
-
-
 def _cycles(freq_hz: float, rung_ms: float) -> float:
     return freq_hz * rung_ms * 1e-3
 
@@ -517,22 +440,60 @@ def moved_routes(
     return routes
 
 
-def _feature_result(
-    reads: Sequence[SweepCurves],
-    grid: np.ndarray,
-    sigma: Mapping[float, np.ndarray],
-    axes: Mapping[str, AxisSigma],
-    hz: float,
-    *,
-    rungs_ms: Sequence[float],
-    cache: HostCurves,
-) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Ladder:
+    """Every capture's curves on one grid and ladder, with the across-pose sigmas."""
+
+    grid: np.ndarray
+    reads: tuple[SweepCurves, ...]
+    sigma: Mapping[float, np.ndarray]
+    axes: Mapping[str, AxisSigma]
+    rungs_ms: tuple[float, ...]
+    #: Memo of the hosts' own curves, which no feature changes, by (host name,
+    #: host rung, rung).
+    without_notch: dict[tuple[str, float, float], np.ndarray] = field(default_factory=dict)
+
+    def window_bias_db(
+        self, host_name: str, fit: NotchFit, rungs_ms: Sequence[float]
+    ) -> dict[float, float]:
+        """How much of a feature of ``fit``'s shape each rung's WINDOW invents.
+
+        The fitted notch is synthesized as a minimum-phase RBJ peaking section
+        (:func:`.feature_optics.biquad_peaking`), injected into the named host
+        of :func:`null_model_hosts` and re-read at every rung; with-notch minus
+        without-notch through identical windows leaves the window's doing.
+        """
+        from scipy.signal import lfilter
+
+        capture, host_rung_ms = self.reads[0].capture, max(rungs_ms)
+        host, peak_idx = null_model_hosts(capture, host_rung_ms=host_rung_ms)[host_name]
+        b, a = biquad_peaking(fit.centre_hz, fit.depth_db, fit.q, capture.sample_rate)
+        notched = np.asarray(lfilter(b, a, host), dtype=np.float64)
+
+        def read(ir: np.ndarray, rung: float) -> np.ndarray:
+            return detrend(gated_curve(
+                ir, capture.sample_rate, gate_ms=rung, peak_idx=peak_idx, grid=self.grid
+            ), self.grid)
+
+        bias: dict[float, float] = {}
+        for rung in rungs_ms:
+            key = (host_name, host_rung_ms, rung)
+            if key not in self.without_notch:
+                self.without_notch[key] = read(host, rung)
+            with_notch, without = (float(np.interp(fit.centre_hz, self.grid, curve))
+                                   for curve in (read(notched, rung), self.without_notch[key]))
+            bias[rung] = with_notch - without
+        return bias
+
+
+def _feature_result(ladder: _Ladder, hz: float) -> dict[str, Any]:
     """One bin read through the whole ladder: table, poses, null model, verdict.
 
     ``hz`` is snapped to the nearest analysis-grid bin, ``bin_hz``, which every
     number is read at. Pose rows are in capture order, so the join to the
     round's pose facts is the position.
     """
+    grid, reads, sigma, rungs_ms = ladder.grid, ladder.reads, ladder.sigma, ladder.rungs_ms
     grid_index = int(np.argmin(np.abs(grid - float(hz))))
     bin_hz = float(grid[grid_index])
     valid = [rung for rung in rungs_ms if _resolution(bin_hz, rung) != "invalid"]
@@ -546,7 +507,7 @@ def _feature_result(
             axis: _axis_sigma_row(
                 family, grid_index, rungs_ms=rungs_ms, valid_rungs_ms=valid
             )
-            for axis, family in axes.items()
+            for axis, family in ladder.axes.items()
         },
         "n_valid_rungs": len(valid),
         "valid_rungs_ms": list(valid),
@@ -577,50 +538,14 @@ def _feature_result(
     # can miss.
     fit_short = fit_notch(reads, grid, rung_ms=short, nominal_hz=bin_hz)
     centre_shift_oct = float(np.log2(fit.centre_hz / fit_short.centre_hz))
-    host = reads[0].capture
-    hosts = null_model_hosts(host, host_rung_ms=long_)
-    host_reads = {
-        name: _host_detrended(
-            cache,
-            name,
-            ir,
-            host.sample_rate,
-            peak_idx=peak,
-            grid=grid,
-            host_rung_ms=long_,
-            rungs_ms=pair,
-        )
-        for name, (ir, peak) in hosts.items()
-    }
-    bias_by_host = {
-        name: window_bias_db(
-            ir,
-            host.sample_rate,
-            peak_idx=peak,
-            grid=grid,
-            fit=fit,
-            rungs_ms=pair,
-            host_detrended_by_rung=host_reads[name],
-        )
-        for name, (ir, peak) in hosts.items()
-    }
-    real_ir, real_peak = hosts["real"]
-    narrow = window_bias_db(
-        real_ir,
-        host.sample_rate,
-        peak_idx=real_peak,
-        grid=grid,
-        fit=replace(fit, q=fit.q * NARROW_Q_BRACKET),
-        rungs_ms=pair,
-        host_detrended_by_rung=host_reads["real"],
-    )
-    bias = bias_by_host["real"]
+    bias = ladder.window_bias_db("real", fit, pair)
+    synthetic = ladder.window_bias_db("synthetic", fit, pair)
+    narrow = ladder.window_bias_db("real", replace(fit, q=fit.q * NARROW_Q_BRACKET), pair)
     raw_delta = float(
         np.median([read.detrended[long_][grid_index] for read in reads])
         - np.median([read.detrended[short][grid_index] for read in reads])
     )
     bias_delta = bias[long_] - bias[short]
-    synthetic = bias_by_host["synthetic"]
     synthetic_delta = synthetic[long_] - synthetic[short]
     corrected_delta = raw_delta - bias_delta
     growth = bin_sigma[long_] / bin_sigma[short]
@@ -656,7 +581,7 @@ def _feature_result(
             "per_pose_centre_hz": list(fit.per_pose_centre_hz),
             "per_pose_depth_db": list(fit.per_pose_depth_db),
             "per_pose_q": list(fit.per_pose_q),
-            "host_capture_id": host.capture_id,
+            "host_capture_id": reads[0].capture.capture_id,
             "read_db_by_rung": {_key(r): bias[r] for r in pair},
             "synthetic_host_read_db_by_rung": {_key(r): synthetic[r] for r in pair},
         },
@@ -678,16 +603,8 @@ def _unresolved(result: dict[str, Any], null_reason: str) -> dict[str, Any]:
     return result
 
 
-def _band_result(
-    reads: Sequence[SweepCurves],
-    grid: np.ndarray,
-    sigma: Mapping[float, np.ndarray],
-    axes: Mapping[str, AxisSigma],
-    band: tuple[float, float, float],
-    *,
-    rungs_ms: Sequence[float],
-    cache: HostCurves,
-) -> dict[str, Any]:
+def _band_result(ladder: _Ladder, band: tuple[float, float, float]) -> dict[str, Any]:
+    grid, reads, sigma, rungs_ms = ladder.grid, ladder.reads, ladder.sigma, ladder.rungs_ms
     lo_hz, hi_hz, tolerance_db = band
     radiated = (
         max(read.capture.radiated_band_hz[0] for read in reads),
@@ -715,9 +632,7 @@ def _band_result(
     worst_index = int(np.argmax(np.abs(median_detrended[mask])))
     worst_hz = float(grid[mask][worst_index])
 
-    feature = _feature_result(
-        reads, grid, sigma, axes, worst_hz, rungs_ms=rungs_ms, cache=cache
-    )
+    feature = _feature_result(ladder, worst_hz)
     result["worst_bin_hz"] = feature.pop("bin_hz")
     # The deepest feature is not always the most window-divergent one, so the
     # band's mean sigma is published too. It pools every graded bin at every
@@ -828,19 +743,8 @@ def _spec_band_of(hz: float) -> list[float] | None:
     return None
 
 
-def _feature_at(
-    reads: Sequence[SweepCurves],
-    grid: np.ndarray,
-    sigma: Mapping[float, np.ndarray],
-    axes: Mapping[str, AxisSigma],
-    hz: float,
-    *,
-    rungs_ms: Sequence[float],
-    cache: HostCurves,
-) -> dict[str, Any]:
-    result = _feature_result(
-        reads, grid, sigma, axes, hz, rungs_ms=rungs_ms, cache=cache
-    )
+def _feature_at(ladder: _Ladder, hz: float) -> dict[str, Any]:
+    result = _feature_result(ladder, hz)
     return {
         "requested_hz": hz,
         "band_hz": _spec_band_of(result["bin_hz"]),
@@ -878,16 +782,8 @@ def _validated(
     return rungs, wanted
 
 
-def _prepare(
-    captures: Sequence[PoseCapture], rungs_ms: Sequence[float]
-) -> tuple[
-    np.ndarray,
-    tuple[SweepCurves, ...],
-    dict[float, np.ndarray],
-    dict[str, AxisSigma],
-]:
-    """The grid, every capture's curves on it, and the across-pose sigmas. Both
-    doors go through here, so they share one window shape, grid and
+def _prepare(captures: Sequence[PoseCapture], rungs_ms: tuple[float, ...]) -> _Ladder:
+    """The one door of both sweeps, so they share one window shape, grid and
     normalisation."""
     identities = {(cap.candidate_id, cap.graph_fingerprint) for cap in captures}
     if len(identities) > 1:
@@ -900,12 +796,7 @@ def _prepare(
             "captures": [cap.capture_id for cap in captures], "value": len(captures), "limit": 2, "unit": "poses"})
     grid = analysis_grid()
     reads = _read_curves(captures, grid, rungs_ms)
-    return (
-        grid,
-        reads,
-        _across_pose_sigma(reads, rungs_ms),
-        _axis_sigmas(reads, rungs_ms),
-    )
+    return _Ladder(grid, reads, _across_pose_sigma(reads, rungs_ms), _axis_sigmas(reads, rungs_ms), rungs_ms)
 
 
 def sweep_features(
@@ -922,12 +813,8 @@ def sweep_features(
     graphs, :exc:`ValueError` on an unusable ladder or an off-grid bin.
     """
     rungs, wanted = _validated(rungs_ms, at_hz)
-    grid, reads, sigma, axes = _prepare(captures, rungs)
-    cache: HostCurves = {}
-    return [
-        _feature_at(reads, grid, sigma, axes, hz, rungs_ms=rungs, cache=cache)
-        for hz in wanted
-    ]
+    ladder = _prepare(captures, rungs)
+    return [_feature_at(ladder, hz) for hz in wanted]
 
 
 def sweep_round(
@@ -953,15 +840,14 @@ def sweep_round(
         and (graph_fingerprint is None or played_graph_fingerprint(doc) == graph_fingerprint)
     ), role=role, omitted=omitted)
     try:
-        grid, reads, sigma, axes = _prepare(captures, rungs)
+        ladder = _prepare(captures, rungs)
     except EvidenceUnavailable as exc:
         exc.detail["omitted"] = omitted
         raise
-    cache: HostCurves = {}
     return {
         "generated_by": GENERATED_BY,
         "round_dir": str(Path(round_dir)),
-        "frame": frame_descriptor(rungs, grid),
+        "frame": frame_descriptor(rungs, ladder.grid),
         "poses": [
             {
                 "candidate_id": read.capture.candidate_id,
@@ -982,18 +868,12 @@ def sweep_round(
                 "reference_const_db": read.reference_const_db,
                 "radiated_band_hz": list(read.capture.radiated_band_hz),
             }
-            for read in reads
+            for read in ladder.reads
         ],
         "omitted": omitted,
-        "ladder": "speaker_spec", "bands": [
-            _band_result(reads, grid, sigma, axes, band, rungs_ms=rungs, cache=cache)
-            for band in SPEC_BANDS
-        ],
-        "features": [
-            _feature_at(reads, grid, sigma, axes, hz, rungs_ms=rungs, cache=cache)
-            for hz in wanted
-        ],
-        "sigma_map": _sigma_map(grid, sigma, rungs),
+        "ladder": "speaker_spec", "bands": [_band_result(ladder, band) for band in SPEC_BANDS],
+        "features": [_feature_at(ladder, hz) for hz in wanted],
+        "sigma_map": _sigma_map(ladder.grid, ladder.sigma, rungs),
     }
 
 

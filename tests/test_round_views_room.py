@@ -33,7 +33,8 @@ from jasper.audio_measurement.response.room_boundary import (
     ROOM_BOUNDARY_MIN_HZ,
     room_ceiling_hz,
 )
-from jasper.cli import round_views, tune_document
+from jasper.cli import tune_document
+from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE
 from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.cli import tune
@@ -140,7 +141,7 @@ def test_a_round_with_no_seat_takes_is_refused_by_name(tmp_path: Path, capsys) -
 
     code = tune.main(["view", "room", "--round", str(round_dir)])
 
-    assert code == round_views.EXIT_REFUSED
+    assert code == EXIT_REFUSED
     assert json.loads(capsys.readouterr().out)["code"] == REFUSE_NO_SEAT_TAKES
 
 
@@ -240,12 +241,12 @@ def test_room_analysis_refusals_name_their_code(tmp_path, capsys, analyzed_room_
         result = run_bookkeeping("room", root)
         assert (result["status"], result["reason"]) == ("unavailable", code)
     elif view == "room":
-        assert tune.main(["view", view, "--round", str(root)]) == round_views.EXIT_REFUSED
+        assert tune.main(["view", view, "--round", str(root)]) == EXIT_REFUSED
         assert json.loads(capsys.readouterr().out)["code"] == code
     else:
         tune.main(["view", "room", "--round", str(root)])  # the room view refuses, so no document is written to grade
         capsys.readouterr()
-        assert tune.main(["view", view, "--round", str(root)]) == round_views.EXIT_UNREADABLE
+        assert tune.main(["view", view, "--round", str(root)]) == EXIT_UNREADABLE
         result = json.loads(capsys.readouterr().out)
         assert (result["status"], result["code"]) == ("unreadable", REASON_UNREADABLE)
     assert not (root / "room.json").exists()
@@ -392,7 +393,7 @@ def test_room_median_digest_tracks_only_the_measured_section(room_round, capsys,
 def test_room_with_unreadable_geometry(tmp_path, capsys):
     root = bank_seat_round(tmp_path)
     (root / "declared-geometry.json").write_text("{not json")
-    assert tune.main(["view", "room", "--round", str(root)]) == round_views.EXIT_UNREADABLE
+    assert tune.main(["view", "room", "--round", str(root)]) == EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
 
 

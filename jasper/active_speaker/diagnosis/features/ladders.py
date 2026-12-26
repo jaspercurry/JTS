@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import combinations
 from typing import Any
 
 import numpy as np
@@ -56,20 +57,20 @@ def _sweep_ladder(
     features: Sequence[float],
     rungs_ms: Sequence[float],
 ) -> tuple[
-    dict[str, dict[str, Any]],
+    Sequence[dict[str, Any] | None],
     dict[str, Any],
     list[dict[str, Any]],
     dict[str, Any] | None,
 ]:
     """Every feature through :func:`~jasper.active_speaker.diagnosis.gate_sweep.sweep_features`, plus its frame.
 
-    Returns ``(by_feature, frame, poses, refusal)``. A ``refusal`` declines the
-    LADDER for the round, never the classification: ``by_feature`` is empty and
-    no row reads :data:`GATE_STABLE` off a test that did not run. ``poses``
-    names each pose row of every feature, in row order.
+    Returns ``(swept, frame, poses, refusal)``, ``swept`` in the order of
+    ``features``. A ``refusal`` declines the LADDER for the round, never the
+    classification: every feature then reads ``None``, and no row reads
+    :data:`GATE_STABLE` off a test that did not run. ``poses`` names each pose
+    row of every feature, in row order.
     """
     rungs = tuple(sorted(float(rung) for rung in rungs_ms))
-    frame = frame_descriptor(rungs, analysis_grid())
     banked_poses = [
         {
             "pose_key": pose.pose_key,
@@ -82,47 +83,31 @@ def _sweep_ladder(
         }
         for pose in captures
     ]
+    swept: Sequence[dict[str, Any] | None] = [None] * len(features)
+    refusal: dict[str, Any] | None = None
     if len(rungs) < 2:
-        return (
-            {},
-            frame,
-            banked_poses,
-            {
-                "reason": GATE_LADDER_NEEDS_TWO_RUNGS,
-                "rungs_ms": list(rungs),
-                "note": (
-                    "the window verdict compares the shortest and longest "
-                    "resolution-valid rung, so one rung compares with nothing"
-                ),
-            },
-        )
-    try:
-        swept = sweep_features(captures, rungs_ms=rungs, at_hz=list(features))
-    except EvidenceUnavailable as refusal:
-        return {}, frame, banked_poses, {"reason": refusal.reason, **refusal.detail}
-    except ValueError as exc:
-        # Anything else the engine's input check refuses, such as a bin off
-        # its 200-20000 Hz grid.
-        return (
-            {},
-            frame,
-            banked_poses,
-            {"reason": GATE_LADDER_UNUSABLE, "detail": str(exc)},
-        )
-    return (
-        {f"{fc:.0f}": result for fc, result in zip(features, swept)},
-        frame,
-        banked_poses,
-        None,
-    )
+        refusal = {
+            "reason": GATE_LADDER_NEEDS_TWO_RUNGS,
+            "rungs_ms": list(rungs),
+            "note": (
+                "the window verdict compares the shortest and longest "
+                "resolution-valid rung, so one rung compares with nothing"
+            ),
+        }
+    else:
+        try:
+            swept = sweep_features(captures, rungs_ms=rungs, at_hz=features)
+        except EvidenceUnavailable as refused:
+            refusal = {"reason": refused.reason, **refused.detail}
+        except ValueError as exc:
+            # Anything else the engine's input check refuses, such as a bin off
+            # its 200-20000 Hz grid.
+            refusal = {"reason": GATE_LADDER_UNUSABLE, "detail": str(exc)}
+    return swept, frame_descriptor(rungs, analysis_grid()), banked_poses, refusal
 
 
 def _timing_scatter(
-    captures: Sequence[PoseCapture],
-    irs: Sequence[np.ndarray],
-    peaks: Sequence[int],
-    sample_rate: int,
-    trusted_band_hz: tuple[float, float],
+    captures: Sequence[PoseCapture], trusted_band_hz: tuple[float, float]
 ) -> dict[str, Any]:
     """Arrival-time scatter between captures at the SAME pose.
 
@@ -143,30 +128,23 @@ def _timing_scatter(
         "spread_ms": float(max(arrivals) - min(arrivals)),
     }
 
-    by_pose: dict[str, list[int]] = {}
-    for index, capture in enumerate(captures):
-        if capture.azimuth_deg is not None:
-            by_pose.setdefault(capture.pose_key, []).append(index)
-
+    sample_rate = captures[0].sample_rate
     half = int(round(DIRECT_SOUND_HALF_WINDOW_MS * 1e-3 * sample_rate))
+    direct_by_pose: dict[str, list[np.ndarray]] = {}
+    for capture in captures:
+        if capture.azimuth_deg is not None:
+            direct_by_pose.setdefault(capture.pose_key, []).append(
+                capture.ir[max(0, capture.peak_idx - half) : capture.peak_idx + half]
+            )
 
-    def _direct(index: int) -> np.ndarray:
-        start = max(0, peaks[index] - half)
-        return irs[index][start : peaks[index] + half]
-
-    residuals: list[float] = []
-    for indexes in (by_pose[pose] for pose in sorted(by_pose)):
-        for i in range(len(indexes)):
-            for j in range(i + 1, len(indexes)):
-                a, b = _direct(indexes[i]), _direct(indexes[j])
-                if a.size != b.size:
-                    # A peak inside the first millisecond makes the two
-                    # direct-sound windows differ in shape; differencing them
-                    # would measure the truncation.
-                    continue
-                residuals.append(
-                    _subsample_delay_us(a, b, sample_rate, trusted_band_hz)
-                )
+    # A peak inside the first millisecond makes the two direct-sound windows
+    # differ in shape; differencing them would measure the truncation.
+    residuals = [
+        _subsample_delay_us(a, b, sample_rate, trusted_band_hz)
+        for _pose, windows in sorted(direct_by_pose.items())
+        for a, b in combinations(windows, 2)
+        if a.size == b.size
+    ]
 
     if not residuals:
         return {
@@ -425,11 +403,7 @@ def _fdw_local_curve(
 
 
 def _fdw_rungs(
-    irs: Sequence[np.ndarray],
-    peaks: Sequence[int],
-    sample_rate: int,
-    fc: float,
-    is_dip: bool,
+    captures: Sequence[PoseCapture], fc: float, is_dip: bool
 ) -> dict[str, Any]:
     """This feature's :data:`FDW_CYCLES` variants, pooled like a gate rung.
 
@@ -438,8 +412,10 @@ def _fdw_rungs(
     for cycles in FDW_CYCLES:
         pooled_values: list[float] = []
         centre_values: list[float] = []
-        for ir, peak in zip(irs, peaks):
-            grid, db = _fdw_local_curve(ir, sample_rate, peak, fc, cycles)
+        for capture in captures:
+            grid, db = _fdw_local_curve(
+                capture.ir, capture.sample_rate, capture.peak_idx, fc, cycles
+            )
             det = detrend(db, grid)
             pooled_values.append(read_feature(det, grid, fc))
             _, centre = _extremum_reading(det, grid, fc, is_dip)
