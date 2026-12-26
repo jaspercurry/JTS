@@ -20,13 +20,19 @@ into [20%, 70%], so last night's 90% is not a blast in the morning.
 
 JSON, atomic tmp+rename, `"version": 2`. A record without a valid
 `listening_level` loads it as None, and boot applies the first-boot default.
+
+While the SD card refuses the record (full or read-only), a spare copy in RAM
+carries it, so that the level survives the next read. The first write that the
+card takes removes the spare, and a reboot does too. `revision` says which of the
+two is newer; the clock cannot, because the Pi has no RTC and can start behind the
+record after a power cut.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,15 +66,21 @@ class VolumeRecord:
     # Identity of one temporary mute: the observer confirms renderer zero
     # against it before a later nonzero observation counts as user intent.
     mute_token: str | None = None
+    # One more than the record that this one replaced.
+    revision: int = 0
 
 
 class VolumePersistence:
     """Atomic on-disk persistence of speaker volume."""
 
     DEFAULT_PATH = "/var/lib/jasper/speaker_volume.json"
+    # tmpfs; deploy/tmpfiles/jts-volume.conf owns its mode and group. Not /run:
+    # ProtectSystem=strict makes that read-only for the daemons.
+    SPARE_DIR = Path("/dev/shm/jts-volume")
 
     def __init__(self, path: str | None = None) -> None:
         self._path = Path(path or self.DEFAULT_PATH)
+        self._spare_path = self.SPARE_DIR / self._path.name
         self._state_lock_path = self._path.with_name(f".{self._path.name}.lock")
         self._operation_lock_path = self._path.with_name(
             f".{self._path.name}.operation.lock",
@@ -79,6 +91,7 @@ class VolumePersistence:
         self._current_last_used_at: datetime | None = None
         self._current_pre_mute_level: int | None = None
         self._current_mute_token: str | None = None
+        self._current_revision = 0
         self._state_transaction_depth = 0
 
     @property
@@ -119,9 +132,34 @@ class VolumePersistence:
 
     def load(self) -> VolumeRecord | None:
         """Read the persisted record. None when it is missing, corrupt or has
-        an out-of-range main_volume; the caller decides the default."""
+        an out-of-range main_volume; the caller decides the default.
+
+        When the card and the spare both hold one, the higher revision wins. At
+        equal revisions the quieter one wins.
+        """
+        # The spare first: a writer removes it only after the card has the newer
+        # record, so this order cannot miss both and answer with an old one.
+        spare = self._read(self._spare_path)
+        records = [r for r in (spare, self._read(self._path)) if r is not None]
+        if not records:
+            return None
+        record = max(records, key=lambda r: (
+            r.revision,
+            r.pre_mute_level is not None,
+            -(FIRST_BOOT_DEFAULT_PCT if r.listening_level is None else r.listening_level),
+        ))
+        self._current_main_volume_db = record.main_volume_db
+        self._current_listening_level = record.listening_level
+        self._current_last_used_at = record.last_used_at
+        self._current_pre_mute_level = record.pre_mute_level
+        self._current_mute_token = record.mute_token
+        self._current_revision = record.revision
+        return record
+
+    @staticmethod
+    def _read(path: Path) -> VolumeRecord | None:
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
             db = float(data["main_volume_db"])
             ts = data.get("updated_at")
             updated_at = (
@@ -131,7 +169,7 @@ class VolumePersistence:
         except FileNotFoundError:
             return None
         except (OSError, KeyError, TypeError, ValueError) as e:
-            logger.warning("volume persistence: load failed (%s)", e)
+            logger.warning("volume persistence: load of %s failed (%s)", path, e)
             return None
         if not (VOLUME_FLOOR_MIN_DB - 1.0 <= db <= VOLUME_CEILING_DB + 1.0):
             # Refuse rather than restore a loud or silent surprise.
@@ -190,11 +228,7 @@ class VolumePersistence:
                 "volume persistence: incomplete mute latch; loading unmuted",
             )
             pre_mute_level = mute_token = None
-        self._current_main_volume_db = db
-        self._current_listening_level = listening_level
-        self._current_last_used_at = last_used_at
-        self._current_pre_mute_level = pre_mute_level
-        self._current_mute_token = mute_token
+        revision = data.get("revision")
         return VolumeRecord(
             main_volume_db=db,
             updated_at=updated_at,
@@ -202,6 +236,7 @@ class VolumePersistence:
             last_used_at=last_used_at,
             pre_mute_level=pre_mute_level,
             mute_token=mute_token,
+            revision=revision if isinstance(revision, int) else 0,
         )
 
     def save_now(self, main_volume_db: float) -> None:
@@ -262,15 +297,8 @@ class VolumePersistence:
             self._write_full()
 
     def _write_full(self) -> None:
-        """Write every known field to disk atomically."""
-        try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            logger.warning(
-                "volume persistence: mkdir failed for %s (%s)",
-                self._path.parent, e,
-            )
-            return
+        """Write every known field atomically: to the card, or to the spare when
+        the card refuses it."""
         if self._current_main_volume_db is None:
             logger.debug(
                 "volume persistence: skipping write (no main_volume in memory)",
@@ -279,8 +307,10 @@ class VolumePersistence:
         now_iso = datetime.now(timezone.utc).isoformat(
             timespec="seconds",
         ).replace("+00:00", "Z")
+        self._current_revision += 1
         payload: dict[str, Any] = {
             "version": 2,
+            "revision": self._current_revision,
             "main_volume_db": round(self._current_main_volume_db, 2),
             "updated_at": now_iso,
         }
@@ -295,16 +325,11 @@ class VolumePersistence:
             if self._current_mute_token is not None:
                 payload["mute_token"] = self._current_mute_token
         body = json.dumps(payload, indent=2)
-        try:
-            # mode 0660: jasper-voice and jasper-mux run as non-root users in
-            # the shared `jasper` group, and voice, mux and control all read and
-            # write this file. It carries no secret.
-            atomic_write_text(self._path, body, mode=0o660)
-        except OSError as e:
-            logger.warning(
-                "volume persistence: write to %s failed (%s)",
-                self._path, e,
-            )
+        if self._write(self._path, body):
+            # A spare that stays loses to the card's higher revision.
+            with suppress(OSError):
+                self._spare_path.unlink(missing_ok=True)
+        elif not self._write(self._spare_path, body):
             return
         parts = [
             f"main_volume={self._current_main_volume_db:.1f} dB "
@@ -313,6 +338,18 @@ class VolumePersistence:
         if self._current_listening_level is not None:
             parts.append(f"listening_level={self._current_listening_level}%")
         logger.info("volume persistence: saved %s", ", ".join(parts))
+
+    @staticmethod
+    def _write(path: Path, body: str) -> bool:
+        try:
+            # mode 0660: jasper-voice and jasper-mux run as non-root users in
+            # the shared `jasper` group, and voice, mux and control all read and
+            # write this file. It carries no secret.
+            atomic_write_text(path, body, mode=0o660)
+        except OSError as e:
+            logger.warning("volume persistence: write to %s failed (%s)", path, e)
+            return False
+        return True
 
 
 def configured_path() -> str:

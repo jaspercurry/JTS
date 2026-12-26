@@ -188,7 +188,7 @@ INSTALL_STEPS=(
     "crossover_statefile|both|ensure_crossover_camilla_statefile|seed the dormant camilla#2 crossover statefile"
     "fanin|both|build_install_jasper_fanin|build and install the jasper-fanin Rust daemon"
     "outputd|both|build_install_jasper_outputd|build and install the jasper-outputd Rust daemon"
-    "ring_platform|both|install_jts_ring_platform|install the jts_ring ioplug, its conf.d drop-ins and the shm dir"
+    "ring_platform|both|install_jts_ring_platform|install the jts_ring ioplug, its conf.d drop-ins and the shm dirs"
     # jasper-control renders its advert from the template and reads peer_id at
     # startup, so both land before the unit install restarts it.
     "avahi_control|both|install_avahi_jasper_control|install the Avahi service template for jasper-control"
