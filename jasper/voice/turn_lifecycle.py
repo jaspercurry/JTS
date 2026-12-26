@@ -12,7 +12,7 @@ import time
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from enum import Enum
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from jasper.platform.log_event import log_event
 from jasper.platform.owned_task import await_cleanup_owned
@@ -643,6 +643,95 @@ class TurnLifecycle:
                     mic_muted=mic_muted,
                 )
 
+    def _report_no_answer(self, reason: str, turn: LiveTurn) -> bool:
+        """Journal why the turn gave no full answer. True means a cue is due:
+        `_end_turn_inner` plays it, because the output episode must end first."""
+        bytes_sent = turn.bytes_sent()
+        chunks_received = turn.chunks_received()
+        lost_mid_reply = self._reply_lost()
+        accepted_audio = self.playback_report.accepted_audio
+        if reason in FAILED_END_REASONS:
+            return self._log_no_answer(
+                "turn.output_failed" if reason == "playback_failed" else "turn.response_stalled",
+                end_reason=reason,
+                counted=not accepted_audio,
+                accepted_audio=accepted_audio,
+                chunks_received=chunks_received,
+                bytes_sent=bytes_sent,
+            )
+        endpointer = self.endpointer_label()
+        if accepted_audio and (lost_mid_reply or turn.audio_dropped_bytes() > 0):
+            return self._log_no_answer(
+                "turn.truncated_response",
+                end_reason=reason,
+                dropped_bytes=turn.audio_dropped_bytes(),
+                chunks_received=chunks_received,
+                endpointer=endpointer,
+                turn_lost=lost_mid_reply,
+            )
+        if self.input.manual and not self.input.manual_frames:
+            # A hold is a question the household asked (issue #3346).
+            return self._log_no_answer(
+                "manual_mic.hold_failed",
+                end_reason=reason,
+                source=self._push_to_talk.active_source,
+                reason="no_frames",
+            )
+        traffic: dict[str, Any] = {
+            "bytes_sent": bytes_sent,
+            "chunks_received": chunks_received,
+            "turn_lost": lost_mid_reply,
+        }
+        if bytes_sent == 0:
+            self._log_no_answer(
+                "turn.silent_response",
+                end_reason=reason,
+                reason="no_audio_sent",
+                **traffic,
+                endpointer=endpointer,
+            )
+            return False
+        silent = not accepted_audio and not turn.turn_lost()
+        if not silent and not lost_mid_reply:
+            return False
+        if self.input.ended:
+            diagnosis: dict[str, object] = (
+                {}
+                if reason in NO_ANSWER_CUE_SUPPRESSED_REASONS
+                else {"reason": reason, "bytes_sent": bytes_sent, "endpointer": endpointer}
+            )
+            return self._log_no_answer(
+                "turn.silent_response",
+                end_reason=reason,
+                counted=True,
+                **diagnosis,
+                chunks_received=chunks_received,
+                turn_lost=lost_mid_reply,
+            )
+        if not silent:
+            return self._log_no_answer(
+                "turn.silent_response",
+                end_reason=reason,
+                counted=True,
+                reason="connection_lost",
+                **traffic,
+                endpointer=endpointer,
+            )
+        cfg = self._output.cfg
+        if self.input.manual:
+            traffic["idle_timeout_sec"] = float(cfg.idle_timeout_sec)
+        log_event(
+            logger,
+            "turn.silent_response",
+            provider=cfg.voice_provider,
+            model=cfg.active_voice_model,
+            reason="hold_timeout" if self.input.manual else "recording_timeout",
+            **traffic,
+            endpointer=endpointer,
+            level=logging.WARNING,
+        )
+        return False
+
     async def _record_and_release_turn(
         self, reason: str, episode: AssistantOutputEpisode | None,
     ) -> bool:
@@ -685,7 +774,6 @@ class TurnLifecycle:
             name="turn-release",
         )
 
-        play_no_answer_cue = False
         usage = turn.usage()
         cost = self._usage_store.close_session(
             session_id,
@@ -693,104 +781,7 @@ class TurnLifecycle:
             usage.output_tokens,
             usage=usage.breakdown,
         )
-        bytes_sent = turn.bytes_sent()
-        chunks_received = turn.chunks_received()
-        lost_mid_reply = self._reply_lost()
-        silent = not self.playback_report.accepted_audio and not turn.turn_lost()
-        if reason in FAILED_END_REASONS:
-            play_no_answer_cue = self._log_no_answer(
-                "turn.output_failed" if reason == "playback_failed" else "turn.response_stalled",
-                end_reason=reason,
-                counted=not self.playback_report.accepted_audio,
-                accepted_audio=self.playback_report.accepted_audio,
-                chunks_received=chunks_received,
-                bytes_sent=bytes_sent,
-            )
-        elif self.playback_report.accepted_audio and (lost_mid_reply or turn.audio_dropped_bytes() > 0):
-            play_no_answer_cue = self._log_no_answer(
-                "turn.truncated_response",
-                end_reason=reason,
-                dropped_bytes=turn.audio_dropped_bytes(),
-                chunks_received=chunks_received,
-                endpointer=self.endpointer_label(),
-                turn_lost=lost_mid_reply,
-            )
-        elif self.input.manual and not self.input.manual_frames:
-            # A hold is a question the household asked (issue #3346).
-            play_no_answer_cue = self._log_no_answer(
-                "manual_mic.hold_failed",
-                end_reason=reason,
-                source=self._push_to_talk.active_source,
-                reason="no_frames",
-            )
-        elif bytes_sent == 0:
-            self._log_no_answer(
-                "turn.silent_response",
-                end_reason=reason,
-                reason="no_audio_sent",
-                bytes_sent=bytes_sent,
-                chunks_received=chunks_received,
-                turn_lost=lost_mid_reply,
-                endpointer=self.endpointer_label(),
-            )
-        elif bytes_sent > 0 and (silent or lost_mid_reply):
-            model = self._output.cfg.active_voice_model
-            if self.input.ended:
-                diagnosis: dict[str, object] = (
-                    {}
-                    if reason in NO_ANSWER_CUE_SUPPRESSED_REASONS
-                    else {
-                        "reason": reason,
-                        "bytes_sent": bytes_sent,
-                        "endpointer": self.endpointer_label(),
-                    }
-                )
-                play_no_answer_cue = self._log_no_answer(
-                    "turn.silent_response",
-                    end_reason=reason,
-                    counted=True,
-                    **diagnosis,
-                    chunks_received=chunks_received,
-                    turn_lost=lost_mid_reply,
-                )
-            elif silent and self.input.manual:
-                log_event(
-                    logger,
-                    "turn.silent_response",
-                    provider=self._output.cfg.voice_provider,
-                    model=model,
-                    reason="hold_timeout",
-                    bytes_sent=bytes_sent,
-                    chunks_received=chunks_received,
-                    turn_lost=lost_mid_reply,
-                    idle_timeout_sec=float(self._output.cfg.idle_timeout_sec),
-                    endpointer=self.endpointer_label(),
-                    level=logging.WARNING,
-                )
-            elif silent:
-                log_event(
-                    logger,
-                    "turn.silent_response",
-                    provider=self._output.cfg.voice_provider,
-                    model=model,
-                    reason="recording_timeout",
-                    bytes_sent=bytes_sent,
-                    chunks_received=chunks_received,
-                    turn_lost=lost_mid_reply,
-                    endpointer=self.endpointer_label(),
-                    level=logging.WARNING,
-                )
-            else:
-                play_no_answer_cue = self._log_no_answer(
-                    "turn.silent_response",
-                    end_reason=reason,
-                    counted=True,
-                    reason="connection_lost",
-                    bytes_sent=bytes_sent,
-                    chunks_received=chunks_received,
-                    turn_lost=lost_mid_reply,
-                    endpointer=self.endpointer_label(),
-                )
+        play_no_answer_cue = self._report_no_answer(reason, turn)
         drain_part = (
             f", drain wait {drain_wait_sec:.2f}s"
             if drain_wait_sec is not None else ""
@@ -801,7 +792,7 @@ class TurnLifecycle:
             "turn ended: in=%d out=%d tokens, est $%.4f "
             "(sent=%dB, recv=%d chunks%s%s%s)",
             usage.input_tokens, usage.output_tokens, cost,
-            bytes_sent, chunks_received, drain_part,
+            turn.bytes_sent(), turn.chunks_received(), drain_part,
             paced_part,
             ", turn_lost" if turn.turn_lost() else "",
         )
