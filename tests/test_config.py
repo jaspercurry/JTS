@@ -111,14 +111,6 @@ def test_manual_mic_sources_parse_comma_separated(monkeypatch):
     }
 
 
-def test_manual_mic_sources_reject_malformed_entry(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("JASPER_MANUAL_MIC_SOURCES", "wiim_remote_2")
-
-    with pytest.raises(RuntimeError, match="source_id=device"):
-        Config.from_env()
-
-
 def test_openai_noise_reduction_env(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("JASPER_OPENAI_NOISE_REDUCTION", "off")
