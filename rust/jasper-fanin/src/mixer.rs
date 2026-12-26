@@ -804,7 +804,6 @@ mod tests {
     }
 
     use jasper_ring::{RingReader, SlotRead};
-    use jasper_tts_protocol::loudness::MixStage;
     use jasper_tts_protocol::mixer::TtsConfig;
     use std::sync::atomic::AtomicU64 as TestAtomicU64;
 
@@ -864,7 +863,8 @@ mod tests {
         }
     }
 
-    /// The one path of a solo speaker's voice: the assistant socket to the ring.
+    /// The one path of a solo speaker's voice: the assistant socket to the ring. Speech
+    /// without a volume context plays, because CamillaDSP still turns it down.
     #[test]
     fn a_published_period_carries_the_assistant_audio() {
         use std::io::Write;
@@ -879,12 +879,8 @@ mod tests {
 
         let socket_path = std::path::Path::new(&ring_path).with_file_name("tts.sock");
         let (tts, _metrics) = TtsMixer::start(&TtsConfig {
-            daemon: "test",
-            stage: MixStage::PreDsp,
             period_frames: RING_SLOT_FRAMES,
-            program_duck_db: -25.0,
-            socket_path: &socket_path,
-            reference_path: &socket_path.with_extension("json"),
+            ..crate::assistant_config(-25.0, &socket_path, &socket_path.with_extension("json"))
         })
         .unwrap();
         let mut mixer = Mixer {

@@ -111,14 +111,11 @@ fn run() -> Result<()> {
     let shutdown = Arc::new(AtomicBool::new(false));
     install_signal_handlers(&shutdown)?;
 
-    let (tts, tts_metrics) = TtsMixer::start(&TtsConfig {
-        daemon: EVENT_PREFIX,
-        stage: MixStage::PreDsp,
-        period_frames: PERIOD_FRAMES,
-        program_duck_db: config.tts_program_duck_db,
-        socket_path: Path::new(TTS_SOCKET_PATH),
-        reference_path: Path::new(ASSISTANT_REFERENCE_PATH),
-    })?;
+    let (tts, tts_metrics) = TtsMixer::start(&assistant_config(
+        config.tts_program_duck_db,
+        Path::new(TTS_SOCKET_PATH),
+        Path::new(ASSISTANT_REFERENCE_PATH),
+    ))?;
 
     let mut mixer = Mixer::new(&config, tts).context("opening ALSA PCMs")?;
     info!(
@@ -220,6 +217,21 @@ fn run() -> Result<()> {
         warn!("event=fanin.sd_notify_stopping_failed detail={}", e);
     }
     result
+}
+
+fn assistant_config<'a>(
+    program_duck_db: f32,
+    socket_path: &'a Path,
+    reference_path: &'a Path,
+) -> TtsConfig<'a> {
+    TtsConfig {
+        daemon: EVENT_PREFIX,
+        stage: MixStage::PreDsp,
+        period_frames: PERIOD_FRAMES,
+        program_duck_db,
+        socket_path,
+        reference_path,
+    }
 }
 
 fn install_signal_handlers(shutdown: &Arc<AtomicBool>) -> Result<()> {

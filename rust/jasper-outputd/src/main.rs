@@ -244,14 +244,7 @@ fn run_alsa(
     // the reference publish.
     let mut assistant = match &config.tts_socket_path {
         Some(path) => {
-            let (tts, metrics) = TtsMixer::start(&TtsConfig {
-                daemon: EVENT_PREFIX,
-                stage: MixStage::PostDsp,
-                period_frames: config.period_frames,
-                program_duck_db: config.tts_program_duck_db,
-                socket_path: Path::new(path),
-                reference_path: Path::new(ASSISTANT_REFERENCE_PATH),
-            })?;
+            let (tts, metrics) = TtsMixer::start(&assistant_config(config, Path::new(path)))?;
             state.set_tts(path.clone(), metrics);
             Some((tts, vec![0i64; content_period_samples]))
         }
@@ -362,6 +355,17 @@ fn run_alsa(
         }
     }
     Ok(())
+}
+
+fn assistant_config<'a>(config: &Config, socket_path: &'a Path) -> TtsConfig<'a> {
+    TtsConfig {
+        daemon: EVENT_PREFIX,
+        stage: MixStage::PostDsp,
+        period_frames: config.period_frames,
+        program_duck_db: config.tts_program_duck_db,
+        socket_path,
+        reference_path: Path::new(ASSISTANT_REFERENCE_PATH),
+    }
 }
 
 /// Run the assistant mixer over one stereo content period, in place. Returns how many
@@ -703,6 +707,15 @@ mod tests {
             trimmed,
             samples.map(|s| (f64::from(s) * gain).round() as i32)
         );
+    }
+
+    /// Hearing: at the other stage the voice would add back the attenuation that
+    /// CamillaDSP applied before outputd.
+    #[test]
+    fn the_assistant_is_mixed_after_the_dsp() {
+        let config = Config::from_env().unwrap();
+        let assistant = assistant_config(&config, Path::new("/run/test.sock"));
+        assert_eq!(assistant.stage, MixStage::PostDsp);
     }
 
     /// Hearing: a sum past the rails must stay at the rail, never wrap to the other one.
