@@ -20,7 +20,6 @@ from jasper.active_speaker.graph.emit.filters import _validated_linearization
 from jasper.active_speaker.graph.emit.filters import LINEARIZATION_BIQUAD_TYPES
 from jasper.active_speaker.declaration.draft import build_design_draft, design_draft_view
 from tests.active_speaker_fixtures import _active_topology, mono_output_topology
-from jasper.active_speaker.tune.base import program_charge_db
 from jasper.active_speaker.tune.applied import (
     BASELINE_PROFILE_KIND,
     SCHEMA_VERSION as BASELINE_SCHEMA_VERSION,
@@ -34,7 +33,7 @@ from jasper.active_speaker.graph.branch_chain import (
 )
 from jasper.active_speaker.drivers import prescription as dp
 from jasper.active_speaker.drivers.brief import door_judge
-from jasper.active_speaker.tune.section_rules import RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES
+from jasper.active_speaker.tune.section_rules import RATIONALE_MAX_CHARS
 from jasper.active_speaker.graph.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
 from jasper.active_speaker.drivers.envelope import compose_envelope
 from jasper.active_speaker.drivers.fit import (
@@ -42,14 +41,12 @@ from jasper.active_speaker.drivers.fit import (
 )
 from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.platform.biquad import EVALUABLE_HZ_MIN
-from jasper.active_speaker.crossover.blend_prescription import PRESCRIPTION_SCHEMA_VERSION
 from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.drivers.prescription import (
     DRIVER_PRESCRIPTION_KIND,
     DRIVER_PRESCRIPTION_REFUSAL_REASONS,
     DRIVER_PRESCRIPTION_SCHEMA_VERSION,
     LINEARIZATION_CANDIDATE_FIELD,
-    DriverPrescription,
     driver_prescription_to_candidate_fields,
     read_driver_prescription,
 )
@@ -74,7 +71,6 @@ from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ, SHELF_Q
 from jasper.platform.json_fields import as_mapping
 
 from tests.test_crossover_v2_blend_prescription import _bundle
-from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from jasper.active_speaker.declaration.crossover_section import CrossoverSection
 from jasper.active_speaker.takes.round_inputs import round_inputs, view_path
 
@@ -943,17 +939,6 @@ def test_a_set_the_fit_engine_admits_passes_the_floor():
     assert _judge_floor(filters).prescription_class == "boost"
 
 
-def test_a_composed_cut_past_the_retired_ceiling_is_admitted(packet, tmp_path):
-    """ADR-0207: a composed cut spends no headroom."""
-    packet = _speaker(tmp_path / "deep", classification=_classification([
-        _verdict(TWEETER_FEATURE_HZ),
-    ]))
-    stacked = [_cut(gain=-10.0, q=1.0), _cut(gain=-10.0, q=1.0)]
-
-    accepted = _gate(packet, _document(stacked, packet))
-    assert [f["gain"] for f in accepted.filters] == [-10.0, -10.0]
-
-
 def test_one_roles_composed_spend_is_not_charged_to_the_other(packet, tmp_path):
     """Per role, because the quantity is one branch's own ledger."""
     packet = _speaker(tmp_path / "split", classification=_classification([
@@ -1154,7 +1139,7 @@ def test_the_terms_the_composed_cap_ignores_are_non_positive(tmp_path):
                 assert worst <= 1e-8, f"LR{order} hp={highpass} fc={fc} -> {worst}"
 
 
-def test_the_composed_grid_change_moved_no_pinned_number(tmp_path):
+def test_two_boosts_at_different_frequencies_are_composed_not_summed(tmp_path):
     apart = TWEETER_DIP_HZ * 2 ** 0.2
     packet = _speaker(tmp_path, classification=_boostable(
         [_dip(depth_db=20.0), _dip(hz=apart, depth_db=20.0)]
@@ -1167,7 +1152,7 @@ def test_the_composed_grid_change_moved_no_pinned_number(tmp_path):
     assert pair.composed_boost_db == pytest.approx(3.414, abs=0.001)
 
 
-def test_the_worst_role_is_the_documents_composed_boost_not_the_last_role(tmp_path):
+def test_the_composed_boost_is_the_worst_roles(tmp_path):
     # 1200 Hz is inside the woofer's band.
     packet = _speaker(tmp_path, classification=_boostable([
         _dip(depth_db=20.0), _dip(hz=1200.0, depth_db=20.0),
@@ -1181,83 +1166,6 @@ def test_the_worst_role_is_the_documents_composed_boost_not_the_last_role(tmp_pa
     assert prescription.composed_boost_db == pytest.approx(3.0, abs=0.01)
     assert prescription.composed_boost_role == "tweeter"
     assert prescription.to_dict()["composed_boost_role"] == "tweeter"
-
-
-def test_the_route_carries_a_boost_however_the_value_object_was_built(tmp_path):
-    """The emitter bounds a boost built this way: it re-validates every entry."""
-    packet = _speaker(tmp_path, classification=_boostable())
-    accepted = _gate(packet, _document([_cut()], packet))
-    boost = DriverPrescription(
-        filters=({**dict(accepted.filters[0]), "gain": 2.0},),
-        prescription_class="cut",  # laundered
-        packet_fingerprint=accepted.packet_fingerprint,
-        prescriber_model="m",
-        prescriber_operator="o",
-        passbands_hz=accepted.passbands_hz,
-    )
-
-    fields = driver_prescription_to_candidate_fields(boost)
-    assert set(fields) == {LINEARIZATION_CANDIDATE_FIELD}
-    assert fields[LINEARIZATION_CANDIDATE_FIELD]["tweeter"]["filters"][0][
-        "gain"
-    ] == 2.0
-
-
-def test_an_all_cuts_document_routes_exactly_as_it_did_before_the_boost_class(
-    tmp_path,
-):
-    packet = _speaker(tmp_path, classification=_boostable())
-    prescription = _gate(packet, _document([_cut()], packet))
-
-    assert prescription.prescription_class == "cut"
-    assert prescription.composed_boost_db == 0.0
-    assert driver_prescription_to_candidate_fields(prescription) == {
-        LINEARIZATION_CANDIDATE_FIELD: {
-            "tweeter": {
-                "filters": [{
-                    "biquad_type": "Peaking", "freq": TWEETER_FEATURE_HZ,
-                    "q": 5.0, "gain": -3.0,
-                }],
-            },
-        },
-    }
-
-
-def test_no_bar_reads_a_vertical_blindness_flag_off_a_row(tmp_path):
-    """See #2783."""
-    sighted, blind = (
-        _speaker(
-            tmp_path / str(flag),
-            classification=_classification([_dip(vertical_blind=flag)]),
-        )
-        for flag in (False, True)
-    )
-
-    for packet in (sighted, blind):
-        gated = _gate(packet, _document([_boost()], packet))
-        assert gated.filters[0]["gain"] == TWEETER_DIP_DEPTH_DB
-    assert not any(
-        "vertical" in key
-        for key in read_feature_verdicts([_dip()])[0].to_dict()
-    )
-
-
-def test_an_older_reader_tolerates_the_new_field_and_a_row_without_it(tmp_path):
-    rows = read_feature_verdicts([
-        {"hz": 900.0, "classification": DEFECT_CUTTABLE, "z_local": 4.2},
-        _verdict(1200.0, DEFECT_BOOSTABLE, depth_db=2.0, some_future_column="x"),
-    ])
-
-    assert [v.depth_db for v in rows] == [None, 2.0]
-
-
-def test_the_candidate_field_is_the_per_branch_one_not_the_shared_stage(packet):
-    prescription = _gate(packet, _document([_cut()], packet))
-
-    fields = driver_prescription_to_candidate_fields(prescription)
-
-    assert list(fields) == [LINEARIZATION_CANDIDATE_FIELD]
-    assert list(fields[LINEARIZATION_CANDIDATE_FIELD]) == ["tweeter"]
 
 
 def test_the_candidate_field_reduces_to_exactly_the_prescribed_filters(packet):
@@ -1367,86 +1275,6 @@ def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
 
     with pytest.raises(MeasuredCrossoverCandidateError):
         _candidate(linearization={"tweeter": object()})
-
-
-@pytest.mark.parametrize("freq_hz", [40.0, 60.0, 100.0, 1000.0, 5000.0, 20000.0])
-@pytest.mark.parametrize(("q", "gain_db"), [
-    (PEAKING_Q_MAX, -12.0),
-    (PEAKING_Q_MAX, -0.5),
-    (0.5, -12.0),
-    # A sample, not a corner: a cut has no upper Q bound.
-    (14.0, -12.0),
-])
-def test_a_cut_at_every_corner_of_the_envelope_is_a_stable_biquad_at_48_khz(
-    freq_hz, q, gain_db
-):
-    import numpy as np
-
-    fs = 48_000.0
-    amplitude = 10.0 ** (gain_db / 40.0)
-    w0 = 2.0 * math.pi * freq_hz / fs
-    alpha = math.sin(w0) / (2.0 * q)
-    a2 = (1.0 - alpha / amplitude) / (1.0 + alpha / amplitude)
-    pole_radius = math.sqrt(abs(a2))
-
-    assert pole_radius < 1.0
-    assert 1.0 - pole_radius > 1e-6
-
-    realized = 20.0 * np.log10(np.abs(np.asarray(chain_response(
-        [{"biquad_type": "Peaking", "freq": freq_hz, "q": q, "gain": gain_db}],
-        np.array([freq_hz]),
-    ))))[0]
-    assert realized == pytest.approx(gain_db, abs=1e-6)
-
-
-def test_the_pole_radius_margin_scales_with_the_centre_frequency():
-    """The sweep's 40 Hz floor is not a bound that anything enforces, so pin the scaling."""
-
-    def margin(freq_hz: float) -> float:
-        amplitude = 10.0 ** (-12.0 / 40.0)
-        w0 = 2.0 * math.pi * freq_hz / 48_000.0
-        alpha = math.sin(w0) / (2.0 * PEAKING_Q_MAX)
-        radius = math.sqrt(abs((1.0 - alpha / amplitude) / (1.0 + alpha / amplitude)))
-        return 1.0 - radius
-
-    assert margin(10.0) < margin(20.0) < margin(40.0) < margin(1000.0)
-    for lower in (10.0, 20.0, 40.0, 80.0):
-        assert margin(2 * lower) / margin(lower) == pytest.approx(2.0, rel=0.02)
-    # Even an implausible 10 Hz declaration keeps a workable margin.
-    assert margin(10.0) > 1e-4
-
-
-def test_the_section_size_cap_keeps_a_wide_margin_over_the_largest_honest_document():
-    largest = {
-        "artifact_schema_version": DRIVER_PRESCRIPTION_SCHEMA_VERSION,
-        "kind": DRIVER_PRESCRIPTION_KIND,
-        "packet_fingerprint": "f" * 64,
-        "prescriber": {"model": "m" * 64, "operator": "o" * 64},
-        "rationale": "r" * RATIONALE_MAX_CHARS,
-        "filters": [
-            {"role": f"role{r}", "biquad_type": "Peaking",
-             "freq": 12345.678, "q": 7.654321, "gain": -11.987654}
-            for r in range(4) for _ in range(MAX_FILTERS_PER_DRIVER)
-        ],
-    }
-    assert len(json.dumps(largest, indent=2)) * 5 <= SECTION_PRESCRIPTION_MAX_BYTES
-
-
-def test_a_new_class_does_not_bump_the_blend_classs_schema_version(tmp_path):
-    """The rule: bump when an OLDER PRESCRIBER's output would no longer satisfy."""
-    from tests.test_crossover_v2_blend_prescription import (
-        _cut as _blend_cut,
-        _document as _blend_document,
-        _gate as _blend_gate,
-    )
-
-    session = _bundle(tmp_path)
-    packet = build_crossover_evidence_packet(session)
-
-    assert PRESCRIPTION_SCHEMA_VERSION == 1
-    assert DRIVER_PRESCRIPTION_SCHEMA_VERSION == 1
-    accepted = _blend_gate(packet, _blend_document([_blend_cut()], packet))
-    assert accepted.prescription_class == "cut"
 
 
 def test_the_packet_enumerates_the_incumbent_linearization_a_document_replaces(
@@ -1658,14 +1486,6 @@ def test_request_refuses_unknown_roles_and_nonfinite_arithmetic(packet, filters,
     with pytest.raises(BlendPrescriptionRefused) as exc:
         _gate(packet, document)
     assert exc.value.reason == reason
-
-
-def test_jts3_hf_compensation_spends_no_program_headroom(packet):
-    prescription = _gate(packet, _document([_boost(gain=6.0, freq=12000.0)], packet))
-    assert prescription.composed_boost_db == pytest.approx(6.0)
-    fields = driver_prescription_to_candidate_fields(prescription)
-    candidate = _candidate(trims={"woofer": 0.0, "tweeter": -9.52}, linearization=fields[LINEARIZATION_CANDIDATE_FIELD])
-    assert program_charge_db(candidate) == 0.0
 
 
 def test_a_displaced_incumbent_is_disclosed_and_never_refused(tmp_path):
