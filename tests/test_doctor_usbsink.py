@@ -429,9 +429,6 @@ def test_check_usbsink_name_verdicts(
     assert r.reason == reason
 
 
-# The table walks every cell of the truth table in jasper-usbgadget-up.
-
-
 def _patch_composition_env(
     monkeypatch,
     tmp_path,
@@ -487,6 +484,7 @@ def _patch_composition_env(
     return gadget
 
 
+# The cases follow the truth table in deploy/usbsink/jasper-usbgadget-compose.sh.
 @pytest.mark.parametrize(
     "env, status, reason",
     [

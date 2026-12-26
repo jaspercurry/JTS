@@ -376,8 +376,8 @@ def test_check_spend_cap_reflects_ledger_state_in_its_reason(
 
 
 # A pack whose build raises gives no tools, and the daemon starts anyway
-# (jasper.tools.packs).
-# actually registered (/state.voice.tool_packs).
+# (jasper.tools.packs), so check_tool_packs compares the static registry with what
+# jasper-voice actually registered (/state.voice.tool_packs).
 
 EXPECTED = [p.name for p in TOOL_PACKS]
 

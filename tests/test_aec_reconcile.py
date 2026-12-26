@@ -360,8 +360,8 @@ def test_candidate_default_is_the_mic_registry_card_list(tmp_path: Path) -> None
 
 
 def test_jasper_env_values_are_data_never_shell(tmp_path: Path) -> None:
-    """This file can hold an operator-pasted provider key, unquoted: a pass reads
-    it as root and must never evaluate it."""
+    """/etc/jasper/jasper.env can hold an operator-pasted provider key, unquoted: a
+    pass reads it as root and must never evaluate it."""
     marker = tmp_path / "marker"
     mic = "plughw:Odd Mic#1"
     _stage(
