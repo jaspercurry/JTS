@@ -333,7 +333,7 @@ def test_linux_only_c_extensions_have_platform_markers() -> None:
         assert set(matches) == {requirement}
 
 
-def test_documented_venv_build_commands_install_test_runtime_extra() -> None:
+def test_documented_venv_build_commands_install_test_runtime_extras() -> None:
     """A bare `uv sync` installs only the dev tools, and uv has no
     `default-extras` setting, so every surface must spell the extra out.
 
