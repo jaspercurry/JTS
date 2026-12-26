@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from functools import partial
+from itertools import product
 import json
 import shutil
 import sys
@@ -247,6 +248,28 @@ def test_web_data_uses_the_same_frequency_view_contract(tmp_path, monkeypatch):
     assert [run["id"] for run in data["view"]["runs"]] == ["aaa", "bbb"]
 
 
+@pytest.mark.parametrize("newest", [
+    FrequencyRun("newest", "speaker_response", ()),
+    EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {"field": "pose_kind"}),
+], ids=["no-curves", "refused"])
+def test_the_first_measurement_shown_is_the_newest_one_with_curves(tmp_path, monkeypatch, newest):
+    loads = {"newest": newest, "drawn": _run("drawn"), "older": AssertionError("read past the first run with curves")}
+
+    def load(entry):
+        if isinstance(loads[entry.id], Exception):
+            raise loads[entry.id]
+        return loads[entry.id]
+
+    monkeypatch.setattr(correction_measurements, "list_measurements", lambda _root: tuple(
+        ArchivedMeasurement(run_id, tmp_path / run_id, -age) for age, run_id in enumerate(loads)))
+    monkeypatch.setattr(correction_measurements, "load_measurement", load)
+
+    data = correction_measurements.build_data(sessions_dir=tmp_path, campaign_root=tmp_path / "campaigns")
+
+    assert (data["catalog"][0]["id"], data["selected"]["a"]) == ("newest", "drawn")
+    assert [run["id"] for run in data["view"]["runs"]] == ["drawn"]
+
+
 def _bank_one_round(root: Path, session_id: str, sets: dict | None = None, banked_at: str | None = None) -> Path:
     """One round as ``bank_round`` banks it: each set's takes, ``(take_id,
     bearing)``, under a finalized run manifest (a set named ``base…`` is base);
@@ -403,6 +426,25 @@ def test_neutral_adapter_reads_measurement_and_analysis_documents():
     assert [series.kind for series in run.series] == ["measurement", "analysis"]
     assert [series.visible_by_default for series in run.series] == [True, False]
     assert run.metadata["angles_deg"] == [0]
+
+
+def _take(index: int, *roles: str, **fields) -> dict:
+    return {"take_id": f"take-{index}", "position_deg": 0, "phase": "lateral", "level_db": -20.0, "candidate_id": "a" * 64,
+            **fields, "curves": [{"role": role, "window": window, "freqs_hz": [300.0, 1000.0], "magnitude_db": [-20.0, -20.0]}
+                                 for role in roles for window in ("gated", "ungated")]}
+
+
+@pytest.mark.parametrize("takes", [
+    [_take(0, "summed")],
+    [_take(index, "summed", seat_offset_m=offset, level_db=level) for index, (offset, level) in enumerate(
+        product([[0.0, 0.0, 0.0], [0.3, 0.0, 0.0], [-0.3, 0.0, 0.0], [0.0, -0.3, 0.0]], [-23.1, -28.1]))],
+    [_take(index, "summed", position_deg=angle, vertical_deg=height, candidate_id=candidate * 64) for index, (
+        angle, height, candidate) in enumerate(product([-20, 0, 20], [0, 10], "ab"))],
+    [_take(0, "summed", phase="timing"), *(_take(index, "woofer", "woofer:rear", "tweeter") for index in (1, 2, 3))],
+], ids=["one-take", "seats-and-levels", "angles-and-candidates", "repeated-drivers"])
+def test_each_curve_of_a_run_has_its_own_name(takes):
+    labels = [series.label for series in frequency_run_from_documents(run_id="r", documents=takes).series]
+    assert all(labels) and len(set(labels)) == sum(len(take["curves"]) for take in takes)
 
 
 def test_neutral_adapter_uses_one_reference_for_the_whole_direct_run():

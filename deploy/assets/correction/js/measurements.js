@@ -11,13 +11,15 @@ const els = {
   runA: document.getElementById('measurement-run-a'),
   runB: document.getElementById('measurement-run-b'),
   runBSource: document.getElementById('measurement-run-b-source'),
+  plot: document.getElementById('measurement-plot'),
   canvas: document.getElementById('measurement-chart'),
   status: document.getElementById('measurement-chart-status'),
   series: document.getElementById('measurement-series'),
   metadata: document.getElementById('measurement-metadata'),
 };
 
-const POSITION_DASHES = [
+const LINE_DASHES = [
+  [],
   [2, 3],
   [7, 3],
   [7, 3, 2, 3],
@@ -25,6 +27,7 @@ const POSITION_DASHES = [
   [12, 3, 2, 3],
   [12, 3, 2, 3, 2, 3],
 ];
+const LINE_WIDTHS = [1.25, 2.25, 3.25];
 
 // A chosen "None" sends this, so it wins over run A's comparand like a chosen run.
 const NO_RUN_B = 'none';
@@ -78,19 +81,22 @@ function runColor(run) {
     : cssColor(els.canvas, '--measurement-run-b', '#356c91');
 }
 
-function seriesDash(index) {
-  return POSITION_DASHES[index % POSITION_DASHES.length];
+// The first 21 curves each have their own dash and width, so the chart reads without color. Run B goes on where run A ends.
+function lineStyle(run, seriesIndex) {
+  const index = seriesIndex + (run.slot === 'b' ? currentView.runs[0].series.length : 0);
+  const turn = Math.floor(index / LINE_DASHES.length);
+  return { dash: LINE_DASHES[index % LINE_DASHES.length], lineWidth: LINE_WIDTHS[turn % LINE_WIDTHS.length] };
 }
 
 function seriesSwatch(run, index) {
-  const dash = seriesDash(index);
+  const { dash, lineWidth } = lineStyle(run, index);
   return svg('svg.measurement-series__swatch', {
     viewBox: '0 0 24 4',
     'aria-hidden': 'true',
   }, svg('line', {
     x1: 0, y1: 2, x2: 24, y2: 2,
     stroke: runColor(run),
-    'stroke-width': 2,
+    'stroke-width': lineWidth,
     'stroke-dasharray': dash.join(' '),
   }));
 }
@@ -98,7 +104,7 @@ function seriesSwatch(run, index) {
 function curvesNotice(runs) {
   return runs
     .filter((run) => (run.metadata || {}).curves)
-    .map((run) => `${run.label}: no curves were banked with its takes (${run.metadata.curves.reason}).`)
+    .map((run) => `${run.label}: no curves were saved with its takes.`)
     .join(' ');
 }
 
@@ -110,13 +116,13 @@ function draw() {
       chartSeries.push({
         curve: series,
         color: runColor(run),
-        lineWidth: 1.25,
         alpha: 0.55,
-        dash: seriesDash(index),
+        ...lineStyle(run, index),
         draw: visibleSeries.has(seriesKey(run, series)),
       });
     });
   }
+  els.plot.hidden = !chartSeries.length;
   const visibleCount = chartSeries.filter((series) => series.draw).length;
   const range = selectedRange();
   const untrusted = chartSeries.some(({ curve, draw }) => draw &&
@@ -142,7 +148,7 @@ function draw() {
 }
 
 function renderSeriesControls() {
-  const groups = currentView.runs.map((run) => {
+  const groups = currentView.runs.filter((run) => run.series.length).map((run) => {
     const controls = run.series.map((series, index) => {
       const key = seriesKey(run, series);
       const input = h('input', {
@@ -154,14 +160,12 @@ function renderSeriesControls() {
           draw();
         },
       });
-      const smoothing = series.smoothing_fractional_octave
-        ? `1/${series.smoothing_fractional_octave} octave`
-        : 'stored curve';
+      const octave = series.smoothing_fractional_octave;
       return h('label.measurement-series__item', null,
         input,
         seriesSwatch(run, index),
         h('span', null, series.label),
-        h('small', null, smoothing),
+        octave ? h('small', null, `1/${octave} octave`) : null,
       );
     });
     return h('fieldset.measurement-series__group', null,
@@ -189,7 +193,6 @@ function detailRows(run) {
     ['Positions', String(metadata.position_count || 0)],
     ['Angles', angles],
     ['Phases', phases || 'Not recorded'],
-    ['Smoothing', 'Stored with each curve'],
     ['Trusted range', storedFloor != null && Number.isFinite(floor) ? `${Math.round(floor)} Hz–20 kHz` : 'Not recorded'],
     ['Graph', graph ? String(graph).slice(0, 12) : 'Not recorded'],
     ['Mic calibration', metadata.mic_calibration_id || 'Not recorded'],
@@ -215,7 +218,7 @@ function clearView(message) {
   visibleSeries = new Set();
   els.series.replaceChildren();
   els.metadata.replaceChildren();
-  drawFrequencyChart(els.canvas, { series: [] });
+  els.plot.hidden = true;
   els.status.textContent = message;
 }
 
