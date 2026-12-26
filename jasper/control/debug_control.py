@@ -13,13 +13,17 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any
 
+from jasper.control.service_restart import (
+    RestartOutcome,
+    restart_systemd_units,
+    restart_voice_daemon,
+)
 from jasper.platform import debug_mode
 from jasper.platform.atomic_io import locked_update_env_file
 from jasper.platform.debug_mode import SUBSYSTEMS
 from jasper.platform.env_file import read_env_file
-from jasper.platform import restart_broker
+from jasper.platform.service_units import JASPER_VOICE_SERVICE
 
 _lock = threading.Lock()
 
@@ -38,20 +42,13 @@ def _atomic_write(updates: dict[str, str]) -> None:
     )
 
 
-def _restart_unit(unit: str) -> dict[str, Any]:
-    """Restart through the privileged broker; never raises. The file is already
-    written, so a refused restart still applies on the daemon's next start."""
-    return restart_broker.manage_units(
-        unit, verb="restart", reason="debug", no_block=True, timeout=5.0,
-    )
-
-
 def set_debug(
     subsystem: str, enabled: bool, *, now: float | None = None,
-) -> tuple[debug_mode.DebugState, dict[str, Any] | None]:
-    """Toggle one subsystem's debug logging. Returns the resulting state and the
-    broker result of the restart (``None`` for the in-process apply). Raises
-    ``ValueError`` on an unknown subsystem."""
+) -> tuple[debug_mode.DebugState, RestartOutcome | None]:
+    """Toggle one subsystem's debug logging. Returns the resulting state and what
+    the restart did (``None`` for the in-process apply). A daemon that did not
+    restart reads the file at its next start. Raises ``ValueError`` on an unknown
+    subsystem."""
     if subsystem not in SUBSYSTEMS:
         raise ValueError(f"unknown debug subsystem: {subsystem!r}")
     now = time.time() if now is None else now
@@ -62,12 +59,12 @@ def set_debug(
         _atomic_write(updates)
         state = debug_mode.read_debug_state(now=now)
     sub = SUBSYSTEMS[subsystem]
-    restart_result: dict[str, Any] | None = None
     if sub.apply_policy == "in_process":
         debug_mode.apply_for("control", now=now)
-    else:
-        restart_result = _restart_unit(sub.unit)
-    return state, restart_result
+        return state, None
+    if sub.unit == JASPER_VOICE_SERVICE:
+        return state, restart_voice_daemon().outcome
+    return state, restart_systemd_units(sub.unit)
 
 
 def snapshot(now: float | None = None) -> dict:
