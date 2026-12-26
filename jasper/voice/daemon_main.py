@@ -499,7 +499,7 @@ class _Integrations:
 
     weather: WeatherClient
     transit_tools: list[Callable[..., Any]]
-    # True when ANY transit tool is live: the prompt nudges toward /transit
+    # True when ANY transit tool is live: the prompt nudges toward /assistant/transit/
     # only when every option is absent, because a partial configuration still
     # answers the modes the household did set up.
     transit_configured: bool

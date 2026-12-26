@@ -336,8 +336,8 @@ CHIME_VOICE_LABEL = "chime"
 class ChimeTTSGenerator:
     """Provider-free fallback: a short deterministic chime, not speech.
 
-    Used only when no provider backend can be built at all, so a fresh box
-    still has audio for its park cues (AGENTS.md non-negotiable 6, issue
+    Used only when no voice provider is configured (cues/factory.py), so a fresh
+    box still has audio for its park cues (AGENTS.md non-negotiable 6, issue
     #4814).
     """
 
