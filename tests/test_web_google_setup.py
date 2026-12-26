@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free tests for the migrated /assistant/google/ wizard."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartOutcome, RestartResult
@@ -38,18 +37,15 @@ def pending_flows(monkeypatch):
 
 def _assert_canonical(page: bytes) -> str:
     text = page.decode()
-    # Canonical document shell.
     assert "/assets/app.css" in text, "app.css link missing"
     assert 'class="app-header"' in text, ".app-header top bar missing"
     assert 'name="jts-csrf"' in text, "CSRF meta tag missing"
     assert "/assets/google/google.css" in text, "page CSS link missing"
     assert '/assets/google/js/main.js' in text, "page ES module missing"
-    # Legacy chrome must be gone.
     assert "PAGE" "_STYLE" not in text
     assert "jtsConfirmSubmit" not in text, "legacy inline confirm shim leaked"
     assert "window.confirm" not in text
-    # No inline <script> blocks should remain in the body — all JS moved to
-    # the ES module (the only <script> is the type=module src= loader).
+    # All JS lives in the ES module.
     assert "<script>" not in text, "inline <script> leaked into body"
     return text
 
@@ -57,8 +53,6 @@ def _assert_canonical(page: bytes) -> str:
 def test_setup_wizard_html_is_canonical():
     page = google_setup._setup_wizard_html(REDIRECT, CSRF)
     text = _assert_canonical(page)
-    # State 1: the paste-creds form posts to setup-credentials, with the
-    # hidden CSRF field and the four wizard steps.
     assert 'action="setup-credentials"' in text
     assert 'name="csrf_token"' in text
     assert 'class="setup-steps"' in text
@@ -70,12 +64,11 @@ def test_setup_wizard_html_is_canonical():
 def test_redirect_uri_page_html_is_canonical():
     page = google_setup._redirect_uri_page_html(REDIRECT, GOOD_CLIENT_ID, CSRF)
     text = _assert_canonical(page)
-    # State 2: add-account form + reset-credentials confirm guard.
     assert 'action="start"' in text
     assert 'action="reset-credentials"' in text
     assert "data-confirm" in text, "destructive confirm hook missing"
-    # confirm-forms.js reads dataset.confirmDanger === "1" — a bare
-    # data-confirm-danger attribute silently loses the red/danger style.
+    # confirm-forms.js reads dataset.confirmDanger === "1"; a bare attribute
+    # silently loses the danger style.
     assert 'data-confirm-danger="1"' in text
     assert 'name="csrf_token"' in text
 
@@ -92,15 +85,13 @@ def test_management_html_is_canonical_and_escapes_accounts():
     registry = SimpleNamespace(accounts=accounts, default_name="jasper")
     page = google_setup._management_html(registry, REDIRECT, GOOD_CLIENT_ID, CSRF)
     text = _assert_canonical(page)
-    # State 3: linked accounts list + per-account default/remove forms.
     assert 'class="accounts"' in text
     assert "jasper@example.com" in text
     assert 'action="remove"' in text
     assert 'action="default"' in text
-    # confirm-forms.js reads dataset.confirmDanger === "1" — a bare
-    # data-confirm-danger attribute silently loses the red/danger style.
+    # confirm-forms.js reads dataset.confirmDanger === "1"; a bare attribute
+    # silently loses the danger style.
     assert 'data-confirm-danger="1"' in text
-    # Default badge present with the OK status tone.
     assert "badge badge--ok" in text
 
 
@@ -120,7 +111,7 @@ def test_management_page_keeps_google_copy_short_on_default_path():
 
 
 def test_account_name_is_html_escaped():
-    # A crafted name must not break out of the attribute / inject markup.
+    # A crafted email must not break out of the attribute or inject markup.
     acct = google_setup.GoogleAccount(
         name="abc", token_path="/z", email="<script>alert(1)</script>",
     )
@@ -138,18 +129,12 @@ def test_connection_details_client_id_not_in_inline_js():
     assert "<script>" not in text
 
 
-# ---------------------------------------------------------------------------
-# Routing + behaviour preserved
-#
-# We patch the `_common` plumbing the handler calls so the test never touches
-# the network, filesystem, systemd, or real CSRF cookies. The handler logic
-# (route dispatch, state selection, OAuth exchange wiring) is what's exercised.
-# ---------------------------------------------------------------------------
+# The `_common` plumbing is patched, so no test touches the network, the
+# filesystem, systemd or real CSRF cookies.
 
 
 class _FakeHandler:
-    """Minimal stand-in for the request I/O the wizard's dispatcher and
-    route bodies touch."""
+    """The request I/O that the wizard's dispatcher and route bodies touch."""
 
     def __init__(self, path: str, body: bytes = b"", cookie: str = ""):
         self.path = path
@@ -166,8 +151,7 @@ class _FakeHandler:
         self.redirects: list[str] = []
         self.errors: list[int] = []
         self.status: int | None = None
-        # Only populated when a test leaves `send_see_other` unpatched, to
-        # inspect the actual response headers (e.g. the Set-Cookie value).
+        # Filled only when a test leaves `send_see_other` unpatched.
         self.response_headers: list[tuple[str, str]] = []
 
     def address_string(self) -> str:  # used by log_message
@@ -188,7 +172,6 @@ class _FakeHandler:
 
 
 def _bind(HandlerClass, path, *, body: bytes = b"", cookie: str = ""):
-    """A _FakeHandler that dispatches through the real page handler class."""
     bound = type("_BoundFake", (_FakeHandler, HandlerClass), {})
     return bound(path, body=body, cookie=cookie)
 
@@ -198,9 +181,8 @@ def _make_bound_handler(cfg, path, *, body: bytes = b"", cookie: str = ""):
 
 
 def _form_body(form: dict[str, str] | None, *, token: str | None = CSRF) -> bytes:
-    """Encode a form the way the rendered page posts it: the fields plus the
-    hidden double-submit `csrf_token`. `token=None` omits the token, which is
-    what an off-origin forgery looks like on the wire."""
+    """A form as the rendered page posts it. `token=None` omits the hidden
+    double-submit `csrf_token`, as an off-origin forgery does."""
     fields = dict(form or {})
     if token is not None:
         fields[web_common.CSRF_FORM_FIELD] = token
@@ -222,17 +204,14 @@ def _write_creds(path, *, client_id=GOOD_CLIENT_ID, client_secret="secret"):
 
 @pytest.fixture(autouse=True)
 def _no_google_creds_env(monkeypatch):
-    """Keep a value inherited from the developer's shell out of the
-    file-freshness assertions. One test sets these back deliberately."""
+    """A value from the developer's shell must not reach the file-freshness assertions."""
     monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
     monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
 
 
 @pytest.fixture
 def patched_common():
-    """Patch the I/O surface the handler relies on. The CSRF guard is NOT
-    patched — it moved into `_common.form_guarded`, so the POST pins below
-    carry a real token and the rejection cases are asserted on the wire."""
+    """The I/O surface of the handler. The CSRF guard is NOT patched."""
     send_see_other = mock.Mock()
     with mock.patch.object(google_setup, "begin_request",
                            return_value={"csrf_token": CSRF, "flash": ""}) as br, \
@@ -259,13 +238,11 @@ def _cfg(**over):
 
 
 def _flash(send_see_other_mock) -> str:
-    """Return the user-visible message from the most recent send_see_other
-    call. Most routes call `send_see_other(self, "./", flash="…")`, so the
-    text lands in the `flash` kwarg, not the URL."""
+    """The message of the most recent send_see_other call."""
     call = send_see_other_mock.call_args
     if call.kwargs.get("flash"):
         return call.kwargs["flash"]
-    # Fall back to the positional URL (args[0] is the handler, args[1] the URL).
+    # args[0] is the handler, args[1] the URL.
     return call.args[1] if len(call.args) > 1 else ""
 
 
@@ -330,8 +307,8 @@ def test_unknown_post_404s_before_csrf(patched_common):
     fake = _post_handler(_cfg(), "/bogus", {"client_id": "x"})
     fake.do_POST()
     assert 404 in fake.errors
-    # The route check runs first, so the body is still unread: an unknown
-    # path can neither consume the request nor reveal the CSRF state.
+    # The body is unread: an unknown path can neither consume the request nor
+    # reveal the CSRF state.
     assert fake.rfile.tell() == 0
 
 
@@ -345,7 +322,7 @@ def test_post_bad_csrf_rejected(patched_common):
         fake.do_POST()
     assert fake.status == int(http.HTTPStatus.FORBIDDEN)
     assert b"Session expired" in fake.wfile.getvalue()
-    assert not wcf.called  # the route body never ran
+    assert not wcf.called
 
 
 @pytest.mark.parametrize("client_id, shown", [
@@ -385,8 +362,6 @@ def test_setup_credentials_persists_and_restarts(patched_common, tmp_path):
 
 
 def test_reset_credentials_deletes_creds_file(patched_common, tmp_path):
-    """D.7: this route used to build `./?msg=Credentials+cleared.`; it must
-    now redirect to a clean `./` with the message in the flash cookie."""
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     fake = _post_handler(cfg, "/reset-credentials")
     with mock.patch.object(google_setup, "delete_env_file") as dcf:
@@ -415,9 +390,8 @@ def test_reset_credentials_describes_the_restart_it_actually_got(
 
 
 def test_setup_credentials_failure_shows_the_form_again(patched_common, tmp_path):
-    # `write_env_file` refuses a value carrying a newline (it would split the
-    # file into a bogus second line), so a pasted secret can reach the save
-    # site as a ValueError, not only an OSError.
+    # `write_env_file` refuses a newline, which would split the file into a bogus
+    # second line, so the save can fail with ValueError, not only OSError.
     creds = tmp_path / "creds.env"
     cfg = _cfg(creds_path=str(creds))
     fake = _post_handler(cfg, "/setup-credentials", {
@@ -436,8 +410,6 @@ def test_setup_credentials_failure_shows_the_form_again(patched_common, tmp_path
 def test_reset_credentials_failure_does_not_report_a_cleared_secret(
     patched_common, tmp_path,
 ):
-    # A reset that did not delete must not flash success while the wizard
-    # still renders the creds.
     failure = OSError(13, "Permission denied")
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"),
                registry_path=str(tmp_path / "accounts.json"))
@@ -453,9 +425,7 @@ def test_reset_credentials_failure_does_not_report_a_cleared_secret(
 
 
 def test_reset_beats_the_systemd_env_snapshot(patched_common, tmp_path, monkeypatch):
-    # An inherited `GOOGLE_CLIENT_*` (an operator's shell, or a unit that
-    # sourced the file at start) is a copy that outlives the delete — read it
-    # and "clear credentials" would not take effect until the next restart.
+    # An inherited `GOOGLE_CLIENT_*` is a copy that outlives the delete.
     monkeypatch.setenv("GOOGLE_CLIENT_ID", GOOD_CLIENT_ID)
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
     creds = tmp_path / "creds.env"
@@ -487,20 +457,19 @@ def test_start_redirects_to_google_authorize(patched_common, tmp_path):
          mock.patch.object(google_setup, "default_token_path_for", return_value="/tok"), \
          mock.patch.object(google_setup, "_build_flow", return_value=fake_flow) as bf:
         fake.do_POST()
-    # Redirected to the Google authorize URL; the PKCE verifier + account
-    # name are stashed under an unguessable CSRF nonce (not the account name).
+    # The PKCE verifier and account name are stashed under an unguessable nonce.
     loc = patched_common.send_see_other.call_args.args[1]
     assert loc.startswith("https://accounts.google.com/o/oauth2/auth")
     nonce = bf.call_args.kwargs["state"]
     name, verifier = google_setup._PENDING_FLOWS.consume(nonce)
-    assert nonce != "jasper"  # not the predictable account name
-    assert len(nonce) >= 16  # token_urlsafe(16) → unguessable
+    assert nonce != "jasper"
+    assert len(nonce) >= 16  # token_urlsafe(16)
     assert (name, verifier) == ("jasper", "verifier123")
 
 
 def test_start_uses_creds_rewritten_under_a_running_server(patched_common, tmp_path):
-    # Any other writer of the creds file (install migration, restore, hand
-    # edit) must be visible without restarting jasper-web.
+    # Another writer (install migration, restore, hand edit) must be visible
+    # without restarting jasper-web.
     creds = tmp_path / "creds.env"
     _write_creds(creds)
     handler_cls = google_setup._make_handler({
@@ -534,7 +503,6 @@ def test_start_rejects_bad_name(patched_common, tmp_path):
 
 
 def _linked_registry(tmp_path, *names: str) -> str:
-    """An on-disk registry linking `names`, each with its own token file."""
     registry = google_setup.GoogleRegistry(path=str(tmp_path / "accounts.json"))
     for name in names:
         token = tmp_path / f"{name}.token.json"
@@ -603,26 +571,19 @@ def test_callback_exchanges_code_and_restarts(patched_common, tmp_path):
          mock.patch.object(google_setup, "save_token") as st, \
          mock.patch.object(google_setup, "_fetch_userinfo", return_value={}):
         fake.do_GET()
-    # Nonce resolved to the account name + stashed PKCE verifier, and the
-    # creds read for this request ride along (the file is read once).
+    # The creds file is read once per request.
     assert bf.call_args.args[1] == (GOOD_CLIENT_ID, "secret")
     assert bf.call_args.kwargs["state"] == "jasper"
     assert flow.code_verifier == "verifier123"
     assert flow.fetch_token.call_args.kwargs == {"code": "abc"}
     assert st.call_args.args == (str(tmp_path / "tok.json"),)
-    # Nonce consumed (single-use).
     assert google_setup._PENDING_FLOWS.consume("nonce123") is None
     assert patched_common.restart_voice_daemon.called
-    # Redirected back to / with a success flash: "Linked …" lands in the
-    # flash kwarg, and the URL is the plain "./".
     assert "Linked" in _flash(patched_common.send_see_other)
 
 
 def test_callback_exchange_failure_flash_is_redacted(patched_common, tmp_path, caplog):
-    # The token endpoint's rejection text reaches the user scrubbed and
-    # bounded; the flash-cookie shim already kept it out of the URL. The
-    # journal line beside the flash gets the same scrubbing — nothing
-    # upgrades the raw provider rejection to a traceback dump.
+    # Secrets: the token endpoint's rejection text may hold the client secret.
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     google_setup._PENDING_FLOWS.add("nonce123", ("jasper", "verifier123"))
     fake = _make_bound_handler(cfg, "/callback?code=abc&state=nonce123")
@@ -644,8 +605,7 @@ def test_callback_exchange_failure_flash_is_redacted(patched_common, tmp_path, c
 
 
 def test_callback_rejects_unknown_state_without_exchange(patched_common, tmp_path):
-    # CSRF guard: a forged callback with a state that was never issued
-    # (or already consumed / expired) must not run the token exchange.
+    # CSRF guard: this state was never issued.
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     fake = _make_bound_handler(cfg, "/callback?code=abc&state=forged")
     with mock.patch.object(google_setup, "_build_flow") as bf:
@@ -664,10 +624,9 @@ def test_callback_with_error_redirects_without_exchange(patched_common):
 
 
 def test_callback_with_long_error_caps_the_flash_cookie():
-    # An unauthenticated GET can carry an arbitrary ?error= value. It must
-    # be redacted and length-capped the same as any exception-derived
-    # flash, so it can't inflate the Set-Cookie header. `send_see_other` is left
-    # unpatched here so the real cookie-building code runs end to end.
+    # An unauthenticated GET can carry any ?error= value, which must not inflate
+    # the Set-Cookie header. `send_see_other` is unpatched, so the real cookie
+    # code runs.
     fake = _make_bound_handler(_cfg(), "/callback?error=" + "x" * 2000)
     with mock.patch.object(google_setup, "_build_flow") as bf:
         fake.do_GET()
@@ -677,16 +636,11 @@ def test_callback_with_long_error_caps_the_flash_cookie():
     assert len(flash) <= len("danger:Google returned error: ") + web_common._FLASH_DETAIL_CAP
 
 
-# ----------------------------------------------------------------------
-# The userinfo fetch carries the freshly-issued bearer token.
-# ----------------------------------------------------------------------
-
-
 @pytest.fixture()
 def userinfo_servers():
-    """A server that 302s to a second server, plus that second server's
-    request log — an empty log proves the bearer never rode the second hop.
-    The `/<n>` path on either serves n bytes of JSON padding."""
+    """A server that 302s to a second server, and the second server's request log:
+    an empty log proves the bearer never rode the second hop. `/<n>` serves n
+    bytes of JSON padding."""
     hits: list[dict] = []
 
     def _serve(handler_cls):
@@ -732,7 +686,7 @@ def test_the_userinfo_bearer_never_rides_a_redirect(
     monkeypatch, userinfo_servers,
 ):
     """urllib replays every request header onto a redirect, so following one
-    would hand the access token to whatever host the reply named."""
+    would hand the access token to the host the reply named."""
     redirect_url, _, hits = userinfo_servers
     monkeypatch.setattr(google_setup, "_USERINFO_URI", redirect_url)
 
@@ -743,8 +697,7 @@ def test_the_userinfo_bearer_never_rides_a_redirect(
 def test_an_oversized_userinfo_reply_is_not_decoded(
     monkeypatch, userinfo_servers,
 ):
-    """A claims object is small; a body past the cap must not be read whole
-    onto a 415 MB box."""
+    """A body past the cap must not be read whole onto a 415 MB box."""
     _, sink_url, _ = userinfo_servers
     base = sink_url.rsplit("/", 1)[0]
     cap = google_setup._USERINFO_MAX_BYTES
