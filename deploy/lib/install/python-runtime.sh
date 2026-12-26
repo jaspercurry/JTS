@@ -252,6 +252,8 @@ install_jasper() {
         install_staged_dependencies "${profile}"
         publish_staged_install_tree
         "${venv}/bin/pip" install --no-deps --no-build-isolation -e "${INSTALL_DIR}[${profile}]"
+        # Before the stamp, which holds the names in the venv.
+        retire_python_packages
         stamp_artifact "${venv}/pyvenv.cfg" "$(python_env_key "${profile}")"
     fi
 

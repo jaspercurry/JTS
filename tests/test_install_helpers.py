@@ -2251,12 +2251,16 @@ python3() {{
     echo "event venv"; cp "$ROOT/pip" "$3/bin/pip"; touch "$3/pyvenv.cfg"
 }}
 park_units_before_build() {{ echo "event park"; }}
-for pass in first unchanged source lock pyproject package script failed reverted; do
+JASPER_RETIRED_PYTHON_PACKAGES=(old "old-*.dist-info")
+mkdir -p "$venv"/lib/python3.13/site-packages/{{old,old-1.dist-info}}
+for pass in first unchanged source lock pyproject tools wakeword package script failed reverted; do
     echo "event $pass"
     case $pass in
         source) echo new >"$REPO_DIR/jasper/new.py" ;;
         lock) echo two >"$lock" ;;
         pyproject) echo two >"$REPO_DIR/pyproject.toml" ;;
+        tools) PYTHON_BUILD_TOOLS=(pip==0) ;;
+        wakeword) OPENWAKEWORD_REQUIREMENT=openwakeword==0 ;;
         package) rm -r "$venv"/lib/python3.13/site-packages/dep-1.dist-info ;;
         script) rm "$venv/bin/jasper-voice" ;;
         failed) echo three >"$lock"; touch "$ROOT/fail" ;;
@@ -2264,6 +2268,7 @@ for pass in first unchanged source lock pyproject package script failed reverted
     esac
     ( set -e; install_jasper streambox ); rc=$?; (( rc == 0 )) || echo "event rc=$rc"
 done
+ls "$venv/lib/python3.13/site-packages" | sed 's/^/event /'
 """
 
     result = _run_contained_build(f"{{ set +e; {script} }}")
@@ -2281,10 +2286,13 @@ done
         "source",
         "lock", *ran,
         "pyproject", *ran,
+        "tools", *ran,
+        "wakeword", *ran,
         "package", *ran,
         "script", *ran,
         "failed", *ran, "rc=1",
         "reverted", *ran,
+        "dep-1.dist-info",
     ]
 
 

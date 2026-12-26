@@ -90,22 +90,27 @@ JASPER_RETIRED_FILES=(
     "/usr/local/sbin/jasper-camilla-crossover-guard"
     "/etc/systemd/system/jasper-usbsink-volume.service"
     "/etc/systemd/system/multi-user.target.wants/jasper-usbsink-volume.service"
-    /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
-    /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
-    /opt/jasper/.venv/lib/python3*/site-packages/apiclient
-    /opt/jasper/.venv/lib/python3*/site-packages/googleapiclient
-    /opt/jasper/.venv/lib/python3*/site-packages/google_api_python_client-*.dist-info
-    /opt/jasper/.venv/lib/python3*/site-packages/sklearn
-    /opt/jasper/.venv/lib/python3*/site-packages/scikit_learn-*.dist-info
-    /opt/jasper/.venv/lib/python3*/site-packages/scikit_learn.libs
-    /opt/jasper/.venv/lib/python3*/site-packages/joblib
-    /opt/jasper/.venv/lib/python3*/site-packages/joblib-*.dist-info
-    /opt/jasper/.venv/lib/python3*/site-packages/narwhals
-    /opt/jasper/.venv/lib/python3*/site-packages/narwhals-*.dist-info
-    /opt/jasper/.venv/lib/python3*/site-packages/cloudpickle
-    /opt/jasper/.venv/lib/python3*/site-packages/cloudpickle-*.dist-info
-    /opt/jasper/.venv/lib/python3*/site-packages/threadpoolctl.py
-    /opt/jasper/.venv/lib/python3*/site-packages/threadpoolctl-*.dist-info
+)
+
+# Names in site-packages that earlier locks installed: pip deletes nothing that left the
+# lock. Same removal condition.
+JASPER_RETIRED_PYTHON_PACKAGES=(
+    "jasper_aec3"
+    "jasper_aec3-*.dist-info"
+    "apiclient"
+    "googleapiclient"
+    "google_api_python_client-*.dist-info"
+    "sklearn"
+    "scikit_learn-*.dist-info"
+    "scikit_learn.libs"
+    "joblib"
+    "joblib-*.dist-info"
+    "narwhals"
+    "narwhals-*.dist-info"
+    "cloudpickle"
+    "cloudpickle-*.dist-info"
+    "threadpoolctl.py"
+    "threadpoolctl-*.dist-info"
 )
 
 # Units of earlier installs: stopped and disabled before the file goes, so that none stays
@@ -141,6 +146,14 @@ JASPER_RETIRED_OUTPUTD_KEYS=(
     "JASPER_OUTPUTD_CONTENT_BRIDGE"
     "JASPER_OUTPUTD_CONTENT_FORMAT"
 )
+
+retire_python_packages() {
+    local name
+    for name in "${JASPER_RETIRED_PYTHON_PACKAGES[@]}"; do
+        # shellcheck disable=SC2086  # a name can be a glob
+        rm -rf -- "${INSTALL_DIR}"/.venv/lib/python3*/site-packages/${name} || true
+    done
+}
 
 retire_leftovers() {
     local unit
