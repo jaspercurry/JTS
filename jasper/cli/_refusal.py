@@ -77,7 +77,8 @@ _TUNE_ANSWER: ContextVar[bool] = ContextVar("tune_answer", default=False)
 _NEXT_HELP = {False: 'with a "next_action" when its code\n  has one',
               True: 'with "evidence", the facts it read,\n  and "next", the call to make next'}
 
-#: The registry's own actions that only the person can take, on a page of the speaker.
+#: The registry's own actions that only the person can take, on a page of the speaker. A code that ``NEXT_CALLS``
+#: names a call for asks for none: that call alone repairs it.
 _PERSON_ACTIONS = ("speaker_setup", "review_safety_limits", "declare_driver_sensitivity")
 
 #: A call's program and words, and why to make it; only the tuning speller spells it (``program_call``).
@@ -230,7 +231,7 @@ def _tune_record(
     if (setup := next((SETUP_CALLS[one] for one in (code, reason) if one in SETUP_CALLS), None)) is not None:
         next_call, person = (setup.words, setup.why), setup.person
     own = (spec.own_action if spec else None) or {}
-    if person is None and own.get("id") in _PERSON_ACTIONS:
+    if person is None and own.get("id") in _PERSON_ACTIONS and not {code, reason} & NEXT_CALLS.keys():
         person = f"{own['label'][0].lower()}{own['label'][1:].rstrip('.')} on {speaker_url(own['href'])}"
     if next_call is None and section:
         next_call = ((TUNE, "schema", str(section)), "prints what this section may hold")
@@ -355,7 +356,7 @@ def speaker_refused(
         if flag and retry and flag not in retry:
             person = label or str(action.get("id"))
             next_call = ((*retry, flag), "only after the person confirms it: starts the run with their word")
-        elif next_call and label:
+        elif next_call and label and fields.get("code") not in NEXT_CALLS:
             next_call = (next_call[0], f"{next_call[1]} after: {label[0].lower()}{label[1:]}")
     return failed(exit_code, str(fields.get("code") or reason),
                   {**(detail or {}), "error": fields.get("error", error) if _TUNE_ANSWER.get() else error},

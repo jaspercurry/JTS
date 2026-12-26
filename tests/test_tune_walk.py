@@ -376,7 +376,7 @@ def test_an_applied_tune_that_no_longer_loads_is_left_by_the_first_next_call(fir
         led = status
     else:
         led = _refused(["check", str(walk.document), "--round", round_id], capsys)
-        assert led["code"] == REASON_SAVED_TUNE_UNAVAILABLE
+        assert led["code"] == REASON_SAVED_TUNE_UNAVAILABLE and "person" not in led["next"][0]
         walk.answers.append(led)
     assert shlex.split(led["next"][0]["call"])[2:] == RESET_ALL
     for stage in (["--reset", "room"], [*RESET_ALL[1:], "--keep-timing"]):  # the timing cannot be kept from it
