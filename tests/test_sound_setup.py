@@ -3813,11 +3813,11 @@ def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, f
 
     refused = setup.load_setup_view()
     assert (refused['stage'], [issue['code'] for issue in refused['issues']]) == ('research', ['unknown_driver_fields'])
-    if fix == 'import':
-        setup.import_research({'text': json.dumps(research)})
-    else:
-        setup.save_details({'operator_inputs': inputs, 'manual_settings': refused['draft']['manual_settings']})
-    fixed = setup.load_setup_view()
+    body = {'text': json.dumps(research)} if fix == 'import' else {
+        'operator_inputs': inputs, 'manual_settings': refused['draft']['manual_settings']}
+    with sound_server(tmp_path) as base:
+        route = '/setup/research' if fix == 'import' else '/setup/details'
+        fixed = json.loads(json_post_with_csrf(base, route, body).read())['setup']
     assert (fixed['stage'], fixed['issues']) == (then, [])
 
 
@@ -4116,12 +4116,14 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
     async def auto(command):
         return {'mode': 'auto'}
     monkeypatch.setattr(sound_active_speaker, 'mux_socket_command', auto)
+    monkeypatch.setattr('jasper.camilla.client.primary_controller', _FakeApplyCam)
 
     before = sound_speaker_setup.load_setup_view()['cardioid']
-    applied = sound_speaker_setup.apply_draft(_FakeApplyCam)
-    after = sound_speaker_setup.load_setup_view()
+    with sound_server(tmp_path) as base:
+        answer = json.loads(json_post_with_csrf(base, '/setup/apply', {}).read())
+    after = answer['setup']
 
-    assert (applied['status'], after['stage']) == ('applied', 'tune')
+    assert (answer['result']['status'], after['stage']) == ('applied', 'tune')
     assert before['declared'] == {'on': rear_on, 'missing': missing}
     assert (before['applied']['on'], after['cardioid']['applied']) == (
         False, {'on': rear_on, 'source': 'geometry' if rear_on else None, 'stale': False})
