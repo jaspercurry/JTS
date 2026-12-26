@@ -14,22 +14,11 @@ from jasper.route.ring_readiness import (
     ring_wire_caps_ready,
 )
 
-# Reuse the reconcile suite's hermetic env isolation, daemon recorder, and the
-# helper that forces the non-wire preflights to pass. Redefining them here would
-# be a second answer to "what does an armable box look like".
-from tests.test_fanin_coupling_reconcile import (
-    SHIPPED_RING_CONF_D,
-    force_ring_gates_pass,
-    isolate_base_jasper_env,
-)
-
-# Captured at import, BEFORE any fixture can stub the module attribute — see
-# :func:`_real_caps_record_compare`.
-from jasper.route.ring_assets import ring_ioplug_wire_supported as _REAL_WIRE_SUPPORTED
 from jasper.fanin.ring_header import (
     RING_SAMPLE_FORMAT_NAMES,
     RING_SAMPLE_FORMAT_S16LE,
 )
+from tests.test_fanin_coupling_reconcile import SHIPPED_RING_CONF_D, isolate_base_jasper_env
 
 
 @pytest.fixture(autouse=True)
@@ -37,13 +26,6 @@ def _isolate_base_jasper_env(tmp_path, monkeypatch):
     """These tests resolve fan-in's wire format through the jasper.env ->
     fanin.env chain, so the developer host's /etc state must not reach them."""
     isolate_base_jasper_env(tmp_path, monkeypatch)
-
-
-@pytest.fixture
-def _ring_assets_present(monkeypatch):
-    """Every non-wire ring preflight passes, so these tests exercise the gates
-    they are about rather than the asset/geometry gates ahead of them."""
-    force_ring_gates_pass(monkeypatch)
 
 
 def _wide_wire(monkeypatch):
@@ -63,13 +45,6 @@ def _wide_wire(monkeypatch):
     )
 
 
-def _real_caps_record_compare(monkeypatch):
-    """Undo ``force_ring_gates_pass``'s stub of the ioplug RECORD compare."""
-    import jasper.route.ring_assets as ra
-
-    monkeypatch.setattr(ra, "ring_ioplug_wire_supported", _REAL_WIRE_SUPPORTED)
-
-
 # --- the ioplug CAPABILITY gate ---------------------------------------------
 
 
@@ -79,7 +54,6 @@ def test_caps_gate_is_live_on_an_undeclared_box(monkeypatch, tmp_path):
     """
     import jasper.route.ring_assets as ra
 
-    _real_caps_record_compare(monkeypatch)
     monkeypatch.setattr(ra, "RING_IOPLUG_PROVENANCE", str(tmp_path / "absent"))
     ok, detail = ring_wire_caps_ready()
     assert ok is False
@@ -91,7 +65,6 @@ def test_caps_gate_is_live_on_an_undeclared_box(monkeypatch, tmp_path):
 def test_caps_gate_refuses_a_wide_wire_with_no_record(monkeypatch, tmp_path):
     import jasper.route.ring_assets as ra
 
-    _real_caps_record_compare(monkeypatch)
     _wide_wire(monkeypatch)
     monkeypatch.setattr(ra, "RING_IOPLUG_PROVENANCE", str(tmp_path / "absent"))
     ok, detail = ring_wire_caps_ready()
