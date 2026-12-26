@@ -155,7 +155,7 @@ function setupHarness(fetchHandler, options = {}) {
   const elements = new Map();
   const absent = new Set();
   for (const id of [
-    "tab-off", "tab-saved", "tab-draft", "eq-tabs", "back", "view-body",
+    "tab-off", "tab-saved", "tab-draft", "eq-tabs", "view-body",
     "now-playing", "plot", "plot-summary", "live-label", "status",
   ]) {
     elements.set(id, makeEl(id));
@@ -457,6 +457,22 @@ async function testASwitchToSimpleKeepsThePeqBands() {
     fail("Simple should send no PEQ band, and give the bands back while no slider moved", { untouched, moved });
   }
   return { aSwitchToSimpleKeepsThePeqBands: true };
+}
+
+// An unread state is not "off": no control may post the page's empty profile over the stored one.
+async function testAFailedFirstReadLeavesNothingToPost() {
+  const posts = [];
+  const harness = setupHarness((path, options = {}) => {
+    if (options.method === "POST") posts.push(path);
+    return path === "./state" ? Promise.resolve(response({ error: "boom" }, false)) : baseFetch()(path, options);
+  }, { mode: "eq" });
+  await harness.flush(); await harness.flush();
+  for (const tab of ["tab-saved", "tab-draft", "tab-off"]) harness.elements.get(tab).click();
+  for (const listener of globalThis.window._listeners.pagehide || []) listener();
+  await harness.flush(); await harness.flush();
+  assert.deepEqual(posts, []);
+  assert.equal(harness.elements.get("eq-tabs").hidden, true);
+  return { aFailedFirstReadLeavesNothingToPost: true };
 }
 
 // Every way INTO the name box re-seeds the whole naming record, so every way
@@ -940,6 +956,7 @@ const liveTabResult = await testLiveTabReplay();
 results.push(liveTabResult);
 results.push(await testEqSliderDragSendsNoLiveAudioUntilRelease());
 results.push(await testASwitchToSimpleKeepsThePeqBands());
+results.push(await testAFailedFirstReadLeavesNothingToPost());
 results.push(await testCancellingTheNameBoxClosesIt());
 results.push(await testVolumeFloorRequiresExplicitSaveButAuditionsDraft());
 results.push(await testBlockedSettingsSaveRendersOnTheCard());

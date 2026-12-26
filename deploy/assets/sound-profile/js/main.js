@@ -693,11 +693,6 @@ import {
     else if ((hit = wrap.querySelector('.range__fill'))) hit.style.width = pct + '%';
   }
 
-  ['off', 'saved', 'draft'].forEach(function(v) {
-    el('tab-' + v).addEventListener('click', function() { if (eqEditor.view !== v) setView(v); });
-  });
-  el('back').addEventListener('click', function(e) { e.preventDefault(); window.location.href = '/sound/'; });
-
   el('view-body').addEventListener('click', function(ev) {
     var t = ev.target.closest('[data-act]');
     if (!t) return;
@@ -927,24 +922,32 @@ import {
         eqEditor.view = 'off';
       }
       render();
+      bindPage();
     } catch (e) {
+      el('eq-tabs').hidden = true;
       status('Could not load sound profile: ' + e.message, true);
     }
   }
-  window.addEventListener('pagehide', function() {
-    // A Draft is live in CamillaDSP but persisted nowhere, so leaving the page would keep it
-    // audible with no surface that shows it. Never gated on the page really going away:
-    // bfcache freezes a page instead of unloading it.
-    if (eqEditor.view === 'draft') {
-      postJSON('./apply', normalizeProfile(applied), {keepalive: true})
-        .catch(function() {});
-    }
-  });
-  // Back from bfcache, still showing the Draft: the pagehide above put the persisted profile
-  // back, so this page's epoch is stale. The server answers `stale`, which adopts the fresh
-  // epoch and asks for a control move.
-  window.addEventListener('pageshow', function(event) {
-    if (event && event.persisted && eqEditor.view === 'draft') scheduleLiveDraft(true);
-  });
+  // Before the first good state every tab would post an empty profile over the stored one.
+  function bindPage() {
+    ['off', 'saved', 'draft'].forEach(function(v) {
+      el('tab-' + v).addEventListener('click', function() { if (eqEditor.view !== v) setView(v); });
+    });
+    window.addEventListener('pagehide', function() {
+      // A Draft is live in CamillaDSP but persisted nowhere, so leaving the page would keep it
+      // audible with no surface that shows it. Never gated on the page really going away:
+      // bfcache freezes a page instead of unloading it.
+      if (eqEditor.view === 'draft') {
+        postJSON('./apply', normalizeProfile(applied), {keepalive: true})
+          .catch(function() {});
+      }
+    });
+    // Back from bfcache, still showing the Draft: the pagehide above put the persisted profile
+    // back, so this page's epoch is stale. The server answers `stale`, which adopts the fresh
+    // epoch and asks for a control move.
+    window.addEventListener('pageshow', function(event) {
+      if (event && event.persisted && eqEditor.view === 'draft') scheduleLiveDraft(true);
+    });
+  }
   loadState();
 })();

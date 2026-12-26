@@ -273,7 +273,6 @@ def canonical_header(
     back_href: str = "/",
     back_label: str = "Home",
     right_html: str = "",
-    back_id: str = "",
     tabs_html: str = "",
     tabs_id: str = "",
 ) -> str:
@@ -287,7 +286,6 @@ def canonical_header(
     ``title`` / ``back_href`` / ``back_label`` are escaped; ``right_html`` and
     ``tabs_html`` are caller-trusted markup."""
     right = right_html or "<span></span>"
-    back_id_attr = f' id="{html.escape(back_id, quote=True)}"' if back_id else ""
     tabs_id_attr = f' id="{html.escape(tabs_id, quote=True)}"' if tabs_id else ""
     tabs = (
         f'<div class="app-header__tabs"{tabs_id_attr}>{tabs_html}</div>'
@@ -295,8 +293,7 @@ def canonical_header(
         else ""
     )
     return (
-        '<header class="app-header"><div class="app-header__row">'
-        f'<a class="icon-button"{back_id_attr} '
+        '<header class="app-header"><div class="app-header__row"><a class="icon-button" '
         f'href="{html.escape(back_href, quote=True)}" '
         f'aria-label="{html.escape(back_label, quote=True)}">'
         '<svg class="ico" aria-hidden="true"><use href="#icon-back"></use></svg>'

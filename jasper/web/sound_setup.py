@@ -112,10 +112,10 @@ _EQ_TABS = (
     '<button class="segmented__btn" id="tab-draft" data-view="draft" aria-pressed="false">Draft</button>'
     '</div></div>'
 )
-_NOW_PLAYING = """  <section class="now-playing" id="now-playing">
+_NOW_PLAYING = """  <section class="now-playing" id="now-playing" hidden>
     <div class="row-between">
       <h2 class="eyebrow">Now playing</h2>
-      <span class="now-playing__label" id="live-label">Bypass</span>
+      <span class="now-playing__label" id="live-label"></span>
     </div>
     <div class="graph-card">
       <svg class="eq-graph" id="plot" viewBox="0 0 620 200" preserveAspectRatio="none"
@@ -145,7 +145,7 @@ def _follower_sound_html(
         main_extra=_VIEW_BODY if local else "",
         csrf_token=csrf_token,
         page_css_href=PAGE_CSS_HREF,
-        back_href="/sound/", back_label="Sound", back_id="back",
+        back_href="/sound/", back_label="Sound",
         module="/assets/sound-profile/js/speaker.js" if local else "",
     )
 
@@ -166,7 +166,7 @@ def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
         _NOW_PLAYING + _VIEW_BODY if is_eq else _VIEW_BODY,
         csrf_token=csrf_token,
         page_css_href=PAGE_CSS_HREF,
-        back_href="/sound/", back_label="Sound", back_id="back",
+        back_href="/sound/", back_label="Sound",
         tabs_html=_EQ_TABS if is_eq else "", tabs_id="eq-tabs",
         module=f"/assets/sound-profile/js/{'main' if is_eq else page_mode}.js",
     )

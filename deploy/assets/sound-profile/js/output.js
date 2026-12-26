@@ -372,7 +372,6 @@ async function loadState() {
   }
 }
 
-el('back').addEventListener('click', function(e) { e.preventDefault(); window.location.href = '/sound/'; });
 el('view-body').addEventListener('click', function(ev) {
   var t = ev.target.closest('[data-act]');
   if (!t) return;
