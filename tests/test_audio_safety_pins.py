@@ -12,7 +12,7 @@ import yaml
 from yaml.nodes import MappingNode, ScalarNode
 
 from jasper.output.topology_store import new_topology_draft
-from jasper.sound.camilla_yaml import render_flat_cutover_configs
+from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
 from jasper.voice.tts_playout import TtsPlayout
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 

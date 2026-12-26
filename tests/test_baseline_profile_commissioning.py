@@ -180,7 +180,8 @@ async def test_commissioning_and_declaration_refuse_unusable_routes(monkeypatch,
 
 
 def test_a_saved_graph_may_name_only_the_device_of_the_route(commissioning_box):
-    from jasper.active_speaker.measurement_emit import load_tuning_declaration, MeasurementGraphRefused
+    from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+    from jasper.active_speaker.tune.compile import load_tuning_declaration
 
     topology, _ = commissioning_box
     device = load_tuning_declaration(topology).playback_device
