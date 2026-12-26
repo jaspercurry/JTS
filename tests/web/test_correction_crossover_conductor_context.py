@@ -85,7 +85,7 @@ def _stub_draft(drivers) -> dict[str, Any]:
 
 def stereo_declaration(*, floors=(3000.0, 3000.0), caps=(-30.0, -30.0), sweeps=(6.0, 6.0),
                        woofer_tops=(8000.0, 8000.0)) -> tuple[OutputTopology, dict[str, Any], dict[str, Any]]:
-    """Each pair is (left, right)."""
+    """Each pair is (left, right). The sides have different parts: one part has one set of numbers."""
     topology = _active_topology("stereo", "active_2_way")
     research, inputs = current_research(topology, _driver_research(fc_hz=3600.0, tweeter_floor_hz=floors[1]))
     for driver in research["drivers"]:
@@ -94,7 +94,8 @@ def stereo_declaration(*, floors=(3000.0, 3000.0), caps=(-30.0, -30.0), sweeps=(
                       measurement_band_hz=[1000.0, 20000.0] if tweeter else [45.0, woofer_tops[side]],
                       level_duration_limits={"max_effective_peak_dbfs": caps[side] if tweeter else -12.0,
                                              "max_sweep_duration_s": sweeps[side] if tweeter else 6.0},
-                      **({"recommended_highpass_hz": floors[side]} if tweeter else {}))
+                      **({"recommended_highpass_hz": floors[side]} if tweeter else {}), model=driver["target_id"])
+        inputs["target_models"][driver["target_id"]] = driver["target_id"]
     draft = declaration_draft.build_design_draft(topology, driver_research=research, operator_inputs=inputs,
                                             created_at="2026-08-14T12:00:00Z")
     return (topology, declaration_draft.design_draft_view(draft, topology=topology),

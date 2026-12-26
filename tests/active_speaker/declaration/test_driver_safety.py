@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from functools import partial
+from itertools import combinations
 import json
 from pathlib import Path
 import re
@@ -661,7 +662,7 @@ def test_stereo_research_request_uses_exact_target_models() -> None:
 
 @pytest.mark.parametrize("first_hz,second_hz", [(None, 6000), (6000, None), (5000, 6000), (6000, 5000)])
 def test_a_pair_asks_once_for_its_driver_and_stores_one_set_of_numbers_for_both(first_hz, second_hz) -> None:
-    """Of two answers for one driver, the one with the higher minimum crossover stays whole."""
+    """Of two answers for one driver, the first stays, with the higher minimum crossover."""
     topology = _stereo_topology()
     inputs = {"target_models": {"left:woofer": "W6", "right:woofer": "W6", "left:tweeter": "T1", "right:tweeter": " t1"}}
     request = build_driver_research_context(topology, inputs)
@@ -676,7 +677,63 @@ def test_a_pair_asks_once_for_its_driver_and_stores_one_set_of_numbers_for_both(
     assert set(rows) == set(inputs["target_models"])
     assert rows["left:woofer"] == rows["right:woofer"]
     assert rows["left:tweeter"] == rows["right:tweeter"]
-    assert (rows["left:tweeter"]["recommended_highpass_hz"], rows["left:tweeter"]["sensitivity_db_2v83_1m"]) == (6000, 60)
+    assert (rows["left:tweeter"]["recommended_highpass_hz"], rows["left:tweeter"]["sensitivity_db_2v83_1m"]) == (
+        6000, (first_hz or second_hz) / 100)
+
+
+def _limit_answer(hz, slope, band, peak, seconds, lowpass) -> dict:
+    return {"recommended_highpass_hz": hz, "recommended_highpass_slope_db_per_octave": slope,
+            "hard_excitation_band_hz": band,
+            "level_duration_limits": {"max_sweep_duration_s": seconds, **({} if peak is None else {"max_effective_peak_dbfs": peak})},
+            "required_protection_filters": [{"kind": "lowpass", "cutoff_hz": lowpass[0],
+                                             "minimum_slope_db_per_octave": lowpass[1]}] if lowpass else []}
+
+
+@pytest.mark.parametrize("swap", (False, True))
+@pytest.mark.parametrize("one,other", list(combinations([
+    _limit_answer(3500, 12, [2000, 9000], None, 4, None),
+    _limit_answer(2500, 24, [2400, 20000], -40, 6, (6000, 24)),
+    _limit_answer(3000, 48, [2800, 12000], -20, 2, (4000, 12)),
+], 2)))
+def test_two_answers_for_one_driver_never_widen_a_limit(one, other, swap) -> None:
+    topology = _stereo_topology()
+    inputs = {"target_models": {f"{side}:{role}": role for side in ("left", "right") for role in ("woofer", "tweeter")}}
+    request = build_driver_research_context(topology, inputs)
+
+    def limits(left: dict, right: dict) -> list[tuple]:
+        research = _research_result(request)
+        tweeter = research["drivers"].pop()
+        research["drivers"] += [{**tweeter, **answer, "target_id": target_id}
+                                for target_id, answer in (("left:tweeter", left), ("right:tweeter", right))]
+        stored = build_design_draft(topology, driver_research=research, operator_inputs=inputs)["driver_research"]
+        profile = compute_driver_safety_profile(topology, manual_settings=None, driver_research=stored)
+        rows = [target for target in profile["targets"] if target["role"] == "tweeter"]
+        assert len(rows) == 2
+        return [(
+            -row["hard_excitation_band_hz"][0], row["hard_excitation_band_hz"][1],
+            row["level_duration_limits"].get("max_effective_peak_dbfs", 0), row["level_duration_limits"]["max_sweep_duration_s"],
+            -max(item["cutoff_hz"] for item in row["required_protection_filters"] if item["kind"] == "highpass"),
+            min((item["cutoff_hz"] for item in row["required_protection_filters"] if item["kind"] == "lowpass"), default=20000),
+            *(-max((item["minimum_slope_db_per_octave"] for item in row["required_protection_filters"] if item["kind"] == kind),
+                   default=0) for kind in ("highpass", "lowpass")),
+        ) for row in rows]
+
+    alone = [limits(answer, answer)[0] for answer in (one, other)]
+    both = limits(*((other, one) if swap else (one, other)))
+    assert both[0] == both[1] == tuple(map(min, *alone))
+
+
+def test_two_answers_without_a_common_range_leave_no_range() -> None:
+    topology = _stereo_topology()
+    inputs = {"target_models": {f"{side}:{role}": role for side in ("left", "right") for role in ("woofer", "tweeter")}}
+    research = _research_result(build_driver_research_context(topology, inputs))
+    woofer = {**research["drivers"][0], "hard_excitation_band_hz": [40, 500]}
+    research["drivers"] += [{**woofer, "target_id": "right:woofer", "hard_excitation_band_hz": [600, 8000]}]
+    research["drivers"][0] = woofer
+    stored = build_design_draft(topology, driver_research=research, operator_inputs=inputs)["driver_research"]
+    profile = compute_driver_safety_profile(topology, manual_settings=None, driver_research=stored)
+    assert "woofer:hard_excitation_band_missing" in {
+        issue["code"] for issue in profile["issues"] if issue["severity"] == "blocker"}
 
 
 def test_a_driver_with_another_pad_is_another_target_and_keeps_its_own_answer() -> None:

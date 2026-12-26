@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from functools import partial
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_fields import (
@@ -17,9 +17,9 @@ from jasper.active_speaker.declaration.driver_fields import (
 )
 from jasper.active_speaker.declaration.driver_pad import effective_sensitivity_db
 from jasper.active_speaker.declaration.driver_protection import (
-    FULL_RANGE_ROLES, LOW_LIMIT_DECLARED, MAX_TEST_LEVEL_DBFS, apply_driver_low_limit,
-    declared_protection_highpass_floor_hz, declared_protection_lowpass_ceiling_hz,
-    driver_low_limit_plausibility_band_hz, driver_low_limit_plausible, resolve_driver_low_limit,
+    FULL_RANGE_ROLES, LOW_LIMIT_DECLARED, apply_driver_low_limit, declared_protection_highpass_floor_hz,
+    declared_protection_lowpass_ceiling_hz, driver_low_limit_plausibility_band_hz, driver_low_limit_plausible,
+    resolve_driver_low_limit,
 )
 from jasper.active_speaker.declaration.driver_targets import (
     active_driver_targets, measured_speaker_groups, physical_driver_target,
@@ -393,24 +393,50 @@ def validate_research_low_limit_plausibility(
         )
 
 
-def _strictness(answer: Mapping[str, Any]) -> tuple[float, float]:
-    limits = answer.get("level_duration_limits") or {}
-    return -answer.get("recommended_highpass_hz", 0.0), limits.get("max_effective_peak_dbfs", MAX_TEST_LEVEL_DBFS)
+def _strictest_filters(answers: Sequence[Sequence[Mapping[str, Any]]]) -> list[dict[str, Any]]:
+    same: dict[str, list[Mapping[str, Any]]] = {}
+    for item in (item for filters in answers for item in filters):
+        same.setdefault(item["kind"], []).append(item)
+    return [{**items[0], "cutoff_hz": (max if kind == "highpass" else min)(item["cutoff_hz"] for item in items),
+             "minimum_slope_db_per_octave": max(item["minimum_slope_db_per_octave"] for item in items)}
+            for kind, items in sorted(same.items())]
+
+
+def _one_answer(answers: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The first answer with the strictest number of each limit: no output gets a wider limit than its own answer had."""
+
+    kept = dict(answers[0])
+    strictest: dict[str, Callable[[list[Any]], Any]] = {
+        "recommended_highpass_hz": max,
+        "recommended_highpass_slope_db_per_octave": max,
+        "hard_excitation_band_hz": lambda bands: [max(low for low, _ in bands), min(high for _, high in bands)],
+        "level_duration_limits": lambda rows: {
+            name: min(row[name] for row in rows if name in row) for row in rows for name in row},
+        "required_protection_filters": _strictest_filters,
+    }
+    for key, pick in strictest.items():
+        if given := [answer[key] for answer in answers if answer.get(key)]:
+            kept[key] = pick(given)
+    low, high = kept.get("hard_excitation_band_hz") or (0.0, 1.0)
+    if low >= high:
+        # No range is allowed by both: without one, no measurement starts.
+        del kept["hard_excitation_band_hz"]
+    return kept
 
 
 def finalise_research_result(
     result: Mapping[str, Any],
     expected_request: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """The checked reply with one row for each output. One driver has one set of numbers: of two answers for it, the
-    whole one with the higher minimum crossover stays, then the one with the lower level limit, then the first."""
+    """The checked reply with one row for each output. One driver has one set of numbers (ADR-0477), also when an
+    older or a careless reply answers for each output."""
 
     validate_research_result_binding(result, expected_request)
     validate_research_low_limit_plausibility(result, expected_request)
     answers = drivers_by_target(result)
     rows: list[dict[str, Any]] = []
     for target in expected_request["targets"]:
-        answer = min((answers[output] for output in target["outputs"] if output in answers), key=_strictness)
+        answer = _one_answer([answers[output] for output in target["outputs"] if output in answers])
         rows.extend({**answer, "target_id": output} for output in target["outputs"])
     return {**result, "drivers": rows}
 
