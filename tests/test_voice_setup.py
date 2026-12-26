@@ -25,6 +25,8 @@ from jasper.platform import atomic_io, env_file
 from jasper.platform.systemd import make_http_server
 from jasper.voice import catalog
 from jasper.voice import model_discovery
+from jasper.voice.assistant_loudness import active_voice_identity
+from jasper.voice.cues.factory import build_provider_tts_backend
 from jasper.web import _common, voice_cost_page, voice_costs, voice_settings, voice_setup
 from jasper.control.service_restart import RestartOutcome
 from jasper.web._common import RESTART_CLAUSE
@@ -667,8 +669,9 @@ def test_e2e_refresh_models_writes_cache_without_restarting_voice(
         server.server_close()
 
 
+@pytest.mark.parametrize("provider", catalog.PROVIDERS, ids=lambda p: p.id)
 def test_e2e_save_and_test_runs_one_bounded_loudness_seed(
-    tmp_path: Path, monkeypatch,
+    tmp_path: Path, monkeypatch, provider,
 ):
     events = []
     monkeypatch.setattr(
@@ -678,10 +681,12 @@ def test_e2e_save_and_test_runs_one_bounded_loudness_seed(
     )
 
     def seed_fn(cfg, *, path, force, max_attempts, retry_backoff_sec):
+        backend, _voice = build_provider_tts_backend(cfg, cfg.voice_provider)
+        assert backend is not None
         events.append((
             "seed",
-            cfg.voice_provider,
-            cfg.openai_api_key,
+            active_voice_identity(cfg),
+            cfg.provider_setting(cfg.voice_provider, "api_key"),
             path,
             force,
             max_attempts,
@@ -691,21 +696,21 @@ def test_e2e_save_and_test_runs_one_bounded_loudness_seed(
 
     server, base, _ = _start_server(tmp_path, loudness_seed_fn=seed_fn)
     try:
-        form = _form_for(active="openai", openai_key="sk-fresh")
+        form = _form_for(provider.id, **{f"{provider.id}_key": "sk-fresh"})
         status, location, _ = _post(f"{base}/save-test", form)
         assert status == 303
-        assert "Saved and tested OpenAI" in urllib.parse.unquote(location)
+        assert f"Saved and tested {provider.label}" in urllib.parse.unquote(location)
         assert "sk-fresh" not in urllib.parse.unquote(location)
 
         state = env_file.read_env_file(str(tmp_path / "voice_provider.env"))
-        assert state["JASPER_VOICE_PROVIDER"] == "openai"
-        assert "OPENAI_API_KEY" not in state  # split into voice_keys.env (4a)
+        assert state["JASPER_VOICE_PROVIDER"] == provider.id
+        assert provider.key_env not in state
         keys = env_file.read_env_file(str(tmp_path / "voice_keys.env"))
-        assert keys["OPENAI_API_KEY"] == "sk-fresh"
+        assert keys[provider.key_env] == "sk-fresh"
         assert events == [
             (
                 "seed",
-                "openai",
+                (provider.id, form[f"{provider.id}_model"], form[f"{provider.id}_voice"]),
                 "sk-fresh",
                 str(tmp_path / "assistant_loudness_profiles.json"),
                 True,
@@ -747,7 +752,8 @@ def test_e2e_save_and_test_redacts_provider_error_and_still_saves(
     )
 
     def seed_fn(cfg, **_kwargs):
-        raise RuntimeError(f"provider rejected API key {cfg.openai_api_key}")
+        key = cfg.provider_setting(cfg.voice_provider, "api_key")
+        raise RuntimeError(f"provider rejected API key {key}")
 
     server, base, _ = _start_server(tmp_path, loudness_seed_fn=seed_fn)
     try:

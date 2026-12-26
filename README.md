@@ -97,8 +97,10 @@ other microphone goes to `jasper-voice` directly, with no echo cancel.
 and sends the reply audio back into `jasper-fanin`, so it gets the same DSP
 as music.
 
-Management pages are small Python HTTP servers behind nginx.
-[`deploy/nginx/`](deploy/nginx/) owns the route list.
+The settings pages are one Python server behind nginx (`jasper-web`); `PAGES`
+in `jasper/web/__main__.py` lists them
+([docs/web-ia.md](docs/web-ia.md), section 6). The measurement pages run in
+`jasper-correction-web`.
 
 Read further:
 [docs/audio-paths.md](docs/audio-paths.md) (the audio path),
