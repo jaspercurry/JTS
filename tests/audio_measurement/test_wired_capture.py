@@ -455,14 +455,20 @@ async def test_a_level_probe_ends_at_its_ramp_bound_and_the_spl_stop_still_stops
 
 async def test_a_take_banks_how_the_playback_route_counters_moved(monkeypatch, tmp_path):
     """The faults are the measurement lane's and outputd's, never an idle lane's
-    catch-up or the USB lane's resampler (#5684)."""
+    catch-up or the USB lane's resampler (#5684).
+    outputd's rolling window of reference writes holds no counter."""
     lanes = [{"label": "airplay", "xrun_count": 0, "catchup_events": 9},
              {"label": "usbsink", "xrun_count": 0, "resampler": {"silence_frames": 0}},
              {"label": "correction", "xrun_count": 2, "catchup_events": 5}]
     moved = [{**lanes[0], "catchup_events": 10}, {**lanes[1], "resampler": {"silence_frames": 4800}},
              {**lanes[2], "xrun_count": 3, "catchup_events": 6}]
-    snapshots = iter([{"fanin": {"inputs": lanes}, "outputd": {"shm_ring": {"reader_resyncs": 0}}},
-                      {"fanin": {"inputs": moved}, "outputd": {"shm_ring": {"reader_resyncs": 2}}}])
+
+    def outputd(resyncs, delay_frames):
+        window = {"recent_writes": [{"snd_pcm_delay_frames": delay_frames}]}
+        return {"shm_ring": {"reader_resyncs": resyncs}, "reference_outputs": {"chip_ref_writer": window}}
+
+    snapshots = iter([{"fanin": {"inputs": lanes}, "outputd": outputd(0, 128)},
+                      {"fanin": {"inputs": moved}, "outputd": outputd(2, 256)}])
 
     class Recorder:
         failure = None
