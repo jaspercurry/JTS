@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a banked take records: its identity, its pose, and its curves."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -42,11 +40,7 @@ from tests.crossover_v2_banked_round import (
 )
 
 
-# the records — the two fields a replay is joined on
-
-
 def _cloud_record(**overrides):
-    """One retained cloud position, with only the field under test named."""
     fields = {
         "position_id": "cloud_measure_03", "phase": PHASE_VERIFY,
         "index": 3, "attempt": 7, "prompt": "stand here", "wide": False,
@@ -64,7 +58,6 @@ def _cloud_record(**overrides):
 
 
 def test_a_position_take_id_is_qualified_by_the_attempt():
-    """A geometry retake reuses its position id, so the id alone is not a take."""
     record = _cloud_record()
 
     assert record["take_id"] == "cloud_measure_03_a07"
@@ -72,7 +65,6 @@ def test_a_position_take_id_is_qualified_by_the_attempt():
 
 
 def test_every_take_builder_states_one_identity_under_one_vocabulary():
-    """The common core, asserted as a SET rather than key by key."""
     core = {"phase", "index", "attempt", "take_id", "run_id", "wav_sha256"}
     cloud = _cloud_record()
     pose = _pose_record()
@@ -86,18 +78,13 @@ def test_every_take_builder_states_one_identity_under_one_vocabulary():
         assert record["attempt"] == 7
         assert record["run_id"] == "sess"
         assert record["wav_sha256"] == "abc"
-        # The verifier is not the index: a take id is derivable from the id and
-        # the attempt, and never from the digest.
         assert record["wav_sha256"] not in record["take_id"]
-    # Each kind keeps its OWN word for the place it names, which is the
-    # role-tagged extension the common core sits under.
     assert cloud["position_id"] == "cloud_measure_03"
     assert pose["pose_id"] == "lateral_03"
     assert "pose_id" not in cloud and "position_id" not in pose
 
 
 def _pose_record(**overrides):
-    """One retained lateral pose, with only the field under test named."""
     fields = {
         "lateral_consumer": "fc_selector",
         "run_id": "sess", "graph_fingerprint": "fp-applied",
@@ -118,7 +105,6 @@ def _pose_record(**overrides):
 
 
 def _entry_record(**overrides):
-    """One retained timing take, with only the field under test named."""
     fields = {
         "index": 9, "attempt": 1, "run_id": "sess", "stimulus_id": "prog",
         "graph_fingerprint": "fp", "captured_at": "2026-08-11T00:00:00Z",
@@ -129,7 +115,6 @@ def _entry_record(**overrides):
 
 
 def _phase_record(**overrides):
-    """One retained unprompted-phase take (CHECK / MEASURE / VERIFY)."""
     fields = {
         "phase": PHASE_VERIFY, "index": 3, "attempt": 1, "run_id": "sess",
         "graph_fingerprint": "fp", "captured_at": "2026-08-11T00:00:00Z",
@@ -139,7 +124,6 @@ def _phase_record(**overrides):
 
 
 def test_every_retained_take_kind_states_when_it_was_captured():
-    """``captured_at`` on every builder, not on some of them."""
     for record in (
         _cloud_record(), _pose_record(), _entry_record(), _phase_record(),
     ):
@@ -147,7 +131,7 @@ def test_every_retained_take_kind_states_when_it_was_captured():
 
 
 def test_two_walks_at_one_pose_are_told_apart_by_the_applied_candidate():
-    """The pose identity cannot separate them; the graph fingerprint can."""
+    """The pose is the same; only the graph fingerprint tells them apart."""
     before = _pose_record(graph_fingerprint="fp-entry")
     after = _pose_record(graph_fingerprint="fp-candidate")
 
@@ -155,17 +139,9 @@ def test_two_walks_at_one_pose_are_told_apart_by_the_applied_candidate():
     assert before["graph_fingerprint"] != after["graph_fingerprint"]
 
 
-#: Every fact the engine's own record carries
-#: (``session.TuningSession._bank``), under the name a retained take spells
-#: it. A take banked by the flow and a take banked by the engine must be ONE
-#: shape: offline re-analysis (ruling S3) reads the bank, and a reader that had
-#: to ask which of two shapes it was holding could not run the same analysis
-#: over both.
-#:
-#: One name differs, and only while the flow still publishes through an
-#: envelope: the engine's ``kind`` is ``measure_kind`` here, because ``kind`` in
-#: a published take is this package's document-type discriminator. See
-#: ``crossover_v2_banked_round._take_identity``.
+# The fields of the engine's own record (``session.TuningSession._bank``), so that a
+# take has one shape whoever banked it. The engine's ``kind`` is ``measure_kind``
+# here, because ``kind`` in a published take is the document type.
 _ENGINE_RECORD_FIELDS = (
     "run_id", "measure_kind", "baseline_record_id", "position_deg",
     "position_axis", "vertical_deg", "prompt", "candidate_id",
@@ -177,16 +153,12 @@ _ENGINE_RECORD_FIELDS = (
     "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
 )
 def test_every_take_builder_carries_the_whole_engine_record(builder):
-    """All of them, on all four — parametrized, because it is one question."""
     record = builder()
 
     assert set(_ENGINE_RECORD_FIELDS) <= set(record)
 
 
-#: The five that no builder banked, each with a value nothing else on a record
-#: could be mistaken for. Presence alone would go green against carriers that
-#: emitted a constant empty, which is what these are until the retention lift
-#: states them.
+# Each value is unlike any other on a record, so a constant empty cannot pass.
 _STATED_CLAIM = TakeClaim(
     baseline_record_id="rec-before-7",
     candidate_id="cand-fp-42",
@@ -212,7 +184,6 @@ _STATED_CLAIM = TakeClaim(
 def test_a_stated_claim_reaches_the_record_it_was_stated_for(
     builder, engine_field, stated,
 ):
-    """Each of the five CARRIES, rather than merely appearing."""
     record = builder(claim=_STATED_CLAIM)
 
     assert record[engine_field] == stated
@@ -222,12 +193,10 @@ def test_a_stated_claim_reaches_the_record_it_was_stated_for(
     "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
 )
 def test_a_take_record_does_not_overwrite_the_envelopes_document_type(builder):
-    """A retained take is published INSIDE an envelope, and it splats in last."""
+    """The record goes into its envelope last, so a key of the same name would win."""
     record = builder()
 
-    # The key itself, not just the surviving value: an emission that wrote the
-    # RIGHT word under the WRONG key would leave the envelope below intact and
-    # still be the collision this pin exists for.
+    # Look at the key too: the right word under the wrong key would pass below.
     assert "kind" not in record
     assert {"schema_version": 1, "kind": POSITION_EVIDENCE_KIND, **record}[
         "kind"
@@ -245,19 +214,15 @@ def test_take_kind_is_the_declared_capture_kind(builder, kind):
     "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
 )
 def test_a_take_carries_the_path_of_the_capture_it_was_reduced_from(builder):
-    """The pointer, round-tripped — what makes offline analysis reachable."""
     minted = "captures/summed/cloud_measure_03_a07-9f2c.wav"
 
     record = builder(claim=TakeClaim(wav_path=minted))
 
     assert record["wav_path"] == minted
-    # The verifier and the pointer are two facts, not one: the digest says
-    # whether the bytes are the right ones, the path says where they are.
     assert record["wav_sha256"] != record["wav_path"]
 
 
 def test_a_banked_pose_curve_reconstructs_the_complex_transfer_function():
-    """Ruling S3's whole point, as arithmetic: PHASE survives the bank."""
     freqs = np.array([100.0, 1000.0, 5000.0, 12000.0])
     tf = np.array([0.5, 2.0, 0.25, 1.0]) * np.exp(
         1j * np.array([0.3, 3.0, -2.9, 4.2])
@@ -301,7 +266,7 @@ def test_a_banked_curve_states_a_level_beside_its_complex_sample():
 
 
 def test_a_banked_pose_curve_floors_a_deep_null_instead_of_banking_minus_infinity():
-    """A bin that cancelled to exactly zero is not JSON as ``-inf``."""
+    """JSON has no ``-inf``."""
     record = pose_curve.pose_curve_record(
         smooth_pose_curve(
             role="tweeter",
@@ -315,8 +280,6 @@ def test_a_banked_pose_curve_floors_a_deep_null_instead_of_banking_minus_infinit
 
 
 def test_the_pose_record_banks_one_curve_per_driver_it_measured():
-    """The pose's OWN curves ride its record — not a re-derivation, and not a
-    count the walk bookkeeping supplied separately."""
     def _curve(role: str):
         return smooth_pose_curve(
             role=role, freqs_hz=np.array([1000.0]),
@@ -345,7 +308,6 @@ def test_the_pose_record_banks_one_curve_per_driver_it_measured():
 def test_a_pose_records_the_elevation_it_was_GIVEN_on_the_horizontal_axis(
     vertical_deg,
 ):
-    """A COMPOUND pose states both numbers, and the axis word does not move."""
     record = _pose_record(vertical_deg=vertical_deg)
 
     assert record["vertical_deg"] == vertical_deg
@@ -386,7 +348,6 @@ def test_pose_records_keep_distance_and_gating_for_each_coordinate_kind(geometry
 
 
 def _sweep_program(*segments):
-    """A program that declares only the sweep bands under test."""
     return SimpleNamespace(segments=list(segments))
 
 
@@ -406,7 +367,6 @@ def _response(role: str, freqs, tf):
 
 
 def _analysis_of_shape(shape: str):
-    """One analysis of each shape ``program_analysis`` produces, plus its program."""
     freqs = np.geomspace(20.0, 20000.0, 512)
     tf = (0.3 + np.linspace(0.0, 2.0, 512)) * np.exp(
         1j * np.linspace(-9.0, 9.0, 512)
@@ -445,7 +405,6 @@ def _analysis_of_shape(shape: str):
 def test_every_shape_of_analysis_banks_its_complex_response(
     shape, expected_roles,
 ):
-    """Bank the response and gate metadata without interpolating samples."""
     analysis, prog, sources, bands = _analysis_of_shape(shape)
     for source in sources.values():
         source.gating.update(window_ms=7.0, floor_source=FLOOR_SEARCH_BOUND)
@@ -465,15 +424,13 @@ def test_every_shape_of_analysis_banks_its_complex_response(
         sampled = [at[hz] for hz in record["freqs_hz"]]
         assert np.allclose(rebuilt, np.asarray(source.complex_tf)[sampled])
         assert np.any(np.abs(np.asarray(record["phase_deg"])) > 1.0)
-        # The band the PROGRAM declared for that role, not a guessed one.
         assert record["band_hz"] == list(bands[record["role"]])
 
 
 @pytest.mark.parametrize("kind,windows", [(POSE_KIND_BEARING, ["gated", "ungated"]), (POSE_KIND_SEAT, ["ungated"])])
 def test_a_summed_speaker_take_banks_both_windows(kind, windows):
-    """A summed take at a bearing, which the gate windows, banks its gated
-    curve, then that arrival read ungated: exactly the curve a seat take of
-    the same capture banks, which banks that one alone (ADR-0383 §2, ADR-0400)."""
+    """The ungated curve must equal the one that a seat take of the same capture
+    banks (ADR-0383 §2, ADR-0400)."""
     from scipy.signal import fftconvolve
 
     prog = program.build_verify_program(1600.0, sweep_band_hz=(20, 20000), sweep_s=1.5)
@@ -496,9 +453,8 @@ def test_a_summed_speaker_take_banks_both_windows(kind, windows):
 
 
 def test_a_measure_take_whose_repeat_dropped_out_banks_the_windows_it_read():
-    """A woofer repeat lost to a dropout gives its gate no window. The take
-    still banks each response's own curve, then each response's ungated
-    reading, every occurrence it read included (ADR-0383 §2)."""
+    """The dropout leaves the gate of one woofer repeat no window. The take still
+    banks every ungated reading (ADR-0383 §2)."""
     roles = [program.RoleBand("woofer", 0, FrequencyBand(150.0, 6000.0)),
              program.RoleBand("tweeter", 1, FrequencyBand(1300.0, 20000.0))]
     prog = program.build_measure_program({"woofer": -11.0, "tweeter": -13.0}, roles,
@@ -518,10 +474,7 @@ def test_a_measure_take_whose_repeat_dropped_out_banks_the_windows_it_read():
 
 
 def test_an_analysis_that_measured_no_response_banks_an_empty_list():
-    """CHECK, honestly. It solves gains off pilots and computes no transfer
-    function at all, so there is nothing to bank and the record says so rather
-    than claiming a clean curve.
-    """
+    """The CHECK phase solves gains from pilots and computes no transfer function."""
     check = SimpleNamespace(driver_responses=(), summed_response=None)
     unbanded = SimpleNamespace(
         driver_responses=(
@@ -545,7 +498,6 @@ _A_BANKED_CURVE = {
 
 @pytest.mark.parametrize("builder", ["cloud", "entry", "phase"])
 def test_the_carry_adds_curves_and_changes_nothing_else(builder):
-    """Additive at the builder: one key, and every other field untouched."""
     build = {
         "cloud": _cloud_record, "entry": _entry_record, "phase": _phase_record,
     }[builder]
@@ -563,16 +515,15 @@ def test_the_carry_adds_curves_and_changes_nothing_else(builder):
     [
         (program.PROGRAM_PHASE_MEASURE, True, True, "crossover_composed"),
         (program.PROGRAM_PHASE_MEASURE, False, True, "protection_retained"),
-        # Nothing was emitted for the curve to retain.
         (program.PROGRAM_PHASE_MEASURE, False, False, None),
-        # The analyzer that composes never ran, so the flag is a default.
+        # The analyzer that composes never ran, so the flag is only a default.
         (program.PROGRAM_PHASE_VERIFY, False, True, None),
     ],
 )
 def test_a_take_states_which_phase_composition_its_curves_carry(
     analysis_phase, composed, protection_emitted, stamped,
 ):
-    """ADR-0319's phase-composition question, answered by the record."""
+    """See ADR-0319."""
     record = _phase_record(
         phase=analysis_phase,
         claim=TakeClaim(
@@ -590,7 +541,6 @@ def test_a_take_states_which_phase_composition_its_curves_carry(
 
 
 def test_the_storage_seam_names_the_take_the_record_names():
-    """One index convention, minted ONCE — by the builder, read by the seam."""
     import asyncio
 
     from tests.engine_twin import retained_take_writer
@@ -620,14 +570,10 @@ def test_the_storage_seam_names_the_take_the_record_names():
 
 
 def test_a_timing_take_id_carries_index_and_attempt():
-    """The same rule on the phase that is NOT a group member."""
     record = _entry_record(index=9, attempt=2)
 
     assert record["take_id"] == "timing_09_a02"
     assert record["position_id"] == record["take_id"]
-
-
-# the module's own boundary
 
 
 def _spatial_tree():
@@ -640,7 +586,6 @@ def _spatial_tree():
 
 
 def _spatial_imports() -> set[str]:
-    """Every module spatial imports, including inside functions."""
     import ast
 
     names: set[str] = set()
@@ -653,7 +598,6 @@ def _spatial_imports() -> set[str]:
 
 
 def test_the_module_reaches_neither_the_flow_nor_the_web_layer():
-    """The dependency direction every module in this package states."""
     imported = _spatial_imports()
 
     assert not [n for n in imported if "crossover_v2_flow" in n], imported
@@ -661,7 +605,6 @@ def test_the_module_reaches_neither_the_flow_nor_the_web_layer():
 
 
 def test_the_module_writes_no_journal_lines():
-    """The package is side-effect free: it journals nothing."""
     import ast
 
     assert "jasper.platform.log_event" not in _spatial_imports()

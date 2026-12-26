@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2609 — one measurement owns the level datum, and no threshold arbitrates it."""
+"""One measurement owns the level datum, and no threshold arbitrates it (#2609)."""
 
 from __future__ import annotations
 
@@ -12,44 +12,21 @@ import pytest
 
 from jasper.active_speaker.crossover_v2 import intervention as iv
 
-# --------------------------------------------------------------------------- #
-# the 2026-08-16 jts3 terms
-# --------------------------------------------------------------------------- #
-
 _ROLES = ("woofer", "tweeter")
 
-#: The incident round's anchor terms, RECONSTRUCTED from the four numbers
-#: #2609 states rather than copied from a bundle this repo does not hold.
-#:
-#: Stated on the issue: the raw measured tweeter trim ``-10.835`` and the
-#: overlap-band estimate ``-6.893`` (the 12:27 comment), and the committed
-#: ``-7.043`` with ``normalize_shift_db = 2.878`` (the conviction comment).
-#: The woofer was the loud branch — it is what set the shift — so its
-#: unnormalized term EQUALS the shift, and the rest follows::
-#:
-#:     giveback_t = committed + shift - base_used = -7.043 + 2.878 + 6.893
-#:                = 2.728
-#:     tba_w      = shift - giveback_t            = 0.150
-#:     giveback_w = shift - tba_w                 = 2.728
-#:
-#: The reconstruction is checked rather than asserted: the first test below
-#: replays the DELETED rule on these terms and gets the incident's own
-#: ``-7.043`` back. A fixture that reproduces the known bad
-#: number under the old rule is the incident's; one that only produced the
-#: good number under the new rule would prove nothing.
-#:
-#: ``scripts/derive-crossover-incident-fixture.py`` builds this shape from a
-#: real bundle when one is on the laptop; these terms are the in-repo
-#: equivalent, so the pin runs in CI with no gitignored evidence.
+# The terms of the incident round, derived from the four numbers in #2609: the raw
+# tweeter trim -10.835, the overlap-band estimate -6.893, the committed -7.043 and the
+# shift 2.878. The woofer set the shift, so its term equals the shift:
+#     giveback_t = -7.043 + 2.878 + 6.893 = 2.728
+#     tba_w      = 2.878 - 2.728          = 0.150
+#     giveback_w = 2.878 - 0.150          = 2.728
 _RAW_TRIM_DB = {"woofer": 0.0, "tweeter": -10.835}
 _TRIM_BAND_AVERAGE_DB = {"woofer": 0.150, "tweeter": -6.893}
 _GIVEBACK_DB = {"woofer": 2.728, "tweeter": 2.728}
 
-#: What the deleted rule committed, and what the measurement asked for.
 _INCIDENT_COMMITTED_TWEETER_DB = -7.043
 _MEASURED_TWEETER_DB = -10.8
-#: The owner's conviction bar: the committed trim must land within 0.6 dB of
-#: the measurement (the reigning tune's -10.214 sits inside the same window).
+# The owner's bar.
 _INCIDENT_TOLERANCE_DB = 0.6
 
 
@@ -63,13 +40,7 @@ def _anchor(**overrides):
     return iv.anchor_trims(**kwargs)
 
 
-# --------------------------------------------------------------------------- #
-# (c) the contract: no branch keyed on a tolerance
-# --------------------------------------------------------------------------- #
-
-
 def test_anchor_trims_takes_no_tolerance_and_no_disagreement():
-    """The three arbitration parameters are gone from the signature."""
     params = set(inspect.signature(iv.anchor_trims).parameters)
     assert params == {"roles", "anchor_base_db", "giveback_db"}
     for gone in ("tolerance_db", "disagreement_db", "has_frame",
@@ -88,13 +59,9 @@ def test_the_anchor_is_base_plus_giveback_and_nothing_else():
         assert anchored[role] == pytest.approx(unnormalized[role] - expected_shift)
 
 
-# --------------------------------------------------------------------------- #
-# (a) the incident replay
-# --------------------------------------------------------------------------- #
-
-
 def test_the_fixture_reproduces_the_incidents_own_committed_trim():
-    """The deleted rule, replayed on these terms, gives back its own -7.043."""
+    """The terms above are derived, so prove them: the deleted rule gives
+    the bad trim of the incident."""
     unnormalized = {
         role: _TRIM_BAND_AVERAGE_DB[role] + _GIVEBACK_DB[role] for role in _ROLES
     }
@@ -107,20 +74,13 @@ def test_the_fixture_reproduces_the_incidents_own_committed_trim():
 
 
 def test_the_incident_round_commits_the_measured_tweeter_trim():
-    """The 2026-08-16 shortfall round, replayed: the anchor lands near -10.8."""
     anchored, _ = _anchor()
     assert anchored["tweeter"] == pytest.approx(
         _MEASURED_TWEETER_DB, abs=_INCIDENT_TOLERANCE_DB
     )
-    # And explicitly NOT the value the exclusion branch shipped.
     assert abs(
         anchored["tweeter"] - _INCIDENT_COMMITTED_TWEETER_DB
     ) > _INCIDENT_TOLERANCE_DB
-
-
-# --------------------------------------------------------------------------- #
-# the safety invariant the migration ran past
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize(
@@ -128,13 +88,12 @@ def test_the_incident_round_commits_the_measured_tweeter_trim():
     [
         {"woofer": 0.0, "tweeter": 0.0},
         {"woofer": 2.811, "tweeter": 6.717},
-        # Give-back far exceeding the raw attenuation on BOTH roles: the case
-        # the normalize exists for.
+        # More give-back than attenuation on BOTH roles: only the normalize stops a boost.
         {"woofer": 40.0, "tweeter": 40.0},
     ],
 )
 def test_no_committed_trim_is_ever_a_boost(giveback):
-    """Every returned trim is <= 0. The hearing-safety invariant, unchanged."""
+    """Hearing safety: every trim is <= 0."""
     anchored, shift = _anchor(giveback_db=giveback)
     assert shift >= 0.0
     for role, value in anchored.items():
@@ -142,7 +101,7 @@ def test_no_committed_trim_is_ever_a_boost(giveback):
 
 
 def test_the_normalize_preserves_relative_placement_exactly():
-    """The shift is common-mode, so it cannot change the inter-driver balance."""
+    """The shift is the same for every role."""
     anchored, shift = _anchor()
     hot, hot_shift = _anchor(
         giveback_db={role: v + 12.0 for role, v in _GIVEBACK_DB.items()}

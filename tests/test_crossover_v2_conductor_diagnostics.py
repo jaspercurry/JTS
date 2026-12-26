@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Conductor W5a: cap-aware composition."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -43,13 +41,8 @@ from tests.crossover_v2_fixtures import (
 )
 
 
-# --- W6.1 Finding A: cap-aware CHECK / MEASURE / VERIFY composition -------------
-#
-# The conductor fixture (CAPS) knew the caps, but the fake play seam never ran
-# admission, so a CHECK/VERIFY program that ignored the caps slipped through the
-# hardware-free suite and only surfaced on JTS3 (program_channel_peak_over_cap
-# refused the CHECK program). These pins compose the real programs and run them
-# through the ACTUAL admission the play seam uses.
+# The play seam of the fake session runs no admission, so a program that ignores the
+# driver caps passes the other tests. These tests run the real admission.
 
 
 def _profiled_conductor(*, woofer_peak: float, tweeter_peak: float):
@@ -82,14 +75,12 @@ def _profiled_conductor(*, woofer_peak: float, tweeter_peak: float):
 
 @pytest.mark.parametrize(
     "woofer_peak,tweeter_peak",
-    # The JTS3-shaped 0/-8/-65 cap numbers across the two profile-valid combos
-    # (a tweeter capped above code policy, e.g. -8, cannot be confirmed).
+    # A real tweeter cap of -65 dBFS. A profile cannot confirm a tweeter cap above code
+    # policy, such as -8.
     [(0.0, -65.0), (-8.0, -65.0)],
 )
 def test_composed_programs_admit_at_shaped_caps(tmp_path, woofer_peak, tweeter_peak):
-    """CHECK and MEASURE admit at the JTS3-shaped caps; VERIFY (no admission
-    path — it rides the applied graph) is clamped to the most restrictive cap.
-    """
+    """Driver caps: admission checks CHECK and MEASURE; VERIFY has only its clamp."""
     from jasper.active_speaker.program_admission import (
         ProgramAdmissionError,
         readmit_program_from_wav,
@@ -111,11 +102,11 @@ def test_composed_programs_admit_at_shaped_caps(tmp_path, woofer_peak, tweeter_p
     adm_check = _admit(_phase_program(c, PHASE_CHECK))
     assert adm_check.allowed, adm_check.refusals
 
-    _run_phase(c, 1, 1)  # CHECK solve → MEASURE composed
+    _run_phase(c, 1, 1)
     adm_measure = _admit(_phase_program(c, PHASE_MEASURE))
     assert adm_measure.allowed, adm_measure.refusals
 
-    # VERIFY has no admission path by design; its clamp is the only guard.
+    # VERIFY has no admission path by design, so its clamp is the only guard.
     with pytest.raises(ProgramAdmissionError):
         _admit(_phase_program(c, PHASE_VERIFY))
     binding_cap = min(woofer_peak, tweeter_peak)
@@ -124,7 +115,7 @@ def test_composed_programs_admit_at_shaped_caps(tmp_path, woofer_peak, tweeter_p
 
 
 def test_check_pilot_pairs_preserve_delta_and_degrade_honestly():
-    """CHECK pilots keep their 10 dB delta after both level bounds apply."""
+    """The pair keeps its 10 dB delta after both level bounds."""
     c, _topology, _profile, _targets, _sv = _profiled_conductor(
         woofer_peak=-8.0, tweeter_peak=-65.0
     )
@@ -143,9 +134,7 @@ def test_check_pilot_pairs_preserve_delta_and_degrade_honestly():
 
 
 def test_verify_pilot_pair_preserves_delta_after_clamp():
-    """VERIFY's summed pilot pair rides the min-cap-clamped level but keeps its
-    10 dB delta (no admission gate protects VERIFY, so the clamp must not
-    silently collapse the pair to one level)."""
+    """The clamp must not press the pair to one level."""
     c, _topology, _profile, _targets, sv = _profiled_conductor(
         woofer_peak=-8.0, tweeter_peak=-65.0
     )
@@ -154,14 +143,11 @@ def test_verify_pilot_pair_preserves_delta_after_clamp():
     v_lo = verify.segment("pilot_summed_lo")
     assert v_hi.gain_db - v_lo.gain_db == pytest.approx(PILOT_LEVEL_DELTA_DB)
     assert v_hi.effective_peak_dbfs <= -65.0 + 1e-9
-    # And the summed sweep itself is clamped to the same binding cap.
     assert verify.segment("sweep_verify").effective_peak_dbfs <= -65.0 + 1e-9
 
 
 def test_uncapped_check_program_would_be_refused_regression(tmp_path):
-    """The pre-W6.1 shape: a CHECK program composed at the shared reference base
-    (ignoring caps) is refused by admission on the JTS3 tweeter — the exact
-    program_channel_peak_over_cap refusal hardware run 2 hit."""
+    """Driver caps: without a level per role the program is over the tweeter's cap."""
     from jasper.active_speaker.program_admission import (
         ProgramAdmissionRefusal,
         readmit_program_from_wav,
@@ -171,7 +157,7 @@ def test_uncapped_check_program_would_be_refused_regression(tmp_path):
     c, topology, profile, targets, sv = _profiled_conductor(
         woofer_peak=-8.0, tweeter_peak=-65.0
     )
-    uncapped = build_check_program(c._roles, downstream_gain_db=sv)  # no role bases
+    uncapped = build_check_program(c._roles, downstream_gain_db=sv)  # no level per role
     wav = tmp_path / "uncapped.wav"
     write_program_wav(wav, uncapped)
     adm = readmit_program_from_wav(
@@ -183,10 +169,8 @@ def test_uncapped_check_program_would_be_refused_regression(tmp_path):
 
 
 def test_verify_wav_rendered_sample_peak_respects_min_cap(tmp_path):
-    """Byte-level pin for the VERIFY clamp (W6.1 gate nit): VERIFY has NO
-    play-time readmit — the rendered WAV's actual sample peak is what the
-    speaker emits — so assert the WAV bytes themselves, not just the schedule:
-    sample peak + session volume ≤ min cap (+0.1 dB int16 quantization slack)."""
+    """Driver caps: nothing admits VERIFY again at play time, so test the samples that
+    the speaker would play. 0.1 dB covers the int16 rounding."""
     import math as _math
 
     from scipy.io import wavfile
@@ -201,12 +185,11 @@ def test_verify_wav_rendered_sample_peak_respects_min_cap(tmp_path):
     rate, data = wavfile.read(str(wav))
     assert rate == _phase_program(c, PHASE_VERIFY).sample_rate_hz
     peak = float(np.max(np.abs(data.astype(np.float64) / 32767.0)))
-    assert peak > 0.0  # the clamped program still carries signal
+    assert peak > 0.0
     peak_dbfs = 20.0 * _math.log10(peak)
     binding_cap = -65.0
     assert peak_dbfs + sv <= binding_cap + 0.1
-    # And it is not clamped into oblivion: the sweep sits within a few dB of
-    # the cap-backoff level (the clamp targets the cap, not silence).
+    # The clamp aims at the cap, not at silence.
     assert peak_dbfs + sv >= binding_cap - 1.0
 
 
@@ -220,11 +203,11 @@ def test_jts3_derived_hf_ceiling_drives_production_conductor_composition(tmp_pat
     from tests.crossover_v2_fixtures import SESSION_VOLUME_DB
     from tests.test_active_speaker_program_admission import _profile_and_targets
 
-    # JTS3 declaration: Epique E150HE-44 83.3 dB / B&C DE250-8 108.5 dB.
+    # Epique E150HE-44 woofer and B&C DE250-8 tweeter.
     topology, profile, targets = _profile_and_targets(
         woofer_peak=-8.0, tweeter_peak=None, sensitivities={"woofer": 83.3, "tweeter": 108.5},
     )
-    # PRODUCTION cap resolution — the exact call the fixed context site makes.
+    # The production path to the caps.
     caps = {}
     for role, fingerprint in targets.items():
         _band, cap = resolve_driver_excitation_ceilings(
@@ -232,9 +215,7 @@ def test_jts3_derived_hf_ceiling_drives_production_conductor_composition(tmp_pat
             fingerprint,
         )
         caps[role] = float(cap)
-    # Probe (a): context caps == admission caps == the derived {-8, -33.2}.
-    # -33.2 is the sensitivity arithmetic (-8 less the 25.2 dB delta); the
-    # provisional -35 dBFS absolute hedge over it was retired 2026-08-20.
+    # -33.2 is -8 less the 25.2 dB between the two sensitivities.
     assert caps == {"woofer": -8.0, "tweeter": pytest.approx(-33.2)}
     sv = SESSION_VOLUME_DB
 
@@ -256,7 +237,6 @@ def test_jts3_derived_hf_ceiling_drives_production_conductor_composition(tmp_pat
     )
     t_hi = _phase_program(c, PHASE_CHECK).segment("pilot_tweeter_hi")
     assert t_hi.effective_peak_dbfs == pytest.approx(-33.2 - GAIN_CAP_BACKOFF_DB)
-    # And the play-time gate admits what the conductor composed.
     wav = tmp_path / "check.wav"
     write_program_wav(wav, _phase_program(c, PHASE_CHECK))
     adm = readmit_program_from_wav(
@@ -269,9 +249,8 @@ def test_jts3_derived_hf_ceiling_drives_production_conductor_composition(tmp_pat
 
 
 def test_check_priors_carry_fc_for_the_measure_level_solve():
-    """#1825: CHECK's gain solve scopes each band's SNR requirement by whether
-    the band sits inside the crossover overlap window, so Fc has to reach the
-    CHECK analysis. It used to run on bare defaults."""
+    """The gain solve needs Fc: a band inside the crossover overlap has another SNR
+    requirement (#1825)."""
     fakes = FakeSeams()
     c = _conductor(fakes)
     _run_phase(c, 1, 1)
@@ -281,10 +260,8 @@ def test_check_priors_carry_fc_for_the_measure_level_solve():
 
 
 def test_check_pilot_delta_is_the_delta_measure_pilots_actually_use():
-    """#1825's pilot floor reserves `hi_seg.gain_db - lo_seg.gain_db` read off
-    the CHECK program — because that is what MEASURE's own leading pair will
-    drop its quiet side by (`SessionExcitation.pilot_gains` /
-    `PILOT_LEVEL_DELTA_DB`)."""
+    """CHECK reserves its pilot floor from its own delta, so MEASURE must drop its
+    quiet pilot by the same amount (#1825)."""
 
     fakes = FakeSeams()
     fakes.check = _check_analysis_with_solves
@@ -304,10 +281,7 @@ def test_check_pilot_delta_is_the_delta_measure_pilots_actually_use():
 
 
 def test_measure_program_keeps_solved_gains_per_role_and_identical_per_repeat():
-    """Constraint the drift estimator depends on: the CHECK solve moves each
-    ROLE's gain independently, but every repeat of a role stays bit-identical
-    (`program.build_measure_program`'s own promise) — per-ROLE differs,
-    per-REPEAT must not."""
+    """The drift estimator needs bit-identical repeats of one role."""
     fakes = FakeSeams()
     fakes.check = _check_analysis_with_solves
     c = _conductor(fakes)
@@ -325,14 +299,9 @@ def test_measure_program_keeps_solved_gains_per_role_and_identical_per_repeat():
     assert w_gains != t_gains
 
 
-# Layer-1a driver linearization (#1668 PR-C)
-
-
 @pytest.mark.parametrize("own_repeats,sibling_repeats", [(1, 4), (4, 1)], ids=["own", "sibling"])
 def test_compose_sigma_db_refuses_when_either_driver_is_under_the_paired_floor(own_repeats, sibling_repeats):
-    """An under-repeated SIBLING voids the pair's trust even though ``own``
-    alone clears the floor — this is the PAIRED gate, not a per-driver one —
-    and the fit refuses by its own code (ADR-0435)."""
+    """The floor holds for the pair, not per driver (ADR-0435)."""
     own = _resp_with_repeats("woofer", own_repeats)
     sibling = _resp_with_repeats("tweeter", sibling_repeats)
     with pytest.raises(EvidenceUnavailable) as refused:
@@ -343,7 +312,7 @@ def test_compose_sigma_db_refuses_when_either_driver_is_under_the_paired_floor(o
 
 
 def test_compose_sigma_db_returns_array_when_both_meet_threshold():
-    own = _resp_with_repeats("woofer", 2)  # 3 total, exactly at the gate
+    own = _resp_with_repeats("woofer", 2)  # 3 in all, just enough
     sibling = _resp_with_repeats("tweeter", 2)
     sigma = _compose_sigma_db(own, sibling, tier="reference", valid_band_hz=(150.0, 4000.0))
     assert sigma is not None
@@ -351,8 +320,7 @@ def test_compose_sigma_db_returns_array_when_both_meet_threshold():
 
 
 def test_compose_sigma_db_floors_at_the_tiers_own_tolerable_value():
-    """Identical repeats -> live sigma ~ 0 everywhere -> floored up to the
-    tier's own sigma_tolerable (consumer: 1.0 dB)."""
+    """Identical repeats have a sigma near 0; the consumer tier floors it at 1.0 dB."""
     own = _resp_with_repeats("woofer", 2)
     sibling = _resp_with_repeats("tweeter", 2)
     sigma = _compose_sigma_db(own, sibling, tier="consumer", valid_band_hz=(150.0, 4000.0))
@@ -362,12 +330,8 @@ def test_compose_sigma_db_floors_at_the_tiers_own_tolerable_value():
 
 
 def test_compose_sigma_db_floor_is_behaviorally_inert_on_repeatability_limit():
-    """The docstring's 'currently does nothing' claim, proven end-to-end:
-    repeatability_limit(floored_sigma) must equal repeatability_limit(
-    raw_live_sigma) bin-for-bin, because any live sigma <=
-    sigma_tolerable already saturates repeatability_limit's own
-    min(1, ...) at its ceiling — flooring a value already at/below the
-    floor changes nothing."""
+    """A sigma at or below the tolerable value already puts ``repeatability_limit`` at
+    its ceiling, so the floor cannot change the envelope."""
     from jasper.active_speaker.linearization_envelope import (
         compute_sigma_curve,
         repeatability_limit,
@@ -378,10 +342,10 @@ def test_compose_sigma_db_floor_is_behaviorally_inert_on_repeatability_limit():
     floored = _compose_sigma_db(own, sibling, tier="reference", valid_band_hz=(150.0, 4000.0))
     raw = compute_sigma_curve(own, valid_band_hz=(150.0, 4000.0))
     assert floored is not None and raw is not None
-    assert not np.allclose(floored, raw)  # the floor DID change the sigma values themselves...
+    assert not np.allclose(floored, raw)
     limit_floored = repeatability_limit(floored, tier="reference")
     limit_raw = repeatability_limit(raw, tier="reference")
-    np.testing.assert_allclose(limit_floored, limit_raw)  # ...but not the envelope term they feed
+    np.testing.assert_allclose(limit_floored, limit_raw)
 
 
 @pytest.mark.parametrize(

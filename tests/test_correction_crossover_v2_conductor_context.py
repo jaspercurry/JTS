@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Conductor inputs come from declared hardware and caps."""
-
 from __future__ import annotations
 
 from jasper.output import topology_store as output_topology_mod
@@ -75,7 +73,6 @@ def _status() -> dict[str, Any]:
 
 
 def _stub_draft(drivers) -> dict[str, Any]:
-    """A confirmed profile carrying each driver's protection, the same for every output of a role."""
     return {"driver_safety_profile": {"targets": [{
         "role": driver["role"], "target_fingerprint": driver["target_fingerprint"],
         "required_protection_filters": [{"kind": "lowpass" if driver["role"] == "woofer" else "highpass",
@@ -86,7 +83,7 @@ def _stub_draft(drivers) -> dict[str, Any]:
 
 def stereo_declaration(*, floors=(3000.0, 3000.0), caps=(-30.0, -30.0), sweeps=(6.0, 6.0),
                        woofer_tops=(8000.0, 8000.0)) -> tuple[OutputTopology, dict[str, Any], dict[str, Any]]:
-    """A two-sided two-way speaker: its topology, today's declaration and its status. Each pair is (left, right)."""
+    """Each pair is (left, right)."""
     topology = _active_topology("stereo", "active_2_way")
     research, inputs = current_research(topology, _driver_research(fc_hz=3600.0, tweeter_floor_hz=floors[1]))
     for driver in research["drivers"]:
@@ -102,9 +99,7 @@ def stereo_declaration(*, floors=(3000.0, 3000.0), caps=(-30.0, -30.0), sweeps=(
             {"active": True, "setup": {"status": "ready"}, "targets": {"drivers": active_driver_targets(topology)}})
 
 
-# The REAL derivation functions, stashed at import time BEFORE the autouse
-# stub below replaces the module attributes — the W6.5 context-caps test
-# restores them so the true resolver runs against a real profile.
+# Bound before the autouse stub below replaces them. Some tests put them back.
 _REAL_RESOLVE_PRESET = commission_wiring.resolve_commission_preset
 _REAL_LOAD_DESIGN_DRAFT = design_draft.load_design_draft
 _REAL_RESOLVE_CEILINGS = excitation_safety_plan_mod.resolve_driver_excitation_ceilings
@@ -113,40 +108,17 @@ _REAL_SWEEP_DURATION_LIMIT = excitation_safety_plan_mod.effective_sweep_duration
 
 @pytest.fixture(autouse=True)
 def _stub_non_topology_inputs(monkeypatch):
-    """Stub every conductor-context input EXCEPT topology/playback-device
-    resolution — the bug under test.
-    """
+    """Only the topology and the playback device stay real."""
     preset = epique_preset()
     monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
-    # Same rule as every stub here: this module tests the topology/playback-
-    # device seam, not the driver-safety contract. The profile does have to
-    # carry the confirmed per-role protection, because R15's session open
-    # resolves it (``confirmed_protection_sections``) before any capture — a
-    # bare ``{}`` refuses the session for a reason unrelated to this test. The
-    # resolver itself is covered in tests/test_active_speaker_branch_chain.py.
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: _stub_draft(_status()["targets"]["drivers"]))
-    # W6.11 landed a real crossover-preview ensure step at the top of
-    # resolve_conductor_context (before resolve_commission_preset runs). It reads
-    # real global state (load_output_topology, the on-disk design draft) that
-    # this module deliberately does not stub — stubbing it here (like
-    # resolve_commission_preset above) keeps this file focused on the ONE seam
-    # under test; the ensure step itself is covered in
-    # tests/test_correction_crossover_v2_endpoints.py.
+    # The real step reads the saved topology and draft of this machine.
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
-    # Same rule as the other stubs: this module tests the topology/playback-
-    # device seam, not the driver-safety contract. The session-open confirmation
-    # gate (issue #1821) is covered against the REAL evaluator in
-    # tests/test_crossover_v2_profile_not_confirmed.py; here the stub profile is
-    # a bare ``{}``, so without this the gate would refuse every case.
     monkeypatch.setattr(
         excitation_safety_plan_mod,
         "resolve_driver_excitation_ceilings",
         lambda safety_profile, fingerprint, **kw: (FrequencyBand(20.0, 20000.0), 90.0),
     )
-    # Same rule, duration half: this module tests the topology/playback-device
-    # seam, and the stub profile above carries no ``level_duration_limits`` for
-    # the real reader to answer from. The REAL reader runs in the two probes
-    # below that restore it, both of which supply a real confirmed profile.
     monkeypatch.setattr(
         excitation_safety_plan_mod,
         "effective_sweep_duration_limit_s",
@@ -160,13 +132,7 @@ def _patch_topology(monkeypatch, topology: OutputTopology) -> None:
     monkeypatch.setattr(output_topology_mod, "load_output_topology", lambda *a, **k: topology)
 
 
-# --------------------------------------------------------------------------- #
-# resolve_conductor_context — unit tests
-# --------------------------------------------------------------------------- #
-
-
 def _passive_status(topology: OutputTopology) -> dict[str, Any]:
-    """A subless passive box's status, from the PRODUCTION derivation."""
     return {
         "active": bool(crossover_speaker_groups(topology)),
         "targets": {"drivers": active_driver_targets(topology)},
@@ -175,20 +141,16 @@ def _passive_status(topology: OutputTopology) -> dict[str, Any]:
 
 @pytest.fixture
 def _passive_topology(monkeypatch) -> OutputTopology:
-    """The autouse stubs, re-pointed at a ``full_range_passive`` box."""
     topology = mono_output_topology(mode="full_range_passive")
     _patch_topology(monkeypatch, topology)
-    # The REAL resolver over the real topology: never the 2-way preset the
-    # autouse stub hands every other case here.
+    # Not the 2-way preset of the autouse stub.
     monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     return topology
 
 
 def test_a_subless_passive_speaker_opens_a_session(monkeypatch, _passive_topology):
-    """The gates that refused a passive box are answered by its shape."""
-    # A passive box compiles no crossover preview; asking for one would refuse a
-    # session it can serve.
+    # A passive box has no crossover preview, so asking for one would refuse it.
     monkeypatch.setattr(
         v2ctx, "ensure_crossover_preview_ready",
         lambda design_draft=None: pytest.fail("a passive topology must not need a crossover preview"),
@@ -206,8 +168,7 @@ def test_a_subless_passive_speaker_opens_a_session(monkeypatch, _passive_topolog
 
 @pytest.mark.parametrize("layout", ["stereo", "mono"])
 def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_path, layout):
-    """ADR-0485: nothing declared opens the session with the role's band, the protocol's sweep,
-    no protective filter and the class figure, full scale (ADR-0486)."""
+    """See ADR-0485 and ADR-0486."""
     topology = _full_range_stereo() if layout == "stereo" else mono_output_topology(mode="full_range_passive")
     monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "draft.json"))
@@ -262,9 +223,6 @@ def test_cardioid_opens_a_session(monkeypatch, layout):
 
 
 def test_resolves_real_playback_device_from_a_verified_topology(monkeypatch):
-    """A real, resolvable topology (DAC8x with an active outputd lane) must
-    produce a non-empty playback_device — the exact case that was refusing
-    unconditionally on hardware."""
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
     draft = {"status": "ready_for_review", "topology": topo.to_dict(),
@@ -285,7 +243,6 @@ def test_resolves_real_playback_device_from_a_verified_topology(monkeypatch):
 def test_a_stale_baseline_topology_opens_the_session_and_says_so(
     monkeypatch, caplog,
 ):
-    """Wave 7j: the topology-staleness block becomes a disclosure."""
     from jasper.active_speaker._common import BASELINE_TOPOLOGY_CHANGED
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
@@ -309,8 +266,7 @@ def test_a_stale_baseline_topology_opens_the_session_and_says_so(
 
 
 def test_refuses_when_the_layout_has_no_resolvable_playback_route(monkeypatch):
-    """An unrecognized DAC id resolves to MISSING_SOURCE (no playback route) —
-    the ONE case that should still raise the typed refusal."""
+    """An unknown DAC id has no playback route."""
     topo = _topology("generic_single_dac", 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
 
@@ -321,8 +277,6 @@ def test_refuses_when_the_layout_has_no_resolvable_playback_route(monkeypatch):
 
 
 def test_explicit_env_playback_device_is_honored(monkeypatch):
-    """The explicit-device escape hatch (JASPER_ACTIVE_SPEAKER_PLAYBACK_DEVICE,
-    e.g. lab/CI hardware) must still resolve through the same seam."""
     topo = _topology("generic_single_dac", 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
@@ -333,9 +287,7 @@ def test_explicit_env_playback_device_is_honored(monkeypatch):
 
 
 def test_driver_spacing_m_resolver_default_pins_todays_unknown_behavior(monkeypatch):
-    """#1864: with no declared spacing, the real resolver must return
-    ``None`` -- UNKNOWN, never the forced ``0.0`` this context field used to
-    hardcode regardless of any declaration."""
+    """Unknown spacing must be None, never 0.0."""
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
 
@@ -346,20 +298,10 @@ def test_driver_spacing_m_resolver_default_pins_todays_unknown_behavior(monkeypa
 
 
 def test_declared_driver_spacing_reaches_the_conductor_context(monkeypatch):
-    """#1864: a real design draft's declared ``manual_settings.driver_spacing_mm``
-    reaches ``context.driver_spacing_m`` in metres, and that value is exactly
-    what moves ``MeasurementGeometry.parallax_us()`` off zero in the expected
-    (positive) direction -- the parallax-correction plumbing was already live
-    (test_conductor_threads_geometry_and_result_to_analyze in
-    test_crossover_v2_conductor_baseline.py); this closes the other half,
-    that a REAL declaration is what feeds it, not a forced 0.0."""
     from jasper.audio_measurement.program_analysis import MeasurementGeometry
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
-    # Same confirmed-safety-profile shape the autouse stub hands every other
-    # case here (session-open confirmation gate, #1821) -- only manual_settings
-    # is new.
     draft = {
         "driver_safety_profile": {
             "targets": [
@@ -394,13 +336,7 @@ def test_declared_driver_spacing_reaches_the_conductor_context(monkeypatch):
 
 
 def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
-    """The W6.5 gate blocker probe: ``resolve_conductor_context`` must resolve
-    caps on the proven-HP path with the declaration's sensitivities — the
-    reviewer proved the derived ceiling was inert here (context caps
-    {tweeter: -65} vs admission caps {tweeter: -35} as the derivation stood
-    then, before the absolute hedge was retired 2026-08-20; composed CHECK
-    pilot -65.01).
-    """
+    """The driver caps that the session uses must equal the caps at admission."""
     from jasper.active_speaker.driver_safety import compute_driver_safety_profile
     from jasper.active_speaker.measurement import active_driver_targets
 
@@ -415,8 +351,7 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
             "sensitivity_db_2v83_1m": sensitivity,
             "hard_excitation_band_hz": [500, 20_000],
             "measurement_band_hz": [500, 10_000],
-            # #2603: the tweeter declares its low limit once, and its hard
-            # floor derives from it rather than sharing the woofer's 500 Hz.
+            # The tweeter's hard floor comes from this one declared limit.
             **({"recommended_highpass_hz": 1500} if role == "tweeter" else {}),
             "level_duration_limits": {
                 "max_effective_peak_dbfs": peak,
@@ -426,7 +361,7 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
             "cabinet": {"enclosure_kind": "sealed", "radiator_count": 1, **extra},
         }
 
-    # JTS3 shape: woofer cap -8; the tweeter declares no level limit.
+    # The JTS3 shape. The tweeter declares no level limit.
     settings = {
         "drivers": [
             _driver(
@@ -460,7 +395,6 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
     }
     draft = {"topology": topo.to_dict(), "driver_safety_profile": profile, "manual_settings": settings}
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: draft)
-    # Restore the REAL derivation functions over the autouse stubs.
     monkeypatch.setattr(
         excitation_safety_plan_mod,
         "resolve_driver_excitation_ceilings",
@@ -474,36 +408,23 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
 
     context = v2ctx.resolve_conductor_context(status)
 
-    # The derived {-8, -33.2}, not the pre-fix {-8, -65}. -33.2 is the
-    # sensitivity arithmetic outright (-8 less the 25.2 dB delta); the
-    # provisional -35 dBFS absolute hedge over it was retired 2026-08-20.
+    # -8 dBFS less the 25.2 dB difference in sensitivity.
     assert context.driver_caps_dbfs == {
         "woofer": -8.0,
         "tweeter": pytest.approx(-33.2),
     }
-    # Probe: context caps == admission caps, per role, from the same inputs.
     for role, fingerprint in targets.items():
         _band, admission_cap = _REAL_RESOLVE_CEILINGS(
             profile,
             fingerprint,
         )
         assert context.driver_caps_dbfs[role] == pytest.approx(admission_cap)
-    # Flat-linearization plan PR-4: the tweeter's confirmed measurement_band_hz
-    # resolves onto the context — the field resolve_driver_excitation_ceilings
-    # reads and validates internally but does not return.
-    #
-    # Its LOWER edge is 1500, not the 500 this fixture types, because #2603
-    # clamps the analysis window up into the allowed band: a window cannot
-    # honestly extend below the frequency the driver may not be excited under.
-    # The upper edge is untouched — that half is still a declared fact.
+    # Declared as 500 Hz, but the window may not go below the frequency at which
+    # the driver may not be driven.
     assert context.measurement_band_hz_by_role["tweeter"] == (1500.0, 10_000.0)
-    # The DURATION half of the same one-derivation-two-consumers probe
-    # (#2921): the MEASURE composer must be HANDED the very number the
-    # admission gate will compare its sweeps against, never re-derive one.
-    # This fixture declares 6 s for both drivers while the code-side table
-    # gives the woofer 12 s and the tweeter 4 s, so the two roles resolve from
-    # OPPOSITE halves of the min -- a restatement that dropped either half
-    # would show up on one of them.
+    # The composer must get the number that admission compares against. Both
+    # drivers declare 6 s; the code allows 12 s and 4 s, so each side of the min
+    # decides one role.
     from jasper.active_speaker.excitation_safety_plan import (
         effective_sweep_duration_limit_s,
     )
@@ -519,12 +440,7 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
 
 
 def test_a_role_with_no_resolvable_measurement_band_is_simply_absent(monkeypatch):
-    """The autouse stub's design draft has no ``targets`` list at all
-    (``{"driver_safety_profile": {}}``), so the REAL
-    ``resolve_driver_measurement_band_hz`` this context resolves through
-    cannot find a target record — this is a declared-metadata GAP, never a
-    reason to refuse the whole measurement session (see
-    ``resolve_conductor_context``'s own comment at the call site)."""
+    """A missing band is a gap in the declared data, not a reason to refuse the session."""
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
 
@@ -534,10 +450,8 @@ def test_a_role_with_no_resolvable_measurement_band_is_simply_absent(monkeypatch
 
 
 def test_a_declared_pad_and_diameter_reach_the_conductor_context(monkeypatch):
-    """The real resolvers against a real confirmed safety profile and the JTS3
-    declaration shape: the tweeter's cap derives from its PAD-FOLDED effective
-    sensitivity, not the naked one, and each declared diameter arrives keyed
-    by its measurement target (ADR-0384)."""
+    """The tweeter's cap comes from its sensitivity with the pad included. Each
+    diameter is keyed by its measurement target (ADR-0384)."""
     from jasper.active_speaker.driver_safety import compute_driver_safety_profile
     from jasper.active_speaker.measurement import active_driver_targets
 
@@ -552,8 +466,6 @@ def test_a_declared_pad_and_diameter_reach_the_conductor_context(monkeypatch):
             "radiating_diameter_mm": diameter,
             "hard_excitation_band_hz": [500, 20_000],
             "measurement_band_hz": [500, 10_000],
-            # #2603: the tweeter declares its low limit once, and its hard
-            # floor derives from it rather than sharing the woofer's 500 Hz.
             **({"recommended_highpass_hz": 1500} if role == "tweeter" else {}),
             "level_duration_limits": {
                 "max_effective_peak_dbfs": peak,
@@ -610,14 +522,8 @@ def test_a_declared_pad_and_diameter_reach_the_conductor_context(monkeypatch):
     context = v2ctx.resolve_conductor_context(status)
 
     assert context.radiating_diameter_mm_by_target == {"woofer": 132, "tweeter": 25}
-    # 108.5 naked minus the declared -14.4 dB pad = 94.1 effective, not 108.5:
-    # the woofer's -8 less a 10.8 dB delta.
+    # 108.5 less the 14.4 dB pad is 94.1, which is 10.8 dB over the woofer. So -8 - 10.8.
     assert context.driver_caps_dbfs["tweeter"] == pytest.approx(-18.8)
-
-
-# --------------------------------------------------------------------------- #
-# endpoint-level: the real resolver actually runs behind prepare_v2_session
-# --------------------------------------------------------------------------- #
 
 
 @pytest.fixture(autouse=True)
@@ -637,8 +543,7 @@ def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch
     monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
-    # The subject is the CONTEXT resolver, so the mic is named rather than
-    # probed: no machine running this suite has one plugged in.
+    # No machine that runs this suite has a microphone.
     monkeypatch.setattr(
         v2host, "_resolve_prepare_wired_mic", fake_measurement_mic,
     )
@@ -654,8 +559,7 @@ def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch
 
 
 def test_a_run_needs_no_saved_level(monkeypatch):
-    """With no saved level on the box, the context resolves every driver's cap
-    from the declarations alone: a run finds its own fader (ADR-0403 §4-§5)."""
+    """See ADR-0403 §4-§5."""
     topology = _topology(HIFIBERRY_DAC8X.id, 8)
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
 
@@ -684,14 +588,14 @@ def _lr4(fc_hz: float) -> list[dict[str, Any]]:
     ({"woofer_tops": (6000.0, 8000.0)}, "woofer", "band", "Hz", [20.0, 6000.0], [20.0, 8000.0]),
     ({"caps": (-40.0, -30.0)}, "tweeter", "cap", "dBFS", -40.0, -30.0),
     ({"caps": (-30.0, -40.0)}, "tweeter", "cap", "dBFS", -30.0, -40.0),
-    # The session reads min(declared, the code's 4 s): 2 s and 6 s are read as 2 and 4.
+    # The session uses min(declared, the code's 4 s).
     ({"sweeps": (2.0, 6.0)}, "tweeter", "sweep_duration_limit", "s", 2.0, 4.0),
     ({"sweeps": (6.0, 2.0)}, "tweeter", "sweep_duration_limit", "s", 4.0, 2.0),
 ])
 def test_a_role_whose_outputs_differ_in_a_protection_number_opens_no_session(
     monkeypatch, declared, role, number, unit, left, right,
 ):
-    """ADR-0477: either side the stricter, the session refuses with the number each output gives it."""
+    """See ADR-0477."""
     with pytest.raises(CrossoverV2Refused) as refused:
         _open_with_real_readers(monkeypatch, *stereo_declaration(**declared))
 
@@ -701,7 +605,7 @@ def test_a_role_whose_outputs_differ_in_a_protection_number_opens_no_session(
 
 
 def test_outputs_whose_typed_limits_differ_but_read_the_same_open_as_equal_ones(monkeypatch):
-    """6 s and 8 s are both read as the code's 4 s: the context is the one equal outputs make."""
+    """The code reads 6 s and 8 s both as 4 s."""
     unequal = _open_with_real_readers(monkeypatch, *stereo_declaration(sweeps=(6.0, 8.0)))
     equal = _open_with_real_readers(monkeypatch, *stereo_declaration())
 
@@ -726,8 +630,7 @@ def test_every_output_of_a_role_is_judged_not_the_first_and_last_alone(monkeypat
 
 
 def test_the_session_map_of_a_two_sided_speaker_admits_a_whole_speaker_take(monkeypatch, tmp_path):
-    """ADR-0478: the map this function makes (one entry per role) and the play-time
-    admission of a take that plays the whole speaker meet; each output is judged."""
+    """See ADR-0478."""
     monkeypatch.setattr(commission_wiring, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     topology, view, status = stereo_declaration()
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", build_crossover_preview)
