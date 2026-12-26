@@ -941,8 +941,6 @@ def test_recover_on_a_deferral_reports_no_recovery(monkeypatch):
 
 
 def test_the_recovery_deferred_value_tracks_the_enum():
-    """v2volume imports the plan only for type checks, so it holds a copy of the
-    value."""
     from jasper.active_speaker.session_volume_plan import (
         SessionVolumeRestoreResult,
     )

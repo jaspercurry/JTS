@@ -795,8 +795,8 @@ def test_cross_user_ipc_socket_contract(unit, path):
 
 
 # More than one of these daemons writes the same files in /var/lib/jasper. With
-# the default umask (0644) the second writer fails with "attempt to write a
-# readonly database".
+# the default umask those files are 0644, and the second writer fails with
+# "attempt to write a readonly database".
 _SHARED_STATE_WRITERS = {
     "jasper-voice": TIER_A["jasper-voice"],
     "jasper-mux": TIER_A["jasper-mux"],

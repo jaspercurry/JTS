@@ -419,8 +419,8 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
             fingerprint,
         )
         assert context.driver_caps_dbfs[role] == pytest.approx(admission_cap)
-    # Declared as 500 Hz, but the window may not go below the frequency at which
-    # the driver may not be driven.
+    # Declared as 500 Hz, but the window may not go below the lowest frequency at
+    # which the driver may be driven.
     assert context.measurement_band_hz_by_role["tweeter"] == (1500.0, 10_000.0)
     # The composer must get the number that admission compares against. Both
     # drivers declare 6 s; the code allows 12 s and 4 s, so each side of the min

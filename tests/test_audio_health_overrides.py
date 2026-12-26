@@ -227,7 +227,7 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
         outputd_probe=lambda: None,
         mux_probe=lambda: {"sources": {}},
         route_probe=_route,
-        # The other two probes stay real.
+        # output_hardware_probe and output_topology_probe stay real.
         time_fn=lambda: 1000.0,
     )
 

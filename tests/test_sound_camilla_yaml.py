@@ -250,8 +250,8 @@ def test_room_peqs_right_empty_bakes_flat_right_room_segment():
 
 
 # A room BOOST can clip above full scale. The emitter lowers the whole signal by
-# the netted peak of the room chain plus a 1.0 dB margin (ADR-0399).
-# nothing and the config stays byte-identical.
+# the netted peak of the room chain plus a 1.0 dB margin (ADR-0399). Cuts alone
+# never go above unity, so they emit nothing.
 def test_cuts_only_room_correction_emits_no_headroom():
     profile = SoundProfile(enabled=False, curve_id="bk", simple_eq=SimpleEq())
     yaml = emit_sound_config(

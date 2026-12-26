@@ -569,7 +569,8 @@ FANIN_RESTART = [
     "reset-failed jasper-fanin.service",
     "--no-block restart jasper-fanin.service",
 ]
-# --no-block prevents a deadlock: the coupling pass starts this unit and waits.
+# --no-block prevents a deadlock: the coupling pass starts the hardware reconciler
+# and waits for it.
 KICK = ["--no-block start jasper-fanin-coupling-auto.service"]
 DAC_CHANGED = [
     *PIN_RESTART,
@@ -713,7 +714,8 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
         # A stale floor is dropped, not left as `=''`: outputd.env loads after
         # jasper.env, so an empty key would hide an operator value.
         pytest.param("", None, {"initial_outputd_env": _STALE_FLOOR_TEXT}, {}, id="no-dac"),
-        # Two dongles are two DACs, and outputd cannot open that sink.
+        # Two dongles are two DACs: the record is partial, and outputd gets the
+        # parked sink, never one that it cannot open.
         pytest.param(DUAL_APPLE_LISTING, _dual_apple_cards, {}, {
             "status": "partial", "blockers": "multiple_registered_output_dacs"}, id="two-dongles"),
         pytest.param(APPLE_LISTING, _solo_layout, {}, {"mode": ("single_alsa", None, None, PASSIVE)},
@@ -790,7 +792,8 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
         pytest.param(APPLE_LISTING, None, {
             **_LIVE_APPLE, "initial_outputd_env": _env_text(_without(_lane("S24_3LE"), "DAC_BUFFER_FRAMES"))},
                      {"renders": 0, "calls": OUTPUTD_CHANGED}, id="floor-changed-alone"),
-        # See ADR-0409.
+        # Fan-in restarts and voice does not. outputd gets a plain start, which does
+        # not reset its start count (ADR-0409).
         pytest.param(APPLE_LISTING, None, {
             "initial_env": _APPLE_ENV + _ROUTE_ENV, "initial_asound": _sink("A"),
             "initial_outputd_env": _env_text(_lane("S24_3LE")),

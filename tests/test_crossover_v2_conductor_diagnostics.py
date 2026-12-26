@@ -75,8 +75,7 @@ def _profiled_conductor(*, woofer_peak: float, tweeter_peak: float):
 
 @pytest.mark.parametrize(
     "woofer_peak,tweeter_peak",
-    # A real tweeter cap of -65 dBFS. A profile cannot confirm a tweeter cap above code
-    # policy, such as -8.
+    # Declared peak caps in dBFS, with the tweeter's far below the woofer's.
     [(0.0, -65.0), (-8.0, -65.0)],
 )
 def test_composed_programs_admit_at_shaped_caps(tmp_path, woofer_peak, tweeter_peak):

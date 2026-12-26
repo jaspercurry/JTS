@@ -212,8 +212,8 @@ def test_page_type_stays_on_the_ladder(path: Path):
 
 
 def test_off_ladder_held_table_has_no_dead_keys():
-    """No test reads a key that matches no source, so a renamed page would keep its
-    stray sizes for good."""
+    """No test reads a key that matches no source, so a dead entry would stay in the
+    table for good."""
     sources = {str(p.relative_to(ROOT)) for p in _focus_ring_css_sources()}
     assert set(OFF_LADDER_HELD) <= sources
 
@@ -229,8 +229,9 @@ def test_type_ladder_guard_actually_catches_a_new_off_ladder_value():
     assert _off_ladder_sizes("a { font-size: 0.92rem; }") == {"0.92rem"}
 
 
-# A page is a module that calls canonical_page() itself. A router or a helper has no
-# shell.
+# Guards a recurrence: the /balance/ and /sync/ page shells (both deleted) had no
+# .app-header. A page is a module that calls canonical_page() itself; a router or a
+# helper has no shell.
 _PAGE_SHELL_MODULES = tuple(
     p for p in (
         sorted((ROOT / "jasper" / "web").glob("*_setup.py"))

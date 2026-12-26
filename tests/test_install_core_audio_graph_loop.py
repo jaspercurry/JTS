@@ -26,7 +26,6 @@ _REAL_MV = shutil.which("mv") or "/bin/mv"
 
 # Refuse every `rm` outside the temp root: the fragment has absolute paths, and
 # the suite also runs on hosts that ran install.sh.
-# executed) rather than silently allowed through.
 _RM_ESCAPE_GUARD_SHIM = """\
 rm() {{
   local arg

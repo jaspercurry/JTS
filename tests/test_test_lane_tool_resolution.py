@@ -261,7 +261,8 @@ def test_fatal_headline_survives_tail_truncation(
             (),
         ),
         (
-            # A test selects by the script's name, or by a helper that names it.
+            # Selects the tests that name the script, and the tests that import a
+            # helper that names it.
             "scripts/widget.sh",
             ("tests/test_basename.py", "tests/test_via_helper.py"),
             {
@@ -622,7 +623,7 @@ def _emit_verdict(status: int, *, preamble: str = "") -> subprocess.CompletedPro
 
 
 def test_lane_emit_verdict_names_the_signal_when_the_status_is_honest() -> None:
-    """The lanes return 128+N when signal N ends them."""
+    """A status of 128+N names signal N, and this check comes before all others."""
     result = _emit_verdict(
         143, preamble="_lane_finished=true\n_lane_summary_seen=1\n_lane_passed_total=7"
     )
