@@ -49,7 +49,8 @@ uv run --with pre-commit pre-commit run --all-files
 ```
 
 The hooks mirror the low-noise CI gates contributors most often trip:
-Ruff for Python and `node --check` for the static wizard modules.
+Ruff for Python and `node --check` for the static wizard modules. The Ruff
+hook runs `.venv/bin/ruff`, so a linked worktree needs its own synced `.venv`.
 
 If you'd rather not install a new tool, stock pip + venv works too —
 just make sure your python is 3.13 — the deployed and CI-tested

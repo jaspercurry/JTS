@@ -6,7 +6,7 @@ repos:
       - id: ruff-check
         name: ruff check
         # The git hook runs without the venv on PATH.
-        entry: uv run --no-sync ruff check --force-exclude
+        entry: .venv/bin/ruff check --force-exclude
         language: system
         types: [python]
       - id: node-check-static-js
