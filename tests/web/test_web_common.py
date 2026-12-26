@@ -144,10 +144,6 @@ def test_read_json_object_maps_decoder_failure(monkeypatch, failure):
             max_bytes=64,
         )
     assert exc_info.value.code == "invalid_json"
-    parsed, error = _common.read_json_body(
-        _json_request(b"{}", content_length="2"), max_bytes=64,
-    )
-    assert parsed is None and error
 
 
 def test_read_json_object_requires_positive_cap():

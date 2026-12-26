@@ -76,7 +76,7 @@ from ..control.service_restart import (
 )
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
 from jasper.platform.atomic_io import locked_transform_env_file
-from jasper.platform.http_json import JsonBodyError, Refused, answer_json, read_json_object
+from jasper.platform.http_json import Refused, answer_json, read_json_object
 from jasper.platform.log_event import log_event
 from ..grouping import config as grouping_config, effective_role
 from jasper.platform.secret_redaction import redact_secrets
@@ -192,31 +192,6 @@ def close_awaitable(awaitable: Any) -> None:
 # hit on the socket, where a bogus Content-Length must not allocate an unbounded
 # read.
 MAX_FORM_BODY_BYTES = 1024 * 1024
-
-
-_JSON_BODY_ERRORS = {
-    "invalid_content_length": "invalid Content-Length",
-    "negative_content_length": "invalid body length",
-    "body_too_large": "invalid body length",
-    "non_object": "body must be a JSON object",
-    "incomplete_body": "incomplete body",
-}
-
-
-def read_json_body(
-    handler: BaseHTTPRequestHandler,
-    *,
-    max_bytes: int,
-) -> tuple[dict[str, Any] | None, str | None]:
-    """Wrap :func:`read_json_object` as `(parsed, error)`; exactly one is None."""
-    try:
-        return read_json_object(handler, max_bytes=max_bytes), None
-    except JsonBodyError as exc:
-        fallback = (
-            f"invalid JSON body: {exc.__cause__}"
-            if exc.__cause__ else "invalid JSON body"
-        )
-        return None, _JSON_BODY_ERRORS.get(exc.code, fallback)
 
 
 # An OAuth provider returns the single-use authorization code as `?code=…` on
@@ -742,10 +717,7 @@ class WizardHandler(BaseHTTPRequestHandler):
         )
 
     def _read_json(self) -> dict[str, Any]:
-        parsed, err = read_json_body(self, max_bytes=self.max_json_bytes)
-        if parsed is None:
-            raise Refused(err or "")
-        return parsed
+        return read_json_object(self, max_bytes=self.max_json_bytes)
 
 
 def begin_request(handler: BaseHTTPRequestHandler) -> dict[str, Any]:

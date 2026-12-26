@@ -27,7 +27,7 @@ from jasper.active_speaker.rear.audition import (
     AuditionRefused, REFUSE_LOAD, REFUSE_RESTORE, set_compare_state, start_web_audition_holder,
 )
 from jasper.platform.systemd import no_hold
-from jasper.platform.http_json import JsonAnswer, read_json_object
+from jasper.platform.http_json import JsonAnswer
 from jasper.platform.log_event import log_event
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.sound.profile import (
@@ -484,8 +484,6 @@ def _make_handler(
         get_routes = _GET_ROUTES
         post_routes = _POST_ROUTES
         post_run = _run_post_route
-
-        def _read_json(self) -> dict[str, Any]:
-            return read_json_object(self, max_bytes=MAX_JSON_BYTES)
+        max_json_bytes = MAX_JSON_BYTES
 
     return Handler
