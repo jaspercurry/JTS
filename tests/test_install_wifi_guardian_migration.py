@@ -16,7 +16,7 @@ from jasper.net.wifi_guardian_persistence import WifiStash, read_stash, write_st
 from tests.install_surface import INSTALL_LIB_DIR, REPO
 from tests.shell_runner import run_bash
 
-_PSK = "install-time-psk"
+_PSK = r"blue:horse\42"
 _HOME = WifiStash("Home:2.4G", _PSK, "wpa-psk")
 _WIZARD = WifiStash("WizardNet", "wizardpsk", "sae")
 _HARDEN = [
@@ -64,7 +64,8 @@ def test_the_install_hardens_and_stashes_the_active_wifi(
 case "$*" in
     *" --active") echo {shlex.quote(active)} ;;
     "-s "*"connection show Home:2.4G")
-        printf '%s\\n' '802-11-wireless.ssid:Home\\:2.4G' \\
+        # Unlike a row of a list, a single profile has no escapes.
+        printf '%s\\n' '802-11-wireless.ssid:Home:2.4G' \\
             '802-11-wireless-security.psk:{_PSK}' \\
             '802-11-wireless-security.key-mgmt:{key_mgmt}' ;;
     *) echo "$*" >>{shlex.quote(str(calls))} ;;
@@ -89,4 +90,4 @@ esac
     assert read_stash(stash) == after
     if after is not None:
         assert stash.stat().st_mode & 0o777 == 0o600
-    assert _PSK not in result.stdout + result.stderr
+    assert "horse" not in result.stdout + result.stderr

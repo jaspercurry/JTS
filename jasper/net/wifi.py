@@ -188,7 +188,10 @@ def _profile_fields(
     """The given fields of a saved connection profile; {} when nmcli fails.
 
     ``secrets`` adds ``nmcli -s``, which root, or jasper-web through its polkit
-    grant, needs to read the PSK. Without it no PSK reaches this process."""
+    grant, needs to read the PSK. Without it no PSK reaches this process.
+
+    nmcli prints a single profile in multiline mode, where ``-t`` escapes nothing: a value
+    is all of the line after the first ``:``."""
     proc = _run_nmcli(
         ["nmcli", *(["-s"] if secrets else []), "-t", "-f", ",".join(fields),
          "connection", "show", profile_name],
@@ -196,8 +199,8 @@ def _profile_fields(
     )
     if proc.returncode != 0:
         return {}
-    rows = map(_parse_terse, proc.stdout.splitlines())
-    return {row[0]: row[1] for row in rows if len(row) >= 2}
+    rows = (line.partition(":") for line in proc.stdout.splitlines())
+    return {field: value for field, colon, value in rows if colon}
 
 
 def _radio_on() -> bool:
