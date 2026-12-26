@@ -250,10 +250,16 @@ function cardioidLine() {
     : `To turn it on, ${typeSizes} Then use “Save to speaker”.`);
 }
 
+// The two sides of a pair share a crossover: each line shows once.
+function crossoverLines() {
+  return new Set(view.base_preview.crossovers.flatMap(c => [
+    `${(c.between_roles || []).join(' / ')}: ${c.proposed_frequency_hz ?? '—'} Hz`,
+    ...c.issues.filter(issue => issue.code !== 'crossover_candidate_low_confidence').map(issue => issue.message)]));
+}
+
 function baseSummary() {
   return h('div', {},
-    view.base_preview.crossovers.map(c => h('p', {},
-      `${(c.between_roles || []).join(' / ')}: ${c.proposed_frequency_hz ?? '—'} Hz`)),
+    [...crossoverLines()].map(line => h('p', {}, line)),
     view.base_preview.trims.map(trim => h('p', {}, `${trim.role}: ${trim.gain_db} dB · ${trim.source}`)),
     view.stage === 'apply' && view.cardioid && h('p', {}, cardioidLine()));
 }

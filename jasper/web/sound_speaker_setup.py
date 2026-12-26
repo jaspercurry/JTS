@@ -224,9 +224,13 @@ def load_setup_view() -> SpeakerSetupView:
         prompt = build_driver_research_prompt(context)
     drivers = preview.get("drivers") or {}
     gains, provenance, _, _ = declared_driver_gains(tuple(drivers), drivers)
+    crossovers = [crossover for group in preview.get("groups", []) for crossover in group["crossovers"]]
     issues = refused or [
         *(coordinator["review"]["issues"] if stage == "apply" else ()),
         *(_run_refusals(topology) if stage in ("apply", "tune") else ())]
+    if any(crossover["status"] == "blocked" for crossover in crossovers):
+        # The page shows the crossover's own issue, which says what is missing.
+        issues = [entry for entry in issues if entry["code"] != "crossover_preview_not_ready"]
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
@@ -235,7 +239,7 @@ def load_setup_view() -> SpeakerSetupView:
                   "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
                   "enclosures": [{"value": kind, "label": _label(kind)} for kind in sorted(SUPPORTED_ENCLOSURE_KINDS)],
                   "pads": [{"value": kind, "label": "No resistor or L-pad" if kind == "none" else _label(kind)} for kind in PAD_KINDS]},
-        "base_preview": {"crossovers": [crossover for group in preview.get("groups", []) for crossover in group["crossovers"]],
+        "base_preview": {"crossovers": crossovers,
                          "trims": [{"role": role, "gain_db": gain, "source": "Custom" if provenance.get(role) == "operator_pinned" else "Estimated"}
                                    for role, gain in gains.items()]},
         "applied": {**applied, "layers": layers}, "next_action": {"id": action[0], "label": action[1]},

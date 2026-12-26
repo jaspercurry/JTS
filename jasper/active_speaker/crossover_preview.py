@@ -148,7 +148,7 @@ def _build_crossover(
             _issue(
                 "blocker",
                 "lower_driver_research_missing",
-                f"missing driver research for {lower_role}",
+                f'The {lower_role} has no values. Load its research, or type them in "2. Driver details".',
             )
         )
     if upper_driver is None:
@@ -156,7 +156,7 @@ def _build_crossover(
             _issue(
                 "blocker",
                 "upper_driver_research_missing",
-                f"missing driver research for {upper_role}",
+                f'The {upper_role} has no values. Load its research, or type them in "2. Driver details".',
             )
         )
 
@@ -169,7 +169,8 @@ def _build_crossover(
             _issue(
                 "blocker",
                 "crossover_candidate_missing",
-                f"missing crossover candidate for {lower_role}/{upper_role}",
+                f"The research gave no crossover for {lower_role} / {upper_role}. "
+                "Ask the research assistant for one, then paste the result again.",
             )
         )
     elif candidate_frequency is None:
@@ -177,7 +178,8 @@ def _build_crossover(
             _issue(
                 "blocker",
                 "crossover_candidate_frequency_missing",
-                f"crossover candidate for {lower_role}/{upper_role} is missing frequency_hz",
+                f"The crossover for {lower_role} / {upper_role} has no frequency. "
+                "Ask the research assistant for one, then paste the result again.",
             )
         )
 
@@ -197,12 +199,8 @@ def _build_crossover(
             _issue(
                 "warning",
                 "crossover_below_declared_protection_floor",
-                (
-                    f"{upper_role} declares a protective high-pass floor of "
-                    f"{format_protection_hz(protection_floor)}; crossing at "
-                    f"{format_protection_hz(proposed_frequency)} sits below it "
-                    "and applying this design will be refused"
-                ),
+                f"This crossover of {format_protection_hz(proposed_frequency)} is below the {upper_role}'s minimum "
+                f"crossover of {format_protection_hz(protection_floor)}, so the speaker will refuse it.",
             )
         )
     # Disclose, never refuse (#2603): a declared low limit BELOW its style's class default is legal and wins. Never
@@ -224,13 +222,9 @@ def _build_crossover(
             _issue(
                 "warning",
                 "low_limit_below_style_default",
-                (
-                    f"{upper_role} declares a minimum crossover of "
-                    f"{format_protection_hz(upper_limit.frequency_hz)}, below the "
-                    f"{format_protection_hz(style_default_hz)} default for its "
-                    "driver type; confirm this is the manufacturer's published "
-                    "figure"
-                ),
+                f"The {upper_role}'s minimum crossover of {format_protection_hz(upper_limit.frequency_hz)} is below "
+                f"the {format_protection_hz(style_default_hz)} default for its type. "
+                "Check that it is the maker's published figure.",
             )
         )
     ceiling = _range_ceiling(lower_driver)
@@ -239,7 +233,7 @@ def _build_crossover(
             _issue(
                 "warning",
                 "crossover_frequency_above_lower_driver_range",
-                f"{lower_role} research only claims usable response to {round(ceiling)} Hz",
+                f"This crossover is above the {lower_role}'s usable range, which ends at {round(ceiling)} Hz.",
             )
         )
 
@@ -250,8 +244,8 @@ def _build_crossover(
             _issue(
                 "warning",
                 "tweeter_slope_below_recommended_floor",
-                "tweeter crossover slope is below the conservative "
-                f"{PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE:g} dB/octave floor",
+                "The crossover slope is below the "
+                f"{PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE:g} dB per octave recommended for a tweeter.",
             )
         )
     confidence = str((candidate or {}).get("confidence") or "unknown")
