@@ -649,14 +649,7 @@ def ring_roleful_unattended_ready() -> tuple[bool, str]:
         return True, "topology is not roleful"
 
     stale_detail = ""
-    try:
-        applied = load_applied_baseline_profile_state()
-    except (CandidateBankRefusal, OSError, ValueError) as exc:
-        applied = None
-        stale_detail = (
-            f"the applied active-speaker record could not be read "
-            f"({type(exc).__name__})"
-        )
+    applied = load_applied_baseline_profile_state()
     if applied is not None:
         try:
             if (applied.get("recomposition_snapshot") or {}).get("topology_id") != topology.topology_id:
