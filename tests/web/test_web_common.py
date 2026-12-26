@@ -544,7 +544,7 @@ def test_voice_restart_reports_its_decision(monkeypatch, provider, parked, reaso
         assert options["verb"] == "restart" and options["no_block"] is True
 
 
-@pytest.mark.parametrize("refused", [False, True])
+@pytest.mark.parametrize("refused", [None, "jasper-voice", "jasper-mux"])
 @pytest.mark.parametrize(("provider", "parked", "voice"), [
     ("openai", False, True), ("", False, False), ("openai", True, False),
 ])
@@ -555,8 +555,9 @@ def test_a_save_restarts_voice_only_where_voice_may_run(
     sent: list[str] = []
 
     def manage(*units, **_kwargs):
-        sent.extend(units)
-        return {"ok": not (refused and "jasper-mux" in units[-1])}
+        names = [unit.removesuffix(".service") for unit in units]
+        sent.extend(names)
+        return {"ok": refused not in names}
 
     async def set_alias(_name):
         return None
@@ -571,15 +572,16 @@ def test_a_save_restarts_voice_only_where_voice_may_run(
     monkeypatch.setattr(speaker_setup.bluetooth_adapter, "set_alias", set_alias)
     monkeypatch.setattr(speaker_setup, "kick_source_reconcile", lambda **_kwargs: {"ok": True})
 
+    voice_outcome = RestartOutcome.RAN if voice else RestartOutcome.SKIPPED
     if page == "spotify":
-        landed = spotify_setup._restart_spotify_consumers() is not RestartOutcome.REFUSED
+        assert spotify_setup._restart_spotify_consumers() is (
+            RestartOutcome.REFUSED if refused in sent else voice_outcome
+        )
     else:
-        landed = speaker_setup._apply_name("Kitchen")
+        assert speaker_setup._apply_name("Kitchen") is (refused not in sent)
 
-    names = [unit.removesuffix(".service") for unit in sent]
-    assert ("jasper-voice" in names) is voice
-    assert names[-2:] == ["jasper-control", "jasper-mux"]
-    assert landed is not refused
+    assert ("jasper-voice" in sent) is voice
+    assert sent[-2:] == ["jasper-control", "jasper-mux"]
 
 
 def test_canonical_page_links_shared_stylesheet_with_cache_bust():

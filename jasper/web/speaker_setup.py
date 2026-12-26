@@ -474,7 +474,7 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         if not _apply_name(saved):
             return Flash(
                 f'Saved the name "{saved}", but some services could '
-                "not restart. Try again or check System status.",
+                "not restart. Reboot the speaker from the System page.",
                 "danger",
             )
         return Flash(f'Saved. Speaker renamed to "{saved}". Services restarting.')
