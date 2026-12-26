@@ -43,7 +43,7 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-aec-commission.service`](../deploy/systemd/jasper-aec-commission.service) | on demand | Re-measure chip-AEC alignment (audible) |
 | [`jasper-aec-init.service`](../deploy/systemd/jasper-aec-init.service) | boot; `OnFailure=` aec-reconcile | Restore chip-AEC alignment, silent |
 | [`jasper-aec-reconcile.service`](../deploy/systemd/jasper-aec-reconcile.service) | boot; udev, sound control add or remove | Reconcile mic and chip-AEC state |
-| [`jasper-audio-hardware-reconcile.service`](../deploy/systemd/jasper-audio-hardware-reconcile.service) | boot; udev, sound control change | Reconcile the output DAC role |
+| [`jasper-audio-hardware-reconcile.service`](../deploy/systemd/jasper-audio-hardware-reconcile.service) | boot; udev, sound card add, change or remove | Reconcile the output DAC role |
 | [`jasper-bootloop-guard.service`](../deploy/systemd/jasper-bootloop-guard.service) | boot | Disarm reboot-on-limit in a boot loop |
 | [`jasper-dac-init.service`](../deploy/systemd/jasper-dac-init.service) | boot | Pin the DAC mixer controls |
 | [`jasper-doctor-json.service`](../deploy/systemd/jasper-doctor-json.service) | on demand | Write doctor JSON for the dashboard |

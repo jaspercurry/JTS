@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jasper.audio_hardware.reconcile_common import _Abort, _ensure_dir, _log_token
+from jasper.camilla import topology_gate_state
 
 if TYPE_CHECKING:
     from jasper.audio_hardware.reconcile import Pass
@@ -232,6 +233,9 @@ def converge_runtime_graph(run: Pass) -> bool:
             ),
         )
         return False
+    # jasper-recover leaves CamillaDSP stopped while a refusal stands. This proof ends
+    # the refusal; the gate reads the stamps again at each start.
+    topology_gate_state.state_path().unlink(missing_ok=True)
     run.log(
         "runtime_graph",
         result="ok",

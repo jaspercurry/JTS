@@ -104,10 +104,14 @@ def gate_role_services(run: Pass) -> None:
 
 
 def park_output_audio(run: Pass) -> None:
+    # Voice only on a full box, where the AEC reconcile starts it again. Elsewhere
+    # jasper-accessory-reconcile owns it, and no DAC event starts that (ADR-0217).
+    full = install_profile(run.install_profile_file) == "full"
+    units = (VOICE_UNIT, OUTPUTD_UNIT) if full else (OUTPUTD_UNIT,)
     # Blocking, in one transaction, so the reset finds both stopped and the
     # sweep leaves them off: voice's TimeoutStopSec=14s bounds it (outputd's is
     # 5s), inside this unit's TimeoutStartSec=50s.
-    stop_for_change(VOICE_UNIT, OUTPUTD_UNIT, timeout=None, executable=run.systemctl)
+    stop_for_change(*units, timeout=None, executable=run.systemctl)
     run.log(
         "output_parked",
         output_dac_id=run.output_dac_id,
@@ -184,7 +188,10 @@ def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> 
     --no-block: the coupling pass can run for minutes, and this unit's
     TimeoutStartSec is 50 s.
     """
-    # Refused while an install owns the core-graph window.
+    # The installer refuses this start (fence_fanin_coupling) and runs the coupling
+    # pass itself later (resolve_fanin_coupling_default).
+    if run.reason == "install":
+        return
     rc = systemctl_call(run, "--no-block", "start", COUPLING_AUTO_UNIT, quiet=True)
     result = "started" if rc == 0 else "start_failed"
     run.log(

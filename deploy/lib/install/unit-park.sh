@@ -48,7 +48,6 @@ park_audio_clients_for_core_graph_restart() {
     # trip its RLIMIT_RTTIME. Record before each stop, so an aborted install
     # restores every unit.
     fence_fanin_coupling
-    retire_stale_outputd_park_if_active
     local unit
     for unit in "${JASPER_CORE_GRAPH_RESTART_TARGETS[@]}" \
                 "${JASPER_CORE_GRAPH_PARK_UNITS[@]}"; do
@@ -61,17 +60,6 @@ park_audio_clients_for_core_graph_restart() {
         fi
         systemctl reset-failed "${unit}" 2>/dev/null || true
     done
-}
-
-retire_stale_outputd_park_if_active() {
-    systemctl is-active --quiet jasper-outputd.service || return 0
-    [[ -e "$OUTPUTD_FAILURE_PARK_RECORD" ]] || return 0
-    "${LOCAL_SBIN_DIR}/jasper-unpark" \
-        "$OUTPUTD_FAILURE_PARK_RECORD" outputd.retry_admitted
-    [[ ! -e "$OUTPUTD_FAILURE_PARK_RECORD" ]] || {
-        echo "  ERROR: could not retire the jasper-outputd config-fault park" >&2
-        return 1
-    }
 }
 
 # Entered twice when the build park ran: there, and at the core-graph restart.

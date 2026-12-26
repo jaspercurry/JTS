@@ -76,7 +76,7 @@ def test_the_deploy_gate_runs_the_same_checks_and_their_probes():
         "check_management_surface", "check_wizard_socket_start_limits",
         "check_service_runtime_state", "check_accessory_bridges",
         "check_voice_unit_running", "check_speaker_silence",
-        "check_outputd_failure_reconcile_park", "check_fanin_service",
+        "check_outputd_runtime_state", "check_fanin_service",
         "check_camilla_service", "check_camilla_live_volume_limit",
         "check_camilla_volume_limit", "check_camilla_recover_park",
         "check_camilla_topology_gate", "check_content_transport_coherence",

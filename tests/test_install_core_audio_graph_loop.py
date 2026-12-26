@@ -57,44 +57,6 @@ def _coupling_fence_paths(tmp_path: Path) -> str:
     )
 
 
-def test_graph_park_retires_a_stale_record_before_stopping_active_outputd(tmp_path):
-    park = tmp_path / "outputd.park"
-    park.write_text("old\n")
-    local_sbin = tmp_path / "sbin"
-    local_sbin.mkdir()
-    unpark = local_sbin / "jasper-unpark"
-    unpark.write_text(
-        "#!/usr/bin/env bash\n"
-        f'"{ROOT}/deploy/bin/jasper-unpark" "$@"\n'
-        f'echo unpark >> "{tmp_path}/calls.log"\n'
-    )
-    unpark.chmod(0o755)
-    script = f"""
-set -euo pipefail
-REPO_DIR="{ROOT}"
-SYSTEMD_DIR="{tmp_path}/systemd"
-LOCAL_SBIN_DIR="{local_sbin}"
-source "{FRAGMENT}"
-{_coupling_fence_paths(tmp_path)}
-OUTPUTD_FAILURE_PARK_RECORD="{park}"
-JASPER_CORE_GRAPH_PARK_UNITS=(jasper-outputd.service)
-_record_parked_unit() {{ :; }}
-systemctl() {{
-  if [[ "$1" == "is-active" ]]; then return 0; fi
-  echo "$*" >> "{tmp_path}/calls.log"
-}}
-park_audio_clients_for_core_graph_restart
-"""
-    result = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, timeout=20
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert not park.exists()
-    calls = (tmp_path / "calls.log").read_text().splitlines()
-    assert calls.index("unpark") < calls.index("stop jasper-outputd.service")
-
-
 def test_the_two_park_lists_overlap_only_by_the_crossover(tmp_path):
     """Both parks write one record, and forget_core_graph_park_record drops every
     core-graph name. That is safe for jasper-camilla-crossover, because the

@@ -35,8 +35,7 @@ OUTPUT_HARDWARE_STATE_PATH="${JASPER_OUTPUT_HARDWARE_STATE_PATH:-/run/jasper-out
 RECONCILE_STAMP_PATH="${OUTPUT_HARDWARE_STATE_PATH%/*}/reconcile.stamp"
 RECONCILE_INPUTS_PATH="${OUTPUT_HARDWARE_STATE_PATH%/*}/reconcile.inputs"
 RECONCILE_DEGRADED_MARKER="${OUTPUT_HARDWARE_STATE_PATH%/*}/reconcile.degraded"
-OUTPUTD_PARK_RECORD="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
-UNPARK="${SCRIPT_DIR}/jasper-unpark"
+OUTPUTD_PARK_MARKER="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
 SYSTEMCTL="${JASPER_SYSTEMCTL:-systemctl}"
 
 REASON="manual"
@@ -47,7 +46,7 @@ INPUTS_AT_PASS_START=""
 OUTPUTD_PARK_AT_PASS_START=""
 
 outputd_park_identity() {
-    LC_ALL=C ls -di -- "$OUTPUTD_PARK_RECORD" 2>/dev/null \
+    LC_ALL=C ls -di -- "$OUTPUTD_PARK_MARKER" 2>/dev/null \
         | awk 'NR == 1 { print $1 }'
 }
 
@@ -55,11 +54,7 @@ retry_outputd_after_repair() {
     [[ -n "$OUTPUTD_PARK_AT_PASS_START" ]] || return 0
     [[ "$(outputd_park_identity)" == "$OUTPUTD_PARK_AT_PASS_START" ]] || return 0
     "$SYSTEMCTL" reset-failed jasper-outputd.service
-    "$UNPARK" "$OUTPUTD_PARK_RECORD" outputd.retry_admitted
-    if [[ -e "$OUTPUTD_PARK_RECORD" ]]; then
-        log_event "outputd_retry_blocked" "reason=park_retire_failed state=${OUTPUTD_PARK_RECORD}"
-        return 1
-    fi
+    rm -f -- "$OUTPUTD_PARK_MARKER"
     "$SYSTEMCTL" --no-block start jasper-outputd.service
     log_event "outputd_retry" "result=requested"
 }
@@ -222,13 +217,14 @@ done
 # unexpected outcome exits 0 too: a needless pass costs seconds, a wrongly skipped one leaves
 # the output path stale. REASON is not an input.
 if [[ "$CHECK_CHANGED" == "1" ]]; then
-    if [[ -e "$RECONCILE_DEGRADED_MARKER" ]]; then
-        # write_reconcile_stamp does nothing while this marker exists, so an old stamp can still
-        # match. Without this, the doctor's remedy (`systemctl start
-        # jasper-audio-hardware-reconcile`) would be skipped.
-        log_event "changed" "reason=degraded_marker_present"
-        exit 0
-    fi
+    # An old stamp can match while one of these exists. Only a full pass clears a degraded
+    # marker or tries a parked outputd again (ADR-0409).
+    for marker in "$RECONCILE_DEGRADED_MARKER" "$OUTPUTD_PARK_MARKER"; do
+        if [[ -e "$marker" ]]; then
+            log_event "changed" "reason=marker_present marker=${marker}"
+            exit 0
+        fi
+    done
     changed_fingerprint="$(reconcile_fingerprint 2>/dev/null)" || changed_fingerprint=""
     changed_stamp=""
     if [[ -f "$RECONCILE_STAMP_PATH" ]]; then
