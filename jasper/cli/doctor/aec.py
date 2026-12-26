@@ -21,6 +21,7 @@ from jasper.platform.env_load import (
     env_file_path,
     parse_env_file as _shared_parse_env_file,
 )
+from jasper.platform.paths import AEC_COMMISSION_MARKER_PATH
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE
 from ...aec.bridge_config import OUTPUTD_REF_ENDPOINT, REF_SOURCE
 from ...aec.bridge_telemetry import (
@@ -240,7 +241,7 @@ def check_aec_bridge_running() -> CheckResult:
     commission_unit = evidence.unit_state("jasper-aec-commission.service") or {}
     commission_state = str(commission_unit.get("active_state") or "")
     if commission_state in {"active", "activating", "reloading"} or Path(
-        "/run/jasper-chip-aec-commission/active"
+        AEC_COMMISSION_MARKER_PATH
     ).exists():
         return CheckResult(
             "AEC bridge service", "ok",
