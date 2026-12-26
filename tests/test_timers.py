@@ -447,6 +447,41 @@ async def test_scheduler_start_restores_future_timers(store):
     await sched.stop()
 
 
+@pytest.mark.parametrize("restored", [True, False])
+async def test_a_clock_put_right_after_boot_moves_no_timer(store, monkeypatch, restored):
+    """The clock starts 600 s behind and is put right after 45 s. A restored
+    timer rings at its time of day, a new one after its full duration."""
+    uptime = 0.0
+    rang_at: list[float] = []
+    real_sleep = asyncio.sleep
+
+    def clock() -> float:
+        return 1e9 + uptime - (600 if uptime < 45 else 0)
+
+    async def sleep(seconds: float) -> None:
+        nonlocal uptime
+        uptime += seconds
+        await real_sleep(0)
+
+    async def on_fire(timer: Timer) -> None:
+        rang_at.append(uptime)
+
+    monkeypatch.setattr(time, "time", clock)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    if restored:
+        store.add(Timer(
+            id="abc", label=None, fire_at=1e9 + 1800, total_seconds=1800, created_at=1e9,
+        ))
+    sched = TimerScheduler(on_fire=on_fire, store=store)
+    await sched.start()
+    if not restored:
+        sched.add(1800)
+    for _ in range(200):
+        await real_sleep(0)
+    await sched.stop()
+    assert rang_at == [1800]
+
+
 async def test_scheduler_stop_prevents_fire(store):
     """After stop(), a previously-scheduled timer must NOT fire even
     if its deadline elapses."""

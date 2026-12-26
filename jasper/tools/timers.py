@@ -193,7 +193,7 @@ class TimerScheduler:
                 continue
             self._timers[t.id] = t
             self._tasks[t.id] = asyncio.create_task(
-                self._run(t), name=f"timer-{t.id}",
+                self._run(t, restored=True), name=f"timer-{t.id}",
             )
             self._kick_pre_render(t)
             logger.info(
@@ -351,8 +351,12 @@ class TimerScheduler:
         new_timer = self.add(new_seconds, label=old.label)
         return True, [old], new_timer
 
-    async def _run(self, timer: Timer) -> None:
+    async def _run(self, timer: Timer, *, restored: bool = False) -> None:
         try:
+            # The Pi has no battery clock: after a power cut the time sync can
+            # move the clock under a restored timer. A new timer is a duration.
+            while restored and timer.fire_at - time.time() > 30:
+                await asyncio.sleep(30)
             remaining = max(0.0, timer.fire_at - time.time())
             await asyncio.sleep(remaining)
         except asyncio.CancelledError:
