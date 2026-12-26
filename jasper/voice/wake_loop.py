@@ -1193,7 +1193,6 @@ class WakeLoop:
         self,
         *,
         pre_roll: bool = True,
-        text_context: str | None = None,
         listening_feedback: bool = False,
         anchor_at: float = 0.0,
     ) -> None:
@@ -1205,7 +1204,6 @@ class WakeLoop:
                 self._check_input_admission(self._acquire_input_epoch)
             await self._turns.begin_inner(
                 pre_roll=pre_roll,
-                text_context=text_context,
                 anchor_at=anchor_at,
                 listening_feedback=listening_feedback,
             )

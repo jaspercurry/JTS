@@ -172,7 +172,6 @@ async def test_a_close_that_fails_is_reported_without_the_key(caplog, phase, clo
 @both_providers
 @pytest.mark.parametrize("operation,event,level", [
     ("audio", "provider.send_failed", logging.WARNING),
-    ("text_context", "provider.send_failed", logging.WARNING),
     ("end_input", "provider.send_failed", logging.WARNING),
     ("decode", "provider.audio_decode_failed", logging.WARNING),
     ("tool", "provider.tool_result_send_failed", logging.WARNING),
@@ -201,8 +200,6 @@ async def test_adapter_failures_report_redacted_provider_details(
     caplog.set_level(logging.DEBUG)
     if operation == "audio":
         await turn.send_audio(FRAME)
-    elif operation == "text_context":
-        await turn.send_text_context("context")
     elif operation == "end_input":
         await turn.end_input()
     elif operation == "decode":
@@ -219,7 +216,7 @@ async def test_adapter_failures_report_redacted_provider_details(
     elif operation == "release":
         await turn.release()
     fields = event_fields(caplog, event)
-    if operation in {"audio", "text_context", "end_input"}:
+    if operation in {"audio", "end_input"}:
         assert fields["outcome"] == "turn_lost"
         assert fields["operation"] == operation
         assert turn.turn_lost()
@@ -451,7 +448,7 @@ async def test_first_connect_records_the_provider_reason():
 # ---------------------------------------------------------------------------
 
 
-async def test_a_turn_sends_its_audio_then_its_context_then_one_end():
+async def test_a_turn_sends_its_audio_then_one_end():
     """``response.create`` before the commit is a no-op on an empty buffer."""
     async with _open() as (conn, wire):
         turn = await conn.acquire_turn()
@@ -462,15 +459,11 @@ async def test_a_turn_sends_its_audio_then_its_context_then_one_end():
         assert base64.b64decode(append["audio"]) == upsample_16k_to_24k(FRAME, StreamResampler(3, 2))
         # In bytes of the microphone, for the silent-failure check of the daemon.
         assert turn.bytes_sent() == len(FRAME)
-        await turn.send_text_context("Answer yes or no.")
         await turn.end_input()
         # The buffer is closed.
         await turn.end_input()
         await turn.send_audio(FRAME)
-        assert wire.sent[1:] == [
-            {"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [
-                {"type": "input_text", "text": "Answer yes or no."}]}},
-            {"type": "input_audio_buffer.commit"}, {"type": "response.create"}]
+        assert wire.sent[1:] == [{"type": "input_audio_buffer.commit"}, {"type": "response.create"}]
 
 
 @pytest.mark.parametrize("ending", ["release", "cancel"])
@@ -878,7 +871,7 @@ async def test_release_fences_a_send_already_waiting_or_writing(blocked_event):
         fresh_wire = conn._connect_factory.conns[-1]
         baseline = len(fresh_wire.sent)
         await conn._send_lock.acquire()
-        late = asyncio.create_task(old.send_text_context("old"))
+        late = asyncio.create_task(old.send_audio(b"\x01\x00" * 1280))
         await asyncio.sleep(0)
         conn._send_lock.release()
         await late

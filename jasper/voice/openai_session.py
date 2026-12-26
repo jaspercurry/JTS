@@ -124,20 +124,6 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
         except Exception as e:  # noqa: BLE001
             self._on_send_failed(e, operation="audio")
 
-    async def send_text_context(self, text: str) -> None:
-        if self._released or self._turn_lost or self._committed:
-            return
-        try:
-            await self._conn._send_event({
-                "type": "conversation.item.create",
-                "item": {
-                    "type": "message", "role": "user",
-                    "content": [{"type": "input_text", "text": text}],
-                },
-            }, turn=self)
-        except Exception as e:  # noqa: BLE001
-            self._on_send_failed(e, operation="text_context")
-
     async def end_input(self) -> None:
         """Commit the user audio buffer and trigger a response. Idempotent."""
         if self._committed or self._released or self._turn_lost:

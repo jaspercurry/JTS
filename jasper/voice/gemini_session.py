@@ -117,11 +117,6 @@ class GeminiLiveTurn(BaseLiveTurn):
         except Exception as e:  # noqa: BLE001
             self._on_send_failed(e, operation="audio")
 
-    async def send_text_context(self, text: str) -> None:
-        if self._released or self._turn_lost:
-            return
-        await self._conn._send_text_context(self, text)
-
     async def end_input(self) -> None:
         """Idempotent."""
         if self._activity_end_sent or self._released or self._turn_lost:
@@ -343,9 +338,7 @@ class GeminiLiveConnection(BaseLiveConnection):
 
     async def _send_realtime_input(self, turn: GeminiLiveTurn, **kwargs) -> bool:
         async with self._send_lock:
-            if not self._owns_turn(turn) or (
-                ("audio" in kwargs or "text" in kwargs) and turn._activity_end_sent
-            ):
+            if not self._owns_turn(turn) or ("audio" in kwargs and turn._activity_end_sent):
                 return False
             assert turn._session is not None
             if "audio" in kwargs and not self._input_transcript_ambiguous:
@@ -369,9 +362,6 @@ class GeminiLiveConnection(BaseLiveConnection):
         # https://ai.google.dev/api/live#bidigeneratecontentservercontent
         if getattr(transcription, "finished", False):
             self._input_transcript_turn = None
-
-    async def _send_text_context(self, turn: GeminiLiveTurn, text: str) -> None:
-        await self._send_realtime_input(turn, text=text)
 
     async def _on_turn_released(self, turn: GeminiLiveTurn) -> None:
         async with self._send_lock:
