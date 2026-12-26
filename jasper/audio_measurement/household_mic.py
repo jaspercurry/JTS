@@ -324,12 +324,9 @@ def _label_token(value: str) -> str:
 def _wrong_mic(record: Any, device: Mapping[str, Any] | None) -> str | None:
     """Why ``record``'s calibration is for a DIFFERENT mic than ``device``, or ``None``.
 
-    A wrong mic's curve corrupts the measurement (a Dayton iMM-6C capture once silently
-    carried a remembered UMIK-2 calibration).
-
-    Conservative, never a fuzzy guess: it trips only when the device's label matches a
-    DIFFERENT registered model's aliases than the record's own. An unrecognized model on
-    either side, or a label that matches nothing, is not a mismatch.
+    A wrong mic's curve corrupts the measurement. Never a fuzzy guess: it trips only when
+    the device's label matches a DIFFERENT registered model's aliases than the record's own.
+    An unrecognized model on either side, or a label that matches nothing, is not a mismatch.
     """
     model_key = str(getattr(record, "model", "") or "")
     if model_key not in SUPPORTED_MODELS:
