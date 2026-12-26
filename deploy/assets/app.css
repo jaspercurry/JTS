@@ -125,6 +125,7 @@ body {
 }
 h1, h2, h3, p { margin: 0; }
 a { color: inherit; text-decoration: none; }
+:where(p, li, dd) a:where(:not(.btn)) { color: var(--primary); text-decoration: underline; }
 button, input, select, textarea { font: inherit; }
 button {
   color: inherit;
