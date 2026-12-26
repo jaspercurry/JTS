@@ -927,6 +927,7 @@ _INTENT_ON = b"JASPER_USB_MIC=enabled\n"
     b"JASPER_USB_MIC=disabled\nJASPER_USB_MIC=enabled\n",
     b"JASPER_USB_MIC=disabled\n",
     b"JASPER_USB_MIC=ENABLED\n",
+    b'JASPER_USB_MIC="enabled\n',
     b"JASPER_USB_MIC=\n",
     b"JASPER_USB_MIC_LEG=primary\n",
     b"\x00\xff not an env file at all\n",
@@ -938,8 +939,7 @@ _INTENT_ON = b"JASPER_USB_MIC=enabled\n"
 ])
 def test_shell_and_python_intent_readers_cannot_disagree(tmp_path: Path, body: bytes):
     """Only an explicit, valid `enabled` composes p_chmask=1; every other
-    reading, the over-cap file included, is Off. An unbalanced quote
-    (`="enabled`) is the one shape left out — it resolves Off."""
+    reading, the over-cap file included, is Off."""
     from jasper.usbsink.usb_mic import usb_mic_enabled
 
     intent = tmp_path / "usb_mic.env"

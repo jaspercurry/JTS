@@ -439,7 +439,7 @@ report_oom_collateral() {
     fi
     if [[ "$OOM_PRODUCTION_HIT" != "1" ]]; then
         echo "      (no live production daemon among the victims — likely a"  >&2
-        echo "       build process; Workstream A bounds build memory.)"       >&2
+        echo "       build process.)"       >&2
     fi
 }
 

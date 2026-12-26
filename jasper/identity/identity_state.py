@@ -7,7 +7,7 @@
 ``jasper-identity-reconcile`` (boot + 5-min systemd timer, the single writer) snapshots into
 ``/var/lib/jasper/identity.env`` the OS hostname, Avahi's effective mDNS hostname (differs
 after an RFC 6762 collision rename to ``<name>-2.local``) and ``JASPER_HOSTNAME``, the
-*intended* identity that the TLS cert, OAuth bounce and spoken URLs derive from.
+*intended* identity that the OAuth bounce and spoken URLs derive from.
 
 Long-lived daemons re-read this file, never the ``os.environ`` snapshot taken at process
 start. :func:`effective_hostnames` and :func:`configured_hostname` sit on the management

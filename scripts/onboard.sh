@@ -337,7 +337,7 @@ resolve_speaker_hostname() {
 onboard: connected by IP, but could not query the Pi hostname.
 
 Re-run with the speaker's intended mDNS hostname so deploy does not
-use the IP address as the speaker identity/certificate name:
+use the IP address as the speaker name:
 
     bash scripts/onboard.sh ${HOST} --speaker-hostname jts.local
 EOF
@@ -523,7 +523,7 @@ else
 fi
 URL_HOST="$HOST"
 if [[ "$HOST" != "$SPEAKER_HOSTNAME" ]]; then
-    ALT_URL_NOTE="  Speaker hostname: ${SPEAKER_HOSTNAME} (identity/cert; use http://${SPEAKER_HOSTNAME}/ once mDNS resolves)"
+    ALT_URL_NOTE="  Speaker hostname: ${SPEAKER_HOSTNAME} (use http://${SPEAKER_HOSTNAME}/ once mDNS resolves)"
 fi
 
 cat <<EOF

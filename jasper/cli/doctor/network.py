@@ -508,7 +508,7 @@ def check_identity_coherence() -> CheckResult:
         return CheckResult(
             label, "warn",
             f"JASPER_HOSTNAME disagrees with the advertised name: {names}. "
-            "Spoken URLs, OAuth bounce, and the TLS cert derive from "
+            "Spoken URLs and the OAuth bounce derive from "
             "JASPER_HOSTNAME — converge with scripts/rename-speaker.sh "
             "or update /etc/jasper/jasper.env." + stale_note,
             reason=REASON_IDENTITY_DRIFT,
