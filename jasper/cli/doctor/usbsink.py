@@ -457,7 +457,9 @@ def check_usbsink_low_latency_contract() -> CheckResult:
             reason=REASON_LOW_LATENCY_NOT_APPLICABLE,
         )
 
-    from jasper.route.plan import build_audio_runtime_plan_from_system
+    from jasper.route.plan import (
+        build_audio_runtime_plan_from_system, fanin_direct_config_for_route, fanin_resampler_config_for_route,
+    )
 
     plan = evidence.get("audio_runtime_plan", build_audio_runtime_plan_from_system)
     if not plan.route_profile.low_latency_claim:
@@ -487,11 +489,10 @@ def check_usbsink_low_latency_contract() -> CheckResult:
             f"can't read fan-in STATUS at {FANIN_STATUS_SOCKET}: {status_read.error}",
             reason=REASON_LOW_LATENCY_STATUS_UNREADABLE,
         )
-    live_issues = tuple(
-        route_live_state_issues(
-            plan.route_latency_identity(),
-            fanin_status=fanin_status,
-        )
+    live_issues = route_live_state_issues(
+        fanin_direct_config_for_route(plan.route_profile, plan.settings),
+        fanin_resampler_config_for_route(plan.route_profile),
+        fanin_status=fanin_status,
     )
     if live_issues:
         return CheckResult(

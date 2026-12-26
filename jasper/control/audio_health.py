@@ -297,10 +297,7 @@ def _technical(
             "dac": copy.deepcopy(_mapping(outputd).get("dac")),
             "tts": copy.deepcopy(_mapping(outputd).get("tts")),
         },
-        "route": {
-            "route_id": route_state.get("route_id"),
-            "route_config_hash": route_state.get("route_config_hash"),
-        },
+        "route": {"route_id": route_state.get("route_id")},
         "airplay": {
             "playing": current.get("playing"),
             "camilla": copy.deepcopy(current.get("camilla")),

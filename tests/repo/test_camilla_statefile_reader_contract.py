@@ -46,9 +46,6 @@ def test_every_folded_reader_resolves_one_statefile_fixture_identically(
     statefile.write_text(f"config_path: {config}\n")
     monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(statefile))
 
-    # The runtime plan does not carry `correction_config_path`, but
-    # `camilla_config_hash` is derived from it, so the fixture's own content hash
-    # is proof the plan resolved this statefile and not another.
     plan = audio_plan.build_audio_runtime_plan_from_system(
         base_env_path=str(tmp_path / "base.env"),
         outputd_env_path=str(tmp_path / "outputd.env"),
@@ -57,20 +54,19 @@ def test_every_folded_reader_resolves_one_statefile_fixture_identically(
         overrides_path=str(tmp_path / "overrides.json"),
         output_hardware_state_path=str(tmp_path / "output_hardware.json"),
     )
-    config_hash = audio_plan.camilla_config_hash_for_path(str(config))
-    assert config_hash not in ("", "missing", "unreadable")
+    assert plan.camilla_emitted is not None
 
     # One assertion over all four, so a broken parse names every reader it broke
     # instead of stopping at whichever happens to be checked first.
     assert {
         "environment (canonical)": env_mod.read_camilla_statefile_config_path(),
         "doctor": doctor_correction.active_camilla_config_path(),
-        "runtime plan": plan.camilla_config_hash,
+        "runtime plan": plan.camilla_emitted.config_path,
         "leader pipe": leader_config.active_leader_pipe_path(),
     } == {
         "environment (canonical)": str(config),
         "doctor": (statefile, str(config)),
-        "runtime plan": config_hash,
+        "runtime plan": str(config),
         "leader pipe": SNAPFIFO,
     }
 
@@ -108,7 +104,7 @@ def test_runtime_plan_delegates_to_the_canonical_reader(
     """The plan imports the reader lazily, so the patch target is ``environment``."""
 
     config = tmp_path / "from-the-reader.yml"
-    config.write_text("# only the canonical reader can name this file\n")
+    config.write_text("devices:\n  chunksize: 77\n")
     monkeypatch.setattr(
         env_mod, "read_camilla_statefile_config_path", lambda path=None: str(config)
     )
@@ -122,9 +118,8 @@ def test_runtime_plan_delegates_to_the_canonical_reader(
         output_hardware_state_path=str(tmp_path / "output_hardware.json"),
     )
 
-    assert plan.camilla_config_hash == audio_plan.camilla_config_hash_for_path(
-        str(config)
-    )
+    assert plan.camilla_emitted is not None
+    assert (plan.camilla_emitted.config_path, plan.camilla_emitted.chunksize) == (str(config), 77)
 
 
 def test_leader_pipe_path_delegates_to_the_canonical_reader(
