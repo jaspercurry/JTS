@@ -398,12 +398,12 @@ oom_killed_comms() {
 }
 
 # oom_unit_is_production <unit_name>
-# 0 when the unit is a live daemon, whose death in an update is an incident (ADR-0174). Keep the
-# names without `jasper-` in step with UNITS in jasper/cli/doctor/units.py.
+# 0 when the unit is a live daemon, whose death in an update is an incident (ADR-0174). A test holds
+# the names in step with UNITS in jasper/cli/doctor/units.py.
 oom_unit_is_production() {
     case "$1" in
-        jasper-*.service|nginx.service|shairport-sync.service|\
-        librespot.service|bluealsa-aplay.service|nqptp.service)
+        jasper-*.service|nginx.service|shairport-sync.service|librespot.service|\
+        nqptp.service|bluealsa.service|bluealsa-aplay.service|bt-agent.service)
             return 0
             ;;
         *)
