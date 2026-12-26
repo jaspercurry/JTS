@@ -51,13 +51,22 @@ export const CROSSOVER_IDS = [
 ];
 
 // #3629: crossover/main.js wires the walk's per-position picture and units
-// toggle unconditionally at load time (setUnitsButtons(currentUnits()) etc.
-// run inside the module's own `if (typeof document !== 'undefined')` block),
-// so EVERY crossover_*_test.mjs harness that loads main.js needs these 7
+// toggle unconditionally at load time (setUnitsButtons(currentUnits()) etc.),
+// so EVERY crossover_*_test.mjs harness that loads main.js needs these
 // globals stubbed and aliased through, not just the walk/units-specific
 // ones — position-diagram.js and units.js have their own real-implementation
 // pins in crossover_position_diagram_test.mjs and crossover_units_test.mjs.
 const POSITION_UNITS_STUBS = {
+  h: (tag, props, ...children) => {
+    const [name, ...classes] = tag.split(".");
+    const { class: className = classes.join(" "), ...rest } = props || {};
+    const node = Object.assign(document.createElement(name), { className }, rest);
+    for (const child of children) {
+      if (typeof child === "object") node.append(child);
+      else node.textContent = child;
+    }
+    return node;
+  },
   positionDiagram: () => ({ tag: "svg" }),
   positionCaption: () => "",
   UNIT_IMPERIAL: "imperial",
