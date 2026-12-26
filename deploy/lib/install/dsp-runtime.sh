@@ -52,7 +52,7 @@ install_camilladsp() {
     install -d -m 0755 /var/lib/camilladsp
     # jasper-web and the correction web write here as group `jasper`, so the mode
     # is right from the first creation.
-    install -d -m 2775 -g jasper /var/lib/camilladsp/configs
+    install -d -m 2775 -g jasper "${CAMILLA_CONFIGS_DIR}"
     ensure_state_dir
     # The active_speaker* paths must equal the allowlist of
     # heal_shared_state_modes (state-and-secrets.sh).

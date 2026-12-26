@@ -246,7 +246,6 @@ _ON_EVERY_PROFILE = (
     "cgroup_memory",
     "journald",
     "web_writable_dirs",
-    "control_env_modes",
     "build_manifest",
     "doctor",
 )

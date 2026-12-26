@@ -1095,6 +1095,7 @@ _CAMILLA_SITE = """
 source "$REPO_DIR/deploy/lib/install/deps.sh"
 CAMILLA_DIR="$ROOT/opt/camilladsp"
 CAMILLA_CONF="$ROOT/etc/camilladsp"
+CAMILLA_CONFIGS_DIR="$ROOT/var/lib/camilladsp/configs"
 CAMILLA_VERSION=v0 CAMILLA_TARBALL=c.tar.gz CAMILLA_URL=unused CAMILLA_SHA256=0
 ensure_state_dir() { :; }
 curl() { : > "${@: -2:1}"; }

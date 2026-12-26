@@ -5,8 +5,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # State directory, secret compartments and the voice-provider manifest, for
-# deploy/install.sh. Only the installer sources this. The functions need ENV_DIR,
-# STATE_DIR and INSTALL_DIR, and `set -euo pipefail`, from the sourcing shell.
+# deploy/install.sh. Only the installer sources this. The functions need its path
+# variables and `set -euo pipefail` from the sourcing shell.
 
 ensure_state_dir() {
     # `install -d -m` re-chmods an EXISTING directory: a 0770 dir would go to 0750
@@ -38,13 +38,17 @@ heal_shared_state_modes() {
         return 1
     fi
 
-    # These paths are below a group-writable directory, so a root deploy must not use a
-    # chgrp or chmod that follows a path: a group member could put a symlink there
+    # Most of these paths are below a group-writable directory, so a root deploy must not
+    # use a chgrp or chmod that follows a path: a group member could put a symlink there
     # between the check and the change. O_NOFOLLOW + fstat pins the inode first; an
     # unexpected type aborts the install.
     #
     # Spec kinds: `f` regular file, `d` directory.
     local -a heal_specs=()
+    # The graphs of CamillaDSP: jasper-web and jasper-control read them.
+    for base in "${CAMILLA_CONFIGS_DIR}"/*.yml; do
+        heal_specs+=("f:0640:${base}")
+    done
     for base in \
         "${STATE_DIR}/usage.db" \
         "${STATE_DIR}/timers.db" \
@@ -66,7 +70,15 @@ heal_shared_state_modes() {
         "f:0660:${STATE_DIR}/source_intent.env.request.lock"
         "f:0660:${STATE_DIR}/source_intent.env.reconcile.lock"
         "d:0770:${STATE_DIR}/wake-events"
-        # jasper-control reads it as group `jasper` for /state.
+        # jasper-control reads these from disk as group `jasper`: it is not restarted when
+        # a page saves, so systemd's EnvironmentFile= gives it old values.
+        "f:0640:${ENV_DIR}/jasper.env"
+        "f:0640:${STATE_DIR}/voice_provider.env"
+        "f:0640:${STATE_DIR}/household_secret"
+        "f:0640:${STATE_DIR}/sound_profile.json"
+        "f:0640:${STATE_DIR}/sound_settings.json"
+        "f:0640:${STATE_DIR}/transit.env"
+        "f:0640:${STATE_DIR}/weather.env"
         "f:0640:${STATE_DIR}/active_speaker_baseline_profile.json"
         # Shared by the measurement daemon and the /sound/ commissioning pages.
         # install_camilladsp() creates them; this repairs a box where a UMask=0077
@@ -277,54 +289,4 @@ migrate_google_routes_key() {
 adopt_active_wifi() {
     "${INSTALL_DIR}/.venv/bin/python" -m jasper.net.wifi \
         || echo "  WARN: could not harden or stash the active Wi-Fi profile" >&2
-}
-
-# So that jasper-control, which is not root, can read these from disk: it is not restarted
-# when a page saves, so systemd's EnvironmentFile= gives it old values. The pages write
-# 0640 themselves; this repairs a file from an old build or a backup. The owner stays:
-# readers use the GROUP.
-widen_control_secret_env_modes() {
-    getent group jasper >/dev/null 2>&1 || return 0
-
-    # The daemons must be able to pass through the directory; each file has its own mode.
-    local jasper_env="${ENV_DIR}/jasper.env"
-    if [[ -d "${ENV_DIR}" ]]; then
-        chmod 0755 "${ENV_DIR}" 2>/dev/null || true
-    fi
-    if [[ -f "${jasper_env}" ]]; then
-        if ! chgrp jasper "${jasper_env}" 2>/dev/null; then
-            echo "  ERROR: failed to chgrp ${jasper_env} to jasper" >&2
-            return 1
-        fi
-        if ! chmod 0640 "${jasper_env}" 2>/dev/null; then
-            echo "  ERROR: failed to chmod ${jasper_env} to 0640" >&2
-            return 1
-        fi
-    fi
-
-    # Under /var/lib/jasper the group is already right; only the read BIT is missing.
-    # transit.env holds a secret, the BusTime API key. household_secret is not
-    # overwritten when it exists, so only this repairs its mode.
-    #
-    # NOT here: the Wi-Fi stash. jasper-control does not need the Wi-Fi password, so the
-    # file stays 0600.
-    #
-    # Lock entries: chmod, never unlink, because a live holder may hold the flock.
-    local entry f m path
-    for entry in voice_provider.env:0640 \
-                 household_secret:0640 sound_profile.json:0640 \
-                 sound_settings.json:0640 transit.env:0640 weather.env:0640 \
-                 .wake_model.env.lock:0660; do
-        f="${entry%%:*}"
-        m="${entry##*:}"
-        path="${STATE_DIR}/${f}"
-        if [[ -L "${path}" ]]; then
-            echo "  widen_control_secret_env_modes: skipping symlink ${path}"
-            continue
-        fi
-        if [[ -f "${path}" ]]; then
-            chmod "${m}" "${path}" 2>/dev/null || true
-        fi
-    done
-    echo "  widen_control_secret_env_modes: config jasper-control reads has its mode (0640, locks 0660)"
 }
