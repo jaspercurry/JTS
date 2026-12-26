@@ -20,6 +20,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 from jasper.platform.atomic_io import atomic_write_text
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.log_event import log_event
 
 # Any unresolved __FOO__ placeholder.
@@ -59,7 +60,7 @@ def render_service(
             logger,
             "avahi_service.template_missing",
             path=template_path,
-            note="advert disabled; re-run deploy/install.sh to install it.",
+            note=f"advert disabled; {REDEPLOY}",
             level=logging.WARNING,
         )
         return RenderResult.FAILED

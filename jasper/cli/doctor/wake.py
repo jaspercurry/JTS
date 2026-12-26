@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 from ...voice.config import Config, local_mic_present_from_env
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.json_fields import sha256_file
 from jasper.voice.openwakeword_guard import ensure_openwakeword_import_safe
 from ._evidence import evidence
@@ -50,8 +51,7 @@ def check_openwakeword_model(cfg: Config) -> CheckResult:
         if not models_dir.exists():
             return CheckResult(
                 "openWakeWord models", "fail",
-                f"{models_dir} missing — re-run deploy/install.sh to stage "
-                "JTS's hash-checked OpenWakeWord ONNX assets.",
+                f"{models_dir} missing — {REDEPLOY}",
                 reason=REASON_MODELS_DIR_MISSING,
             )
         missing_assets: list[str] = []
@@ -67,14 +67,14 @@ def check_openwakeword_model(cfg: Config) -> CheckResult:
             return CheckResult(
                 "openWakeWord models", "fail",
                 "missing package assets: "
-                f"{', '.join(sorted(missing_assets))}; re-run deploy/install.sh",
+                f"{', '.join(sorted(missing_assets))}; {REDEPLOY}",
                 reason=REASON_REQUIRED_ASSET_MISSING,
             )
         if mismatched_assets:
             return CheckResult(
                 "openWakeWord models", "fail",
                 "package asset hash mismatch: "
-                f"{', '.join(sorted(mismatched_assets))}; re-run deploy/install.sh",
+                f"{', '.join(sorted(mismatched_assets))}; {REDEPLOY}",
                 reason=REASON_REQUIRED_ASSET_HASH_MISMATCH,
             )
         wake_model = Path(cfg.wake_model)
@@ -95,7 +95,7 @@ def check_openwakeword_model(cfg: Config) -> CheckResult:
             return CheckResult(
                 "openWakeWord models", "fail",
                 f"active wake model '{cfg.wake_model}' has no file in "
-                f"{models_dir}; re-run deploy/install.sh",
+                f"{models_dir}; {REDEPLOY}",
                 reason=REASON_ACTIVE_MODEL_MISSING,
             )
         active_candidate = candidates[0]
@@ -123,7 +123,7 @@ def check_openwakeword_model(cfg: Config) -> CheckResult:
             return CheckResult(
                 "openWakeWord models", "fail",
                 "active wake model hash mismatch: "
-                f"{active_candidate.name}; re-run deploy/install.sh",
+                f"{active_candidate.name}; {REDEPLOY}",
                 reason=REASON_ACTIVE_MODEL_HASH_MISMATCH,
             )
         return CheckResult(

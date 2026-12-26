@@ -76,13 +76,11 @@ def test_profile_unavailable_notes_present_but_hidden_at_render():
     html = mod._index_html(csrf_token=CSRF).decode("utf-8")
     assert 'id="airplay-unavailable-note"' in html
     assert 'id="spotify_connect-unavailable-note"' in html
-    assert "not installed on this speaker" in html
 
 
-def test_initial_state_error_surface_is_present_and_controls_start_disabled():
+def test_state_error_surface_is_present():
     html = mod._index_html(csrf_token=CSRF).decode("utf-8")
     assert 'id="sources-state-error"' in html
-    assert "Controls are paused" in html
 
 
 def test_status_banner_severity_and_escaping():
@@ -225,10 +223,7 @@ def test_post_set_blocked_enable_returns_502_with_reason(monkeypatch):
     monkeypatch.setattr(
         mod.source_status,
         "enable_blocker",
-        lambda target: (
-            "AirPlay is not installed on this speaker. Re-run install.sh "
-            "to set up the local renderer stack."
-        ),
+        lambda target: "AirPlay is not installed on this speaker.",
     )
     monkeypatch.setattr(
         mod, "request_source_intent",

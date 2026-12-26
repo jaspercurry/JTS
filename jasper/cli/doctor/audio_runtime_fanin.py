@@ -20,6 +20,7 @@ from jasper.audio_measurement.stimulus.playback_lane import CORRECTION_SUBSTREAM
 from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 from jasper.measurement_window.window import MEASUREMENT_FANIN_LABEL
 from jasper.local_sources.music_sources import SOURCE_SPECS, Source
+from jasper.platform.install_remedy import REDEPLOY
 from ...platform.status_socket import FANIN_STATUS_SOCKET, work_loop_progress
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -119,7 +120,7 @@ def check_fanin_asound_wiring() -> CheckResult:
         return CheckResult(
             label,
             "fail",
-            f"{path} missing — re-run install.sh",
+            f"{path} missing — {REDEPLOY}",
             reason=REASON_ASOUND_CONF_MISSING,
         )
     active = evidence.asound_conf_text(path)
@@ -173,8 +174,7 @@ def check_fanin_asound_wiring() -> CheckResult:
             label,
             "fail",
             "; ".join(parts) + f". Every slave must be 48000/2/{wire} over its "
-            "own substream. Re-run deploy/install.sh to restore the fan-in "
-            "asoundrc.",
+            f"own substream; {REDEPLOY}",
             reason=drift_reason,
         )
 
@@ -644,8 +644,7 @@ def check_aloop_registered_substreams() -> CheckResult:
             "output to SHM rings). "
             "A holder there means a rolled-back binary or a stale "
             "/etc/asound.conf resurrected a deleted lane. Identify the process "
-            "above, stop it, and re-run `bash scripts/deploy-to-pi.sh` to "
-            "restore the shipped ALSA config.",
+            f"above, stop it, and {REDEPLOY}",
             reason=REASON_ALOOP_UNREGISTERED_SUBSTREAM_OPEN,
         )
 

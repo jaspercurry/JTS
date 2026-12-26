@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.voice.openwakeword_guard import ensure_openwakeword_import_safe
 from jasper.voice.wake_models import required_openwakeword_assets
 
@@ -42,9 +43,7 @@ def _setup_error_message(
     location = str(asset_path) if asset_path is not None else filename
     msg = (
         "openWakeWord Silero VAD could not initialize; expected asset: "
-        f"{location}. This package asset is staged by deploy/install.sh; re-run "
-        "`bash scripts/deploy-to-pi.sh` from the laptop and check "
-        "`jasper-doctor`."
+        f"{location}. To stage it, {REDEPLOY}, then check `jasper-doctor`."
     )
     if reason is not None:
         msg += f" Original error: {reason}"

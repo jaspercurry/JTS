@@ -22,6 +22,7 @@ from jasper.camilla.config_contract import (
     read_camilla_devices_config,
 )
 from jasper.camilla.emit import DEFAULT_VOLUME_LIMIT_DB
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as CAMILLA_CONFIGS_DIR
 from jasper.fanin.coupling import RING_PCM_DEVICES, ring_capacity_frames
 from jasper.platform.service_units import CAMILLA_SERVICE
@@ -154,7 +155,7 @@ def _camilla_configs_writable_result(
         st = path.stat()
     except FileNotFoundError:
         return CheckResult(
-            label, "warn", f"{path} missing — re-run install.sh",
+            label, "warn", f"{path} missing — {REDEPLOY}",
             reason=REASON_CAMILLA_CONFIG_DIR_MISSING,
         )
     except OSError as exc:
@@ -172,8 +173,8 @@ def _camilla_configs_writable_result(
             "fail",
             f"{detail} — non-root jasper-web cannot write active/correction "
             f"configs; fix with `sudo install -d -m 2775 -g {expected_group} "
-            f"{path}` and redeploy (saving a speaker tune fails with "
-            "PermissionError otherwise)",
+            f"{path}` and {REDEPLOY}; saving a speaker tune fails with "
+            "PermissionError otherwise",
             reason=REASON_CAMILLA_CONFIG_DIR_NOT_WRITABLE,
         )
     return CheckResult(label, "ok", detail)

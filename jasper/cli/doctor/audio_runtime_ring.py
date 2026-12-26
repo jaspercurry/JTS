@@ -24,6 +24,7 @@ from ._registry import doctor_check
 from ._shared import CheckResult, PROBE_FRAMES, run
 from .audio_runtime_camilla import evidence_statefile, loaded_device_fields
 from .audio_runtime_outputd import outputd_reconciled_env
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.service_units import FANIN_SERVICE
 
 # Aliases of the ring_assets SSOT; tests monkeypatch these names.
@@ -412,8 +413,8 @@ def check_ring_platform_assets() -> CheckResult:
             "a ring-platform asset is missing: "
             + "; ".join(missing)
             + " — the ring is this box's only transport, so its graph cannot "
-            "resolve the ring devices and nothing carries audio; redeploy "
-            "(bash scripts/deploy-to-pi.sh) to rebuild them.",
+            "resolve the ring devices and nothing carries audio; "
+            + REDEPLOY,
             reason=REASON_RING_ASSET_MISSING,
         )
 
@@ -441,7 +442,7 @@ def check_ring_platform_assets() -> CheckResult:
             + "; ".join(failures)
             + " — a structurally invalid plugin (the -DPIC / arch-mismatch "
             "class) passes a presence check and still cannot carry audio; "
-            "redeploy (bash scripts/deploy-to-pi.sh) to rebuild it.",
+            + REDEPLOY,
             reason=REASON_RING_IOPLUG_UNOPENABLE,
         )
     return CheckResult(
@@ -489,8 +490,7 @@ def check_ring_ioplug_provenance() -> CheckResult:
                 "the ring arm will be REFUSED on this box: "
                 f"{support.detail}. Cost until then: a roleful box's content "
                 "lane parks (ADR-0178), catching what would otherwise be a "
-                "CamillaDSP crash-loop at open(). Command: bash "
-                "scripts/deploy-to-pi.sh",
+                f"CamillaDSP crash-loop at open(). To fix it, {REDEPLOY}",
                 reason=REASON_RING_IOPLUG_WIRE_UNSUPPORTED,
             )
     record = ring_assets.read_ring_ioplug_provenance()
@@ -502,8 +502,7 @@ def check_ring_ioplug_provenance() -> CheckResult:
             f"{ring_assets.RING_IOPLUG_PROVENANCE}. Either this box has not been "
             "redeployed since the installer began recording, or a deploy revoked "
             "the record because its ioplug build failed — check the deploy "
-            "transcript for a jts_ring ioplug build WARN. Redeploy (bash "
-            "scripts/deploy-to-pi.sh) to rebuild and record.",
+            f"transcript for a jts_ring ioplug build WARN, and {REDEPLOY}",
             reason=REASON_RING_IOPLUG_UNVOUCHED,
         )
     installed = ring_assets.ring_ioplug_so_sha256(
@@ -666,8 +665,7 @@ def check_ring_geometry_coherence() -> CheckResult:
             f"{_JTS_RING_CONF_D} pins period_frames={conf_period} and "
             f"pcm.{ring_conf.RING_A_CONF_PCM} n_slots={conf_slots}, but fan-in builds "
             f"{RING_SLOT_FRAMES} and {DEFAULT_FANIN_RING_SLOTS}, so CamillaDSP cannot "
-            "attach. Run: bash scripts/deploy-to-pi.sh (it reinstalls and renders "
-            "the conf.d).",
+            f"attach; {REDEPLOY}",
             reason=REASON_RING_CONF_OFF_GEOMETRY,
         )
 

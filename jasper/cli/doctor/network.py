@@ -34,6 +34,7 @@ from jasper.net.wifi_guardian_persistence import (
 )
 
 from . import web
+from jasper.platform.install_remedy import REDEPLOY
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, run
@@ -384,8 +385,7 @@ def check_avahi_daemon() -> CheckResult:
     if (unit_state or {}).get("load_state") == "not-found":
         return CheckResult(
             label, "fail",
-            "avahi-daemon NOT installed. Re-run deploy/install.sh, "
-            "which installs the package. Without it, "
+            f"avahi-daemon NOT installed; {REDEPLOY}. Without it, "
             "`<hostname>.local` doesn't resolve and control clients can't "
             "discover this Pi.",
             reason=REASON_AVAHI_DAEMON_NOT_INSTALLED,
@@ -442,7 +442,7 @@ def check_avahi_jasper_control() -> CheckResult:
             label, "fail",
             "service not being advertised. Check that "
             "/etc/avahi/services/jasper-control.service exists and "
-            "avahi-daemon was reloaded — re-run install.sh, or "
+            f"avahi-daemon was reloaded — {REDEPLOY}, or "
             "`sudo systemctl reload avahi-daemon`.",
             reason=REASON_AVAHI_SERVICE_NOT_ADVERTISED,
         )
@@ -559,7 +559,7 @@ def _usbnet_address_plan() -> CheckResult:
             label,
             "fail",
             f"missing or invalid plan ({exc}); USB gadget start is blocked, "
-            "while NetworkManager/Wi-Fi remain available. Re-run deploy/install.sh.",
+            f"while NetworkManager/Wi-Fi remain available; {REDEPLOY}",
             reason=REASON_USBNET_PLAN_INVALID,
         )
     try:
@@ -593,7 +593,7 @@ def _usbnet_address_plan() -> CheckResult:
                 "fail",
                 f"{path} does not match plan version={plan.version} "
                 f"fingerprint={plan.identity_fingerprint}; the gadget boot "
-                "gate will refuse an incoherent projection. Re-run install.",
+                f"gate will refuse an incoherent projection; {REDEPLOY}",
                 reason=REASON_USBNET_PLAN_PROJECTION_DRIFT,
             )
     return CheckResult(

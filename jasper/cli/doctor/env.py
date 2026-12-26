@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from jasper.platform.env_load import VOICE_PROVIDER_ENV_PATH, env_file_path, read_env_file_state
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.secret_redaction import SECRET_ENV_SUFFIX_RE
 from ._registry import doctor_check
 from ._shared import CheckResult
@@ -27,7 +28,7 @@ def check_env_file() -> CheckResult:
     p = Path(env_file_path())
     if not p.exists():
         return CheckResult(
-            "env file", "fail", f"{p} missing — re-run install.sh",
+            "env file", "fail", f"{p} missing — {REDEPLOY}",
             reason=REASON_ENV_FILE_MISSING,
         )
     wizard = Path(VOICE_PROVIDER_ENV_PATH)
@@ -61,9 +62,8 @@ def check_env_file_secrets() -> CheckResult:
         return CheckResult(
             "env file secrets", "fail",
             f"{path} holds a secret value for: {', '.join(offenders)} — "
-            "re-run the owning wizard (or install.sh, which runs "
-            "migrate_voice_keys_split / migrate_google_routes_key for the "
-            "LLM and Google Routes keys) to move it to its compartment",
+            f"save it again in its wizard, or {REDEPLOY}, which moves the "
+            "LLM and Google Routes keys, to put it in its compartment",
             reason=REASON_SECRET_IN_ENV_FILE,
         )
     return CheckResult("env file secrets", "ok", path)

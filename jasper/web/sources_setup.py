@@ -81,9 +81,7 @@ def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
     )
     state_error = (
         '<div class="banner banner--danger" id="sources-state-error" '
-        'hidden role="alert">Source settings could not be read. '
-        "Controls are paused to avoid showing a false state. Run jasper-doctor "
-        "or re-run install.sh, then retry.</div>"
+        'hidden role="alert"></div>'
     )
     rows = "".join([
         _source_row(
@@ -95,8 +93,7 @@ def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
             ),
             unavailable_html=(
                 '<div class="source-note warn" id="airplay-unavailable-note" '
-                'hidden>AirPlay is not installed on this speaker. '
-                "Re-run install.sh to set up the local renderer stack.</div>"
+                'hidden></div>'
             ),
         ),
         _source_row(
@@ -110,9 +107,7 @@ def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
             name="Spotify Connect", input_id="t-spotify_connect",
             unavailable_html=(
                 '<div class="source-note warn" '
-                'id="spotify_connect-unavailable-note" hidden>'
-                "Spotify Connect is not installed on this speaker. Re-run "
-                "install.sh to set up the local renderer stack.</div>"
+                'id="spotify_connect-unavailable-note" hidden></div>'
             ),
         ),
         _source_row(

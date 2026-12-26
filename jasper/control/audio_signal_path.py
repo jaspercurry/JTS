@@ -14,6 +14,7 @@ from jasper.output.classify import detected_hardware_adoption_precondition
 from jasper.output.topology_observation import declared_hardware_mismatch
 from ..fanin.status import DIRECT_HEALTH_BROKEN
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
+from jasper.platform.install_remedy import INSTALL_AGAIN
 from ..platform.status_socket import outputd_backend, work_loop_progress
 from jasper.platform.service_units import CAMILLA_SERVICE, unit_not_running
 from ._health_fields import (
@@ -58,7 +59,7 @@ SIGNAL_PATH_CODES: dict[str, PathShape] = {
     "camilla_not_installed": PathShape(
         "issue", True, _DSP_STOPPED,
         "This speaker's sound processing is not installed, and all sound runs "
-        "through it, so nothing can play. Re-run the installer.",
+        f"through it, so nothing can play. {INSTALL_AGAIN}.",
     ),
     "camilla_stopped": PathShape(
         "issue", True, _DSP_STOPPED,
