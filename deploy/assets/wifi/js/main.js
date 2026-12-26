@@ -401,6 +401,7 @@ async function submitConnect(ssid, secured) {
       setTimeout(function() {
         slot.dataset.locked = '';
         closeConnect(ssid);
+        rescan();
       }, 3000);
     } else {
       slot.replaceChildren(errorPanel(
@@ -455,6 +456,7 @@ async function submitManualConnect() {
     if (r.ok && data.ok) {
       result.replaceChildren(h("div.result.ok", null, `✓ ${data.message || 'Connected'}`));
       setTimeout(fetchState, 500);
+      rescan();
     } else {
       result.replaceChildren(h("div.result.err", null,
         data.message || data.error || 'Connection failed'));
