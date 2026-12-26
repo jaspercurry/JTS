@@ -241,7 +241,7 @@ def _redirect_uri_section_html(redirect_uri: str, client_id: str, mode: str) -> 
 
 <div class="copy-row">
   <input id="redirect-uri" type="text" readonly value="{redirect_safe}"
-         data-select-on-click>
+         aria-label="Redirect URL" data-select-on-click>
   <button type="button" class="btn btn--default"
           data-copy="redirect-uri">Copy</button>
 </div>
@@ -414,7 +414,7 @@ def _account_playlists_section_html(
   <form method="post" action="playlist-add" class="pl-add" id="pl-add-{acct}"{" hidden" * (not typed_playlist)}>
     {csrf}
     <input type="hidden" name="account" value="{acct}">
-    <input type="text" class="pl-input" name="url_or_uri"
+    <input type="text" class="pl-input" name="url_or_uri" aria-label="Playlist link"
            value="{html.escape(typed_playlist)}"
            placeholder="https://open.spotify.com/playlist/&hellip; or spotify:playlist:&hellip;"
            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">

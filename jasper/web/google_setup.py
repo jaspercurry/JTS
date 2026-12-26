@@ -127,7 +127,7 @@ def _setup_wizard_body(
         intro = '<p class="form-hint">Create one Google Cloud OAuth client, then paste its Client ID and Secret here. Each step links to the right Google page.</p>'
         mark_done = '<button class="btn btn--primary mark-done" type="button">I\'ve done this →</button>'
         redirect_widget = f"""<div class="copy-row step4-redirect">
-              <input id="step4-redirect" type="text" readonly value="{redirect_safe}" data-select-on-click>
+              <input id="step4-redirect" type="text" readonly value="{redirect_safe}" aria-label="Redirect URL" data-select-on-click>
               <button type="button" class="btn btn--default" data-copy="step4-redirect">Copy</button>
             </div>"""
         # Only a whole client ID comes back: a Client Secret can be in this field
@@ -300,7 +300,7 @@ def _redirect_uri_section_html(redirect_uri: str) -> str:
 <p>Your OAuth client needs this URL in its <strong>Authorized redirect URIs</strong> list. The setup wizard's step 4 included this when you created the client; if you skipped it or recreated the client, add it now.</p>
 
 <div class="copy-row">
-  <input id="redirect-uri" type="text" readonly value="{redirect_safe}" data-select-on-click>
+  <input id="redirect-uri" type="text" readonly value="{redirect_safe}" aria-label="Redirect URL" data-select-on-click>
   <button type="button" class="btn btn--default" data-copy="redirect-uri">Copy</button>
 </div>
 

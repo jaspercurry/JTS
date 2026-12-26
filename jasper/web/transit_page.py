@@ -437,11 +437,11 @@ def _citibike_card_html(
     ebike_checkbox_html = f"""
 <div class="toggle-row">
   <span class="toggle-row__text">
-    <span class="name">Only mention e-bikes in voice answers</span>
+    <label class="name" for="ebike-only">Only mention e-bikes in voice answers</label>
     <span class="meta">classic-bike counts are hidden when on</span>
   </span>
   <label class="toggle">
-    <input type="checkbox" name="citibike_ebike_only" form="save-form"{checked_attr}>
+    <input id="ebike-only" type="checkbox" name="citibike_ebike_only" form="save-form"{checked_attr}>
     <span class="track"></span>
   </label>
 </div>"""

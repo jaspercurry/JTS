@@ -103,6 +103,7 @@ def test_management_page_links_to_spotify_tool_pack():
         CSRF,
     ).decode()
     assert 'href="/assistant/tools/pack/spotify/"' in out
+    assert_canonical_page(out)
     assert "Manage Spotify tool prompts" in out
 
 
