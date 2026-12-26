@@ -28,7 +28,7 @@ INSTALLATION_FIELDS: dict[str, dict[str, Any]] = {
 _FIELDS = JsonFields(CodedFieldError)
 
 
-def normalise_installation(raw: Any) -> dict[str, Any] | None:
+def normalise_installation(raw: Any, field_name: str = "installation") -> dict[str, Any] | None:
     if raw is None:
         return None
     raw = _FIELDS.mapping(raw, "installation")
@@ -39,19 +39,20 @@ def normalise_installation(raw: Any) -> dict[str, Any] | None:
         value = raw.get(key)
         if value is None or value == "":
             continue
+        path = f"{field_name}.{key}"
         if spec["type"] == "text":
-            result[key] = _FIELDS.text(value, key)
+            result[key] = _FIELDS.text(value, path)
             continue
         if isinstance(value, bool):
-            raise CodedFieldError(f"{key} must be numeric", code="field_not_numeric")
-        value = _FIELDS.finite_number(value, key)
+            raise CodedFieldError(f"{path} must be numeric", code="field_not_numeric", field=path)
+        value = _FIELDS.finite_number(value, path)
         if spec.get("allow_zero"):
             if value < 0:
-                raise CodedFieldError(f"{key} must be >= 0", code="field_negative")
+                raise CodedFieldError(f"{path} must be 0 or more", code="field_negative", field=path)
         elif value <= 0:
-            raise CodedFieldError(f"{key} must be > 0", code="field_not_positive")
+            raise CodedFieldError(f"{path} must be more than 0", code="field_not_positive", field=path)
         if spec.get("integer") and not value.is_integer():
-            raise CodedFieldError(f"{key} must be a whole number", code="field_not_integer")
+            raise CodedFieldError(f"{path} must be a whole number", code="field_not_integer", field=path)
         result[key] = value
     return result or None
 

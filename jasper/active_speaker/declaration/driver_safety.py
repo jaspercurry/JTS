@@ -214,20 +214,14 @@ def normalise_driver_safety_fields(
         value.get("recommended_highpass_hz"),
         f"{field_name}.recommended_highpass_hz",
     )
-    low_limit_slope = _positive_float(
-        value.get("recommended_highpass_slope_db_per_octave"),
-        f"{field_name}.recommended_highpass_slope_db_per_octave",
-    )
+    slope_field = f"{field_name}.recommended_highpass_slope_db_per_octave"
+    low_limit_slope = _positive_float(value.get("recommended_highpass_slope_db_per_octave"), slope_field)
     if low_limit_slope is not None:
         if low_limit_hz is None:
             raise DriverSafetyProfileError(
-                f"{field_name}.recommended_highpass_slope_db_per_octave has no "
-                "recommended_highpass_hz to condition"
-            )
+                f"{slope_field} needs the {MINIMUM_CROSSOVER_LABEL}", code="field_required", field=slope_field)
         if low_limit_slope > 96:
-            raise DriverSafetyProfileError(
-                f"{field_name}.recommended_highpass_slope_db_per_octave must be <= 96"
-            )
+            raise DriverSafetyProfileError(f"{slope_field} must be 96 or less", field=slope_field)
     if low_limit_hz is not None:
         out["recommended_highpass_hz"] = low_limit_hz
     if low_limit_slope is not None:
@@ -252,7 +246,7 @@ def normalise_driver_safety_fields(
             raise DriverSafetyProfileError(
                 f"{field_name}.recommended_highpass_hz is missing for "
                 f"{value.get('target_id') or value.get('role') or 'a driver'}, which declares a protective high-pass{fix}",
-                code="recommended_highpass_missing",
+                code="recommended_highpass_missing", field=f"{field_name}.recommended_highpass_hz",
             )
     if "fit_budget" in value:
         try:

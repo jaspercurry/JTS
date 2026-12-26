@@ -38,7 +38,8 @@ const state = stage => ({
     topology: {speaker_groups: []}, outputs: [], driver_styles: []},
   draft: {operator_inputs: {}, manual_settings: {}, targets: [{target_id: 'main:woofer', role: 'woofer', label: 'Woofer', model: 'W6', values: {}}],
     prompt: 'Research the W6', enclosures: [], pads: [{value: 'none', label: 'No resistor or L-pad'}],
-    installation_fields: {}, driver_fields: {}, resolved: {}},
+    installation_fields: {}, driver_fields: {}, resolved: {},
+    labels: {model: 'Manufacturer and model', driver_spacing_mm: 'Distance between', notes: 'Build notes', attenuation_db: 'Attenuation (dB)'}},
   base_preview: {crossovers: [{between_roles: ['woofer', 'tweeter'], proposed_frequency_hz: 2500, issues: []}], trims: [{role: 'tweeter', gain_db: -23, source: 'Estimated'}]},
   applied: {config_path: '/var/lib/camilladsp/private-config.yml', candidate_fingerprint: 'opaque-identity'},
   programs: [{id: 'speaker', title: 'Driver linearization', description: 'Fit the drivers.'}, {id: 'room', title: 'Room', description: 'Fit the room.'}],
@@ -152,6 +153,18 @@ for (const save of ['Save details', 'Save custom settings']) test(`one card stor
   assert.deepEqual(driver_styles, each(tweeters, 'dome_tweeter'));
   assert.deepEqual(Object.fromEntries(drivers.map(({target_id, ...row}) => [target_id, row])),
     {...each(woofers, {role: 'woofer', cabinet: {enclosure_kind: 'sealed'}}), ...each(tweeters, {role: 'tweeter'})});
+});
+
+test('a pad typed as 6 dB or as -6 dB is stored as an attenuation, and a blank clears it', async () => {
+  const initial = state('details');
+  initial.draft.manual_settings = {drivers: [{target_id: 'main:woofer', role: 'woofer', pad: {kind: 'direct_db'}}]};
+  const ui = setup(initial, async () => ({setup: initial}));
+  await flush();
+  for (const [typed, stored] of [['6', -6], ['-6', -6], ['', undefined]]) {
+    nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n) === 'Attenuation (dB)')).find(n => n.tag === 'input').on.input({target: {value: typed}});
+    await ui.button('Save details').click();
+    assert.equal(ui.requests.at(-1).body.manual_settings.drivers[0].pad.attenuation_db, stored);
+  }
 });
 
 const off = {on: false, source: null, stale: false}, on = {on: true, source: 'geometry', stale: false};

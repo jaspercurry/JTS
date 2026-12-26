@@ -57,6 +57,14 @@ DRIVER_FIELDS = {
     "recommended_lowpass_hz": "Maximum crossover (Hz)",
     "gain_offset_db": "Custom level trim (dB)",
 }
+#: What the page calls each typed value; a refused one is named with the same words.
+FIELD_LABELS = {
+    **DRIVER_FIELDS, **{key: spec["label"] for key, spec in INSTALLATION_FIELDS.items()},
+    "model": "Manufacturer and model",
+    "series_ohm": "Series resistor (ohms)", "shunt_ohm": "Shunt resistor (ohms)", "attenuation_db": "Attenuation (dB)",
+    "driver_spacing_mm": "Distance between woofer and tweeter centres (mm)",
+    "notes": "Build notes (optional)",
+}
 DRIVER_STYLES = (
     ("dome_tweeter", "Dome tweeter"), ("compression_driver", "Compression driver"),
     ("amt_tweeter", "AMT tweeter"), ("ribbon_tweeter", "Ribbon tweeter"),
@@ -276,7 +284,7 @@ def load_setup_view() -> SpeakerSetupView:
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
                   "manual_settings": manual,
                   "targets": targets, "resolved": resolved, "prompt": prompt,
-                  "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
+                  "labels": FIELD_LABELS, "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
                   "enclosures": [{"value": kind, "label": _label(kind)} for kind in sorted(SUPPORTED_ENCLOSURE_KINDS)],
                   "pads": [{"value": kind, "label": "No resistor or L-pad" if kind == "none" else _label(kind)} for kind in PAD_KINDS]},
         "base_preview": {"crossovers": crossovers,
@@ -290,10 +298,33 @@ def load_setup_view() -> SpeakerSetupView:
     }
 
 
+def _page_label(path: str, raw: Mapping[str, Any]) -> str:
+    """The card and the label of the typed value at ``path`` of the posted details."""
+    row = re.match(r"manual_settings\.drivers\[(\d+)\]", path)
+    target_id = (raw["manual_settings"]["drivers"][int(row[1])].get("target_id") if row
+                 else path.removeprefix("operator_inputs.target_models."))
+    cards = {target["target_id"]: target for target in load_setup_view()["draft"]["targets"]}
+    card = cards.get(target_id)
+    key = path.rpartition(".")[2] if row or not card else "model"
+    label = FIELD_LABELS.get(key, key)
+    return f"{cards.get(card.get('same_as'), card)['label']}: {label}" if card else label
+
+
 def save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        return _save_details(raw)
+    except CodedFieldError as exc:
+        if path := getattr(exc, "field", ""):
+            exc.args = (str(exc).replace(path, _page_label(path, raw)),)
+        raise
+
+
+def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     topology = load_output_topology()
     prior = declaration_draft.load_design_draft(computed=False)
     inputs = declaration_draft.normalise_operator_inputs(raw.get("operator_inputs"))
+    # Before the driver type is stored, so that a refused value stores nothing.
+    declaration_draft.normalise_manual_settings(raw.get("manual_settings"))
     styles = raw.get("driver_styles") or {}
     changed = topology.to_dict()
     for group, group_data in zip(topology.speaker_groups, changed["speaker_groups"]):

@@ -80,7 +80,7 @@ class DriverFields(JsonFields):
     ) -> str | None:
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             if required:
-                raise self.error_type(f"{field_name} is required", code="field_required")
+                raise self.error_type(f"{field_name} is required", code="field_required", field=field_name)
             return None
         if not isinstance(raw, str):
             raise self.error_type(f"{field_name} must be a string", code="field_not_string")
@@ -94,7 +94,7 @@ class DriverFields(JsonFields):
     def _positive_float(self, raw: Any, field_name: str) -> float | None:
         out = self._finite_float(raw, field_name)
         if out is not None and out <= 0:
-            raise self.error_type(f"{field_name} must be > 0", code="field_not_positive")
+            raise self.error_type(f"{field_name} must be more than 0", code="field_not_positive", field=field_name)
         return out
 
     def _sequence(self, raw: Any, field_name: str, *, limit: int | None = None) -> list[Any]:

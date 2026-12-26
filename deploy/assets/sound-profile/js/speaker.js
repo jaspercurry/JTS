@@ -158,9 +158,9 @@ function usableRange(target, driver) {
 
 function driverCard(target) {
   const driver = driverEdits(target);
-  const pad = driver.pad || { kind: 'none' };
+  const pad = driver.pad || { kind: 'none' }, { labels } = view.draft;
   return h('fieldset', {}, h('legend', {}, target.label), target.note && h('p.form-hint', {}, target.note),
-    field('Manufacturer and model', inputs.target_models[target.target_id], value => { inputs.target_models[target.target_id] = value; },
+    field(labels.model, inputs.target_models[target.target_id], value => { inputs.target_models[target.target_id] = value; },
       { placeholder: target.front ? SAME_AS_FRONT : '' }),
     target.role === 'tweeter' && field('High-frequency driver type', driverStyles[target.target_id],
       value => { driverStyles[target.target_id] = value; render(); }, { options: [
@@ -171,14 +171,15 @@ function driverCard(target) {
     driverStyles[target.target_id] === 'compression_driver' && field('Horn or waveguide (if known)', driver.installation?.horn_model,
       value => edit(driver, 'installation.horn_model', value)),
     field('Resistor or L-pad', pad.kind, value => { driver.pad = { kind: value }; render(); }, { options: view.draft.pads }),
-    pad.kind !== 'none' && field('Nominal impedance (ohms)', driver.nominal_impedance_ohm,
+    pad.kind !== 'none' && field(labels.nominal_impedance_ohm, driver.nominal_impedance_ohm,
       value => edit(driver, 'nominal_impedance_ohm', value), { type: 'number' }),
-    ['series_resistor', 'l_pad'].includes(pad.kind) && field('Series resistor (ohms)', pad.series_ohm,
+    ['series_resistor', 'l_pad'].includes(pad.kind) && field(labels.series_ohm, pad.series_ohm,
       value => edit(driver, 'pad.series_ohm', value), { type: 'number' }),
-    pad.kind === 'l_pad' && field('Shunt resistor (ohms)', pad.shunt_ohm,
+    pad.kind === 'l_pad' && field(labels.shunt_ohm, pad.shunt_ohm,
       value => edit(driver, 'pad.shunt_ohm', value), { type: 'number' }),
-    pad.kind === 'direct_db' && field('Attenuation (dB)', pad.attenuation_db,
-      value => edit(driver, 'pad.attenuation_db', value), { type: 'number' }),
+    pad.kind === 'direct_db' && field(labels.attenuation_db, pad.attenuation_db,
+      // A pad only makes a driver quieter: 6 and -6 are one fact.
+      value => edit(driver, 'pad.attenuation_db', value === '' ? value : -Math.abs(value)), { type: 'number' }),
     h('details', {}, h('summary', {}, 'More driver details'), usableRange(target, driver),
       Object.entries(view.draft.installation_fields).filter(([key, spec]) => key !== 'horn_model' &&
         (!spec.enclosure || spec.enclosure === driver.cabinet?.enclosure_kind)).map(([key, spec]) =>
@@ -226,10 +227,10 @@ function detailsCard() {
   const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
     detailsIssues() && issueLines(),
     view.draft.targets.filter(target => !target.same_as).map(driverCard),
-    field('Distance between woofer and tweeter centres (mm)', manual.driver_spacing_mm,
+    field(view.draft.labels.driver_spacing_mm, manual.driver_spacing_mm,
       value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
     cabinet.length > 0 && cabinetCard(),
-    field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
+    field(view.draft.labels.notes, inputs.notes, value => { inputs.notes = value; }),
     button('Save details', () => run(postDetails, 'Details saved.'), true));
   card.id = 'driver-safety-issues';
   card.addEventListener('input', () => { if (customText === null) customEditor.value = manualText(); });
