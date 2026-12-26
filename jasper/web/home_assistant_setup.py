@@ -414,7 +414,7 @@ Home Assistant.</p>
 
   <div class="field">
     <label for="token">Long-Lived Access Token</label>
-    <textarea name="token" id="token" rows="3" class="token-input"
+    <textarea name="token" id="token" rows="3"
               autocomplete="off" autocapitalize="off" spellcheck="false"
               placeholder="eyJ0eXAiOi…  (~180 characters)"></textarea>
     <p class="form-hint">In Home Assistant, open

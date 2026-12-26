@@ -79,8 +79,6 @@
   word-break: break-all;
 }
 
-.token-input { font-family: var(--font-mono, ui-monospace, monospace); }
-
 /* The self-signed-cert opt-in. */
 .check-field {
   display: flex;

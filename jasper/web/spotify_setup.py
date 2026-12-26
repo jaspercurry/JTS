@@ -327,7 +327,7 @@ def _manual_paste_form_html(csrf_token: str = "", *, hint: str | None = None) ->
   {csrf}
   <div class="field">
     <label for="pasted">Paste the redirect URL Spotify sent you to</label>
-    <textarea id="pasted" name="pasted" class="paste" required
+    <textarea id="pasted" name="pasted" required
               autocomplete="off" autocapitalize="off" autocorrect="off"
               spellcheck="false"
               placeholder="http://127.0.0.1:8888/callback?code=AQAAA&hellip;&amp;state=&hellip;"></textarea>

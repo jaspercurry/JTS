@@ -57,8 +57,6 @@
   overflow-wrap: anywhere;
 }
 
-.prompt-box { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-
 @media (max-width: 700px) {
   .spend-cap__form {
     grid-template-columns: 1fr;

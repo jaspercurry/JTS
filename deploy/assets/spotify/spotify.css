@@ -125,9 +125,6 @@
 
 .banner h3 { margin-top: 0; }
 
-/* Paste-the-callback-URL textarea (manual mode + bounce fallback). */
-.paste { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-
 .credchip {
   display: inline-block;
   padding: 1px 8px;
