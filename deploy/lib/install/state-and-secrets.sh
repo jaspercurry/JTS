@@ -375,7 +375,7 @@ widen_control_secret_env_modes() {
     # transit.env holds a secret, the BusTime API key. household_secret is not
     # overwritten when it exists, so only this repairs its mode.
     #
-    # NOT here: wifi_guardian.env. jasper-control does not need the Wi-Fi password, so the
+    # NOT here: the Wi-Fi stash. jasper-control does not need the Wi-Fi password, so the
     # file stays 0600.
     #
     # Lock entries: chmod, never unlink, because a live holder may hold the flock.
