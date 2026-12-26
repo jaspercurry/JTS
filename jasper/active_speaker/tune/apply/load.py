@@ -115,7 +115,7 @@ async def apply_result(
         if previous is not None:
             profile["applied_recomposition_profile"] = previous
         atomic_write_text(target, json.dumps(profile, indent=2, sort_keys=True) + "\n", mode=0o640, durable=True)
-        # See docs/active-crossover-information-design.md: this event includes failed rollbacks.
+        # This event includes failed rollbacks.
         log_event(
             logger, "correction.crossover_apply_rolled_back", topology_id=topology.topology_id,
             graph_fingerprint=graph_fingerprint, reason=str(error),

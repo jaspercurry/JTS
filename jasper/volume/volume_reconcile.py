@@ -110,7 +110,7 @@ class VolumeReconciler:
            is pinned at 0 dB and the source's slider carries the level.
         3. The drift exceeds RECONCILE_DRIFT_DB — a dead band around Camilla's
            jitter, the same in both directions: a dB gap is no evidence of an
-           owner (ADR-0177).
+           owner (ADR-0376).
         4. No DSP writer holds the graph-mutation lock (ADR-0213, ADR-0368).
            This defers a mute correction too: an unmute mid-swap is the loud
            write that the graph-swap bracket exists to prevent.
@@ -244,7 +244,7 @@ class VolumeReconciler:
 
         Fails open on no probe, an unreadable lock or a raising controller: the
         loud-direction correction is a safety backstop and must not go inert on
-        an infrastructure problem (ADR-0177).
+        an infrastructure problem.
         """
         try:
             held = self._graph_mutation_in_progress()

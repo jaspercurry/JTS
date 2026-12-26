@@ -49,7 +49,7 @@ PARKED_MUTED_REASON = (
 # The two exits out of parked, one text for every surface that names them.
 PARKED_MUTED_EXITS = (
     "save the driver values and press Save to speaker at /sound/speaker/, "
-    "or reset output setup and choose an explicit passive layout"
+    "or press Reset speaker setup there and pick Normal speaker"
 )
 UNCONFIGURED_PARKED_EXIT = (
     "choose and save a mono or stereo speaker layout before turning audio on"
@@ -57,9 +57,8 @@ UNCONFIGURED_PARKED_EXIT = (
 # On a DAC with no active outputd lane the first exit is IMPOSSIBLE: commissioning can never produce a graph that
 # reaches hardware there (``graph.output_route.active_lane_capability_gap``).
 PARKED_MUTED_EXITS_NO_ACTIVE_LANE = (
-    "reset output setup at /sound/speaker/, then choose an explicit passive "
-    "layout (passive sends full-range to every output and requires a built-in "
-    "passive crossover), "
+    "press Reset speaker setup at /sound/speaker/, then pick Normal speaker (it "
+    "sends full-range to every output and needs a built-in crossover), "
     "or attach an active-capable DAC"
 )
 

@@ -47,7 +47,7 @@ def readiness_snapshot(
                 else "output_topology_not_ready",
                 "choose and save a speaker layout before using audio"
                 if unconfigured
-                else "choose and save a complete passive mono or stereo layout before using audio",
+                else "pick Normal speaker and save the layout before using audio",
             )
             issues.extend(dict(item) for item in contract.issues)
     else:

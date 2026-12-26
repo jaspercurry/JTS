@@ -20,6 +20,8 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler
+from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.rear.audition import recover_web_audition
@@ -139,12 +141,27 @@ def _handlers_for(
     return handlers
 
 
+class CheckoutAssets(SimpleHTTPRequestHandler):
+    """`/assets/` for a server started in a checkout. An install has no such folder,
+    and nginx serves the assets there."""
+
+    directory = str(Path(__file__).resolve().parents[2] / "deploy" / "assets")
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+
 def _make_host(pages: Mapping[str, type[WizardHandler]]) -> type[WizardHandler]:
     class Host(WizardHandler):
         def parse_request(self) -> bool:
             if not super().parse_request():
                 return False
             path, mark, query = self.path.partition("?")
+            if path.startswith("/assets/"):
+                self.path = path.removeprefix("/assets")
+                self.__class__ = CheckoutAssets  # type: ignore[assignment]
+                return True
             if f"{path}/" in pages:
                 self.send_response(HTTPStatus.MOVED_PERMANENTLY)
                 self.send_header("Location", f"{path}/{mark}{query}")

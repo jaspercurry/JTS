@@ -516,8 +516,11 @@ EOF
         cat <<EOF
 
 Next steps (visit from any device on the LAN):
-  http://${URL_HOST}/sound/speaker/  required: choose mono/stereo + passive/active;
-                                     audio stays off until saved
+  http://${URL_HOST}/sound/speaker/  required: pick Normal speaker (a finished speaker)
+                                     or Active speaker (JTS is the crossover), then one
+                                     speaker or a pair. A normal speaker plays when you
+                                     save the layout. An active speaker plays after you
+                                     fill in its drivers and press Save to speaker.
   http://${URL_HOST}/assistant/voice/      pick a voice provider + paste API key
   http://${URL_HOST}/assistant/transit/    NYC subway / bus / Citi Bike (optional)
   http://${URL_HOST}/spotify/    connect a Spotify account (optional)

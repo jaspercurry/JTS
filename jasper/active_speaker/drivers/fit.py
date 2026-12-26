@@ -4,7 +4,7 @@
 
 """The default Layer-1a driver fit: ONE driver's ``DriverResponse`` and ``EnvelopeCurve`` give a cut-preferred
 PEQ/shelf fit toward that driver's own target level, inside the envelope's per-bin depth. No I/O, no CamillaDSP
-emission. See docs/active-speaker-tuning-layers-design.md "Layer 1a concretely".
+emission. See docs/active-speaker-tuning.md "Layer 1a: the driver fit".
 """
 from __future__ import annotations
 

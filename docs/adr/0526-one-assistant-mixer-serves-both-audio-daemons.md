@@ -9,7 +9,7 @@
   list of played chunks grew for as long as nobody interrupted a reply, a reply muted
   halfway still trained the learned level, and a voice restart in the middle of a turn
   left the music ducked. Two reviews dropped the merge
-  ([2026-10-02](../audits/2026-10-02-cleanup-review.md), lines 272 to 274, and
+  ([2026-10-02](https://github.com/jaspercurry/JTS/blob/29041389e15c2fe327d1d72e4d68ee522013f502/docs/audits/2026-10-02-cleanup-review.md), lines 272 to 274, and
   [2026-12-14](../audits/2026-12-14-architecture-review.md), line 539), because the
   engines looked different. Nobody had compared their samples.
 - **Decision:** The crate `rust/jasper-tts-protocol` holds the only assistant mixer

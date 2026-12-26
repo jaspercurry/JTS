@@ -1,5 +1,5 @@
 [Unit]
-Description=Jasper smart-speaker room correction wizard (web)
+Description=Jasper measurement pages (crossover walk, measurements browser)
 # Socket-activated — daemon exits after 10 min idle, .socket re-spawns.
 Requires=jasper-correction-web.socket
 After=jasper-correction-web.socket network-online.target

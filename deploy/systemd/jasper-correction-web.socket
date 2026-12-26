@@ -1,5 +1,5 @@
 [Unit]
-Description=Jasper room-correction wizard — socket activation
+Description=Jasper measurement pages — socket activation
 
 [Socket]
 ListenStream=127.0.0.1:8770

@@ -49,7 +49,8 @@ uv run --with pre-commit pre-commit run --all-files
 ```
 
 The hooks mirror the low-noise CI gates contributors most often trip:
-Ruff for Python and `node --check` for the static wizard modules.
+Ruff for Python and `node --check` for the static wizard modules. The Ruff
+hook runs `.venv/bin/ruff`, so a linked worktree needs its own synced `.venv`.
 
 If you'd rather not install a new tool, stock pip + venv works too —
 just make sure your python is 3.13 — the deployed and CI-tested
@@ -75,8 +76,13 @@ The `openwakeword-onnx` group lock-covers the ONNX-only openWakeWord helper pack
 only `openwakeword==0.6.0` itself with `--no-deps`, mirroring the Pi
 installer's ONNX-only setup.
 
-Hardware-only work (audio playback, the AEC bridge, the wizards in a
-browser) is covered by [docs/quickstart.md](../docs/quickstart.md), which walks
+The settings pages run without a speaker: start
+`.venv/bin/python -m jasper.web --port 18772` and open
+`http://127.0.0.1:18772/sound/`. The parts that `jasper-control` feeds
+(volume, microphone, system data) stay empty there.
+
+Hardware-only work (audio playback, the AEC bridge) is covered by
+[docs/quickstart.md](../docs/quickstart.md), which walks
 from blank SD card to working speaker, and [docs/bringup.md](../docs/bringup.md)
 (optional setup and troubleshooting).
 
@@ -135,6 +141,9 @@ blockers fixed before merge
   ```
 
 ## Tests
+
+[docs/testing-tooling.md](../docs/testing-tooling.md) lists the test and
+measurement tools by question. Read it before you write one.
 
 - **Fast local lane** (`scripts/test-fast`) — default for humans and AI
   agents while iterating. Runs lint, last-failed tests, changed-file

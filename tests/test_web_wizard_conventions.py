@@ -1101,6 +1101,6 @@ def test_nav_row_labels_match_their_pages_or_the_shrink_only_allowlist():
 
     assert mismatched == _TITLE_ALLOWLIST, (
         "landing label, <title>, header title and back link must agree "
-        "(docs/web-ia.md §2, docs/UX-AUDIT-2026-09-03.md §5.1) — drop an "
-        f"allowlist entry as its page is fixed: {mismatched}"
+        "(docs/web-ia.md §2) — drop an allowlist entry as its page is fixed: "
+        f"{mismatched}"
     )
