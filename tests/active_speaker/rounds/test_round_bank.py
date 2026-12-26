@@ -65,7 +65,7 @@ from tests.banked_round import bank_measure_round, bank_round_beside, bank_seat_
 from tests.active_speaker.drivers.test_driver_prescription import _draft
 
 
-def _live_session(tmp_path: Path, *, state: str = "applied") -> Path:
+def _live_session(tmp_path: Path, *, state: str = "closed") -> Path:
     source = bank_measure_round(tmp_path / "live")
     session_dir = round_inputs(source).session_dir
     mark_state(session_dir, state)
@@ -231,11 +231,8 @@ def test_a_directory_that_is_not_a_bundle_is_refused(tmp_path):
     assert not (tmp_path / "campaigns").exists()
 
 
-@pytest.mark.parametrize("state", ["open", "proposal_ready"])
-def test_an_unfinished_session_is_refused_rather_than_claiming_its_round_id(
-    tmp_path, state
-):
-    session_dir = _live_session(tmp_path, state=state)
+def test_an_unfinished_session_is_refused_rather_than_claiming_its_round_id(tmp_path):
+    session_dir = _live_session(tmp_path, state="open")
 
     with pytest.raises(RoundBankError) as excinfo:
         bank_round_beside(
@@ -343,7 +340,7 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
                 ))
                 records.append((record_id, json.loads(take_artifact_path(session, record_id).read_text())))
             group.update(manifest_set(records, set_id=group["set_id"]))
-        mark_state(session, "applied")
+        mark_state(session, "closed")
     else:
         session = _live_session(tmp_path)
     write_manifest(session, program=purpose, groups=groups)
@@ -394,7 +391,7 @@ def test_the_in_room_round_files_the_room_and_the_bass_view_from_one_seat_set(tm
         records.append((record_id, json.loads(take_artifact_path(session, record_id).read_text())))
     write_manifest(session, program="room/seat",
                    groups=[{**manifest_set(records, set_id="base", cleared_layers=cleared), "base": True}])
-    mark_state(session, "applied")
+    mark_state(session, "closed")
 
     banked = bank_round_beside(session, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping)
 
@@ -450,7 +447,7 @@ def test_packet_keeps_program_analysis_views_and_series_stats(tmp_path, request,
         asyncio.run(bank("baseline", measurement_purpose=purpose))
         write_manifest(source, program=purpose)
     inputs = round_inputs(source)
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
 
     def views(view, target, **kwargs):
         answer = run_bookkeeping(view, target, **kwargs)
@@ -507,7 +504,7 @@ def test_a_one_set_bass_round_is_re_run_where_the_bank_filed_its_view(tmp_path, 
     asyncio.run(bank("baseline", measurement_purpose="bass"))
     write_manifest(source, program="bass", probe=probe)
     inputs = round_inputs(source)
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping)
     set_id = resolve_set(round_inputs(banked.path)).set_id
     filed, = (Path(row["out"]) for row in json.loads((banked.path / "packet.json").read_text())["artifacts"]["bass_views"])
@@ -650,7 +647,7 @@ def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypat
     session = round_inputs(source).session_dir
     refused = next(document["take_id"] for _, document in measurement_documents(session))
     write_bundle_manifest(session, program="room", refused={refused})
-    mark_state(session, "applied")
+    mark_state(session, "closed")
     drawn: list[str] = []
     monkeypatch.setattr("jasper.active_speaker.rounds.view_builders.render_frequency_view",
                         lambda view, path, *, selected, **kwargs: drawn.extend(selected))
@@ -753,7 +750,7 @@ def test_a_banked_take_shows_each_window_it_banked(request, tmp_path, purpose):
                                  vertical_deg=0, mark_distance_m=1.0))
     curves = json.loads(take_artifact_path(bundle, record_id).read_text())["curves"]
     group, = write_manifest(bundle, program=purpose)["sets"]
-    mark_state(bundle, "applied")
+    mark_state(bundle, "closed")
     before = {p: p.read_bytes() for p in bundle.rglob("*") if p.is_file()}
 
     banked = bank_round_beside(bundle, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping)
@@ -792,7 +789,7 @@ def test_candidates_reads_every_pose_and_window_of_a_banked_trial(request, tmp_p
             take["role"] = "summed"
         groups.append(group)
     write_manifest(bundle, program="room", groups=groups)
-    mark_state(bundle, "applied")
+    mark_state(bundle, "closed")
     root = bank_round_beside(bundle, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping).path
     view = json.loads((root / "frequency_view.json").read_text())
     for wav in root.rglob("*.wav"):

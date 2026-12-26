@@ -32,7 +32,6 @@ from tests.active_speaker_fixtures import mono_output_topology
 def _open_store(tmp_path: Path) -> CommissioningEvidenceStore:
     info = open_bundle(
         mono_output_topology(mode="active_3_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None

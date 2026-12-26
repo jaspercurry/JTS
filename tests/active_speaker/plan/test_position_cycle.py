@@ -103,7 +103,6 @@ def test_the_evidence_packet_finds_a_record_the_REAL_store_wrote(tmp_path):
 
     info = open_bundle(
         mono_output_topology(mode="active_3_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None

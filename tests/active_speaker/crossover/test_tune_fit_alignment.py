@@ -62,7 +62,7 @@ def timing_round(speaker_round, tmp_path):
         group = {**manifest_set([(row.path, taken)], set_id="speaker-set"), "base": True}
         group["capture_basis"].update(role="woofer")
         write_manifest(root, groups=[group])
-        mark_state(inputs.session_dir, "applied")
+        mark_state(inputs.session_dir, "closed")
         banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", view_runner=run_bookkeeping).path
         return banked, bank, base.fingerprint
     return make

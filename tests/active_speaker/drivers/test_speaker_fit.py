@@ -902,7 +902,7 @@ def test_packet_fits_only_drivers_and_keeps_refusal_codes(speaker_round, tmp_pat
             group["takes"] = [own_record(group["takes"][0], record, phase="timing")]
         groups.append(group)
     write_manifest(root, groups=groups)
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json")
     packet = json.loads((banked.path / "packet.json").read_text())
     assert len(packet["fits"]) == 2
@@ -967,7 +967,7 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
     applied_path = tmp_path / "applied-profile.json"
     applied_path.write_text(json.dumps({**_fixture_applied_profile(fc_hz=2400),
                                        "kind": BASELINE_PROFILE_KIND, "artifact_schema_version": SCHEMA_VERSION}))
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", applied_profile_path=applied_path,
                         view_runner=run_bookkeeping)
     packet = json.loads((banked.path / "packet.json").read_text())
@@ -1059,7 +1059,7 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
     group["takes"].extend([off_axis, unselected, {**off_axis, "take_id": "verify", "phase": "verify",
                                                 "pose": group["takes"][0]["pose"]}])
     write_manifest(root, groups=[older, group] if trial else [group, older])
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json")
     packet = json.loads((banked.path / "packet.json").read_text())
     assert "commissioning" not in packet

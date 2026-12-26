@@ -60,7 +60,7 @@ def speaker(speaker_round, tmp_path) -> Path:
             group["capture_basis"]["graph_scope"] = "timing"
         groups.append(group)
     write_manifest(root, groups=groups)
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     return bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", view_runner=run_bookkeeping).path
 
 
@@ -79,7 +79,7 @@ def in_room(request, tmp_path) -> Path:
         records.append((record_id, json.loads(take_artifact_path(session, record_id).read_text())))
     write_manifest(session, program="room/seat",
                    groups=[{**manifest_set(records, set_id="base", cleared_layers=cleared), "base": True}])
-    mark_state(session, "applied")
+    mark_state(session, "closed")
     return bank_round(session, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping).path
 
 

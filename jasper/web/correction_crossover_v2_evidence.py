@@ -177,7 +177,7 @@ def open_v2_evidence_store(topology: Any) -> tuple[Any, str]:
     """Open a fresh v2 commissioning bundle + its exact evidence store: its own
     retention-bounded bundle under ``sessions_dir()``. Returns ``(store,
     bundle_session_id)``."""
-    info = open_bundle(topology, calibration_id="")
+    info = open_bundle(topology)
     if not isinstance(info, Mapping) or not info.get("session_id"):
         raise CrossoverV2Refused(
             "could not open a commissioning evidence bundle for this session"

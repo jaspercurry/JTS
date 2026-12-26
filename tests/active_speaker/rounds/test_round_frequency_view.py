@@ -58,7 +58,7 @@ def _run(run_id: str, *, offset: float = 0.0) -> FrequencyRun:
         series_id="take", label="Take", kind="measurement", freqs_hz=[100.0, 1000.0, 10000.0],
         magnitude_db=[-25.0 + offset, -25.0 + offset, -27.0 + offset], reference_db=-25.0 + offset,
     )
-    return FrequencyRun(run_id, "speaker_response", (series,), started_at=1000.0 + offset, state="applied")
+    return FrequencyRun(run_id, "speaker_response", (series,), started_at=1000.0 + offset, state="closed")
 
 
 @pytest.mark.parametrize("reference", [-24, None])
@@ -222,7 +222,7 @@ def test_measurement_page_uses_the_canonical_shell_and_static_module():
 
 def test_web_data_uses_the_same_frequency_view_contract(tmp_path, monkeypatch):
     entries = tuple(
-        ArchivedMeasurement(run_id, tmp_path / run_id, started_at, "applied")
+        ArchivedMeasurement(run_id, tmp_path / run_id, started_at, "closed")
         for run_id, started_at in (("aaa", 1.0), ("bbb", 2.0))
     )
     monkeypatch.setattr(
@@ -282,7 +282,7 @@ def _bank_one_round(root: Path, session_id: str, sets: dict | None = None, banke
             records.append((str(path.relative_to(bundle)), record))
         groups.append({**manifest_set(records, set_id=set_id), "base": set_id.startswith("base")})
     (bundle / "info.json").write_text(json.dumps({
-        "session_id": session_id, "started_at": 1000.0, "state": "applied",
+        "session_id": session_id, "started_at": 1000.0, "state": "closed",
     }))
     if sets:
         write_bundle_manifest(bundle, groups=groups)
@@ -589,7 +589,7 @@ def test_legacy_capture_prediction_exposes_no_invented_response_curves():
 @pytest.mark.parametrize("banked, listed", [("positions/take_a01.json", True), ("cloud_verify.json", False)])
 def test_the_archive_lists_a_bundle_only_when_it_banked_a_take(tmp_path, banked, listed):
     sessions = tmp_path / "sessions"
-    info = open_bundle(mono_output_topology(mode="active_2_way"), calibration_id="", sessions_dir=sessions)
+    info = open_bundle(mono_output_topology(mode="active_2_way"), sessions_dir=sessions)
     path = Path(info["bundle_dir"]) / EVIDENCE_ROOT / "artifacts/crossover_v2/cap1" / banked
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"kind": POSITION_EVIDENCE_KIND, "take_id": "take_a01", "phase": "lateral"}))
@@ -614,11 +614,10 @@ def _applied(calibration_id: str, *, applied: bool = True) -> dict:
     ([None], None),
 ])
 def test_an_archive_run_names_the_mic_calibration_its_takes_applied(tmp_path, monkeypatch, calibrations, expected):
-    (tmp_path / "info.json").write_text(json.dumps({"fingerprints": {"mic": {"calibration_id": "opened-with"}}}))
     _archive_serves(monkeypatch, *({"take_id": f"take_{index}", **({"capture_calibration": calibration} if calibration else {})}
                                    for index, calibration in enumerate(calibrations)))
 
-    run = measurement_archive.load_measurement(ArchivedMeasurement("saved", tmp_path, 1.0, "applied"))
+    run = measurement_archive.load_measurement(ArchivedMeasurement("saved", tmp_path, 1.0, "closed"))
 
     assert run.metadata["mic_calibration_id"] == expected
 
@@ -649,7 +648,7 @@ def test_mixed_candidate_archive_keeps_exact_takes_and_played_graphs(tmp_path, m
 @pytest.fixture
 def summed_capture_bundle(tmp_path, request):
     info = open_bundle(
-        mono_output_topology(mode="active_2_way"), calibration_id="",
+        mono_output_topology(mode="active_2_way"),
         sessions_dir=tmp_path / "sessions",
     )
     bundle = Path(info["bundle_dir"])

@@ -66,7 +66,6 @@ def _bundle(tmp_path: Path) -> Path:
                 {"group_id": "main", "role": "tweeter", "physical_output_index": 1},
             ],
             "graph_fingerprint": None,
-            "mic": {"calibration_id": "", "calibration_sha256": None},
             "comparison_set_id": "should-be-redacted",
             "build_sha": "200d54578",
         },

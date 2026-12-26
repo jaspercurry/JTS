@@ -487,7 +487,7 @@ def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
     from jasper.active_speaker.takes.store import BankedRecordStore
     from tests.active_speaker_fixtures import mono_output_topology
 
-    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path)
+    info = open_bundle(mono_output_topology(), sessions_dir=tmp_path)
     store = BankedRecordStore(CommissioningEvidenceStore.open(
         info["bundle_dir"], expected_session_id=info["session_id"]), "run")
     manifest = RunManifest("run", store)

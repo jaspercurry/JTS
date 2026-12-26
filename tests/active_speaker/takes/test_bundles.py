@@ -30,7 +30,6 @@ def _open(tmp_path: Path, **kwargs):
     topology = kwargs.pop("topology", None) or _topology()
     return takes_bundle.open_bundle(
         topology,
-        calibration_id=kwargs.pop("calibration_id", ""),
         sessions_dir=tmp_path,
         **kwargs,
     )
@@ -53,7 +52,7 @@ def _register(bundle_dir: Path) -> dict | None:
 
 def test_open_bundle_writes_every_required_info_field(tmp_path: Path) -> None:
     topology = _topology()
-    info = _open(tmp_path, topology=topology, calibration_id="mic-1", now=1000.0)
+    info = _open(tmp_path, topology=topology, now=1000.0)
 
     assert info is not None
     assert info["bundle_schema_version"] == BUNDLE_SCHEMA_VERSION
@@ -71,7 +70,6 @@ def test_open_bundle_writes_every_required_info_field(tmp_path: Path) -> None:
         {"group_id": "mono", "role": "woofer", "physical_output_index": 0},
         {"group_id": "mono", "role": "tweeter", "physical_output_index": 1},
     ]
-    assert fp["mic"] == {"calibration_id": "mic-1", "calibration_sha256": None}
     assert fp["build_sha"] is None or isinstance(fp["build_sha"], str)
 
     assert info["placement"] == {"policy_id": "driver_same_distance_v1"}
@@ -84,7 +82,7 @@ def test_open_bundle_writes_every_required_info_field(tmp_path: Path) -> None:
 
 
 def test_open_bundle_info_json_is_a_manifest_artifact(tmp_path: Path) -> None:
-    info = _open(tmp_path, calibration_id="")
+    info = _open(tmp_path)
     bundle_dir = Path(info["bundle_dir"])
 
     manifest = read_artifact_manifest(bundle_dir)
@@ -127,36 +125,23 @@ def test_open_bundle_marks_prior_open_bundle_abandoned(tmp_path: Path) -> None:
     assert reloaded_second["state"] == "open"
 
 
-def test_open_bundle_does_not_abandon_already_applied_bundles(
-    tmp_path: Path,
-) -> None:
+def test_open_bundle_does_not_abandon_a_closed_bundle(tmp_path: Path) -> None:
     first = _open(tmp_path, now=1000.0)
-    takes_bundle.mark_state(Path(first["bundle_dir"]), "applied")
+    takes_bundle.mark_state(Path(first["bundle_dir"]), "closed")
 
     _open(tmp_path, now=2000.0)
 
     reloaded_first = takes_bundle._read_info(Path(first["bundle_dir"]))
-    assert reloaded_first["state"] == "applied"
+    assert reloaded_first["state"] == "closed"
 
 
 def test_open_bundle_uses_env_sessions_dir_when_no_override(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", str(tmp_path))
-    info = takes_bundle.open_bundle(_topology(), calibration_id="")
+    info = takes_bundle.open_bundle(_topology())
     assert info is not None
     assert Path(info["bundle_dir"]).parent == tmp_path
-
-
-def test_open_bundle_prefers_explicit_calibration_sha_over_lookup(
-    tmp_path: Path,
-) -> None:
-    info = _open(
-        tmp_path,
-        calibration_id="mic-1",
-        mic_calibration_sha256="deadbeef" * 8,
-    )
-    assert info["fingerprints"]["mic"]["calibration_sha256"] == "deadbeef" * 8
 
 
 def test_open_bundle_returns_none_and_warns_on_write_failure(
@@ -171,7 +156,7 @@ def test_open_bundle_returns_none_and_warns_on_write_failure(
     try:
         with caplog.at_level(logging.WARNING):
             result = takes_bundle.open_bundle(
-                _topology(), calibration_id="", sessions_dir=sessions_root
+                _topology(), sessions_dir=sessions_root
             )
         assert result is None
         fields = event_fields(caplog, "active_speaker.bundle_write_failed")
@@ -201,7 +186,7 @@ def test_a_failed_open_leaves_no_directory(tmp_path: Path, monkeypatch, unwritab
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("state", ["proposal_ready", "closed"])
+@pytest.mark.parametrize("state", ["open", "closed"])
 def test_mark_state_validates_enum(tmp_path: Path, state: str) -> None:
     info = _open(tmp_path)
     bundle_dir = Path(info["bundle_dir"])
@@ -315,11 +300,11 @@ def test_enforce_retention_deletes_oldest_first_by_started_at(
     tmp_path: Path,
 ) -> None:
     oldest = _open(tmp_path, now=1000.0)
-    takes_bundle.mark_state(Path(oldest["bundle_dir"]), "applied")
+    takes_bundle.mark_state(Path(oldest["bundle_dir"]), "closed")
     middle = _open(tmp_path, now=2000.0)
-    takes_bundle.mark_state(Path(middle["bundle_dir"]), "applied")
+    takes_bundle.mark_state(Path(middle["bundle_dir"]), "closed")
     newest = _open(tmp_path, now=3000.0)
-    takes_bundle.mark_state(Path(newest["bundle_dir"]), "applied")
+    takes_bundle.mark_state(Path(newest["bundle_dir"]), "closed")
 
     takes_bundle.enforce_retention(tmp_path, max_bytes=10**9, max_bundles=2)
 
@@ -342,8 +327,8 @@ def test_enforce_retention_counts_and_deletes_partial_dirs(
 def test_enforce_retention_never_evicts_the_open_session(
     tmp_path: Path,
 ) -> None:
-    old_applied = _open(tmp_path, now=1000.0)
-    takes_bundle.mark_state(Path(old_applied["bundle_dir"]), "applied")
+    old_closed = _open(tmp_path, now=1000.0)
+    takes_bundle.mark_state(Path(old_closed["bundle_dir"]), "closed")
     still_open = _open(tmp_path, now=500.0)  # older by timestamp, but OPEN
 
     # Aggressive cap that would otherwise evict everything.
@@ -358,9 +343,9 @@ def test_enforce_retention_protects_the_single_newest_bundle(
     tmp_path: Path,
 ) -> None:
     older = _open(tmp_path, now=1000.0)
-    takes_bundle.mark_state(Path(older["bundle_dir"]), "applied")
+    takes_bundle.mark_state(Path(older["bundle_dir"]), "closed")
     newest = _open(tmp_path, now=2000.0)
-    takes_bundle.mark_state(Path(newest["bundle_dir"]), "applied")
+    takes_bundle.mark_state(Path(newest["bundle_dir"]), "closed")
 
     takes_bundle.enforce_retention(tmp_path, max_bytes=1, max_bundles=1)
 
@@ -372,9 +357,9 @@ def test_enforce_retention_respects_env_overrides(tmp_path: Path, monkeypatch) -
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_SESSIONS_MAX_BUNDLES", "1")
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_SESSIONS_MAX_BYTES", str(10**9))
     old = _open(tmp_path, now=1000.0)
-    takes_bundle.mark_state(Path(old["bundle_dir"]), "applied")
+    takes_bundle.mark_state(Path(old["bundle_dir"]), "closed")
     newest = _open(tmp_path, now=2000.0)
-    takes_bundle.mark_state(Path(newest["bundle_dir"]), "applied")
+    takes_bundle.mark_state(Path(newest["bundle_dir"]), "closed")
 
     takes_bundle.enforce_retention(tmp_path)
 
@@ -432,7 +417,6 @@ def test_active_speaker_uses_neutral_manifest_primitives() -> None:
     assert active_bundles.BundleError is shared_bundles.BundleError
     assert active_bundles.record_artifact is shared_bundles.record_artifact
     assert active_bundles.write_json_artifact is shared_bundles.write_json_artifact
-    assert active_bundles.sha256_file is shared_bundles.sha256_file
 
 
 def test_neutral_relative_artifact_path_is_the_public_reader_guard(

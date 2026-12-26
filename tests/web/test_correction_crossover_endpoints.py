@@ -166,7 +166,6 @@ def test_position_retention_survives_a_retake_through_the_real_evidence_store(
 
     info = open_bundle(
         mono_output_topology(mode="active_2_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None
@@ -234,7 +233,6 @@ def test_retained_position_is_recorded_in_the_bundle_it_was_written_into(
 
     info = open_bundle(
         mono_output_topology(mode="active_2_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None
@@ -274,7 +272,6 @@ def _bundle_store(tmp_path):
 
     info = open_bundle(
         mono_output_topology(mode="active_2_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None
@@ -2329,5 +2326,5 @@ async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_pa
     assert v2state.load_v2_state()["execution"]["volume_restore"] == (restore or "not_opened")
     path = Path(store.bundle_dir) / "info.json"
     assert json.loads(path.read_text())["state"] == ("closed" if closed else "open")
-    assert open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions") is not None
+    assert open_bundle(mono_output_topology(), sessions_dir=tmp_path / "sessions") is not None
     assert json.loads(path.read_text())["state"] == ("closed" if closed else "abandoned")

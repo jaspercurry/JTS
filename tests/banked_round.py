@@ -161,7 +161,6 @@ def _open_round(
     with mock.patch.object(takes_bundle, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=round_id))):
         info = open_bundle(
             mono_output_topology(mode=mode),
-            calibration_id="calibration-test",
             sessions_dir=round_dir / "bundle",
         )
     assert info is not None, "open_bundle refused to open a fixture bundle"
@@ -568,7 +567,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
             patch.setattr("jasper.audio_measurement.program_analysis.dispatch.analyze_program_capture", analyzed)
             patch.setattr("jasper.web.correction_crossover_v2_evidence.bass_evidence", lambda *_args: None)
             patch.setattr("jasper.web.correction_crossover_v2_evidence.distortion_evidence", lambda *_args: None)
-        info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=root / "sessions")
+        info = open_bundle(mono_output_topology(), sessions_dir=root / "sessions")
         store = CommissioningEvidenceStore.open(Path(info["bundle_dir"]), expected_session_id=info["session_id"])
         manifest = RunManifest("executor", BankedRecordStore(store, "executor"))
         stated = dict(pose or {})
