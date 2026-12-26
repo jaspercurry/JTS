@@ -5,7 +5,7 @@
 """System metrics sampler for jasper-control's ``/system`` dashboard.
 
 Cadence: 5 s for cheap ``/proc`` reads, 30 s for vcgencmd, thermal and systemd
-state; history is a 60 min in-memory ring (about 40 KB), lost on restart.
+state; history is a 60 min in-memory ring (about 30 KB), lost on restart.
 """
 from __future__ import annotations
 
@@ -140,13 +140,11 @@ class SystemSampler:
             ),
         )
         self._lock = threading.Lock()
-        self._t = array("d")  # epoch seconds
         self._mem_available_mb = array("d")
         self._mem_used_mb = array("d")
         self._swap_used_mb = array("d")
         self._load_1m = array("d")
         self._fan_rpm = array("d")  # 0 when fan absent
-        self._fan_pwm = array("d")  # 0 when fan absent
         self._temp_c_history = array("d")
         self._mem_total_mb = 0
         self._mem_psi_some_avg60: float | None = None
@@ -161,6 +159,7 @@ class SystemSampler:
         self._net_tx_bytes = 0
         self._uptime_sec = 0.0
         self._fan_present = False
+        self._fan_pwm: int | None = None
         # cgroup path -> (usage_usec, mono_ts), the baseline for the next CPU%.
         self._service_samples: dict[str, tuple[int, float]] = {}
         self._services_snapshot: list[dict[str, Any]] = []
@@ -193,13 +192,11 @@ class SystemSampler:
                 "history_points": self._history_points,
                 "last_sample_at": self._last_sample_at,
                 "history": {
-                    "t": list(self._t),
                     "mem_available_mb": list(self._mem_available_mb),
                     "mem_used_mb": list(self._mem_used_mb),
                     "swap_used_mb": list(self._swap_used_mb),
                     "load_1m": list(self._load_1m),
                     "fan_rpm": list(self._fan_rpm),
-                    "fan_pwm": list(self._fan_pwm),
                     "temp_c": list(self._temp_c_history),
                 },
                 "current": {
@@ -231,11 +228,7 @@ class SystemSampler:
                         if self._fan_present and self._fan_rpm
                         else None
                     ),
-                    "fan_pwm": (
-                        int(self._fan_pwm[-1])
-                        if self._fan_present and self._fan_pwm
-                        else None
-                    ),
+                    "fan_pwm": self._fan_pwm,
                     "fan_pwm_max": PWMFAN_DUTY_MAX,
                     # 0-100 per logical CPU, in cpuN order. Empty on the first
                     # tick and on non-Linux systems.
@@ -327,7 +320,6 @@ class SystemSampler:
         memory_cgroup = self._read_memory_cgroup_enabled()
         memory_cgroup_snapshot = self._read_cgroup_memory_breakdown()
         with self._lock:
-            self._append(self._t, time.time())
             self._append(self._mem_available_mb, mem["available_mb"])
             self._append(self._mem_used_mb, mem["used_mb"])
             self._append(self._swap_used_mb, mem["swap_used_mb"])
@@ -335,13 +327,13 @@ class SystemSampler:
             if fan is not None:
                 self._fan_present = True
                 self._append(self._fan_rpm, fan["rpm"])
-                self._append(self._fan_pwm, fan["pwm"])
+                self._fan_pwm = fan["pwm"]
             else:
                 self._fan_present = False
-                # Zeros keep the history arrays aligned with `t`; the dashboard
+                self._fan_pwm = None
+                # A zero keeps this series as long as the others; the dashboard
                 # hides the tile on fan_present.
                 self._append(self._fan_rpm, 0.0)
-                self._append(self._fan_pwm, 0.0)
             self._mem_total_mb = mem["total_mb"]
             self._mem_psi_some_avg60 = pressure.psi_some_avg60
             self._oom_kill = pressure.oom_kills
