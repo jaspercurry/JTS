@@ -32,6 +32,10 @@ const start = buildFunction([
 ], { stripImports: true, stripExports: true,
   params: ['document', 'getJSON', 'postJSON', 'copyText', 'jtsConfirm'] });
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const control = (ui, label, tag = 'input') => nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n).startsWith(label))).find(n => n.tag === tag);
+const type = (ui, label, value) => control(ui, label).on.input({target: {value}});
+const editor = (ui, label) => nodes(ui.root).find(n => n['aria-label'] === label);
+const typeText = (ui, label, value) => { const node = editor(ui, label); node.value = value; node.on.input({target: node}); };
 const state = stage => ({
   stage, issues: [],
   layout: {choices: {layout: 'mono', crossover: 'active', channels: 2, cardioid: false},
@@ -161,7 +165,7 @@ test('a pad typed as 6 dB or as -6 dB is stored as an attenuation, and a blank c
   const ui = setup(initial, async () => ({setup: initial}));
   await flush();
   for (const [typed, stored] of [['6', -6], ['-6', -6], ['', undefined]]) {
-    nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n) === 'Attenuation (dB)')).find(n => n.tag === 'input').on.input({target: {value: typed}});
+    type(ui, 'Attenuation (dB)', typed);
     await ui.button('Save details').click();
     assert.equal(ui.requests.at(-1).body.manual_settings.drivers[0].pad.attenuation_db, stored);
   }
@@ -317,44 +321,108 @@ test('a value that a person typed stays through a placement save and is stored b
   const stored = state('tune');
   const ui = setup(state('tune'), async () => ({result: {status: 'applied'}, setup: stored}));
   await flush();
-  const input = label => nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n) === label)).find(n => n.tag === 'input');
-  const editor = () => nodes(ui.root).find(n => n['aria-label'] === 'Custom driver and crossover settings');
-  input('Manufacturer and model').on.input({target: {value: 'W7'}});
-  input('Speaker height (m)').on.input({target: {value: '1.2'}});
-  Object.assign(editor(), {value: '{"crossover_candidates": []}'}).on.input({target: editor()});
+  const custom = 'Custom driver and crossover settings';
+  type(ui, 'Manufacturer and model', 'W7');
+  type(ui, 'Speaker height (m)', '1.2');
+  typeText(ui, custom, '{"crossover_candidates": []}');
   nodes(ui.root).find(n => n.id === 'driver-safety-issues').on.input({target: {}});
-  assert.equal(editor().value, '{"crossover_candidates": []}');
+  assert.equal(editor(ui, custom).value, '{"crossover_candidates": []}');
   stored.geometry.values = {speaker_height_m: 1.2};
   await ui.button('Save placement').click();
-  assert.deepEqual([input('Speaker height (m)').value, input('Manufacturer and model').value, editor().value],
+  assert.deepEqual([control(ui, 'Speaker height (m)').value, control(ui, 'Manufacturer and model').value, editor(ui, custom).value],
     [1.2, 'W7', '{"crossover_candidates": []}']);
   await ui.button('Save to speaker').click();
   assert.deepEqual(ui.requests.splice(0).map(request => request.path), ['./setup/geometry']);
   await ui.button('Save custom settings').click();
-  input('Manufacturer and model').on.input({target: {value: 'W8'}});
+  type(ui, 'Manufacturer and model', 'W8');
   await ui.button('Save to speaker').click();
   assert.deepEqual(ui.requests.map(request => [request.path, request.body.operator_inputs?.target_models]),
     [['./setup/details', {'main:woofer': 'W7'}], ['./setup/details', {'main:woofer': 'W8'}], ['./setup/apply', undefined]]);
 });
 
-test('a details save that leaves the audio off is not applied', async () => {
+for (const label of ['Save to speaker', 'Load values']) test(`a details save that leaves the audio off stops “${label}”`, async () => {
   const save = {status: 'needs_attention', message: 'Audio remains off.'};
   const ui = setup(state('apply'), async () => ({result: {save}, setup: state('apply')}));
   await flush();
-  nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n) === 'Manufacturer and model')).find(n => n.tag === 'input').on.input({target: {value: 'W7'}});
-  await ui.button('Save to speaker').click();
+  type(ui, 'Manufacturer and model', 'W7');
+  await ui.button(label).click();
   assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details']);
   assert.equal(ui.status.textContent, save.message);
 });
 
-test('failed import keeps pasted text; failed apply never reports an active setup', async () => {
-  const ui = setup(undefined, async () => { throw new Error('Wrong driver target'); });
+for (const stage of ['research', 'apply', 'tune']) test(`in the ${stage} stage an import stores the typed details first, and a refused one keeps them and the pasted text`, async () => {
+  const stored = state(stage);
+  let refuse = true;
+  const ui = setup(state(stage), async (path, body) => {
+    if (path === './setup/research' && refuse) throw new Error('Wrong driver target');
+    if (path === './setup/details') {
+      stored.draft.operator_inputs = body.operator_inputs;
+      stored.draft.prompt = `Research with ${body.operator_inputs.notes}`;
+    }
+    return {setup: structuredClone(stored)};
+  });
   await flush();
-  const input = nodes(ui.root).find(n => n['aria-label'] === 'Paste research result');
-  input.value = 'the complete rejected reply';
+  const pasted = 'Paste research result';
+  type(ui, 'Build notes', 'a sealed box');
+  typeText(ui, pasted, 'the complete reply');
   await ui.button('Load values').click();
-  assert.equal(input.value, 'the complete rejected reply');
   assert.equal(ui.status.textContent, 'Wrong driver target');
+  assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', 'the complete reply']);
+  assert.match(visible(ui.root), /paste its result below/);
+  await ui.button('Copy prompt').click();
+  assert.deepEqual(ui.copies, ['Research with a sealed box']);
+  refuse = false;
+  await ui.button('Load values').click();
+  assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', '']);
+  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details', './setup/research', './setup/research']);
+});
+
+test('a failed layout choice shows the stored choice, and the next one posts it', async () => {
+  let fail = true;
+  const ui = setup(undefined, async (path, choices) => {
+    if (fail) throw new Error('No answer');
+    return {layout: {...state('layout').layout, choices}};
+  });
+  await flush();
+  const choose = (label, value) => control(ui, label, 'select').on.change({target: {value}});
+  await choose('Amplifier channels', 3);
+  assert.equal(nodes(control(ui, 'Amplifier channels', 'select')).find(n => n.selected).value, 2);
+  fail = false;
+  await choose('Speakers', 'stereo');
+  assert.deepEqual(ui.requests.at(-1).body, {layout: 'stereo', crossover: 'active', channels: 2, cardioid: false});
+});
+
+test('a save of one card keeps or asks about the text that a person typed in another', async () => {
+  const asked = [], custom = 'Custom driver and crossover settings', topology = 'Custom output layout';
+  let answer = false;
+  const ui = setup(state('tune'), async () => ({setup: state('tune')}), undefined, async (_message, {title}) => { asked.push(title); return answer; });
+  await flush();
+  const paths = () => ui.requests.splice(0).map(request => request.path);
+  type(ui, 'Speaker height (m)', 1.2);
+  typeText(ui, topology, '{"speaker_groups": []}');
+  type(ui, 'Manufacturer and model', 'W7');
+  await ui.button('Save details').click();
+  assert.deepEqual([control(ui, 'Speaker height (m)').value, editor(ui, topology).value], [1.2, '{"speaker_groups": []}']);
+  assert.deepEqual(paths(), ['./setup/details']);
+
+  type(ui, 'Manufacturer and model', 'W8');
+  await ui.button('Save custom layout').click();
+  assert.deepEqual([paths(), asked.splice(0)], [[], ['Save custom layout?']]);
+
+  typeText(ui, custom, '{}');
+  for (const label of ['Save details', 'Load values', 'Save custom layout', 'Save to speaker']) await ui.button(label).click();
+  assert.deepEqual([paths(), asked, editor(ui, custom).value], [[], [], '{}']);
+  type(ui, 'Distance between', 90);
+  await ui.button('Save custom settings').click();
+  assert.deepEqual([paths(), asked.splice(0)], [[], ['Save custom settings?']]);
+  answer = true;
+  await ui.button('Save custom settings').click();
+  await ui.button('Save custom layout').click();
+  assert.deepEqual([paths(), asked], [['./setup/details', './setup/save-layout'], ['Save custom settings?']]);
+  assert.notEqual(editor(ui, topology).value, '{"speaker_groups": []}');
+});
+
+test('failed apply never reports an active setup', async () => {
   const failed = setup(state('apply'), async () => ({result: {status: 'blocked'}, setup: state('apply')}));
   await flush();
   await failed.button('Save to speaker').click();
