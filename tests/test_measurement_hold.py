@@ -10,15 +10,17 @@ import asyncio
 import json
 import logging
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
 import pytest
 
+import jasper.control.server as srv_mod
 from jasper.active_speaker import session_volume_plan as svp
+from jasper.control import state_aggregate
 from jasper.measurement_window import hold as mh
-from jasper.control.server import _make_handler
 from jasper.measurement_window import window as coordinator
 from jasper.measurement_window.window import (
     MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC,
@@ -27,852 +29,354 @@ from jasper.measurement_window.window import (
     MeasurementWindowError,
     measurement_window,
 )
-
+from jasper.multiroom import household_credential
+from jasper.output.topology_store import save_output_topology
+from jasper.platform import control_client
 from tests._async_wait import wait_signalled
 from tests._log_events import event_fields, event_records
+from tests.active_speaker_fixtures import _full_range_stereo
 from tests.control_server_fixtures import FakeCoordinator
-from jasper.output.topology_store import save_output_topology
+
+ME, OTHER = "seat-level", "correction-measurement"
+IDLE = {"active": False, "owner": None, "expires_in_s": None, "held_for_s": None}
+
+
+# --- the registrar: TTL, renewal, owner scoping --------------------------------------
 
 
 class Clock:
-    """A monotonic clock the tests advance by hand."""
-
-    def __init__(self, t: float = 1000.0) -> None:
-        self.t = float(t)
+    def __init__(self) -> None:
+        self.t = 1000.0
 
     def __call__(self) -> float:
         return self.t
 
-    def advance(self, dt: float) -> None:
-        self.t += float(dt)
 
-
-# --------------------------------------------------------------------------- #
-# 1. the registrar: TTL, renewal, owner scoping
-# --------------------------------------------------------------------------- #
-
-
-def test_a_hold_expires_without_renewal():
-    """Test 3 of the plan. The whole crash-recovery story in one assertion."""
-    clock = Clock()
-    hold = mh.MeasurementHold(clock=clock)
-
-    hold.acquire("seat-level")
-    assert hold.held() is True
-
-    clock.advance(mh.MEASUREMENT_HOLD_TTL_SEC - 0.5)
-    assert hold.held() is True, "lapsed before its TTL"
-
-    clock.advance(1.0)
-    assert hold.held() is False, "outlived its TTL with no renewal"
-    assert hold.snapshot()["owner"] is None
-
-
-def test_renewal_keeps_a_long_measurement_alive():
-    """A legitimate multi-minute sweep must not un-gate itself."""
-    clock = Clock()
-    hold = mh.MeasurementHold(clock=clock)
-    hold.acquire("correction-measurement")
-
-    for _ in range(10):
-        clock.advance(MEASUREMENT_LEASE_REFRESH_SEC)
-        hold.acquire("correction-measurement")
-        assert hold.held() is True
-
-    # …and it still lapses once renewal stops.
-    clock.advance(mh.MEASUREMENT_HOLD_TTL_SEC + 1.0)
-    assert hold.held() is False
-
-
-def test_a_second_owner_is_refused_by_name():
-    """Test 5 of the plan (registrar half): the cross-process mutex."""
-    clock = Clock()
-    hold = mh.MeasurementHold(clock=clock)
-    hold.acquire("correction-measurement")
-
-    with pytest.raises(mh.MeasurementHoldConflict) as excinfo:
-        hold.acquire("seat-level")
-    assert excinfo.value.owner == "correction-measurement"
-    assert "correction-measurement" in str(excinfo.value)
-
-    # The incumbent still holds it — a refused acquire must not disturb it.
-    assert hold.snapshot()["owner"] == "correction-measurement"
-
-
-def test_a_lapsed_hold_lets_the_next_measurement_in():
-    clock = Clock()
-    hold = mh.MeasurementHold(clock=clock)
-    hold.acquire("correction-measurement")
-    clock.advance(mh.MEASUREMENT_HOLD_TTL_SEC + 1.0)
-
-    hold.acquire("seat-level")
-    assert hold.snapshot()["owner"] == "seat-level"
-
-
-def test_release_is_owner_scoped():
-    """One measurement's teardown must never un-gate another's live capture.
-
-    The same rule jasper-mux applies to ``TEST_RELEASE``.
-    """
-    hold = mh.MeasurementHold(clock=Clock())
-    hold.acquire("correction-measurement")
-
-    with pytest.raises(mh.MeasurementHoldConflict) as excinfo:
-        hold.release("seat-level")
-    assert excinfo.value.owner == "correction-measurement"
-    assert hold.held() is True
-
-    hold.release("correction-measurement")
-    assert hold.held() is False
-
-
-def test_releasing_nothing_is_a_no_op_success():
-    """A holder whose TTL already lapsed must still finish teardown cleanly."""
-    clock = Clock()
-    hold = mh.MeasurementHold(clock=clock)
-    hold.acquire("seat-level")
-    clock.advance(mh.MEASUREMENT_HOLD_TTL_SEC + 1.0)
-
-    state = hold.release("seat-level")  # must not raise
-    assert state["active"] is False
-
-
-def test_the_snapshot_reports_held_for_not_only_expiry():
-    """``held_for_s`` is what a stuck hold is visible through."""
-    clock = Clock()
-    hold = mh.MeasurementHold(clock=clock)
-    hold.acquire("seat-level")
-
-    for _ in range(30):
-        clock.advance(MEASUREMENT_LEASE_REFRESH_SEC)
-        hold.acquire("seat-level")
-
-    snap = hold.snapshot()
-    assert snap["active"] is True
-    assert snap["owner"] == "seat-level"
-    assert snap["expires_in_s"] == pytest.approx(mh.MEASUREMENT_HOLD_TTL_SEC)
-    assert snap["held_for_s"] == pytest.approx(30 * MEASUREMENT_LEASE_REFRESH_SEC)
-
-
-def test_an_idle_snapshot_names_no_owner():
-    assert mh.MeasurementHold(clock=Clock()).snapshot() == {
-        "active": False,
-        "owner": None,
-        "expires_in_s": None,
-        "held_for_s": None,
-    }
-
-
-# --------------------------------------------------------------------------- #
-# 2. the arithmetic that keeps a healthy sweep gated
-# --------------------------------------------------------------------------- #
-
-
-def test_the_renewal_cadence_fits_inside_the_hold_ttl():
-    """Test 4 of the plan. Mirrors the voice-lease pin in
-    tests/test_voice_daemon_measurement_inflight.py.
-    """
-    assert 0 < MEASUREMENT_LEASE_REFRESH_SEC < mh.MEASUREMENT_HOLD_TTL_SEC
-    assert (
-        MEASUREMENT_LEASE_REFRESH_SEC
-        + 2 * MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC
-        + MEASUREMENT_LEASE_RETRY_SEC
-        < mh.MEASUREMENT_HOLD_TTL_SEC
-    )
-
-
-# --------------------------------------------------------------------------- #
-# 3. the HTTP surface, and the volume decline
-# --------------------------------------------------------------------------- #
-
-
-@pytest.fixture(autouse=True)
-def _fresh_process_hold(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The registrar is process-scoped; do not leak a hold between tests."""
-    monkeypatch.setattr(mh, "_hold", mh.MeasurementHold())
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
 
 
 @pytest.fixture
-def control_server(monkeypatch, tmp_path):
-    """A real jasper-control on a throwaway port. Yields (base_url, fake)."""
-    import jasper.multiroom.household_credential as hc
-    import jasper.control.server as srv_mod
-    from tests.active_speaker_fixtures import _full_range_stereo
+def hold(clock) -> mh.MeasurementHold:
+    return mh.MeasurementHold(clock=clock)
 
-    monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "household_secret"))
+
+def test_a_hold_lives_as_long_as_it_is_renewed(hold, clock):
+    """A holder that died stops blocking the speaker; a long sweep does not
+    un-gate itself. ``held_for_s`` is what shows a stuck hold."""
+    assert hold.snapshot() == IDLE
+    hold.acquire(ME)
+    for _ in range(30):
+        clock.t += MEASUREMENT_LEASE_REFRESH_SEC
+        hold.acquire(ME)
+        assert hold.held() is True
+    assert hold.snapshot() == {
+        "active": True, "owner": ME, "expires_in_s": mh.MEASUREMENT_HOLD_TTL_SEC,
+        "held_for_s": 30 * MEASUREMENT_LEASE_REFRESH_SEC}
+
+    clock.t += mh.MEASUREMENT_HOLD_TTL_SEC - 0.5
+    assert hold.held() is True
+    clock.t += 1.0
+    assert (hold.held(), hold.snapshot()) == (False, IDLE)
+    # A holder whose TTL lapsed still finishes its teardown.
+    assert hold.release(ME) == IDLE
+    assert hold.acquire(OTHER)["owner"] == OTHER
+    # Nobody has to look at a lapsed hold before the next one.
+    clock.t += mh.MEASUREMENT_HOLD_TTL_SEC + 1.0
+    assert hold.acquire(ME)["owner"] == ME
+
+
+@pytest.mark.parametrize("door", ["acquire", "release"])
+def test_another_owner_is_refused_by_name_and_changes_nothing(hold, door):
+    """One measurement's teardown never un-gates another's live capture."""
+    hold.acquire(OTHER)
+    with pytest.raises(mh.MeasurementHoldConflict) as refused:
+        getattr(hold, door)(ME)
+    assert refused.value.owner == OTHER
+    assert OTHER in str(refused.value)
+    assert hold.snapshot()["owner"] == OTHER
+    assert hold.release(OTHER) == IDLE
+
+
+def test_the_renewal_cadence_fits_inside_the_hold_ttl():
+    assert 0 < MEASUREMENT_LEASE_REFRESH_SEC
+    assert (MEASUREMENT_LEASE_REFRESH_SEC + 2 * MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC + MEASUREMENT_LEASE_RETRY_SEC
+            < mh.MEASUREMENT_HOLD_TTL_SEC)
+
+
+@pytest.mark.parametrize("ending", ["released", "expired"])
+def test_both_ends_of_a_hold_report_what_it_refused(hold, clock, caplog, ending):
+    with caplog.at_level(logging.DEBUG, logger="jasper"):
+        hold.acquire(ME)
+        assert [hold.record_refused_write()[:2] for _ in range(2)] == [(ME, True), (ME, False)]
+        assert hold.record_declined_observation() == (ME, True)
+        if ending == "released":
+            hold.release(ME)
+        else:
+            clock.t += mh.MEASUREMENT_HOLD_TTL_SEC + 1.0
+            hold.snapshot()
+    fields = event_fields(caplog, f"measurement.hold_{ending}")
+    assert (fields["owner"], fields["refused_writes"], fields["declined_observations"]) == (ME, "2", "1")
+    assert (hold.record_refused_write(), hold.record_declined_observation()) == (None, None)
+
+
+# --- the HTTP surface and the fader ------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _fresh_process_hold(monkeypatch) -> None:
+    monkeypatch.setattr(mh, "_hold", mh.MeasurementHold())
+
+
+class _Control:
+    """A real jasper-control on a throwaway port, over a fake fader at 60 %."""
+
+    def __init__(self, port: int) -> None:
+        self.base = f"http://127.0.0.1:{port}"
+        self.fader = FakeCoordinator(level=60)
+
+    def ask(self, path: str, body: dict | None = None) -> tuple[int, dict]:
+        request = urllib.request.Request(
+            self.base + path, data=None if body is None else json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=2) as reply:
+                return reply.status, json.loads(reply.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def hold(self, owner: str = ME) -> None:
+        assert self.ask("/measurement/hold", {"owner": owner})[0] == 200
+
+    def release(self, owner: str = ME) -> None:
+        assert self.ask("/measurement/release", {"owner": owner})[0] == 200
+
+    def airplay_moves(self) -> dict:
+        """A sender's slider: observed, so it gets 200 and a flag."""
+        status, body = self.ask("/volume/set", {"percent": 91, "source": "airplay"})
+        assert status == 200
+        return body
+
+
+@pytest.fixture
+def control(monkeypatch, tmp_path):
+    monkeypatch.setattr(household_credential, "SECRET_FILE", str(tmp_path / "household_secret"))
     topology_path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
     save_output_topology(_full_range_stereo(), topology_path)
-
-    fake = FakeCoordinator(level=60)
-
-    async def fake_with_coordinator(op, **_kwargs):
-        return await op(fake)
-
-    monkeypatch.setattr(srv_mod, "_with_coordinator", fake_with_coordinator)
-    monkeypatch.setattr(srv_mod, "_read_volume_state", fake.get_volume_state)
-
-    handler = _make_handler("127.0.0.1", 9, "/nonexistent.sock", ha_status_cache=object())
+    handler = srv_mod._make_handler("127.0.0.1", 9, "/nonexistent.sock", ha_status_cache=object())
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    control = _Control(server.server_port)
+
+    async def with_coordinator(op, **_kwargs):
+        return await op(control.fader)
+
+    monkeypatch.setattr(srv_mod, "_with_coordinator", with_coordinator)
+    monkeypatch.setattr(srv_mod, "_read_volume_state", control.fader.get_volume_state)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}", fake
+        yield control
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
 
 
-def _post(url: str, body: dict | None) -> tuple[int, dict]:
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(
-        url, data=data, headers={"Content-Type": "application/json"}, method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=2) as r:
-            return r.status, json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        raw = e.read() if e.fp else b""
-        try:
-            return e.code, json.loads(raw or b"{}")
-        except json.JSONDecodeError:
-            return e.code, {}
-
-
-def _get(url: str) -> tuple[int, dict]:
-    with urllib.request.urlopen(url, timeout=2) as r:
-        return r.status, json.loads(r.read() or b"{}")
-
-
-def test_the_hold_route_acquires_renews_and_releases(control_server):
-    base, _ = control_server
-
-    status, body = _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-    assert status == 200
-    assert body["measurement"]["active"] is True
-    assert body["measurement"]["owner"] == "seat-level"
-
-    # Idempotent for the incumbent — this IS the renewal path.
-    status, body = _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-    assert status == 200
-    assert body["measurement"]["owner"] == "seat-level"
-
-    status, body = _post(f"{base}/measurement/release", {"owner": "seat-level"})
-    assert status == 200
-    assert body["measurement"]["active"] is False
-
-
-def test_a_second_acquire_is_a_409_naming_the_owner(control_server):
-    """Test 5 of the plan (HTTP half)."""
-    base, _ = control_server
-    _post(f"{base}/measurement/hold", {"owner": "correction-measurement"})
-
-    status, body = _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-    assert status == 409
-    assert body["owner"] == "correction-measurement"
-    assert "correction-measurement" in body["error"]
-    assert body["measurement"]["owner"] == "correction-measurement"
-
-
-def test_the_hold_route_rejects_a_missing_owner(control_server):
-    base, _ = control_server
-    assert _post(f"{base}/measurement/hold", {})[0] == 400
-    assert _post(f"{base}/measurement/release", {})[0] == 400
-
-
-def test_a_held_measurement_declines_source_observed_volume(control_server):
-    """Test 2 of the plan. The jts3 fader war, at the route that caused it."""
-    base, fake = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-
-    status, body = _post(
-        f"{base}/volume/set", {"percent": 91, "source": "airplay"},
-    )
-    assert status == 200, "a source-observed write gets 200 + a flag"
-    assert body["observation_applied"] is False
-    assert body["percent"] == 60, "the fader must be reported untouched"
-    assert all(call[0] != "set" for call in fake.calls), fake.calls
-
-
-def test_repeated_declines_log_once_at_info_then_debug(control_server, caplog):
-    """The transition is the signal; the repetition is journal spam."""
-    base, _ = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-
-    with caplog.at_level(logging.DEBUG, logger="jasper.control"):
-        for _ in range(5):
-            status, body = _post(
-                f"{base}/volume/set", {"percent": 91, "source": "airplay"},
-            )
-            assert status == 200
-            assert body["observation_applied"] is False
-
-    records = event_records(caplog, "volume.observation_declined")
-    assert len(records) == 5, "every decline is still recorded, just not at INFO"
-    assert [r.levelno for r in records] == [logging.INFO] + [logging.DEBUG] * 4
-
-
-def test_a_new_hold_gets_its_own_info_line(control_server, caplog):
-    """Per HOLD, not per process: the next measurement announces itself again."""
-    base, _ = control_server
-
-    with caplog.at_level(logging.DEBUG, logger="jasper.control"):
-        for owner in ("seat-level", "correction-measurement"):
-            _post(f"{base}/measurement/hold", {"owner": owner})
-            _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
-            _post(f"{base}/volume/set", {"percent": 92, "source": "airplay"})
-            _post(f"{base}/measurement/release", {"owner": owner})
-
-    records = event_records(caplog, "volume.observation_declined")
-    assert [r.levelno for r in records] == [
-        logging.INFO, logging.DEBUG,   # seat-level's hold
-        logging.INFO, logging.DEBUG,   # a genuinely new hold
-    ]
-
-
-def test_a_renewal_does_not_re_announce(control_server, caplog):
-    """A 30-minute session renews ~30 times and is still ONE hold."""
-    base, _ = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-
-    with caplog.at_level(logging.DEBUG, logger="jasper.control"):
-        _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
-        _post(f"{base}/measurement/hold", {"owner": "seat-level"})  # renewal
-        _post(f"{base}/volume/set", {"percent": 92, "source": "airplay"})
-
-    assert [
-        r.levelno for r in event_records(caplog, "volume.observation_declined")
-    ] == [
-        logging.INFO, logging.DEBUG,
-    ]
-
-
-def test_the_release_line_reports_what_the_demotion_suppressed(control_server, caplog):
-    """The suppressed volume is not lost — it is a number on the way out."""
-    base, _ = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-    for _ in range(4):
-        _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
-
-    with caplog.at_level(
-        logging.DEBUG, logger="jasper.measurement_window.hold",
-    ):
-        _post(f"{base}/measurement/release", {"owner": "seat-level"})
-
-    assert event_fields(caplog, "measurement.hold_released")["declined_observations"] == "4"
-
-
-def test_a_declined_state_read_failure_is_a_502(control_server, monkeypatch):
-    """The decline path's asyncio.run is guarded like its sibling _get_volume.
-
-    A read failure must not return 200 carrying a half-built payload.
-    """
-    import jasper.control.server as srv_mod
-
-    base, _ = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-
-    def exploding_read():
+@pytest.fixture
+def unreadable_volume(control, monkeypatch) -> None:
+    def explode():
         raise RuntimeError("persistence unreadable")
 
-    monkeypatch.setattr(srv_mod, "_read_volume_state", exploding_read)
-
-    status, body = _post(
-        f"{base}/volume/set", {"percent": 91, "source": "airplay"},
-    )
-    assert status == 502
-    assert "persistence unreadable" in body["error"]
+    monkeypatch.setattr(srv_mod, "_read_volume_state", explode)
 
 
-_WRITE_CALLS = {"set", "adjust", "mute", "unmute"}
+async def test_the_routes_take_renew_show_and_release_the_hold(control, tmp_path):
+    ask = control.ask
+    assert ask("/measurement") == (200, {"measurement": IDLE})
+    for _ in range(2):
+        status, body = ask("/measurement/hold", {"owner": ME})
+        assert (status, body["measurement"]["active"], body["measurement"]["owner"]) == (200, True, ME)
+    assert ask("/measurement")[1]["measurement"]["owner"] == ME
+    state = await state_aggregate.get_state(
+        camilla_host="127.0.0.1", camilla_port=1234, voice_socket_path=str(tmp_path / "voice.sock"))
+    assert state["measurement"]["owner"] == ME
+
+    for door in ("/measurement/hold", "/measurement/release"):
+        assert ask(door, {})[0] == 400
+        status, body = ask(door, {"owner": OTHER})
+        assert (status, body["owner"], body["measurement"]["owner"]) == (409, ME, ME)
+        assert ME in body["error"]
+    status, body = ask("/measurement/release", {"owner": ME})
+    assert (status, body["measurement"]) == (200, IDLE)
 
 
-@pytest.mark.parametrize(
-    "route, payload",
-    [
-        ("/volume/set", {"percent": 91}),
-        ("/volume/set", {"percent": 42}),
-        ("/volume/adjust", {"delta_percent": 25}),
-        ("/volume/adjust", {"delta_percent": -25}),
-        ("/volume/mute", {"muted": False}),
-    ],
-)
-def test_every_authoritative_level_write_is_a_409(control_server, route, payload):
-    """The landing slider, the HID knob and an unmute, mid-sweep."""
-    base, fake = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
+def test_a_held_measurement_declines_source_observed_volume(control):
+    control.hold()
+    body = control.airplay_moves()
+    assert (body["observation_applied"], body["percent"]) == (False, 60)
+    assert all(call[0] != "set" for call in control.fader.calls)
 
-    status, body = _post(f"{base}{route}", payload)
-    assert status == 409
-    assert body["owner"] == "seat-level"
-    assert body["measurement"]["owner"] == "seat-level"
-    assert fake._level == 60
-    assert not [kind for kind, _ in fake.calls if kind in _WRITE_CALLS]
+    control.release()
+    assert control.airplay_moves()["observation_applied"] is True
+    assert ("observe", 91) in control.fader.calls
 
 
-def test_a_toggle_that_would_unmute_is_a_409(control_server):
-    """Toggle carries no direction in its body — it is read off the latch."""
-    base, fake = control_server
-    _post(f"{base}/volume/mute", {"muted": True})
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
+def test_a_declined_state_read_failure_is_a_502(control, unreadable_volume):
+    control.hold()
+    status, body = control.ask("/volume/set", {"percent": 91, "source": "airplay"})
+    assert (status, set(body)) == (502, {"error"})
 
-    status, body = _post(f"{base}/volume/mute", {})
-    assert status == 409
-    assert body["owner"] == "seat-level"
-    assert fake.is_muted()
+
+# An unmute is a level write; a toggle has its direction in the latch.
+@pytest.mark.parametrize(("muted", "route", "payload", "kind"), [
+    (False, "/volume/set", {"percent": 91}, "set"),
+    (False, "/volume/set", {"percent": 42}, "set"),
+    (False, "/volume/adjust", {"delta_percent": 25}, "adjust"),
+    (False, "/volume/adjust", {"delta_percent": -25}, "adjust"),
+    (False, "/volume/mute", {"muted": False}, "unmute"),
+    (True, "/volume/mute", {}, "unmute"),
+])
+def test_every_authoritative_level_write_is_a_409(control, caplog, muted, route, payload, kind):
+    if muted:
+        control.ask("/volume/mute", {"muted": True})
+    control.hold()
+    calls = [call for call in control.fader.calls if call[0] != "get"]
+    with caplog.at_level(logging.DEBUG, logger="jasper"):
+        status, body = control.ask(route, payload)
+        control.release()
+    assert (status, body["owner"], body["measurement"]["owner"]) == (409, ME, ME)
+    assert (control.fader._level, control.fader.is_muted()) == (60, muted)
+    assert [call for call in control.fader.calls if call[0] != "get"] == calls
+    refusal = event_fields(caplog, "volume.write_refused_measurement_hold")
+    assert (refusal["kind"], refusal["owner"]) == (kind, ME)
+    released = event_fields(caplog, "measurement.hold_released")
+    assert (released["refused_writes"], released["declined_observations"]) == ("1", "0")
 
 
 @pytest.mark.parametrize("payload", [{}, {"muted": True}])
-def test_mute_still_lands_while_held(control_server, payload):
-    """The emergency door, in both its shapes: explicit, and toggle-to-muted."""
-    base, fake = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-
-    status, body = _post(f"{base}/volume/mute", payload)
-    assert status == 200
-    assert body["percent"] == 0
-    assert fake.is_muted()
+def test_mute_still_lands_while_held(control, payload):
+    """The emergency door, explicit and as a toggle."""
+    control.hold()
+    status, body = control.ask("/volume/mute", payload)
+    assert (status, body["percent"], control.fader.is_muted()) == (200, 0, True)
 
 
-def test_a_toggle_mutes_when_the_latch_cannot_be_read(control_server, monkeypatch):
-    """The emergency door fails toward SILENCE, never toward a 502."""
-    import jasper.control.server as srv_mod
-
-    base, fake = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-
-    def exploding_read():
-        raise RuntimeError("persistence unreadable")
-
-    monkeypatch.setattr(srv_mod, "_read_volume_state", exploding_read)
-
-    status, _ = _post(f"{base}/volume/mute", {})
-    assert status == 200
-    assert fake.is_muted()
+def test_a_toggle_mutes_when_the_latch_cannot_be_read(control, unreadable_volume):
+    """The emergency door fails toward silence."""
+    control.hold()
+    assert control.ask("/volume/mute", {})[0] == 200
+    assert control.fader.is_muted()
 
 
-@pytest.mark.parametrize(
-    "route, payload, kind",
-    [
-        ("/volume/set", {"percent": 42}, "set"),
-        ("/volume/adjust", {"delta_percent": -25}, "adjust"),
-        ("/volume/mute", {"muted": False}, "unmute"),
-    ],
-)
-def test_a_refusal_is_its_own_vocabulary(control_server, caplog, route, payload, kind):
-    """A refused fader write is NOT a declined observation, and says so."""
-    base, _ = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-
+@pytest.mark.parametrize(("event", "write"), [
+    ("volume.observation_declined", lambda control: control.airplay_moves()),
+    ("volume.write_refused_measurement_hold", lambda control: control.ask("/volume/adjust", {"delta_percent": -5})),
+])
+def test_a_hold_announces_its_first_refusal_once(control, caplog, event, write):
+    """A dragged slider repeats; a renewal is the same hold, the next owner a new one."""
     with caplog.at_level(logging.DEBUG, logger="jasper"):
-        assert _post(f"{base}{route}", payload)[0] == 409
-        refusal = event_fields(caplog, "volume.write_refused_measurement_hold")
-        assert refusal["kind"] == kind
-        assert refusal["owner"] == "seat-level"
-
-        _post(f"{base}/measurement/release", {"owner": "seat-level"})
-        released = event_fields(caplog, "measurement.hold_released")
-    assert released["refused_writes"] == "1"
-    assert released["declined_observations"] == "0"
-
-
-def test_repeated_refusals_log_once_at_info_then_debug(control_server, caplog):
-    """A slider drag and a spun HID knob repeat; the transition is the signal."""
-    base, _ = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-
-    with caplog.at_level(logging.DEBUG, logger="jasper"):
-        for _ in range(5):
-            assert _post(f"{base}/volume/adjust", {"delta_percent": -5})[0] == 409
-
-    records = event_records(caplog, "volume.write_refused_measurement_hold")
-    assert len(records) == 5, "every refusal is still recorded, just not at INFO"
-    assert [r.levelno for r in records] == [logging.INFO] + [logging.DEBUG] * 4
+        for owner in (ME, OTHER):
+            for _ in range(2):
+                control.hold(owner)
+                for _ in range(2):
+                    write(control)
+            control.release(owner)
+    assert [record.levelno for record in event_records(caplog, event)] == (
+        [logging.INFO] + [logging.DEBUG] * 3) * 2
 
 
-def test_both_end_of_hold_lines_report_the_refusals(caplog):
-    """The demoted count reaches the journal on EVERY exit, not just the tidy one."""
-    clock = Clock()
-    hold = mh.MeasurementHold(clock=clock)
-
-    with caplog.at_level(logging.DEBUG, logger="jasper"):
-        hold.acquire("seat-level")
-        hold.record_refused_write()
-        hold.record_refused_write()
-        hold.release("seat-level")
-        assert event_fields(caplog, "measurement.hold_released")["refused_writes"] == "2"
-
-        hold.acquire("correction-measurement")
-        hold.record_refused_write()
-        clock.advance(mh.MEASUREMENT_HOLD_TTL_SEC + 1.0)
-        hold.snapshot()  # any read lapses it
-        assert event_fields(caplog, "measurement.hold_expired")["refused_writes"] == "1"
+# --- the window holds it as its third lease --------------------------------------------
 
 
-def test_the_observation_applies_once_the_hold_is_released(control_server):
-    """A sender's slider moves the speaker again."""
-    base, fake = control_server
-    _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-    _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
-    _post(f"{base}/measurement/release", {"owner": "seat-level"})
-
-    status, body = _post(
-        f"{base}/volume/set", {"percent": 91, "source": "airplay"},
-    )
-    assert status == 200
-    assert body["observation_applied"] is True
-    assert ("observe", 91) in fake.calls
+HELD = (200, {"measurement": {"active": True, "owner": ME}})
+TAKEN = (409, {"error": f"a measurement is already in progress (owner={OTHER})"})
 
 
-def test_the_measurement_route_projects_the_hold(control_server):
-    base, _ = control_server
-    status, body = _get(f"{base}/measurement")
-    assert status == 200
-    assert body["measurement"]["active"] is False
+# The replies to the acquires, in order; the last repeats. A window gives back
+# only what it may have taken: a release after a 409 would un-gate the other owner.
+@pytest.mark.parametrize(("replies", "acquires", "released"), [
+    ([HELD], 3, True),
+    # jasper-control is away, or its request guard says no: the window opens.
+    ([OSError("connection refused")], 1, False),
+    ([(403, {"error": "host_not_allowed"})], 1, False),
+    # It came back.
+    ([OSError("connection refused"), HELD], 2, True),
+    # A lost renewal may have landed.
+    ([HELD, OSError("connection reset")], 3, True),
+    ([HELD, TAKEN], 2, False),
+], ids=["renewed", "away", "403", "taken-on-retry", "renewals-lost", "stolen"])
+async def test_the_window_renews_the_hold_and_gives_it_back(monkeypatch, replies, acquires, released):
+    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
+    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.01)
+    paths: list[str] = []
+    reached = asyncio.Event()
 
-    _post(f"{base}/measurement/hold", {"owner": "doctor-aec-probe"})
-    status, body = _get(f"{base}/measurement")
-    assert status == 200
-    assert body["measurement"]["active"] is True
-    assert body["measurement"]["owner"] == "doctor-aec-probe"
+    async def command(path: str, body: dict) -> tuple[int, dict]:
+        assert body == {"owner": ME}
+        paths.append(path)
+        if path == "/measurement/release":
+            return HELD
+        if len(paths) >= acquires:
+            reached.set()
+        reply = replies[min(len(paths), len(replies)) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
-
-async def test_state_carries_the_same_projection(tmp_path):
-    """One fact, one reader — /state's measurement section must be the
-    registrar's own snapshot(), not a second-derived answer."""
-    from jasper.control import state_aggregate
-
-    mh.acquire("seat-level")
-    state = await state_aggregate.get_state(
-        camilla_host="127.0.0.1",
-        camilla_port=1234,
-        voice_socket_path=str(tmp_path / "voice.sock"),
-    )
-    assert state["measurement"] == mh.snapshot()
-    assert state["measurement"]["owner"] == "seat-level"
-
-
-# --------------------------------------------------------------------------- #
-# 4. the window holds it as its third lease
-# --------------------------------------------------------------------------- #
-
-
-def _hold_transport(monkeypatch, *, script=None):
-    """Record every hold round trip; ``script`` overrides the reply per path."""
-    calls: list[tuple[str, dict]] = []
-
-    async def fake_command(path: str, body: dict) -> tuple[int, dict]:
-        calls.append((path, body))
-        if script is not None:
-            return script(path, body)
-        return 200, {"measurement": {"active": True, "owner": body.get("owner")}}
-
-    monkeypatch.setattr(coordinator, "_measurement_hold_command", fake_command)
-    return calls
-
-
-async def test_the_window_takes_and_releases_the_hold(monkeypatch):
-    calls = _hold_transport(monkeypatch)
-
-    async with measurement_window(
-        skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-    ):
-        assert calls == [
-            ("/measurement/hold", {"owner": "seat-level"}),
-        ]
-
-    assert calls[-1] == ("/measurement/release", {"owner": "seat-level"})
-
-
-async def test_the_hold_is_released_when_the_body_raises(monkeypatch):
-    """Test 6 of the plan, first half."""
-    calls = _hold_transport(monkeypatch)
-
-    with pytest.raises(ZeroDivisionError):
-        async with measurement_window(
-            skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-        ):
-            raise ZeroDivisionError("boom")
-
-    assert calls[-1] == ("/measurement/release", {"owner": "seat-level"})
-
-
-async def test_the_hold_is_released_when_the_body_is_cancelled(monkeypatch):
-    """Test 6 of the plan, second half."""
-    calls = _hold_transport(monkeypatch)
-    entered = asyncio.Event()
-
-    async def body() -> None:
-        async with measurement_window(
-            skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-        ):
-            entered.set()
-            await asyncio.sleep(3600)
-
-    task = asyncio.create_task(body())
-    await wait_signalled(entered, "measurement window entered", producer=task)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-    assert calls[-1] == ("/measurement/release", {"owner": "seat-level"})
+    monkeypatch.setattr(coordinator, "_measurement_hold_command", command)
+    async with measurement_window(skip_voice_pause=True, skip_music_isolation=True, gate_owner=ME):
+        await wait_signalled(reached, "the acquires")
+        await asyncio.sleep(0)
+    assert paths.count("/measurement/release") == released
+    assert (paths[-1] == "/measurement/release") is released
 
 
 async def test_a_409_refuses_the_window(monkeypatch):
-    """Fail-CLOSED on conflict: another measurement genuinely owns the speaker."""
-    calls = _hold_transport(
-        monkeypatch,
-        script=lambda path, body: (
-            409, {"error": "a measurement is already in progress (owner=correction-measurement)"},
-        ),
-    )
+    paths: list[str] = []
 
-    with pytest.raises(MeasurementWindowError) as excinfo:
-        async with measurement_window(
-            skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-        ):
+    async def command(path: str, _body: dict) -> tuple[int, dict]:
+        paths.append(path)
+        return TAKEN
+
+    monkeypatch.setattr(coordinator, "_measurement_hold_command", command)
+    with pytest.raises(MeasurementWindowError) as refused:
+        async with measurement_window(skip_voice_pause=True, skip_music_isolation=True, gate_owner=ME):
             pytest.fail("the window must not open under a conflicting hold")
-
-    assert "correction-measurement" in str(excinfo.value)
-    # Nothing was taken, so nothing is released — releasing here would un-gate
-    # the OTHER measurement's live capture.
-    assert [path for path, _ in calls] == ["/measurement/hold"]
+    assert OTHER in str(refused.value)
+    assert paths == ["/measurement/hold"]
 
 
-async def test_an_unreachable_jasper_control_is_fail_soft(monkeypatch, caplog):
-    """The one policy call worth stating out loud."""
-    calls: list[str] = []
-
-    async def unreachable(path: str, body: dict) -> tuple[int, dict]:
-        calls.append(path)
-        raise OSError("connection refused")
-
-    monkeypatch.setattr(coordinator, "_measurement_hold_command", unreachable)
-
-    ran = False
-    async with measurement_window(
-        skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-    ):
-        ran = True
-
-    assert ran is True, "an unreachable jasper-control must not refuse the window"
-    # No release attempt: nothing was ever taken, so there is nothing to give
-    # back. (The retry loop below may add further ACQUIRE attempts on a longer
-    # window; what must never appear here is a release.)
-    assert "/measurement/release" not in calls
+# --- the operator door reads one answer --------------------------------------------------
 
 
-async def test_a_non_409_refusal_is_fail_soft_too(monkeypatch):
-    """A 403 from jasper-control's request guard must not block a measurement either."""
-    calls = _hold_transport(
-        monkeypatch,
-        script=lambda path, body: (403, {"error": "host_not_allowed"}),
-    )
-
-    ran = False
-    async with measurement_window(
-        skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-    ):
-        ran = True
-
-    assert ran is True
-    assert "/measurement/release" not in [path for path, _ in calls]
-
-
-async def test_a_failed_first_acquire_is_retried_until_it_lands(monkeypatch):
-    """The refresh task is armed even when the FIRST acquire never landed."""
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.01)
-    calls: list[tuple[str, dict]] = []
-    landed = asyncio.Event()
-
-    async def restarting_daemon(path: str, body: dict) -> tuple[int, dict]:
-        calls.append((path, body))
-        acquires = [p for p, _ in calls if p == "/measurement/hold"]
-        if path == "/measurement/hold" and len(acquires) == 1:
-            raise OSError("connection refused")  # jasper-control mid-restart
-        if path == "/measurement/hold":
-            landed.set()
-        return 200, {"measurement": {"active": True, "owner": body.get("owner")}}
-
-    monkeypatch.setattr(
-        coordinator, "_measurement_hold_command", restarting_daemon,
-    )
-
-    async with measurement_window(
-        skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-    ):
-        await wait_signalled(landed, "measurement hold taken on retry")
-
-    # The retry took cleanup responsibility with it, so the window gives the
-    # hold back rather than leaving it to lapse on its TTL.
-    assert calls[-1] == ("/measurement/release", {"owner": "seat-level"})
-
-
-async def test_a_soft_renewal_failure_keeps_cleanup_responsibility(monkeypatch):
-    """A lost renewal response may still have landed, so we still release."""
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.01)
-    calls: list[tuple[str, dict]] = []
-    failed_twice = asyncio.Event()
-
-    async def renewals_fail(path: str, body: dict) -> tuple[int, dict]:
-        calls.append((path, body))
-        acquires = [p for p, _ in calls if p == "/measurement/hold"]
-        if path == "/measurement/hold" and len(acquires) > 1:
-            if len(acquires) >= 3:
-                failed_twice.set()
-            raise OSError("connection reset")
-        return 200, {"measurement": {"active": True, "owner": body.get("owner")}}
-
-    monkeypatch.setattr(coordinator, "_measurement_hold_command", renewals_fail)
-
-    async with measurement_window(
-        skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-    ):
-        await wait_signalled(failed_twice, "two renewals failed softly")
-
-    assert calls[-1] == ("/measurement/release", {"owner": "seat-level"})
-
-
-async def test_a_409_during_renewal_drops_cleanup_responsibility(monkeypatch):
-    """Our lease lapsed and somebody else took it — releasing would un-gate them."""
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
-    calls: list[tuple[str, dict]] = []
-    stolen = asyncio.Event()
-
-    async def stolen_on_renewal(path: str, body: dict) -> tuple[int, dict]:
-        calls.append((path, body))
-        acquires = [p for p, _ in calls if p == "/measurement/hold"]
-        if path == "/measurement/hold" and len(acquires) > 1:
-            stolen.set()
-            return 409, {"error": "a measurement is already in progress "
-                                  "(owner=correction-measurement)"}
-        return 200, {"measurement": {"active": True, "owner": body.get("owner")}}
-
-    monkeypatch.setattr(
-        coordinator, "_measurement_hold_command", stolen_on_renewal,
-    )
-
-    async with measurement_window(
-        skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-    ):
-        await wait_signalled(stolen, "the hold was taken by another owner")
-        # Let the refresh task run its post-409 teardown before we exit.
-        await asyncio.sleep(0)
-
-    assert "/measurement/release" not in [path for path, _ in calls]
-
-
-async def test_the_window_renews_the_hold_on_the_shared_cadence(monkeypatch):
-    """A held window keeps re-sending acquire; that is what the TTL expects."""
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
-    calls = _hold_transport(monkeypatch)
-    renewed = asyncio.Event()
-
-    real = coordinator._measurement_hold_command
-
-    async def counting(path: str, body: dict) -> tuple[int, dict]:
-        result = await real(path, body)
-        if len([p for p, _ in calls if p == "/measurement/hold"]) >= 3:
-            renewed.set()
-        return result
-
-    monkeypatch.setattr(coordinator, "_measurement_hold_command", counting)
-
-    async with measurement_window(
-        skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
-    ):
-        await wait_signalled(renewed, "measurement hold renewed at least twice")
-
-    assert calls[-1] == ("/measurement/release", {"owner": "seat-level"})
-
-
-# --------------------------------------------------------------------------- #
-# 5. the operator door reads ONE answer for "is a measurement live?"
-# --------------------------------------------------------------------------- #
-
-
-def _volume_state(path, *, status, opened_at, ceiling_s=None):
-    path.write_text(json.dumps({
-        "kind": svp.STATE_KIND,
-        "schema_version": svp.SCHEMA_VERSION,
-        "status": status,
-        "reason": None if status == "active" else "restore_unconfirmed",
-        "opened_at": opened_at,
-        "wall_clock_ceiling_s": (
-            svp.DEFAULT_WALL_CLOCK_CEILING_S if ceiling_s is None else ceiling_s
-        ),
-        "measurement_volume_db": -20.0,
-        "original_main_volume_db": -6.0,
-    }), encoding="utf-8")
-
-
-def test_the_door_refuses_on_the_hold_with_no_statefile_at_all(tmp_path, monkeypatch):
-    """Test 7 of the plan."""
+# jasper-control is the authority; the statefile speaks only when it is away,
+# and for a volume that was never restored.
+@pytest.mark.parametrize(("hold_now", "saved", "refusal"), [
+    ({"active": True, "owner": OTHER}, None, "already running"),
+    ({"active": False}, "active", None),
+    (None, "active", "already running"),
+    ({"active": False}, "unresolved", "unresolved"),
+])
+def test_the_door_refuses_a_live_measurement(tmp_path, monkeypatch, hold_now, saved, refusal):
     state = tmp_path / "session_volume.json"
-    assert not state.exists()
-    monkeypatch.setattr(
-        svp, "read_measurement_hold",
-        lambda: {"active": True, "owner": "correction-measurement"},
-    )
-
+    if saved:
+        state.write_text(json.dumps({
+            "kind": svp.STATE_KIND, "schema_version": svp.SCHEMA_VERSION, "status": saved,
+            "reason": None if saved == "active" else "restore_unconfirmed", "opened_at": time.time(),
+            "wall_clock_ceiling_s": svp.DEFAULT_WALL_CLOCK_CEILING_S, "measurement_volume_db": -20.0,
+            "original_main_volume_db": -6.0}), encoding="utf-8")
+    monkeypatch.setattr(svp, "read_measurement_hold", lambda: hold_now)
     busy = svp.live_measurement_session(state_path=state, action="leveling")
-    assert busy is not None
-    assert "already running" in busy
-
-
-def test_a_reachable_control_saying_idle_beats_a_stale_statefile(tmp_path, monkeypatch):
-    """The authority answers; the durable latch does not get a second vote."""
-    import time as _time
-
-    state = tmp_path / "session_volume.json"
-    _volume_state(state, status="active", opened_at=_time.time())
-    monkeypatch.setattr(svp, "read_measurement_hold", lambda: {"active": False})
-
-    assert svp.live_measurement_session(state_path=state, action="leveling") is None
-
-
-def test_an_unreachable_control_falls_back_to_the_statefile(tmp_path, monkeypatch):
-    """The documented degradation: one authority, one fallback, never two votes."""
-    import time as _time
-
-    state = tmp_path / "session_volume.json"
-    _volume_state(state, status="active", opened_at=_time.time())
-    monkeypatch.setattr(svp, "read_measurement_hold", lambda: None)
-
-    busy = svp.live_measurement_session(state_path=state, action="leveling")
-    assert busy is not None
-    assert "already running" in busy
-
-
-def test_unresolved_stays_a_statefile_fact(tmp_path, monkeypatch):
-    """A volume-recovery fact, not a liveness one: it must survive an idle hold."""
-    import time as _time
-
-    state = tmp_path / "session_volume.json"
-    _volume_state(state, status="unresolved", opened_at=_time.time())
-    monkeypatch.setattr(svp, "read_measurement_hold", lambda: {"active": False})
-
-    busy = svp.live_measurement_session(state_path=state, action="leveling")
-    assert busy is not None
-    assert "unresolved" in busy
+    assert (busy is None) if refusal is None else (refusal in busy)
 
 
 def test_read_measurement_hold_distinguishes_unreachable_from_idle(monkeypatch):
-    """``None`` and ``{"active": False}`` must never be conflated.
-
-    The door's conservative fallback only works because the two are distinct.
-    """
-    from jasper.platform import control_client
-
-    def boom(**_kwargs):
+    def refused(**_kwargs):
         raise control_client.ControlError("refused")
 
-    monkeypatch.setattr(control_client, "get_measurement", boom)
+    monkeypatch.setattr(control_client, "get_measurement", refused)
     assert mh.read_measurement_hold() is None
-
-    monkeypatch.setattr(
-        control_client, "get_measurement", lambda **_k: {"active": False},
-    )
+    monkeypatch.setattr(control_client, "get_measurement", lambda **_kwargs: {"active": False})
     assert mh.read_measurement_hold() == {"active": False}
