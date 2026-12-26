@@ -15,8 +15,8 @@ from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefu
 from jasper.active_speaker.declaration.driver_targets import side_outputs
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles
 from jasper.active_speaker.graph.emit import (
-    devices as camilla_yaml_devices, gates as camilla_yaml_gates, pipeline as camilla_yaml_pipeline,
-    program as camilla_yaml_emit_program, topology as camilla_yaml_topology,
+    devices as emit_devices, gates as emit_gates, pipeline as emit_pipeline,
+    program as emit_program, topology as emit_topology,
 )
 from jasper.active_speaker.graph.headroom import graph_headroom_db
 from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
@@ -25,7 +25,7 @@ from jasper.active_speaker.graph.predicates import output_terminally_muted, view
 from jasper.active_speaker.graph.rear_stage import rear_off
 from jasper.active_speaker.plan.programs import GRAPH_LAYERS
 from jasper.active_speaker.plan.spec import CANDIDATE_SCOPES, GRAPH_SCOPE_DRIVERS
-from jasper.active_speaker.tune import bank as candidate_bank
+from jasper.active_speaker.tune import bank as tune_bank
 from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverCandidate, candidate_on_declaration, candidate_room_peqs, compile_candidate_config,
     linearization_filters_by_role, prove_candidate_config,
@@ -87,7 +87,7 @@ def load_tuning_declaration(
     return MeasurementGraphProfile(
         preset, topology, {},
         playback_device=str(resolve_active_playback_device(
-            topology, playback_device=playback_device, required_output_count=camilla_yaml_topology._output_count(preset),
+            topology, playback_device=playback_device, required_output_count=emit_topology._output_count(preset),
         )[0]),
         protection_sections_by_role=protection,
     )
@@ -110,7 +110,7 @@ def measurement_graph_evidence(
     if scope == GRAPH_SCOPE_DRIVERS:
         return {}
     if candidate is None and candidate_id:
-        candidate = candidate_bank.find_banked_candidate(candidate_id).candidate
+        candidate = tune_bank.find_banked_candidate(candidate_id).candidate
     if candidate is None:
         raise MeasurementGraphRefused("measurement_candidate_required", scope)
     if not isinstance(candidate, MeasuredCrossoverCandidate):
@@ -153,7 +153,9 @@ def timing_candidate(candidate: MeasuredCrossoverCandidate, *, headroom_db: floa
 def _judge_boosts_with_todays_floors(candidate: MeasuredCrossoverCandidate) -> None:
     """The driver filters the graph holds, after the emitter has checked their shape, judged with today's
     floors. See ADR-0476."""
-    from jasper.active_speaker.tune.protection_floor import check_protection_floor, today_protection_floors_hz
+    from jasper.active_speaker.tune.protection_floor import (  # lazy: import cost (jts-tune status start time)
+        check_protection_floor, today_protection_floors_hz,
+    )
 
     by_role = linearization_filters_by_role(candidate.linearization)
     try:
@@ -209,7 +211,7 @@ def compile_tuning_graph(
         if len(branches) != 2 or not all(branches) or set(branches.values()) != {0, 1}:
             raise MeasurementGraphRefused("measurement_branch_channels", branch_channels)
         excited_target_ids = tuple(branches)
-    devices = camilla_yaml_devices.active_emit_devices(profile.playback_device, topology=profile.topology)
+    devices = emit_devices.active_emit_devices(profile.playback_device, topology=profile.topology)
     candidate_text = compile_candidate_config(
         candidate, playback_device=profile.playback_device,
         preference_filters=preference_filters or (), output_trim_db=output_trim_db,
@@ -222,7 +224,7 @@ def compile_tuning_graph(
     _judge_boosts_with_todays_floors(candidate)
     if scope == "candidate_branches":
         mixers = load_graph_yaml(candidate_text)["mixers"]
-        mixers.update(load_graph_yaml(camilla_yaml_pipeline._emit_role_routed_mixer(
+        mixers.update(load_graph_yaml(emit_pipeline._emit_role_routed_mixer(
             candidate.source_preset, branches, side_outputs(profile.topology, side))))
         return _with_mixers(candidate_text, mixers)
     return candidate_text
@@ -265,10 +267,10 @@ def emit_measurement_graph(
     if excited_channels:
         profile = replace(
             profile, role_channels=dict(excited_channels),
-            parked_target_ids=tuple(sorted(camilla_yaml_gates.preset_target_ids(profile.preset) - set(excited_channels))),
+            parked_target_ids=tuple(sorted(emit_gates.preset_target_ids(profile.preset) - set(excited_channels))),
         )
-    devices = camilla_yaml_devices.active_emit_devices(profile.playback_device, topology=profile.topology)
-    return camilla_yaml_emit_program.emit_active_speaker_program_config(
+    devices = emit_devices.active_emit_devices(profile.playback_device, topology=profile.topology)
+    return emit_program.emit_active_speaker_program_config(
         profile.preset,
         role_channels=dict(profile.role_channels),
         playback_device=profile.playback_device,

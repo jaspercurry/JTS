@@ -13,8 +13,8 @@ from typing import Any, Callable
 
 import pytest
 
-from jasper.active_speaker.run import stops as angle_capture
-from jasper.active_speaker.plan import programs as measurement_programs
+from jasper.active_speaker.run import stops
+from jasper.active_speaker.plan import programs
 from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.takes.round_inputs import take_artifact_path
 from jasper.active_speaker.takes.index import measurement_documents
@@ -67,8 +67,8 @@ def speaker(speaker_round, tmp_path) -> Path:
 @pytest.fixture
 def in_room(request, tmp_path) -> Path:
     """A banked in-room round: one seat set filed as the room view and the bass view (ADR-0429)."""
-    plan = angle_capture.request_for_preset(measurement_programs.run_preset("room/seat"))
-    cleared, = {angle_capture.played_layers(stop) for stop in plan.stops}
+    plan = stops.request_for_preset(programs.run_preset("room/seat"))
+    cleared, = {stops.played_layers(stop) for stop in plan.stops}
     session, _, _, bank = request.getfixturevalue("summed_capture_bundle")
     records = []
     for index, stop in enumerate(plan.stops):

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 
-from jasper.active_speaker.tune import applied_record as baseline_record
+from jasper.active_speaker.tune import applied_record
 from jasper.active_speaker.plan import programs as mp
 from jasper.active_speaker.tune import applied as bp
 from jasper.active_speaker.rounds import setup_steps as cc
@@ -70,7 +70,7 @@ def test_program_table_projections(site):
     candidate = _candidate()
     composed = compose_candidate(BankedCandidate(candidate, "", "", Path("candidate.json")), base_profile={},
                                  sections={section.name: None for section in sections if section.reset})
-    snapshot = baseline_record.recomposition_snapshot_for(candidate, design_draft={}, declaration=me.MeasurementGraphProfile(
+    snapshot = applied_record.recomposition_snapshot_for(candidate, design_draft={}, declaration=me.MeasurementGraphProfile(
         candidate.source_preset, mono_output_topology(), {}, "null", {}))
     snapshot_header = {"schema_version", "domain", "topology_id", "topology_fingerprint", "preset", "corrections",
                        "driver_protection", "playback_device", "measured_candidate_fingerprint"}
@@ -86,7 +86,7 @@ def test_program_table_projections(site):
         "kinds": (list(pd.SECTION_KINDS.items()), [(section.name, section.kind) for section in sections]),
         "kind_constants": ([pd.driver.DRIVER_PRESCRIPTION_KIND, pd.blend.PRESCRIPTION_KIND,
                             pd.alignment.ALIGNMENT_PRESCRIPTION_KIND, pd.topology.TOPOLOGY_PRESCRIPTION_KIND,
-                            pd.room.ROOM_PRESCRIPTION_KIND, None, pd.rear_calibration.KIND], [section.kind for section in sections]),
+                            pd.room.ROOM_PRESCRIPTION_KIND, None, pd.rear_stage.KIND], [section.kind for section in sections]),
         "judge": (pd._JUDGE_ORDER, tuple(section.name for section in sorted(sections, key=lambda section: section.judge_order))),
         "preview": (list(pd._PREVIEW_ROWS.items()), [(kind, set(names)) for _, kind, names in sorted(row.preview for row in rows if row.preview)]),
         "contracts": ((pc.SECTIONS, tuple(pc.prescription_contracts())), (tuple(row.purpose for row in ordered),) * 2),

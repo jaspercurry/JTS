@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Re-admit actual measurement WAVs against declared driver caps. A driver program is admitted per segment, each on
-its own driver. A summed program needs a complete protected graph: runtime_contract proves topology, branch
+its own driver. A summed program needs a complete protected graph: ``graph.proof`` proves topology, branch
 headroom and wiring, and a declared high-pass covers a high-frequency driver's floor. Both paths attest the PCM's
 actual peak, its scheduled silence and its agreement with the manifest.
 """

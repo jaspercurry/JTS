@@ -57,7 +57,7 @@ def _choice_id(row: Preset, layout: str) -> str:
 
 def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict[str, Any]]:
     from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context  # lazy: measurement planning
-    from jasper.active_speaker.refusals import (
+    from jasper.active_speaker.refusals import (  # lazy: measurement planning
         REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, CrossoverV2Refused, refusal_copy_for,
     )
     from jasper.active_speaker.rounds.setup_steps import (  # lazy: setup is read only when choosing a default

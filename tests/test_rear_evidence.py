@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.active_speaker.rear import pair_evidence as rear_evidence
+from jasper.active_speaker.rear import pair_evidence
 from jasper.audio_measurement.response.band_ladders import ARRIVAL_GAP_BAND_HZ
 from jasper.audio_measurement.response.alignment import DEFAULT_CONFIDENCE_THRESHOLD
 from tests.test_seat_figures import COVERAGE_HZ, FREQS_HZ
@@ -55,7 +55,7 @@ def _pair(
 
 def _pair_band_hz(pair: dict[str, Any]) -> list[float]:
     """The span of the third-octave bands the figures were read over."""
-    bands = rear_evidence.pair_band_levels(
+    bands = pair_evidence.pair_band_levels(
         FREQS_HZ, coverage_hz=COVERAGE_HZ,
         **{key: pair[key] for key in ("front_tf", "rear_tf", "pair_tf")})
     return [bands[0]["band_hz"][0], bands[-1]["band_hz"][1]]
@@ -64,10 +64,10 @@ def _pair_band_hz(pair: dict[str, Any]) -> list[float]:
 @pytest.mark.parametrize(
     ("gap_ms", "level_gap_db", "inverted", "polarity"),
     [
-        (0.8, 0.0, False, rear_evidence.POLARITY_SAME),
-        (0.8, -4.0, False, rear_evidence.POLARITY_SAME),
-        (0.8, 0.0, True, rear_evidence.POLARITY_INVERTED),
-        (-0.5, 2.5, True, rear_evidence.POLARITY_INVERTED),
+        (0.8, 0.0, False, pair_evidence.POLARITY_SAME),
+        (0.8, -4.0, False, pair_evidence.POLARITY_SAME),
+        (0.8, 0.0, True, pair_evidence.POLARITY_INVERTED),
+        (-0.5, 2.5, True, pair_evidence.POLARITY_INVERTED),
     ],
 )
 def test_a_synthetic_pair_recovers_its_gap_level_and_polarity(
@@ -76,12 +76,12 @@ def test_a_synthetic_pair_recovers_its_gap_level_and_polarity(
     pair = _pair(gap_ms, level_gap_db=level_gap_db, inverted=inverted)
     transfers = {key: pair[key] for key in ("front_tf", "rear_tf", "pair_tf")}
 
-    bands = rear_evidence.pair_band_levels(FREQS_HZ, coverage_hz=COVERAGE_HZ, **transfers)
-    gap = rear_evidence.arrival_gap_ms(
+    bands = pair_evidence.pair_band_levels(FREQS_HZ, coverage_hz=COVERAGE_HZ, **transfers)
+    gap = pair_evidence.arrival_gap_ms(
         [pair["impulses"]], sample_rate_hz=SAMPLE_RATE_HZ,
         band_hz=ARRIVAL_GAP_BAND_HZ,
     )
-    read = rear_evidence.rear_polarity(
+    read = pair_evidence.rear_polarity(
         FREQS_HZ, front_tf=pair["front_tf"], rear_tf=pair["rear_tf"],
         pair_tf=pair["pair_tf"], band_hz=_pair_band_hz(pair), arrival_gap=gap, sum_snr=[(COVERAGE_HZ, 60.0)],
     )
@@ -108,14 +108,14 @@ def test_a_wall_image_shifts_the_gap_in_the_cancellation_band(
     front, rear, shift = _pair(1.14)["impulses"]
     rear += _pulse(FRONT_ARRIVAL_S + 0.00114 + 0.0012, gain=0.9)
 
-    gap = rear_evidence.arrival_gap_ms(
+    gap = pair_evidence.arrival_gap_ms(
         [(front, rear, shift)], sample_rate_hz=SAMPLE_RATE_HZ, band_hz=band_hz)
 
     assert gap["ms"] == pytest.approx(expected_ms, abs=0.03)
     assert confidence_range[0] < gap["confidence"] < confidence_range[1]
     assert gap["band_hz"] == list(band_hz)
     assert gap["search_ms"] == pytest.approx(search_ms, abs=0.001)
-    assert rear_evidence.confident_arrival_gap_s(gap) == pytest.approx(expected_ms / 1e3, abs=3e-5)
+    assert pair_evidence.confident_arrival_gap_s(gap) == pytest.approx(expected_ms / 1e3, abs=3e-5)
 
 
 @pytest.mark.parametrize("band_hz,search_ms", [
@@ -123,13 +123,13 @@ def test_a_wall_image_shifts_the_gap_in_the_cancellation_band(
     ((90.0, 290.0), 10.0), ((90.0, 315.0), 8.889),
 ])
 def test_the_gap_requires_enough_bandwidth_for_a_bounded_search(band_hz, search_ms):
-    gap = rear_evidence.arrival_gap_ms(
+    gap = pair_evidence.arrival_gap_ms(
         [_pair(0.3)["impulses"]], sample_rate_hz=SAMPLE_RATE_HZ, band_hz=band_hz)
 
-    assert gap["reason"] == (rear_evidence.REASON_COVERAGE_SHORT if search_ms is None else "")
+    assert gap["reason"] == (pair_evidence.REASON_COVERAGE_SHORT if search_ms is None else "")
     if search_ms is None:
         assert (gap["ms"], gap["search_ms"], gap["confidence"]) == (None, None, None)
-        assert rear_evidence.confident_arrival_gap_s(gap) is None
+        assert pair_evidence.confident_arrival_gap_s(gap) is None
     else:
         assert gap["ms"] is not None
         assert gap["search_ms"] == pytest.approx(search_ms, abs=0.001)
@@ -140,7 +140,7 @@ def test_the_trust_number_is_the_error_the_played_sum_carries(error_db):
     """``P == F + R`` reads zero; anything else reads exactly its own error."""
     pair = _pair(0.8, error_db=error_db)
 
-    residual = rear_evidence.superposition_residual_db(
+    residual = pair_evidence.superposition_residual_db(
         FREQS_HZ, band_hz=_pair_band_hz(pair),
         **{key: pair[key] for key in ("front_tf", "rear_tf", "pair_tf")})
 
@@ -154,7 +154,7 @@ def test_pair_band_residuals_disclose_local_error_and_sparse_bins(bins_per_band)
     transfers = {"front_tf": np.ones_like(freqs), "rear_tf": np.ones_like(freqs),
                  "pair_tf": np.repeat([2.0, 2.0 * 10.0 ** (3.0 / 20.0)], bins_per_band)}
 
-    rows = rear_evidence.pair_band_levels(freqs, coverage_hz=(22.0, 36.0), **transfers)
+    rows = pair_evidence.pair_band_levels(freqs, coverage_hz=(22.0, 36.0), **transfers)
 
     assert len(rows) == 2
     assert [row["superposition_residual_db"] for row in rows] == (
@@ -169,11 +169,11 @@ def test_a_band_too_narrow_to_read_answers_empty_rather_than_a_figure():
     transfers = {key: pair[key] for key in ("front_tf", "rear_tf", "pair_tf")}
     two_bins = (FREQS_HZ[100], FREQS_HZ[102])
 
-    assert rear_evidence.pair_band_levels(
+    assert pair_evidence.pair_band_levels(
         FREQS_HZ, coverage_hz=(FREQS_HZ[0], 21.0), **transfers) == []
-    assert rear_evidence.superposition_residual_db(
+    assert pair_evidence.superposition_residual_db(
         FREQS_HZ, band_hz=two_bins, **transfers) is None
-    assert rear_evidence.gradient_residual_db(
+    assert pair_evidence.gradient_residual_db(
         FREQS_HZ, pair["rear_tf"], 0.0008, (FREQS_HZ[0], FREQS_HZ[0])) is None
 
 
@@ -192,25 +192,25 @@ def test_an_unreadable_impulse_is_disclosed_rather_than_correlated(broken):
     else:
         front, rear = front[:1], rear[:1]
 
-    gap = rear_evidence.arrival_gap_ms([(front, rear, shift)], sample_rate_hz=SAMPLE_RATE_HZ,
+    gap = pair_evidence.arrival_gap_ms([(front, rear, shift)], sample_rate_hz=SAMPLE_RATE_HZ,
                                        band_hz=GAP_BAND_HZ)
 
     assert (gap["ms"], gap["n_repeats"]) == (None, 0)
-    assert gap["reason"] == rear_evidence.REASON_NO_IMPULSE
-    assert rear_evidence.confident_arrival_gap_s(gap) is None
+    assert gap["reason"] == pair_evidence.REASON_NO_IMPULSE
+    assert pair_evidence.confident_arrival_gap_s(gap) is None
 
 
 def test_the_gap_pools_its_repeats_and_a_missing_segment_says_so():
     near, far = _pair(0.8), _pair(0.9)
     front, rear, _shift = near["impulses"]
 
-    pooled = rear_evidence.arrival_gap_ms(
+    pooled = pair_evidence.arrival_gap_ms(
         [near["impulses"], far["impulses"]],
         sample_rate_hz=SAMPLE_RATE_HZ, band_hz=GAP_BAND_HZ)
-    missing = rear_evidence.arrival_gap_ms((), sample_rate_hz=SAMPLE_RATE_HZ,
+    missing = pair_evidence.arrival_gap_ms((), sample_rate_hz=SAMPLE_RATE_HZ,
                                            band_hz=GAP_BAND_HZ)
     # A clock shift is the schedule's drift, not the pair's gap: it is removed.
-    shifted = rear_evidence.arrival_gap_ms([(front, rear, 4.8)], sample_rate_hz=SAMPLE_RATE_HZ,
+    shifted = pair_evidence.arrival_gap_ms([(front, rear, 4.8)], sample_rate_hz=SAMPLE_RATE_HZ,
                                            band_hz=GAP_BAND_HZ)
 
     assert (pooled["n_repeats"], pooled["reason"]) == (2, "")
@@ -218,20 +218,20 @@ def test_the_gap_pools_its_repeats_and_a_missing_segment_says_so():
     assert pooled["repeat_spread_us"] == pytest.approx(100.0, abs=20.0)
     assert shifted["ms"] == pytest.approx(0.8 - 4.8 / SAMPLE_RATE_HZ * 1e3, abs=0.02)
     assert (missing["ms"], missing["confidence"], missing["at_edge"]) == (None, None, None)
-    assert missing["reason"] == rear_evidence.REASON_NO_IMPULSE
-    assert rear_evidence.confident_arrival_gap_s(missing) is None
+    assert missing["reason"] == pair_evidence.REASON_NO_IMPULSE
+    assert pair_evidence.confident_arrival_gap_s(missing) is None
     # Without a gap to remove, the phase of R/F says nothing about polarity —
     # and the two ways a gap goes unusable keep their own reasons, because a
     # gap the correlator read but does not trust is not a missing segment.
     shy = {**pooled, "confidence": DEFAULT_CONFIDENCE_THRESHOLD / 2.0}
-    narrow = {**missing, "reason": rear_evidence.REASON_COVERAGE_SHORT}
-    for gap, reason in ((missing, rear_evidence.REASON_NO_IMPULSE),
-                        (narrow, rear_evidence.REASON_COVERAGE_SHORT),
-                        (shy, rear_evidence.REASON_GAP_NOT_CONFIDENT)):
-        unclear = rear_evidence.rear_polarity(
+    narrow = {**missing, "reason": pair_evidence.REASON_COVERAGE_SHORT}
+    for gap, reason in ((missing, pair_evidence.REASON_NO_IMPULSE),
+                        (narrow, pair_evidence.REASON_COVERAGE_SHORT),
+                        (shy, pair_evidence.REASON_GAP_NOT_CONFIDENT)):
+        unclear = pair_evidence.rear_polarity(
             FREQS_HZ, front_tf=near["front_tf"], rear_tf=near["rear_tf"],
             pair_tf=near["pair_tf"], band_hz=(40.0, 200.0), arrival_gap=gap, sum_snr=[((40.0, 200.0), 60.0)])
-        assert (unclear["state"], unclear["phase_deg"]) == (rear_evidence.POLARITY_UNCLEAR, None)
+        assert (unclear["state"], unclear["phase_deg"]) == (pair_evidence.POLARITY_UNCLEAR, None)
         assert unclear["reason"] == reason
 
 
@@ -247,10 +247,10 @@ def test_the_gradient_residual_reads_the_applied_ratio_against_the_gap(ratio, ex
     applied = {"ideal_gradient": -delayed, "no_rear": np.zeros_like(delayed),
                "front_copy": delayed}[ratio]
 
-    residual = rear_evidence.gradient_residual_db(FREQS_HZ, applied, gap_s, (40.0, 200.0))
+    residual = pair_evidence.gradient_residual_db(FREQS_HZ, applied, gap_s, (40.0, 200.0))
 
     assert residual < -60.0 if expected_db is None else residual == pytest.approx(expected_db)
-    assert rear_evidence.gradient_residual_db(
+    assert pair_evidence.gradient_residual_db(
         FREQS_HZ, applied, -gap_s, (40.0, 200.0)) == pytest.approx(residual)
-    assert rear_evidence.gradient_residual_db(FREQS_HZ, applied, None, (40.0, 200.0)) is None
-    assert rear_evidence.gradient_residual_db(FREQS_HZ, applied, gap_s, None) is None
+    assert pair_evidence.gradient_residual_db(FREQS_HZ, applied, None, (40.0, 200.0)) is None
+    assert pair_evidence.gradient_residual_db(FREQS_HZ, applied, gap_s, None) is None

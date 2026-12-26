@@ -18,8 +18,8 @@ from typing import Any, Mapping
 import pytest
 
 from jasper.active_speaker.capture import program_transaction as transaction
-from jasper.active_speaker.plan import spec as spatial_measure_spec
-from jasper.active_speaker.plan import programs as spatial_measurement_programs
+from jasper.active_speaker.plan import spec as plan_spec
+from jasper.active_speaker.plan import programs
 from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
 from jasper.active_speaker.plan.vocabulary import (
     DRIVER_ROLE_TWEETER,
@@ -153,16 +153,16 @@ def test_a_spec_outside_the_vocabulary_is_refused_at_construction(kwargs: dict):
 @pytest.mark.parametrize("elevation", [0, 7, -22])
 def test_a_manually_raised_pose_is_accepted_and_carries_its_elevation(elevation):
     """The rig cannot swing in elevation; a person can, and the frame records it."""
-    geometry = spatial_measure_spec.PositionGeometry(
+    geometry = plan_spec.PositionGeometry(
         axis=POSITION_AXIS_VERTICAL, degrees=None,
-        mark_distance_m=spatial_measurement_programs.MARK_DISTANCE_M, vertical_deg=elevation,
+        mark_distance_m=programs.MARK_DISTANCE_M, vertical_deg=elevation,
     )
 
     assert geometry.vertical_deg == elevation
     assert geometry.degrees is None
-    assert spatial_measure_spec.PositionGeometry(
+    assert plan_spec.PositionGeometry(
         axis=POSITION_AXIS_HORIZONTAL, degrees=22,
-        mark_distance_m=spatial_measurement_programs.MARK_DISTANCE_M,
+        mark_distance_m=programs.MARK_DISTANCE_M,
     ).vertical_deg == 0
 
 

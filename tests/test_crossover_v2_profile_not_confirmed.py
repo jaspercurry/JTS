@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from jasper.output import topology_store as output_topology_mod
-from jasper.active_speaker import refusals as refusal_copy
+from jasper.active_speaker import refusals as active_speaker_refusals
 from jasper.active_speaker.capture.failures import classify_program_failure
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
@@ -241,12 +241,12 @@ def _profile(topology, *, saved_at: str = "2026-07-28T12:00:00Z"):
 @pytest.fixture()
 def session_open(monkeypatch, tmp_path):
     """Drive the REAL session-open path with real driver-safety evaluation."""
-    from jasper.active_speaker.run import preflight_facts as preflight_live
+    from jasper.active_speaker.run import preflight_facts
     from tests.test_preflight import ready_facts
     monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "v2_state.json")
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
     from jasper.active_speaker.declaration import (
-        commission_preset as commission_wiring, draft as design_draft,
+        commission_preset, draft as design_draft,
     )
     from tests.active_speaker_fixtures import epique_preset, mono_output_topology
 
@@ -256,7 +256,7 @@ def session_open(monkeypatch, tmp_path):
     )
     preset = epique_preset()
     monkeypatch.setattr(
-        commission_wiring, "resolve_commission_preset", lambda topo, preview: preset
+        commission_preset, "resolve_commission_preset", lambda topo, preview: preset
     )
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
 
@@ -346,7 +346,7 @@ def test_missing_measurement_inputs_refuse_before_capture(session_open, missing)
         manual["drivers"][1].pop("recommended_highpass_slope_db_per_octave")
     profile = compute_driver_safety_profile(env.topology, manual, None)
     env.install(profile)
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+    with pytest.raises(active_speaker_refusals.CrossoverV2Refused) as refused:
         v2host.prepare_v2_session(_inline_body(), status=env.status, camilla_factory=None)
     assert refused.value.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
     assert env.calls["evidence_store"] == []

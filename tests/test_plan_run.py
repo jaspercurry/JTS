@@ -16,12 +16,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker.run import stops as ac, runner as plan_run
+from jasper.active_speaker.run import stops as ac, runner
 from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.run.preflight import preflight
 from jasper.active_speaker.declaration.excitation_limits import resolve_driver_excitation_ceilings
 from jasper.active_speaker.plan.programs import Pose, Preset, preset, run_preset
-from jasper.active_speaker.run import take_verdict as capture_dispatch
+from jasper.active_speaker.run import take_verdict
 from jasper.active_speaker.plan.stimuli import (
     SessionExcitation, predictive_program_for_spec, program_for_spec,
 )
@@ -145,14 +145,14 @@ def _summed_captures(request):
     """A plan's summed takes, with no preparation phase and no probe."""
     specs = ac.stop_specs(request, prompts=tuple(stop.prompt for stop in ac.resolve_request(request)),
                           baseline_id=ac.BASE_CANDIDATE)
-    return tuple(plan_run.PlanCapture(stop, spec) for stop, spec in zip(request.stops, specs) if spec is not None)
+    return tuple(runner.PlanCapture(stop, spec) for stop, spec in zip(request.stops, specs) if spec is not None)
 
 
 async def _run_gated(request, *, seams=None, gate=None, analyze=_analysis, signals=None, captures=None,
                      program_for_spec=None, **kwargs):
     fakes = seams or FakeSeams()
     manifest = RunManifest("run", _Store(fakes.records))
-    result = await plan_run.run_plan(
+    result = await runner.run_plan(
         request if request.level.level_db is not None else replace(request, level=ac.LevelPolicy(level_db=-20)),
         door=twin_door(replace(fakes, records=manifest), program_for_spec=program_for_spec), manifest=manifest,
         analyze=analyze, gate=gate, aborts=_ABORTS, signals=signals, **kwargs,
@@ -207,7 +207,7 @@ def test_a_walk_groups_configs_and_repeats_under_one_pose_grant(angles, candidat
     lambda pose: commissioning_alignment([{"pose": pose, "base": True, "candidate_id": None}]),
 ], ids=["round_lines", "directivity", "mark_takes", "alignment"])
 def test_each_reader_of_a_banked_pose_tells_the_azimuth_the_executor_wrote(read):
-    banked = {degrees: plan_run._pose(SimpleNamespace(pose=Pose(degrees, 0))) for degrees in (0, 20)}
+    banked = {degrees: runner._pose(SimpleNamespace(pose=Pose(degrees, 0))) for degrees in (0, 20)}
     assert banked[20]["azimuth_deg"] == 20
     assert read(banked[0]) != read(banked[20])
 
@@ -218,7 +218,7 @@ def test_ungated_run_needs_no_placement():
 
 
 def test_expired_placement_banks_registry_refusal(monkeypatch):
-    monkeypatch.setattr(plan_run, "POSITION_HOLD_POLL_S", 0)
+    monkeypatch.setattr(runner, "POSITION_HOLD_POLL_S", 0)
     ticks = iter([0.0, 1e6])
     result, fakes = asyncio.run(_run_gated(_walk([0]), gate=PositionGate(clock=lambda: next(ticks))))
     assert (result.status, result.reason) == ("partial", POSITION_HOLD_EXPIRED_CODE)
@@ -247,7 +247,7 @@ def test_interruption_keeps_records_and_names_unmeasured_work(banked):
 def test_retry_recomposes_at_requested_gain_and_keeps_both_takes(monkeypatch, ok, next_action, gain):
     refusal = {"fault": REASON_CLIPPED, "next": next_action, "charge": "speaker"} if next_action != "accept" else {}
     verdicts = iter([*([TakeVerdict(ok, **refusal, next_gain_db=gain)] if refusal else []), TakeVerdict(True)])
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(verdicts))
+    monkeypatch.setattr(runner, "assess", lambda *a, **k: next(verdicts))
     gate = AnsweredGate()
     result, fakes = asyncio.run(_run_gated(_walk([0]), gate=gate))
     assert fakes.play.stimulus_dbfs == ([None, gain] if refusal else [None])
@@ -267,7 +267,7 @@ def test_retry_recomposes_at_requested_gain_and_keeps_both_takes(monkeypatch, ok
 @pytest.mark.parametrize("charge", ["speaker", "operator"])
 def test_pose_budget_counts_retries_and_bounds_automatic_work(monkeypatch, charge):
     """See ADR-0422."""
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **k: TakeVerdict(False,
+    monkeypatch.setattr(runner, "assess", lambda *a, **k: TakeVerdict(False,
         REASON_DRIFT_BASELINES_DISAGREE, next="retake_same", charge=charge))
     gate = AnsweredGate()
     result, fakes = asyncio.run(_run_gated(_walk([0]), gate=gate))
@@ -283,7 +283,7 @@ def _refused(fault, next_action="fix_and_retake", **evidence):
                        next_gain_db=-20.0 if next_action == "retake_louder" else None)
 
 
-_ALIKE, _KEPT, _DRIFT = REASON_ANCHOR_AMBIGUOUS, TakeVerdict(True), capture_dispatch.SAME_POSE_DRIFT_DB
+_ALIKE, _KEPT, _DRIFT = REASON_ANCHOR_AMBIGUOUS, TakeVerdict(True), take_verdict.SAME_POSE_DRIFT_DB
 
 
 @pytest.mark.parametrize("verdicts, unmeasured", [
@@ -301,7 +301,7 @@ _ALIKE, _KEPT, _DRIFT = REASON_ANCHOR_AMBIGUOUS, TakeVerdict(True), capture_disp
 def test_a_placement_stops_after_two_takes_refused_alike(monkeypatch, verdicts, unmeasured):
     """"Alike" is the same fault with a reading (level, else peak) within ``SAME_POSE_DRIFT_DB``. See ADR-0428."""
     answers = iter(verdicts)
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(answers))
+    monkeypatch.setattr(runner, "assess", lambda *a, **k: next(answers))
 
     result, fakes = asyncio.run(_run_gated(_walk([0], ("fp-a", "fp-b")), gate=AnsweredGate()))
 
@@ -311,7 +311,7 @@ def test_a_placement_stops_after_two_takes_refused_alike(monkeypatch, verdicts, 
 
 def test_fix_and_retake_needs_a_fresh_same_pose_grant(monkeypatch):
     verdicts = iter([TakeVerdict(False, REASON_ANCHOR_AMBIGUOUS, next="fix_and_retake", charge="operator"), TakeVerdict(True), TakeVerdict(True)])
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(verdicts))
+    monkeypatch.setattr(runner, "assess", lambda *a, **k: next(verdicts))
     gate = AnsweredGate()
     result, _ = asyncio.run(_run_gated(_walk([0], ("fp-a", "fp-b")), gate=gate))
     assert gate.grants == [(1, 1), (1, 2)]
@@ -330,10 +330,10 @@ def test_unresolved_stop_skips_only_capture_quality_refusals(monkeypatch, qualit
             *(TakeVerdict(False, reason, next="fix_and_retake", charge="operator") for _ in range(3)),
             TakeVerdict(True),
         ])
-        monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(verdicts))
+        monkeypatch.setattr(runner, "assess", lambda *a, **k: next(verdicts))
         seams = FakeSeams()
     else:
-        monkeypatch.setattr(plan_run, "assess", lambda *a, **k: TakeVerdict(True))
+        monkeypatch.setattr(runner, "assess", lambda *a, **k: TakeVerdict(True))
         seams = FakeSeams(play=FakePlay(script=[(True, ""), (False, reason)]))
 
     result, fakes = asyncio.run(_run_gated(
@@ -353,7 +353,7 @@ def test_exhausted_clipped_stop_ends_the_run(monkeypatch):
         *(TakeVerdict(False, REASON_CLIPPED, next="retake_quieter", next_gain_db=-24,
                       charge="speaker") for _ in range(3)),
     ])
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(verdicts))
+    monkeypatch.setattr(runner, "assess", lambda *a, **k: next(verdicts))
 
     result, fakes = asyncio.run(_run_gated(_walk([0, 20, 40])))
 
@@ -364,7 +364,7 @@ def test_exhausted_clipped_stop_ends_the_run(monkeypatch):
 
 
 def test_a_run_that_halts_after_a_kept_take_gives_the_rest_its_reason(monkeypatch):
-    monkeypatch.setattr(plan_run, "assess",
+    monkeypatch.setattr(runner, "assess",
                         lambda *a, **k: TakeVerdict(True, REASON_CHANNEL_MAP_MISMATCH, next="stop"))
 
     result, _ = asyncio.run(_run_gated(_walk([0, 20, 40])))
@@ -376,7 +376,7 @@ def test_a_run_that_halts_after_a_kept_take_gives_the_rest_its_reason(monkeypatc
 
 @pytest.mark.parametrize("action", ["retake", "complete"])
 def test_host_signals_finish_current_take_and_keep_prior_evidence(action):
-    signals, gate = plan_run.RunSignals(), AnsweredGate()
+    signals, gate = runner.RunSignals(), AnsweredGate()
     calls = 0
     def analyze(record):
         nonlocal calls
@@ -419,7 +419,7 @@ def test_incomplete_take_obeys_verdict_and_accounts_for_remaining_stops(monkeypa
     verdicts = iter([TakeVerdict(False, REASON_CLIPPED, next=action, charge="operator",
                                next_gain_db=-15 if action == "retake_louder" else -24),
                      TakeVerdict(True), TakeVerdict(True)])
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(verdicts))
+    monkeypatch.setattr(runner, "assess", lambda *a, **k: next(verdicts))
     seams = FakeSeams(play=FakePlay(script=[(played, REASON_CLIPPED)]))
     result, _ = asyncio.run(_run_gated(_walk([0, 20]), seams=seams))
     assert result.status == ("complete" if retried else "partial")
@@ -455,10 +455,10 @@ def test_timing_excludes_placement_and_all_exits_publish_terminal_state(monkeypa
     gate, fakes = MovingGate(), FakeSeams(play=TimedPlay())
     store = _Store(fakes.records)
     manifest = RunManifest("run", store)
-    event = Mock(wraps=plan_run.log_event)
-    monkeypatch.setattr(plan_run, "log_event", event)
+    event = Mock(wraps=runner.log_event)
+    monkeypatch.setattr(runner, "log_event", event)
     async def run():
-        return await plan_run.run_plan(
+        return await runner.run_plan(
             replace(_walk([0]), level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(fakes, records=manifest)),
             manifest=manifest, analyze=_analysis, gate=gate, aborts=_ABORTS, clock=lambda: now,
             captures=_summed_captures(_walk([0])))
@@ -486,7 +486,7 @@ def test_run_never_applies_a_tune(monkeypatch, action):
     apply = Mock(side_effect=AssertionError("apply called"))
     monkeypatch.setattr(correction_crossover_v2_apply, "apply_candidate", apply)
     monkeypatch.setattr(correction_crossover_v2_apply, "handle_v2_apply", apply)
-    signals = plan_run.RunSignals()
+    signals = runner.RunSignals()
     calls = 0
     def analyze(record):
         nonlocal calls
@@ -499,7 +499,7 @@ def test_run_never_applies_a_tune(monkeypatch, action):
         return _analysis(record)
     verdicts = iter([TakeVerdict(action == "accept", REASON_CLIPPED if action in {"retake_same", "stop"} else None,
                                next=action if action in {"retake_same", "stop"} else "accept", charge="speaker"), TakeVerdict(True)])
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(verdicts))
+    monkeypatch.setattr(runner, "assess", lambda *a, **k: next(verdicts))
     result, _ = asyncio.run(_run_gated(_walk([0]), analyze=analyze, signals=signals))
     assert result.status in {"complete", "partial", "cancelled"}
     apply.assert_not_called()
@@ -516,7 +516,7 @@ def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
     store = BankedRecordStore(CommissioningEvidenceStore.open(
         info["bundle_dir"], expected_session_id=info["session_id"]), "run")
     manifest = RunManifest("run", store)
-    result = asyncio.run(plan_run.run_plan(
+    result = asyncio.run(runner.run_plan(
         replace(_walk([0, 20]), level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(FakeSeams(), records=manifest)),
         manifest=manifest, analyze=_analysis, gate=AnsweredGate(), aborts=_ABORTS,
         measure=lambda session, spec: replace(session).measure(spec), captures=_summed_captures(_walk([0, 20]))))
@@ -528,7 +528,7 @@ def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
 
 
 def test_retake_while_next_pose_waits_restarts_the_displayed_pose(monkeypatch):
-    signals = plan_run.RunSignals()
+    signals = runner.RunSignals()
 
     class RetakeGate(AnsweredGate):
         asked = False
@@ -540,7 +540,7 @@ def test_retake_while_next_pose_waits_restarts_the_displayed_pose(monkeypatch):
                 raise CaptureBeginDeferred("awaiting_position", "")
             super().gate(index, attempt, entry)
 
-    monkeypatch.setattr(plan_run, "POSITION_HOLD_POLL_S", 0)
+    monkeypatch.setattr(runner, "POSITION_HOLD_POLL_S", 0)
     result, fakes = asyncio.run(_run_gated(_walk([0, 20]), gate=RetakeGate(), signals=signals))
     assert fakes.play.bearings == [0, 20]
     assert [t["selected"] for t in _takes(result.to_dict())] == [True, True]
@@ -550,7 +550,7 @@ def test_retake_while_next_pose_waits_restarts_the_displayed_pose(monkeypatch):
 def test_operator_retries_are_pooled_across_configs(monkeypatch):
     clipped = TakeVerdict(False, REASON_CLIPPED, next="retake_same", charge="operator")
     verdicts = iter([clipped, TakeVerdict(True), clipped, clipped])
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **k: next(verdicts))
+    monkeypatch.setattr(runner, "assess", lambda *a, **k: next(verdicts))
     result, fakes = asyncio.run(_run_gated(_walk([0], ("fp-a", "fp-b"))))
     assert len(fakes.banked) == 4
     assert result.status == "partial"
@@ -583,7 +583,7 @@ def test_a_take_banks_the_verdict_and_level_the_run_judged(case, status, faults)
 def test_an_assessor_error_ends_its_captures_assessment_then_the_run(caplog):
     """See ADR-0383."""
     fakes, assessor = FakeSeams(), Mock(side_effect=RuntimeError)
-    with caplog.at_level("WARNING", logger=plan_run.logger.name), pytest.raises(RuntimeError):
+    with caplog.at_level("WARNING", logger=runner.logger.name), pytest.raises(RuntimeError):
         asyncio.run(_run_gated(_walk([0, 20]), seams=fakes, assessor=assessor))
     assert (assessor.call_count, fakes.play.stimulus_dbfs) == (1, [None])
     assert [(record["verdict"]["fault"], record["verdict"]["evidence"]) for record in fakes.banked] == [
@@ -678,7 +678,7 @@ def test_run_resolves_one_baseline_before_any_take(monkeypatch, available, prepa
             raise MeasurementGraphRefused("measurement_baseline_unavailable", {})
         return "banked-base"
     monkeypatch.setattr("jasper.active_speaker.tune.base.baseline_candidate_id", baselines)
-    monkeypatch.setattr(plan_run, "assess", lambda *args, **kwargs: TakeVerdict(True, next="accept"))
+    monkeypatch.setattr(runner, "assess", lambda *args, **kwargs: TakeVerdict(True, next="accept"))
     request = _walk([0, 20, -20], ("base",), repeats=2)
     captures = prepare_plan_captures(request) if prepared else None
     assert calls == []
@@ -714,13 +714,13 @@ async def test_run_door_requires_a_resolved_ceiling_and_watch(tmp_path, box, cei
     graph = FakeGraph()
     manifest = RunManifest("run", _Store(FakeSeams().records))
     build = Mock(side_effect=AssertionError("door opened without a watch"))
-    door = plan_run.RunDoor(
+    door = runner.RunDoor(
         isolation_hold(graph=graph, camilla_factory=lambda: box, action="test",
                        volume_state_path=tmp_path / "volume.json"), build,
         MicSensitivity(-12, 18, "1234") if sensitivity else None,
         SimpleNamespace(model_key="minidsp_umik2"), ceiling,
     )
-    result = await plan_run.run_plan(replace(_walk([0]), level=ac.LevelPolicy(level_db=-14)),
+    result = await runner.run_plan(replace(_walk([0]), level=ac.LevelPolicy(level_db=-14)),
                                       door=door, manifest=manifest, analyze=_analysis,
                                       aborts=_ABORTS, captures=_summed_captures(_walk([0])))
     assert (result.status, result.reason, result.takes_measured) == ("partial", reason, 0)
@@ -919,7 +919,7 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
                   room_gain_db=0.0, verdicts=None, redo_when_unmeasured=None, caps_db=None, stop_at=None):
     """The microphone is re-placed at take ``replace_at``; the operator presses Redo during each take in
     ``redo_at``, where take 0 is just after the first placement is confirmed."""
-    fakes, takes, signals = FakeSeams(), count(1), plan_run.RunSignals()
+    fakes, takes, signals = FakeSeams(), count(1), runner.RunSignals()
     gate = _RedoOnPlacementGate(signals) if 0 in redo_at else AnsweredGate()
     manifest = RunManifest("run", _Store(fakes.records))
     if redo_when_unmeasured is not None:
@@ -940,14 +940,14 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
             signals.request_stop()
         if take == replace_at:
             return TakeVerdict(False, next="fix_and_retake", charge="operator")
-        return (verdicts and verdicts(take)) or capture_dispatch.assess(analysis, **kwargs)
+        return (verdicts and verdicts(take)) or take_verdict.assess(analysis, **kwargs)
 
     async def run():
         records = (_BranchChain(manifest, chain, ceiling_db=ceiling_db, play=fakes.play, room_gain_db=room_gain_db,
                                 caps_db=caps_db)
                    if chain else
                    _LevelRecords(manifest, readings, probe_db=-42.0, ceiling_db=ceiling_db, play=fakes.play))
-        return await plan_run.run_plan(
+        return await runner.run_plan(
             replace(request, level=ac.LevelPolicy(level_db=-20)), door=twin_door(replace(fakes, records=records)),
             manifest=manifest, gate=gate, aborts=_ABORTS,
             signals=signals, analyze=_heard_analysis, captures=captures, assessor=assessor)
@@ -1044,7 +1044,7 @@ def test_a_near_field_round_shows_drivers_of_one_size_that_play_apart(caplog):
         Pose(0, 0, kind="close", distance_m=mm / 1000, driver=driver)
         for driver in ("woofer", "woofer:rear") for mm in (15, 30)), purposes=("reference",), stimulus=NEAR_FIELD))
 
-    with caplog.at_level("WARNING", logger=plan_run.logger.name):
+    with caplog.at_level("WARNING", logger=runner.logger.name):
         result, fakes, _, gate = _run_levelled(request, (70.0, 80.0) * 2 + (60.0, 80.0) * 2)
 
     assert fakes.play.stimulus_dbfs == [None, -33.0] * 2 + [None, -27.0] * 2
@@ -1177,7 +1177,7 @@ def test_a_branch_set_is_one_placement_and_the_preview_prices_its_probes():
     two = ac.request_for_preset(run_preset("rear/pair", None, "0,80"))
     composer = partial(program_for_spec, excitation=_CHAIN_EXCITATION, gain_plan_db=None)
     captures = {name: prepare_plan_captures(request) for name, request in (("one", one), ("two", two))}
-    facts = {name: plan_run.schedule_facts([(plan_run._pose(capture.stop), capture.spec) for capture in rows],
+    facts = {name: runner.schedule_facts([(runner._pose(capture.stop), capture.spec) for capture in rows],
                                            composer, mover="arm") for name, rows in captures.items()}
     probe_s = sum(probe.total_samples / probe.sample_rate_hz for probe in map(composer, branch_probes(
         captures["two"][-1].spec)))
@@ -1448,7 +1448,7 @@ class _PlacementLog(AnsweredGate):
 
 
 def _accept_unlevelled(analysis, **kw):
-    return TakeVerdict(True, next="accept") if kw["pose_level"] is None else capture_dispatch.assess(analysis, **kw)
+    return TakeVerdict(True, next="accept") if kw["pose_level"] is None else take_verdict.assess(analysis, **kw)
 
 
 async def _run_found(request, *, caps, chain_db, gate=None, signals=None, events=None, assessor=None,
@@ -1458,7 +1458,7 @@ async def _run_found(request, *, caps, chain_db, gate=None, signals=None, events
     fakes = FakeSeams(volume=_Fader(events=[] if events is None else events))
     manifest = RunManifest("run", _Store(fakes.records))
     chain = _RunChain(manifest, fakes.play, caps, chain_db, scope_gains, graph_db)
-    result = await plan_run.run_plan(
+    result = await runner.run_plan(
         request, door=twin_door(replace(fakes, records=chain), caps_dbfs=caps), manifest=manifest, analyze=_run_chain_analysis, gate=gate or AnsweredGate(),
         aborts=_ABORTS, signals=signals, captures=prepare_plan_captures(request),
         assessor=assessor or _accept_unlevelled)
@@ -1594,7 +1594,7 @@ def test_a_run_probe_that_finds_no_level_ends_the_run_before_any_take(chain_db, 
 
 def test_a_redo_before_the_run_probe_places_the_microphone_for_the_probe_again():
     """The probe, not CHECK, plays first (ADR-0403 §4)."""
-    signals = plan_run.RunSignals()
+    signals = runner.RunSignals()
     request = ac.request_for_preset(run_preset("speaker", "speaker_mark"), level=ac.LevelPolicy(level_db=0.0))
 
     result, plays, windows = asyncio.run(_run_found(
@@ -1624,7 +1624,7 @@ def test_a_redo_at_a_driver_pose_places_it_again_and_never_ends_the_round():
 @pytest.mark.parametrize("repeats,redo_first", [(2, True), (2, False), (6, False)])
 def test_a_redo_spends_no_retry_on_the_takes_it_plays_again(monkeypatch, repeats, redo_first):
     """Each take that a redo plays again is free (#5722, ADR-0361)."""
-    monkeypatch.setattr(plan_run, "POSITION_HOLD_POLL_S", 0)
+    monkeypatch.setattr(runner, "POSITION_HOLD_POLL_S", 0)
     request = ac.request_for_preset(Preset("nearfield/each", (
         Pose(0, 0, repeats=repeats, kind="close", distance_m=0.015, driver="woofer"),),
         purposes=("reference",), stimulus=NEAR_FIELD))
@@ -1676,7 +1676,7 @@ def test_program_timing_take_and_placement_count(purpose, layout, entry, poses):
                               driver_sweep_duration_limits_s={}, driver_bands={}, safety_profile={}, role_targets={})
     captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
     assert any(c.spec.program_phase == "timing" for c in captures) is entry
-    assert plan_run.preview_schedule(request, captures, context)["poses"] == poses
+    assert runner.preview_schedule(request, captures, context)["poses"] == poses
 
 
 async def test_a_run_banks_its_preset_and_its_layout():
@@ -1718,7 +1718,7 @@ async def test_room_uses_its_first_seat_take_as_the_level_reference():
                         "candidate_id": capture.stop.candidate_id}, attempt=1, pose_index=index - 1)
         record = {"take_id": str(index), "level_db": -20, "stimulus_id": "room", "phase": "lateral",
                   "capture_integrity": {"spl": {"loudest_half_second_db_spl": observed}}}
-        verdict = capture_dispatch.level_drift_verdict(**manifest.level_observation(record))
+        verdict = take_verdict.level_drift_verdict(**manifest.level_observation(record))
         assert (verdict.ok, verdict.next, verdict.evidence.get("level_delta_db")) == (accepted, action, delta)
         await manifest.append(record, str(index), verdict, complete=True, level_observation=verdict.evidence)
     assert [take["selected"] for take in _takes(manifest.to_dict())] == [True, False]
@@ -1741,7 +1741,7 @@ async def test_check_plays_at_the_session_level(tmp_path, box, requested, level,
         assert box.volume_db == level
         return await session.measure(spec)
 
-    result = await plan_run.run_plan(
+    result = await runner.run_plan(
         request, door=door, manifest=manifest, analyze=_analysis,
         aborts=_ABORTS, measure=measure,
         captures=prepare_plan_captures(request),
@@ -1759,7 +1759,7 @@ async def test_a_run_with_no_level_and_no_way_to_find_one_is_refused():
     """A door that states no driver caps cannot find its run's fader (ADR-0403 §4)."""
     fakes = FakeSeams()
     with pytest.raises(ac.LateralWalkRefused) as refused:
-        await plan_run.run_plan(_walk([0]), door=twin_door(fakes), manifest=RunManifest("run", _Store(fakes.records)),
+        await runner.run_plan(_walk([0]), door=twin_door(fakes), manifest=RunManifest("run", _Store(fakes.records)),
                                 analyze=_analysis, aborts=_ABORTS, captures=_summed_captures(_walk([0])))
     assert refused.value.reason == ac.WALK_LEVEL_POLICY_INVALID
     assert fakes.volume.acquired == []
@@ -1771,7 +1771,7 @@ async def test_pilot_floor_keeps_take_and_packet_evidence(tmp_path, purpose):
     analysis = _verify_analysis(program, pilot_snr_ok=False, pilot_hi_dbfs=-65, linearity=None)
     analysis = replace(analysis, pilots=(replace(analysis.pilots[0], snr_valid=False, snr_db=0.0),),
                        ambient_report={"bands": [{"band_hz": [500, 2000], "level_dbfs": -65}]})
-    verdict = capture_dispatch.assess(analysis, phase="verify", program=program)
+    verdict = take_verdict.assess(analysis, phase="verify", program=program)
     assert verdict.ok is False
     assert verdict.fault == "pilot_level_collapse"
     request = _walk([0])
@@ -1822,7 +1822,7 @@ async def test_run_door_preemption_defers_volume_restore_and_restores_graph(tmp_
         return outcome
 
     try:
-        result = await plan_run.run_plan(
+        result = await runner.run_plan(
             request, door=door, manifest=manifest, analyze=_analysis,
             aborts=_ABORTS, measure=measure, captures=_summed_captures(request),
         )
@@ -1848,7 +1848,7 @@ async def test_manifest_stamps_watch_levels_and_uses_accepted_medians():
         record = {"take_id": str(index), "level_db": -99, "provenance": {"session_volume_db": gain}, "phase": "measure", "stimulus_id": program,
                   "capture_integrity": {"spl": {"loudest_half_second_db_spl": observed, "max_window_db_spl": 99}}}
         await manifest.append(record, str(index), TakeVerdict(accepted), complete=True,
-                              level_observation=plan_run.level_drift_verdict(**manifest.level_observation(record)).evidence)
+                              level_observation=runner.level_drift_verdict(**manifest.level_observation(record)).evidence)
         row = next(take for take in manifest.takes if take["take_id"] == str(index))
         assert row["level"]["loudest_half_second_db_spl"] == observed
         assert row["level"]["level_delta_db"] == delta
@@ -1871,7 +1871,7 @@ def test_schedule_sweeps_repeats_and_retry_progress(monkeypatch, retry, trial):
     if trial:
         context = SimpleNamespace(roles_bands=tuple(_roles()), driver_caps_dbfs={}, fc_hz=2500,
                                   driver_sweep_duration_limits_s={}, driver_bands={}, safety_profile={}, role_targets={})
-        preview = plan_run.preview_schedule(request, captures, context)
+        preview = runner.preview_schedule(request, captures, context)
         assert (preview["measurements"], preview["measurements_per_pose"], preview["sweeps"]) == (trial, counts, trial * 3)
     gate = AnsweredGate()
     original = FakePlay.run
@@ -1881,11 +1881,11 @@ def test_schedule_sweeps_repeats_and_retry_progress(monkeypatch, retry, trial):
             asyncio.get_running_loop().call_later(0, done.set_result, None)
             await done
             return await original(self, **kwargs)
-        return await plan_run.playback_observer.get()(program, emitted)
+        return await runner.playback_observer.get()(program, emitted)
     monkeypatch.setattr(FakePlay, "run", play)
     verdicts = iter(([TakeVerdict(False, "snr_floor", next="retake_louder", next_gain_db=-12, charge="speaker")]
                      if retry else []) + [TakeVerdict(True)] * len(captures))
-    monkeypatch.setattr(plan_run, "assess", lambda *a, **kw: next(verdicts))
+    monkeypatch.setattr(runner, "assess", lambda *a, **kw: next(verdicts))
     result, _ = asyncio.run(_run_gated(request, gate=gate, program_for_spec=lambda spec: program))
     live = [p for p in gate.progress if p.get("role")]
     assert result.status == "complete"
@@ -1897,7 +1897,7 @@ def test_schedule_sweeps_repeats_and_retry_progress(monkeypatch, retry, trial):
     assert live[0]["measurements"] == sum(counts)
     assert live[0]["sweeps_per_pose"] == [n * len(roles) for n in counts]
     assert live[0]["estimated_seconds"] == (sum(counts) * (len(roles) * 4 + WIRED_POST_ROLL_S)
-                                            + len(counts) * plan_run.HUMAN_MOVE_ALLOWANCE_S)
+                                            + len(counts) * runner.HUMAN_MOVE_ALLOWANCE_S)
     assert {p["pose"] for p in live} == set(range(1, len(counts) + 1))
     assert live[-1]["measurement"] == sum(counts)
     assert {p["measurement"] for p in live} == set(range(1, sum(counts) + 1))
@@ -1927,7 +1927,7 @@ def test_a_pose_that_levels_itself_is_timed_as_its_probes_and_its_takes():
                 + [({"place": "far"}, MeasureSpec(kind="candidate", program_phase="lateral"))]
                 + [({"place": "mark"}, branch), ({"place": "mark"}, replace(branch, level_probe=False))])
 
-    facts = plan_run.schedule_facts(
+    facts = runner.schedule_facts(
         captures, lambda spec, stimulus_dbfs=None: (
             probe if spec.level_probe and spec.graph_scope == "drivers" and stimulus_dbfs is None else take),
         mover="arm")
@@ -1948,11 +1948,11 @@ def test_the_preview_times_every_play_whole_and_announces_the_run_once():
     plays = [compose(replace(first, level_probe=True)), compose(replace(first, level_probe=False, courtesy_prelude=True)),
              *map(compose, rest)]
 
-    facts = plan_run.preview_schedule(request, captures, context)
+    facts = runner.preview_schedule(request, captures, context)
 
     assert facts["estimated_seconds"] == pytest.approx(
         sum(play.total_samples / play.sample_rate_hz + WIRED_POST_ROLL_S for play in plays)
-        + len(row.poses) * plan_run.HUMAN_MOVE_ALLOWANCE_S)
+        + len(row.poses) * runner.HUMAN_MOVE_ALLOWANCE_S)
 
 
 @pytest.mark.parametrize("repeats, counts, preparation", [(1, [15, 8, 8], 12), (2, [23, 16, 16], 18)])
@@ -1962,7 +1962,7 @@ def test_three_pose_preview_counts_preparation_and_timing(repeats, counts, prepa
                               driver_sweep_duration_limits_s={}, driver_bands={}, safety_profile={}, role_targets={})
     request = ac.request_for_preset(_repeated(run_preset("tournament", "tournament_full"), repeats))
     captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
-    facts = plan_run.preview_schedule(request, captures, context)
+    facts = runner.preview_schedule(request, captures, context)
     assert facts["measurements"] == len(captures)
     assert sum(facts["measurements_per_pose"]) == len(captures)
     assert facts["sweeps_per_pose"] == counts
@@ -1991,7 +1991,7 @@ def test_a_take_plays_previews_and_prices_the_sweeps_its_preset_or_pose_states(s
                  if c.spec.graph_scope == "drivers" and c.spec.program_phase != "check"]
         played = [[s.role for s in compose(replace(captures[index].spec, level_probe=False)).stimulus_segments()
                    if s.kind == "sweep"] for index in swept]
-        facts = plan_run.preview_schedule(plan, captures, context)
+        facts = runner.preview_schedule(plan, captures, context)
         previewed = [(r["role"], r["repeats"]) for pose in facts["pose_sweeps"] for r in pose if r["kind"] == "sweep"]
         price = preflight(plan, ready_facts(plan, context=context, roles_bands=roles)).price
         assert price == {"captures": len(captures), "mic_moves": 1, "seconds": round(facts["estimated_seconds"])}
@@ -2040,7 +2040,7 @@ async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, t
         monkeypatch.setattr(fakes.play, "run", AsyncMock(side_effect=failure))
     door = _run_door(tmp_path, box, fakes, manifest)
     request = replace(_walk([0, 20]), level=ac.LevelPolicy(level_db=-20))
-    run = plan_run.run_plan(request, door=door, manifest=manifest, analyze=_analysis, gate=AnsweredGate(),
+    run = runner.run_plan(request, door=door, manifest=manifest, analyze=_analysis, gate=AnsweredGate(),
                             aborts=_ABORTS, captures=_summed_captures(request))
     if site == "executor":
         with pytest.raises(ProgramPlaybackRefused):
@@ -2062,7 +2062,7 @@ async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, t
 @pytest.mark.parametrize(("db_spl", "stops"), [(84.9, False), (85.1, True)])
 def test_the_live_watch_stops_at_the_ceiling_that_the_run_was_given(db_spl, stops):
     sensitivity = MicSensitivity(-12, 18, "1234")
-    monitor, _note = plan_run.spl_watch(
+    monitor, _note = runner.spl_watch(
         ceiling_db_spl=85, sensitivity=sensitivity, device=SimpleNamespace(model_key="minidsp_umik2"))
     amplitude = 10 ** (sensitivity.dbfs_from_db_spl(db_spl) / 20) * np.iinfo(np.int32).max
     monitor.observe([np.full((480, 2), amplitude, dtype="<i4").tobytes()], 2, sample_rate_hz=48_000)

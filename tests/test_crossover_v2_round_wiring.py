@@ -31,9 +31,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.tune import bank as candidate_bank
-from jasper.active_speaker.rounds import setup_steps as commissioning_coordinator
-from jasper.active_speaker.run import plan_choices as measurement_view
+from jasper.active_speaker.tune import bank as tune_bank
+from jasper.active_speaker.rounds import setup_steps
+from jasper.active_speaker.run import plan_choices
 from jasper.active_speaker.plan import speaker_inputs as v2ctx
 from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
@@ -173,13 +173,13 @@ async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypa
 def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeypatch, isolated_candidate_bank):
     """A rear pair plays its parent with the rear stage cleared, so the page's
     choice names no candidate and nothing is banked for it (ADR-0386)."""
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
+    monkeypatch.setattr(setup_steps, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": (), "next_action": {"program": "rear"}})
     resolve = v2host.resolve_conductor_context
     for owner in (v2ctx, v2host):
         monkeypatch.setattr(owner, "resolve_conductor_context",
                             lambda status, **kwargs: with_rear_target(resolve(status, **kwargs)))
-    choice = next(c for c in measurement_view.round_choices(_status(), "rear/pair") if c["id"] == "rear/pair")
+    choice = next(c for c in plan_choices.round_choices(_status(), "rear/pair") if c["id"] == "rear/pair")
     store = _RecordingCheckStore()
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda topology: (store, store.session_id))
     admitted: list = []
@@ -192,4 +192,4 @@ def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeyp
     assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION
     assert (plan["candidates"], {(stop["regime"], stop["candidate_id"]) for stop in plan["stops"]}) == (
         [], {("branches", "base")})
-    assert candidate_bank.banked_candidates() == []
+    assert tune_bank.banked_candidates() == []

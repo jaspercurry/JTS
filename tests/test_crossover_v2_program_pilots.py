@@ -13,8 +13,8 @@ import numpy as np
 import pytest
 from scipy.signal import fftconvolve, resample_poly
 
-from jasper.active_speaker.run import take_verdict as capture_dispatch
-from jasper.active_speaker import refusals as refusal_copy
+from jasper.active_speaker.run import take_verdict
+from jasper.active_speaker import refusals
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.stimulus.program import (
     AMBIENT_SEGMENT_ID,
@@ -250,9 +250,9 @@ def test_pilot_linearity_requires_usable_ambient(phase, keep_fraction, snr_valid
         assert summary[f"{role}_pilot_snr_db"] == round(pilot.snr_db, 2)
     else:
         assert summary[f"{role}_pilot_snr_db"] is None
-    verdict = capture_dispatch.assess(res, phase=phase, program=prog)
-    fault = (refusal_copy.REASON_AGC_BEHAVIORAL_FAIL if snr_valid is True else
-             refusal_copy.REASON_SNR_FLOOR if not level_solved else None)
+    verdict = take_verdict.assess(res, phase=phase, program=prog)
+    fault = (refusals.REASON_AGC_BEHAVIORAL_FAIL if snr_valid is True else
+             refusals.REASON_SNR_FLOOR if not level_solved else None)
     assert (verdict.ok, verdict.fault, verdict.next) == (fault is None, fault, "fix_and_retake" if fault else "accept")
     if phase == "check" and snr_valid is None:
         assert verdict.capabilities["level_solve"] is level_solved
@@ -312,12 +312,12 @@ _PILOT_AT_10_DB_SNR = {"measure": -11.0, "verify": -22.0}
     (0.0, 0.0, 0.0, None),
     (2.0, 0.0, 0.0, None),
     # A step 3 dB short there names the room, never the recorder.
-    (1.0, 3.0, 0.0, refusal_copy.REASON_PILOT_LEVEL_COLLAPSE),
+    (1.0, 3.0, 0.0, refusals.REASON_PILOT_LEVEL_COLLAPSE),
     # Under `PILOT_STEP_MIN_SNR_DB` no step keeps a take: a squeeze under an AGC-lifted
     # window, a squeeze in a steady room, a buried pair.
-    (-4.5, 1.0, 3.0, refusal_copy.REASON_PILOT_LEVEL_COLLAPSE),
-    (-6.5, 0.75, 0.0, refusal_copy.REASON_PILOT_LEVEL_COLLAPSE),
-    (-20.0, 0.0, 0.0, refusal_copy.REASON_PILOT_LEVEL_COLLAPSE),
+    (-4.5, 1.0, 3.0, refusals.REASON_PILOT_LEVEL_COLLAPSE),
+    (-6.5, 0.75, 0.0, refusals.REASON_PILOT_LEVEL_COLLAPSE),
+    (-20.0, 0.0, 0.0, refusals.REASON_PILOT_LEVEL_COLLAPSE),
 ])
 def test_the_pilot_step_decides_a_take_from_its_snr_limit(phase, snr_offset_db, squeeze_db, window_lift_db, fault):
     prog = _measure_program() if phase == "measure" else _verify_pilot_program()
@@ -337,7 +337,7 @@ def test_the_pilot_step_decides_a_take_from_its_snr_limit(phase, snr_offset_db, 
     pilot, = res.pilots
     assert pilot.snr_db < PILOT_MIN_SNR_DB
     assert (pilot.snr_db >= PILOT_STEP_MIN_SNR_DB) is (snr_offset_db >= 0)
-    verdict = capture_dispatch.assess(res, phase=phase, program=prog)
+    verdict = take_verdict.assess(res, phase=phase, program=prog)
     assert (verdict.ok, verdict.fault) == (fault is None, fault)
     assert [screen["code"] for screen in verdict.screens] == ([fault] if fault else [])
 

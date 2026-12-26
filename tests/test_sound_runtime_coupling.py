@@ -13,7 +13,7 @@ import asyncio
 
 import pytest
 
-from jasper.active_speaker.tune.apply import preference_eq as runtime
+from jasper.active_speaker.tune.apply import preference_eq
 from jasper.active_speaker.tune.apply.carrier import ReemitResult
 
 from tests.sound_camilla_fixtures import FakeCamilla
@@ -60,10 +60,10 @@ def _capture_reemit_coupling(monkeypatch, tmp_path):
         lambda *a, **k: _FakeCarrier(),
     )
     # A flat profile + no settings => sound_filter_count 0, trim 0.0 => noop.
-    monkeypatch.setattr(runtime, "load_profile", lambda *a, **k: runtime_flat_profile())
-    monkeypatch.setattr(runtime, "build_sound_filters", lambda profile: ())
-    monkeypatch.setattr(runtime, "output_trim_db", lambda profile, settings: 0.0)
-    monkeypatch.setattr(runtime, "load_sound_settings", lambda *a, **k: object())
+    monkeypatch.setattr(preference_eq, "load_profile", lambda *a, **k: runtime_flat_profile())
+    monkeypatch.setattr(preference_eq, "build_sound_filters", lambda profile: ())
+    monkeypatch.setattr(preference_eq, "output_trim_db", lambda profile, settings: 0.0)
+    monkeypatch.setattr(preference_eq, "load_sound_settings", lambda *a, **k: object())
 
     # The ring kwargs SKIP the flat-profile noop so the apply actually writes
     # the shared topology. Spy load_profile_config (the apply reconcile
@@ -79,10 +79,10 @@ def _capture_reemit_coupling(monkeypatch, tmp_path):
         seen["apply_called"] = True
         return _ApplyState(), "applied.yml", None
 
-    monkeypatch.setattr(runtime, "load_profile_config", _spy_apply)
+    monkeypatch.setattr(preference_eq, "load_profile_config", _spy_apply)
 
     result = asyncio.run(
-        runtime.reconcile_current_dsp(
+        preference_eq.reconcile_current_dsp(
             config_dir=config_dir,
             camilla_factory=lambda: FakeCamilla(str(current)),
         )

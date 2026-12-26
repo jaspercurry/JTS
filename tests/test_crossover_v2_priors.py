@@ -17,7 +17,7 @@ import pytest
 from jasper.active_speaker.graph.branch_chain import radiating_band_hz
 from jasper.active_speaker.declaration.crossover_section import sections_by_role
 from jasper.active_speaker.graph.names import driver_baseline_gain_name, driver_delay_name
-from jasper.active_speaker.crossover import analysis_priors as priors, summed_alignment
+from jasper.active_speaker.crossover import analysis_priors, summed_alignment
 from jasper.active_speaker.takes.index import Measurement
 from jasper.active_speaker.crossover.summed_alignment import timing_prior
 from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
@@ -34,7 +34,7 @@ PROTECTION = sections_by_role(PRESET.crossover_regions)
 
 def test_a_lateral_pose_is_analyzed_as_M_and_keeps_the_room_floor():
     """§4.2's composition is per-candidate and offline; a pose must not bake it."""
-    got = priors.lateral_priors(fc_hz=FC_HZ, ambient_report={"floor_db": -70.0})
+    got = analysis_priors.lateral_priors(fc_hz=FC_HZ, ambient_report={"floor_db": -70.0})
 
     assert got.configured_crossover_response_by_role is None
     assert got.configured_polarity_sign_by_role is None
@@ -45,7 +45,7 @@ def test_a_lateral_pose_is_analyzed_as_M_and_keeps_the_room_floor():
 
 def test_check_is_told_the_corner_and_nothing_else():
     """Withholding Fc is not neutral — the solve would go LOUDER without it."""
-    got = priors.check_priors(fc_hz=FC_HZ)
+    got = analysis_priors.check_priors(fc_hz=FC_HZ)
 
     assert got.crossover_fc_hz == FC_HZ
     assert got.ambient_report is None
@@ -60,7 +60,7 @@ def test_the_required_band_covers_both_declarations_without_widening():
     sections = sections_by_role(PRESET.crossover_regions)
     overlap_lo, overlap_hi = overlap_band_hz(float(FC_HZ))
 
-    got = priors.candidate_required_band_hz(sections, fc_hz=FC_HZ)
+    got = analysis_priors.candidate_required_band_hz(sections, fc_hz=FC_HZ)
 
     assert set(got) == set(sections)
     for role, section in sections.items():
@@ -79,7 +79,7 @@ def test_the_required_band_covers_both_declarations_without_widening():
 def test_measure_priors_asks_the_owner_rather_than_re_spelling_it():
     """Whatever corner a round runs at, the band answers from one formula."""
 
-    got = priors.measure_priors(
+    got = analysis_priors.measure_priors(
         fc_hz=FC_HZ, source_preset=PRESET,
         protection_sections_by_role=PROTECTION,
         ambient_report=None, alignment_delay_bounds_us=None,
@@ -87,7 +87,7 @@ def test_measure_priors_asks_the_owner_rather_than_re_spelling_it():
     )
 
     assert got.candidate_required_band_hz_by_role == (
-        priors.candidate_required_band_hz(
+        analysis_priors.candidate_required_band_hz(
             sections_by_role(PRESET.crossover_regions), fc_hz=FC_HZ,
         )
     )
@@ -100,7 +100,7 @@ def test_role_transfers_hands_over_callables_never_sections():
     """The kernel may not import this package, so it gets behaviour, not data."""
     import numpy as np
 
-    got = priors.role_transfers(PROTECTION)
+    got = analysis_priors.role_transfers(PROTECTION)
 
     assert got is not None
     for role, transfer in got.items():
@@ -229,7 +229,7 @@ def test_session_summed_alignment_uses_raw_capture_and_played_chain(
         assert all(repeat.magnitude_db is raw.magnitude_db for repeat in reference.repeat_responses)
         assert reference.freqs_hz is raw.freqs_hz
         assert reference.magnitude_db is raw.magnitude_db
-        configured, signs = priors.configured_crossover_transfers(PRESET)
+        configured, signs = analysis_priors.configured_crossover_transfers(PRESET)
         for role, transfer in reference.response_by_role.items():
             assert transfer(hz) * configured[role](hz) == pytest.approx(np.full(hz.size, 10 ** (-9 / 20)))
         # The capture's trusted range, its validity floor up; the fit band is the caller's (ADR-0464).

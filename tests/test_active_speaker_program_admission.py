@@ -21,11 +21,11 @@ import yaml
 from scipy.io import wavfile
 
 from jasper.active_speaker.declaration import (
-    commission_preset as commission_wiring, draft as design_draft,
+    commission_preset, draft as declaration_draft,
 )
 from jasper.active_speaker.graph.emit.rear import _mute_unfitted_rear_outputs
 from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
-from jasper.active_speaker.plan import speaker_inputs as conductor_context
+from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, effective_preset
 from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
 from jasper.output.speaker_layout import measurement_target_id
@@ -1073,10 +1073,10 @@ def test_cardioid_composer_respects_the_rear_target_cap(tmp_path, monkeypatch):
                 if target["target_fingerprint"] == targets["woofer:rear"])
     rear["level_duration_limits"]["max_effective_peak_dbfs"] = -36
     preset = _rear_pair("mono")[0]
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
-    monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: preset)
-    context = conductor_context.resolve_conductor_context({
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda draft: None)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topology, preview: preset)
+    context = speaker_inputs.resolve_conductor_context({
         "active": True, "targets": {"drivers": active_driver_targets(topology)},
     }, topology=topology)
     program = SessionExcitation(
@@ -1165,18 +1165,18 @@ def test_a_tweeter_that_cannot_derive_its_cap_refuses_naming_what_to_fix(figures
 ], ids=["derived", "declared", "refused", "full-range"])
 def test_each_driver_publishes_its_cap_and_where_it_came_from(shape, caps):
     _topology, safety, targets = _profile_and_targets(**shape)
-    assert conductor_context.published_driver_caps(safety, targets) == caps
+    assert speaker_inputs.published_driver_caps(safety, targets) == caps
 
 
 def test_a_tweeter_without_a_declared_sensitivity_refuses_by_name_before_it_plays(monkeypatch):
     """The session door refuses before it composes anything; the dry run and the
     web door both render the registry row."""
     topology, safety, _targets = _profile_and_targets(tweeter_peak=None, sensitivities={"woofer": 83.3})
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
-    monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: epique_preset())
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda draft: None)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topology, preview: epique_preset())
     with pytest.raises(CrossoverV2Refused) as refused:
-        conductor_context.resolve_conductor_context(
+        speaker_inputs.resolve_conductor_context(
             {"active": True, "targets": {"drivers": active_driver_targets(topology)}}, topology=topology)
     issue = PreflightIssue.from_code(refused.value.code, str(refused.value))
     assert (issue.code, issue.next_action["id"]) == (REASON_DRIVER_SENSITIVITY_UNDECLARED, "declare_driver_sensitivity")
@@ -1195,10 +1195,10 @@ def _cardioid_solo_take(monkeypatch, target, *, rear_peak=None, stimulus_dbfs=0.
     if rear_peak is not None:
         next(target for target in safety["targets"] if target["target_fingerprint"] == targets["woofer:rear"])[
             "level_duration_limits"]["max_effective_peak_dbfs"] = rear_peak
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
-    monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: _rear_pair("mono")[0])
-    context = conductor_context.resolve_conductor_context({
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda draft: None)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topology, preview: _rear_pair("mono")[0])
+    context = speaker_inputs.resolve_conductor_context({
         "active": True, "targets": {"drivers": active_driver_targets(topology)},
     }, topology=topology)
     spec = MeasureSpec(kind="baseline", branch_target_ids=(target,), stimulus=preset("nearfield/each").stimulus,
@@ -1660,10 +1660,10 @@ def _fresh_cardioid(monkeypatch, *, rear_calibration=None, woofer_peak=-30.0, tw
         rear=True, woofer_peak=woofer_peak, tweeter_peak=tweeter_peak, woofer_floor=20, woofer_highpass=20,
         woofer_upper=4000, max_sweep_duration_s=8)
     cardioid = _rear_pair("mono")[0]
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
-    monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topology, preview: cardioid)
-    context = conductor_context.resolve_conductor_context(
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda draft: None)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topology, preview: cardioid)
+    context = speaker_inputs.resolve_conductor_context(
         {"active": True, "targets": {"drivers": active_driver_targets(topology)}}, topology=topology)
     profile = MeasurementGraphProfile(cardioid, topology, context.role_channels, ACTIVE_PCM,
                                       protection_sections_by_role=confirmed_protection_sections(safety, targets))

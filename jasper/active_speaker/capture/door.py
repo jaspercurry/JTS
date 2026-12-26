@@ -66,7 +66,7 @@ async def isolation_hold(
     volume_state_path: str | Path | None = None,
     wall_clock_ceiling_s: float | None = None, plan: Any = None,
 ) -> AsyncIterator[IsolationHold]:
-    from jasper.active_speaker.capture.session_volume import (
+    from jasper.active_speaker.capture.session_volume import (  # lazy: live plan binding
         DEFAULT_SESSION_VOLUME_STATE_PATH, SessionVolumePlan, live_measurement_session,
     )
     from jasper.measurement_window.window import measurement_window  # lazy: coordinator boundary

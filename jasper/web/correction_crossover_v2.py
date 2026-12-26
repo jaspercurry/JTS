@@ -20,7 +20,7 @@ import secrets
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from jasper.active_speaker.run import preflight_facts as preflight_live
+from jasper.active_speaker.run import preflight_facts
 from typing import Any, Callable, Mapping
 
 from jasper.active_speaker.run.stops import LateralWalkRefused
@@ -144,7 +144,7 @@ def prepare_v2_session(
     except (ValueError, CrossoverV2FlowError) as exc:
         raise _refused(exc) from exc
     # An arm plan plays only on the operator's word that the arm's path is clear.
-    facts = preflight_live.read_preflight_facts(request, context=context,
+    facts = preflight_facts.read_preflight_facts(request, context=context,
                                                 mover_available=mover_present(request.mover),
                                                 rig_clear_attested=raw.get("attest_rig_clear") is True)
     report = preflight(request, facts)

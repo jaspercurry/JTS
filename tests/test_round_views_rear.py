@@ -22,7 +22,7 @@ import pytest
 from jasper.active_speaker.plan.programs import BASE_CANDIDATE
 from jasper.active_speaker.tune.applied import BASELINE_PROFILE_KIND, SCHEMA_VERSION
 from jasper.active_speaker.tune.bank import CandidateBankRefusal
-from jasper.active_speaker.takes import banked_analysis as measurement_analysis
+from jasper.active_speaker.takes import banked_analysis
 from jasper.active_speaker.rear import pair_round as rear_pair_round, views as rear_views
 from jasper.active_speaker.room import selection as room_selection
 from jasper.active_speaker.rear.views import REAR_SCORE_CAP_DB
@@ -654,7 +654,7 @@ def test_the_rear_score_reads_its_upper_bands_behind_through_the_window(
 @pytest.mark.parametrize("pose_kind", ["behind", "seat"])
 def test_rear_views_banked_non_bearing_trial(summed_capture_bundle, covered_bands, tmp_path, banked_candidates, monkeypatch, pose_kind):
     bundle, _, _, bank = summed_capture_bundle
-    monkeypatch.setattr(room_selection, "analyzed_measurements", measurement_analysis.analyzed_measurements)
+    monkeypatch.setattr(room_selection, "analyzed_measurements", banked_analysis.analyzed_measurements)
     gains = {BASE_CANDIDATE: -3.0, _VARIANT: -6.0, _MUTED: 0.0}
     for candidate, gain in gains.items():
         for kind, distance in (("bearing", 1.0), (pose_kind, 0.1)):
@@ -758,7 +758,7 @@ def test_a_rear_round_discloses_its_reference_against_the_previous_reference(
 ):
     """See ADR-0391."""
     # The real reader, so an earlier round's takes refuse as they do on a speaker.
-    monkeypatch.setattr(room_selection, "analyzed_measurements", measurement_analysis.analyzed_measurements)
+    monkeypatch.setattr(room_selection, "analyzed_measurements", banked_analysis.analyzed_measurements)
     at = {deg: doc_pose_key({"position_deg": deg, "vertical_deg": 0, "mark_distance_m": 1.0, "pose_kind": "bearing"})
           for deg in (0, -20, 20)}
     if earlier != "absent":
@@ -1015,7 +1015,7 @@ def test_a_pair_take_that_banked_no_curve_refuses_by_field(tmp_path, banked_cand
 def test_a_pair_round_never_asks_the_summed_analyzer(tmp_path, banked_candidates, monkeypatch):
     """The summed analyzer refuses a two-channel ``candidate_branches`` program (ADR-0383)."""
     monkeypatch.setattr(room_selection, "analyzed_measurements",
-                        measurement_analysis.analyzed_measurements)
+                        banked_analysis.analyzed_measurements)
     root = pair_round(tmp_path)
     inputs = round_inputs(root)
 
@@ -1024,7 +1024,7 @@ def test_a_pair_round_never_asks_the_summed_analyzer(tmp_path, banked_candidates
 
     # The fixture really does carry the shape the analyzer cannot read.
     with pytest.raises(EvidenceUnavailable) as refused:
-        list(measurement_analysis.analyzed_measurements(inputs.session_dir))
+        list(banked_analysis.analyzed_measurements(inputs.session_dir))
     assert refused.value.reason == "measurement_analysis_program_unsupported"
     assert next(v for v in views if v["view"] == "rear")["status"] == "written"
     assert entry["comparison"]["positions_unscored"] == {}

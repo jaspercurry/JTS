@@ -11,7 +11,7 @@ import numpy as np
 from jasper.active_speaker.graph.branch_chain import rear_stage_response
 from jasper.active_speaker.graph.rear_stage import read_rear_calibration, rear_operating_facts
 from jasper.active_speaker.plan.programs import PURPOSE_REAR
-from jasper.active_speaker.rear import pair_evidence as rear_evidence
+from jasper.active_speaker.rear import pair_evidence
 from jasper.active_speaker.rear.views import PairTake, front_on_axis, pair_takes, rear_document
 from jasper.active_speaker.room.selection import purpose_take_records
 from jasper.active_speaker.takes.round_inputs import RoundInputs
@@ -108,14 +108,14 @@ def _position(takes: list[PairTake], row: Mapping[str, Any],
                if energies else None for label, key in figures.LATE_ENERGY_CHANGE_KEYS},
             "muted": figures.late_energy_medians([before for before, _ in energies]),
             "predicted": figures.late_energy_medians([after for _, after in energies])}
-    gap = rear_evidence.confident_arrival_gap_s(row["arrival_gap"])
+    gap = pair_evidence.confident_arrival_gap_s(row["arrival_gap"])
     keep = (grid >= coverage[0]) & (grid <= min(coverage[1], 5000.0))
     display = (freqs >= coverage[0]) & (freqs <= min(coverage[1], 5000.0))
     return {**{key: row[key] for key in ("coverage_hz", "band_hz", "arrival_gap", "superposition_residual_db", "reason")},
             "pose_kind": take.pose_kind, "repeats": len(takes), "figures": symptoms, "figures_band_hz": band,
             "trough_fill_db": None if dip is None else change[np.argmin(np.abs(freqs - dip["hz"]))],
             "ladder": "rear_level", "bands": bands, "late_energy": late,
-            "gradient_residual": {"db": rear_evidence.gradient_residual_db(
+            "gradient_residual": {"db": pair_evidence.gradient_residual_db(
                 grid[keep], rear[keep] / direct[keep], gap, pair_band),
                 "reason": REASON_GAP_NOT_CONFIDENT if gap is None else ""},
             "curve": {"freqs_hz": freqs[display], "change_db": change[display]}}

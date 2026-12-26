@@ -20,16 +20,16 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.rounds import (
-    setup_steps as commissioning_coordinator, bank as round_bank,
+    setup_steps, bank as rounds_bank,
 )
-from jasper.active_speaker.rounds import view_builders as round_view_builders
+from jasper.active_speaker.rounds import view_builders
 from jasper.active_speaker.diagnosis.replay.levels import DSP_REPLAY_SCHEMA
 from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.takes.evidence_store import EVIDENCE_ROOT
 from jasper.active_speaker.takes.round_inputs import round_inputs
 from jasper.active_speaker.run.wizard_client import WizardClient
-from jasper.active_speaker.diagnosis import harmonics as harmonic_evidence
-from jasper.active_speaker.rounds.prescription import judge as prescription_document
+from jasper.active_speaker.diagnosis import harmonics
+from jasper.active_speaker.rounds.prescription import judge
 from jasper.active_speaker.room import selection as room_selection
 from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
@@ -166,15 +166,15 @@ def test_a_tune_refusal_is_one_object_naming_its_facts_and_the_next_call(
     argv, reason, facts, next_words, tmp_path, monkeypatch, capsys,
 ):
     """See ADR-0460 §6: ``next`` is a call, never a web page."""
-    real = round_bank.resolve_round
+    real = rounds_bank.resolve_round
 
     def resolve(ref: str) -> Path:
         if ref == "abcd":
             ids = [f"abcd{n:08d}" for n in range(11)]
-            raise round_bank.RoundBankError(id_prefix.ID_AMBIGUOUS, "ambiguous", evidence=id_prefix.ambiguity(ids))
+            raise rounds_bank.RoundBankError(id_prefix.ID_AMBIGUOUS, "ambiguous", evidence=id_prefix.ambiguity(ids))
         return real(ref)
 
-    monkeypatch.setattr(round_bank, "resolve_round", resolve)
+    monkeypatch.setattr(rounds_bank, "resolve_round", resolve)
     monkeypatch.chdir(tmp_path)
 
     try:
@@ -272,7 +272,7 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
     deny_reading(monkeypatch, path)
     # The round store is closed to that user too.
     monkeypatch.setattr(
-        round_bank, "resolve_round", Mock(side_effect=PermissionError(errno.EACCES, "Permission denied", str(path))),
+        rounds_bank, "resolve_round", Mock(side_effect=PermissionError(errno.EACCES, "Permission denied", str(path))),
     )
 
     code = importlib.import_module(module_name).main(argv)
@@ -326,11 +326,11 @@ def test_an_argument_error_comes_before_the_state_refusal(
     ("jasper.cli.tune", "apply"),
 ])
 def test_document_failures_use_the_shared_contract(module_name, verb, tmp_path, monkeypatch, capsys):
-    error = prescription_document.PrescriptionDocumentRefused(
+    error = judge.PrescriptionDocumentRefused(
         "bass_evidence_unavailable", "bass", "missing takes", evidence={"round_id": "round-1"})
     def refuse(*args, **kwargs):
         raise error
-    monkeypatch.setattr(prescription_document, "unnamed_base", refuse)
+    monkeypatch.setattr(judge, "unnamed_base", refuse)
     path = tmp_path / "document.json"
     path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1,
                                 "sections": {}, "rationale": "Test a refusal."}))
@@ -658,7 +658,7 @@ def _round_argv(argv: list[str], **wizard: Any) -> Callable[[pytest.FixtureReque
             (tune_run, "wait_for_round", lambda *args, **kwargs: {
                 "status": "terminal", "result": "complete", "run_id": "run-1"}),
             (tune_run, "_round_session_dir", lambda run: str(root)),
-            (round_bank, "finish_round", lambda path: (round_bank.BankedRound(root, {}), None)),
+            (rounds_bank, "finish_round", lambda path: (rounds_bank.BankedRound(root, {}), None)),
             (tune_apply, "apply_by_fingerprint", lambda client, fingerprint, undo=False: {
                 "status": "applied", "candidate_fingerprint": fingerprint, "http": 200, "outcome": "applied",
                 "payload": {"status": "applied", "profile": {"source": {"measured_candidate_fingerprint": fingerprint}}}}),
@@ -678,7 +678,7 @@ def _presets_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
         ("preset_catalog", lambda context: []),
     ):
         monkeypatch.setattr(tune_run, name, value)
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {"next_action": {}})
+    monkeypatch.setattr(setup_steps, "load_commissioning_view", lambda **_: {"next_action": {}})
     return ["plan"]
 
 
@@ -686,7 +686,7 @@ def _banked_measure_round(root: Path) -> Path:
     source = bank_measure_round(root / "live")
     session_dir = round_inputs(source).session_dir
     mark_state(session_dir, "applied")
-    return round_bank.bank_round(session_dir, campaign_root=root / "campaigns").path
+    return rounds_bank.bank_round(session_dir, campaign_root=root / "campaigns").path
 
 
 #: One success per answer that is not a view, by its ``ANSWER_SCHEMAS`` row. A room
@@ -760,13 +760,13 @@ def _unbanked_frequency_argv(request: pytest.FixtureRequest, root: Path) -> list
 
 def _disagreeing_grids_distortion_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     """The woofer repeat reads on a shifted grid, which pooling by index would hide."""
-    monkeypatch, read = request.getfixturevalue("monkeypatch"), harmonic_evidence.read_segment_distortion
+    monkeypatch, read = request.getfixturevalue("monkeypatch"), harmonics.read_segment_distortion
 
     def shifted(program: Any, capture: Any, segment_id: str, *args: Any, **kwargs: Any) -> Any:
         reading = read(program, capture, segment_id, *args, **kwargs)
         return replace(reading, freqs_hz=reading.freqs_hz + 1.0) if segment_id == "sweep_w_rep" else reading
 
-    monkeypatch.setattr(harmonic_evidence, "read_segment_distortion", shifted)
+    monkeypatch.setattr(harmonics, "read_segment_distortion", shifted)
     return ["distortion", "--round", str(bank_driver_take(root, monkeypatch)[0])]
 
 
@@ -785,14 +785,14 @@ def _ghost_bass_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
 
 
 def _disjoint_seats_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
-    select, bands = round_view_builders.select_seat_takes, ((20.0, 100.0), (1000.0, 20000.0))
+    select, bands = view_builders.select_seat_takes, ((20.0, 100.0), (1000.0, 20000.0))
 
     def disjoint(*args: Any, **kwargs: Any) -> Any:
         selection = select(*args, **kwargs)
         return replace(selection, takes=tuple(replace(take, band_hz=bands[index % 2])
                                               for index, take in enumerate(selection.takes)))
 
-    request.getfixturevalue("monkeypatch").setattr(round_view_builders, "select_seat_takes", disjoint)
+    request.getfixturevalue("monkeypatch").setattr(view_builders, "select_seat_takes", disjoint)
     return ["room", "--round", str(bank_seat_round(root))]
 
 

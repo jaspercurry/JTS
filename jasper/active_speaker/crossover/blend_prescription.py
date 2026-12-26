@@ -26,7 +26,6 @@ from jasper.active_speaker.tune.section_rules import (
     parse_peq, peq_list, read_prescriber, read_rationale, refuse,
 )
 
-# Leaf of the crossover_v2 DAG: no session, no flow, no web.
 from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
 PRESCRIPTION_SCHEMA_VERSION = 1

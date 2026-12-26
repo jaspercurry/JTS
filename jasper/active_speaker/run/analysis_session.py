@@ -19,7 +19,7 @@ from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.refusals import TakeVerdict
 from jasper.active_speaker.run import analysis_record as _planning, take_verdict as _dispatch
 from jasper.active_speaker.run.walk import CloudPositionPrompt, position_angle_deg, position_elevation_deg
-from jasper.active_speaker.tune import applied as baseline_profile
+from jasper.active_speaker.tune import applied as tune_applied
 from jasper.audio_measurement.geometry.design_axis import on_design_axis
 from jasper.audio_measurement.program_analysis.model import (
     AppliedAlignment, MeasurementGeometry, MeasurementPriors, ProgramAnalysis,
@@ -200,7 +200,7 @@ class CrossoverV2Session:
         if self._tweeter_role is None:
             return None
         return _planning.applied_profile_timing(
-            baseline_profile.load_applied_baseline_profile_state()
+            tune_applied.load_applied_baseline_profile_state()
         )
 
     def lateral_priors(self) -> MeasurementPriors:

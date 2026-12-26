@@ -128,11 +128,13 @@ def bind_program_playback_seams(
     bytes rather than the composed program; ``play_wav`` plays only bytes an allowed
     admission read.
     """
-    from jasper.active_speaker.capture.admission import readmit_program_from_wav, readmit_summed_program_from_wav
-    from jasper.active_speaker.capture.playback import (  # lazy: test_crossover_v2_program_transaction patches program_playback
+    from jasper.active_speaker.capture.admission import (  # lazy: test_crossover_v2_program_transaction patches capture.admission
+        readmit_program_from_wav, readmit_summed_program_from_wav,
+    )
+    from jasper.active_speaker.capture.playback import (  # lazy: test_crossover_v2_program_transaction patches capture.playback
         verified_program_aplay,
     )
-    from jasper.camilla.apply import (  # lazy: test_crossover_v2_program_transaction patches dsp_apply.dsp_writer_lock
+    from jasper.camilla.apply import (  # lazy: test_crossover_v2_program_transaction patches camilla.apply.dsp_writer_lock
         dsp_writer_lock,
     )
 

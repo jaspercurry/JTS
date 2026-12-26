@@ -24,9 +24,9 @@ from jasper.platform.log_event import log_event
 
 import jasper.active_speaker.declaration.crossover_preview as crossover_preview_mod
 import jasper.active_speaker.declaration.draft as design_draft_mod
-from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
-from jasper.active_speaker.tune.apply import select as graph_selector
-from jasper.active_speaker.graph.proof import verdict as graph_types
+from jasper.active_speaker.graph.proof import dynamic_bass
+from jasper.active_speaker.tune.apply import select as apply_select
+from jasper.active_speaker.graph.proof import verdict as proof_verdict
 import jasper.camilla.apply as dsp_apply_mod
 import jasper.output.topology_store as output_topology_mod
 from jasper.multiroom import follower_config as fc
@@ -42,7 +42,7 @@ from tests.test_active_speaker_baseline_profile import (
 from jasper.active_speaker.tune.base import candidate_from_design_draft
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.layout import build_speaker_layout
-from jasper.audio_measurement.geometry import rig as measurement_geometry
+from jasper.audio_measurement.geometry import rig
 
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.active_speaker.graph.emit.devices import active_emit_devices
@@ -71,10 +71,10 @@ def _stable_live_graph_authority(monkeypatch):
         assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is not None
         assert await cam.get_config_file_path() == str(expected_config_path)
         assert expected_classification in {
-            graph_types.GRAPH_DRIVER_DOMAIN_BASELINE,
-            graph_types.GRAPH_APPROVED_ACTIVE_RUNTIME,
+            proof_verdict.GRAPH_DRIVER_DOMAIN_BASELINE,
+            proof_verdict.GRAPH_APPROVED_ACTIVE_RUNTIME,
         }
-        return graph_types.GraphSafety(
+        return proof_verdict.GraphSafety(
             classification=expected_classification,
             allowed=True,
             config_path=str(expected_config_path),
@@ -193,7 +193,7 @@ def test_apply_live_proof_failure_rolls_back_before_unlock(
         assert expected_config_path == fc.FOLLOWER_CONFIG_PATH
         assert (
             expected_classification
-            == graph_types.GRAPH_DRIVER_DOMAIN_BASELINE
+            == proof_verdict.GRAPH_DRIVER_DOMAIN_BASELINE
         )
         assert await cam.get_config_file_path() == fc.FOLLOWER_CONFIG_PATH
         raise RuntimeError("candidate proof refused")
@@ -216,8 +216,8 @@ def test_a_cardioid_with_nothing_applied_bonds_with_its_rear_muted(monkeypatch, 
                                     {"layout": "mono", "crossover": "active", "channels": 3, "cardioid": True})
     draft = standard_design_draft(topology)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, build_crossover_preview(draft))
-    monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(tmp_path / "geometry.json"))
-    measurement_geometry.DeclaredGeometry(cabinet_width_m=0.2, cabinet_height_m=0.35, cabinet_depth_m=0.22,
+    monkeypatch.setattr(rig, "DEFAULT_PATH", str(tmp_path / "geometry.json"))
+    rig.DeclaredGeometry(cabinet_width_m=0.2, cabinet_height_m=0.35, cabinet_depth_m=0.22,
                                           toe_in_degrees=0.0).save(tmp_path / "geometry.json")
     assert candidate_from_design_draft(topology, draft).rear_calibration
 
@@ -249,9 +249,9 @@ def test_apply_refuses_unprovable_graph_no_emit(monkeypatch, tmp_path) -> None:
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
     monkeypatch.setattr(dsp_apply_mod, "apply_dsp_config", _fake_apply_dsp_config())
-    import jasper.active_speaker.graph.emit.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as emit_pipeline
 
-    original = camilla_yaml._driver_baseline_filter_chain
+    original = emit_pipeline._driver_baseline_filter_chain
 
     def omit_woofer_crossover(preset, role, *args, **kwargs):
         names = original(preset, role, *args, **kwargs)
@@ -260,7 +260,7 @@ def test_apply_refuses_unprovable_graph_no_emit(monkeypatch, tmp_path) -> None:
         return names
 
     monkeypatch.setattr(
-        camilla_yaml, "_driver_baseline_filter_chain", omit_woofer_crossover
+        emit_pipeline, "_driver_baseline_filter_chain", omit_woofer_crossover
     )
 
     cam = _FakeCamilla(current="/var/lib/camilladsp/configs/active_speaker_baseline.yml")
@@ -275,7 +275,7 @@ def test_apply_emit_gate_refusal_surfaces_as_follower_error(
 ) -> None:
     """The L0 emit gate refuses an unprotected tweeter with a ValueError. It must become a
     RuntimeError, the only type on which the reconciler falls back to solo."""
-    import jasper.active_speaker.graph.emit.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as emit_pipeline
 
     topology = _dac8x_topology()
     draft = _draft(topology)
@@ -283,13 +283,13 @@ def test_apply_emit_gate_refusal_surfaces_as_follower_error(
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
     monkeypatch.setattr(dsp_apply_mod, "apply_dsp_config", _fake_apply_dsp_config())
     # Strip the tweeter high-pass, so that the emitted graph has an unprotected tweeter.
-    original = camilla_yaml._driver_baseline_filter_chain
+    original = emit_pipeline._driver_baseline_filter_chain
 
     def _hp_stripped(preset, role, *args):
         names = original(preset, role, *args)
         return [n for n in names if not n.endswith("_hp")] if role == "tweeter" else names
 
-    monkeypatch.setattr(camilla_yaml, "_driver_baseline_filter_chain", _hp_stripped)
+    monkeypatch.setattr(emit_pipeline, "_driver_baseline_filter_chain", _hp_stripped)
 
     cam = _FakeCamilla(current="/var/lib/camilladsp/configs/active_speaker_baseline.yml")
     with pytest.raises(fc.ActiveFollowerError) as exc:
@@ -317,18 +317,18 @@ def _patch_restore_reproof(monkeypatch, *, allowed: bool):
         )
 
     monkeypatch.setattr(
-        graph_selector, "safe_graph_for_current_topology", decide
+        apply_select, "safe_graph_for_current_topology", decide
     )
 
 
 @pytest.mark.parametrize(
     ("actual_path", "actual_classification"),
     [
-        ("/tmp/wrong.yml", graph_types.GRAPH_DRIVER_DOMAIN_BASELINE),
-        (None, graph_types.GRAPH_DRIVER_DOMAIN_BASELINE),
+        ("/tmp/wrong.yml", proof_verdict.GRAPH_DRIVER_DOMAIN_BASELINE),
+        (None, proof_verdict.GRAPH_DRIVER_DOMAIN_BASELINE),
         (
             "/tmp/expected.yml",
-            graph_types.GRAPH_APPROVED_ACTIVE_RUNTIME,
+            proof_verdict.GRAPH_APPROVED_ACTIVE_RUNTIME,
         ),
     ],
     ids=["wrong-path", "missing-path", "wrong-classification"],
@@ -345,14 +345,14 @@ def test_live_proof_requires_exact_candidate_path_and_classification(
     )
 
     async def classify(*_args, **_kwargs):
-        return graph_types.GraphSafety(
+        return proof_verdict.GraphSafety(
             classification=actual_classification,
             allowed=True,
             config_path=actual_path,
         )
 
     monkeypatch.setattr(
-        bass_extension,
+        dynamic_bass,
         "classify_active_bass_extension_graph",
         classify,
     )
@@ -363,7 +363,7 @@ def test_live_proof_requires_exact_candidate_path_and_classification(
                 _FakeCamilla(current="/tmp/expected.yml"),
                 expected_config_path="/tmp/expected.yml",
                 expected_classification=(
-                    graph_types.GRAPH_DRIVER_DOMAIN_BASELINE
+                    proof_verdict.GRAPH_DRIVER_DOMAIN_BASELINE
                 ),
                 settle_timeout_s=0.0,
             )
@@ -372,17 +372,17 @@ def test_live_proof_requires_exact_candidate_path_and_classification(
 
 def test_live_proof_waits_for_reload_to_replace_the_previous_graph(monkeypatch):
     monkeypatch.setattr(output_topology_mod, "load_output_topology_strict", lambda: object())
-    expected = graph_types.GraphSafety(
-        classification=graph_types.GRAPH_PROGRAM_BAKE_PIPE,
+    expected = proof_verdict.GraphSafety(
+        classification=proof_verdict.GRAPH_PROGRAM_BAKE_PIPE,
         allowed=True, config_path="/tmp/paired.yml",
     )
     proofs = iter([
-        graph_types.GraphSafety(
-            classification=graph_types.GRAPH_APPROVED_ACTIVE_RUNTIME,
+        proof_verdict.GraphSafety(
+            classification=proof_verdict.GRAPH_APPROVED_ACTIVE_RUNTIME,
             allowed=True, config_path="/tmp/solo.yml",
         ),
-        graph_types.GraphSafety(
-            classification=graph_types.GRAPH_UNSAFE, allowed=False,
+        proof_verdict.GraphSafety(
+            classification=proof_verdict.GRAPH_UNSAFE, allowed=False,
             issues=({"code": "bass_extension_active_snapshot_unstable"},),
         ),
         expected,
@@ -391,11 +391,11 @@ def test_live_proof_waits_for_reload_to_replace_the_previous_graph(monkeypatch):
     async def classify(*_args, **_kwargs):
         return next(proofs)
 
-    monkeypatch.setattr(bass_extension, "classify_active_bass_extension_graph", classify)
+    monkeypatch.setattr(dynamic_bass, "classify_active_bass_extension_graph", classify)
     result = asyncio.run(_REAL_PROVE_LIVE_BASS_EXTENSION_GRAPH(
         _FakeCamilla(current="/tmp/paired.yml"),
         expected_config_path="/tmp/paired.yml",
-        expected_classification=graph_types.GRAPH_PROGRAM_BAKE_PIPE,
+        expected_classification=proof_verdict.GRAPH_PROGRAM_BAKE_PIPE,
     ))
     assert result == expected
 
@@ -408,8 +408,8 @@ def test_live_proof_failure_carries_the_boundary_message(monkeypatch) -> None:
     )
 
     async def classify(*_args, **_kwargs):
-        return graph_types.GraphSafety(
-            classification=graph_types.GRAPH_UNSAFE,
+        return proof_verdict.GraphSafety(
+            classification=proof_verdict.GRAPH_UNSAFE,
             allowed=False,
             issues=(
                 {
@@ -421,7 +421,7 @@ def test_live_proof_failure_carries_the_boundary_message(monkeypatch) -> None:
         )
 
     monkeypatch.setattr(
-        bass_extension,
+        dynamic_bass,
         "classify_active_bass_extension_graph",
         classify,
     )
@@ -432,7 +432,7 @@ def test_live_proof_failure_carries_the_boundary_message(monkeypatch) -> None:
                 _FakeCamilla(current="/tmp/expected.yml"),
                 expected_config_path="/tmp/expected.yml",
                 expected_classification=(
-                    graph_types.GRAPH_DRIVER_DOMAIN_BASELINE
+                    proof_verdict.GRAPH_DRIVER_DOMAIN_BASELINE
                 ),
             )
         )
@@ -459,8 +459,8 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
     reason = "the running CamillaDSP graph does not match the statefile-selected config"
 
     async def classify(*_args, **_kwargs):
-        return graph_types.GraphSafety(
-            classification=graph_types.GRAPH_UNSAFE,
+        return proof_verdict.GraphSafety(
+            classification=proof_verdict.GRAPH_UNSAFE,
             allowed=False,
             issues=(
                 {
@@ -472,7 +472,7 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
         )
 
     monkeypatch.setattr(
-        bass_extension,
+        dynamic_bass,
         "classify_active_bass_extension_graph",
         classify,
     )
@@ -565,7 +565,7 @@ def test_restore_live_proof_failure_rolls_back_and_keeps_stash(
         assert expected_config_path == str(solo)
         assert (
             expected_classification
-            == graph_types.GRAPH_APPROVED_ACTIVE_RUNTIME
+            == proof_verdict.GRAPH_APPROVED_ACTIVE_RUNTIME
         )
         assert await cam.get_config_file_path() == str(solo)
         raise RuntimeError("restore proof refused")
@@ -616,7 +616,7 @@ def test_restore_refuses_candidate_when_reproof_has_no_graph(
     )
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH", str(tmp_path / "no_baseline.yml"))
     monkeypatch.setattr(
-        graph_selector,
+        apply_select,
         "safe_graph_for_current_topology",
         lambda *_a, **_k: SimpleNamespace(
             current_graph=None,

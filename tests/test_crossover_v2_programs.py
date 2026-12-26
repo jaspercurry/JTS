@@ -24,7 +24,7 @@ from jasper.active_speaker.plan.programs import (
 from jasper.active_speaker.graph.static_gain import scope_gains_db
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.run.schedule import prepare_plan_captures
-from jasper.active_speaker.plan import stimuli as programs
+from jasper.active_speaker.plan import stimuli
 from jasper.active_speaker.plan.stimuli import (
     SessionExcitation,
     back_off_gain,
@@ -114,7 +114,7 @@ def test_without_a_level_reference_programs_keep_their_shipped_identity(phase, s
     spec = MeasureSpec(kind="baseline", program_phase=phase, graph_scope=scope, scope_gains_db=None,
                        candidate_id="trial" if scope != "drivers" else "", courtesy_prelude=announced,
                        branch_target_ids=("woofer", "tweeter") if scope == "candidate_branches" else ())
-    program = programs.program_for_spec(spec, _excitation(CAPS), GAIN_PLAN_DB, stimulus)
+    program = stimuli.program_for_spec(spec, _excitation(CAPS), GAIN_PLAN_DB, stimulus)
     assert program.stimulus_id == expected
 
 
@@ -171,7 +171,7 @@ def test_scope_gains_correct_blind_levels_and_preserve_the_measured_plan(headroo
     spec = MeasureSpec(kind="baseline", program_phase=phase, graph_scope=scope,
                        candidate_id="trial" if scope != "drivers" else "")
     def compose(gain):
-        return programs.program_for_spec(replace(spec, scope_gains_db=gain), excitation, GAIN_PLAN_DB)
+        return stimuli.program_for_spec(replace(spec, scope_gains_db=gain), excitation, GAIN_PLAN_DB)
     unchanged, lowered = compose({}), compose(gain)
     assert compose(quieter).stimulus_id == unchanged.stimulus_id
     if phase == "measure":
@@ -188,7 +188,7 @@ def test_a_summed_retake_plays_the_peak_it_asks_for(asked_db, played_db):
                        scope_gains_db={"woofer": 0.0, "tweeter": 9.0})
 
     def summed_peak(stimulus_dbfs=None):
-        program = programs.program_for_spec(spec, _excitation({"woofer": 0.0, "tweeter": 0.0}), GAIN_PLAN_DB,
+        program = stimuli.program_for_spec(spec, _excitation({"woofer": 0.0, "tweeter": 0.0}), GAIN_PLAN_DB,
                                             stimulus_dbfs)
         peak, = {segment.gain_db for segment in program.segments if segment.kind == KIND_SUMMED_SWEEP}
         return peak
@@ -226,7 +226,7 @@ def test_the_pilot_pair_keeps_its_ten_db_delta_at_any_level():
     for hi in (-20.0, -45.01, -65.0):
         lo, hi_out = ex.pilot_gains(hi)
         assert hi_out == hi
-        assert hi - lo == pytest.approx(programs.PILOT_LEVEL_DELTA_DB)
+        assert hi - lo == pytest.approx(stimuli.PILOT_LEVEL_DELTA_DB)
 
 
 @pytest.mark.parametrize(
@@ -423,8 +423,8 @@ def test_per_driver_measure_keeps_declared_bands_with_a_room_session():
 def test_the_measurement_band_unions_the_roles_in_any_order():
     woofer = RoleBand("woofer", 0, FrequencyBand(45.0, 6000.0))
     tweeter = RoleBand("tweeter", 1, FrequencyBand(1600.0, 20000.0))
-    assert (programs.measurement_band_hz([woofer, tweeter])
-            == programs.measurement_band_hz([tweeter, woofer]) == (45.0, 20000.0))
+    assert (stimuli.measurement_band_hz([woofer, tweeter])
+            == stimuli.measurement_band_hz([tweeter, woofer]) == (45.0, 20000.0))
 
 
 @pytest.mark.parametrize("floor", [20.0, 30.0, 45.0])
@@ -435,7 +435,7 @@ def test_every_summed_sweep_covers_the_audio_band_from_resolved_driver_bands(flo
     roles = [RoleBand(role, channel, resolve_driver_excitation_ceilings(
         safety, fingerprint)[0])
         for channel, (role, fingerprint) in enumerate(targets.items())]
-    assert programs.measurement_band_hz(roles) == (20.0, 20000.0)
+    assert stimuli.measurement_band_hz(roles) == (20.0, 20000.0)
 
 
 @pytest.mark.parametrize("scope,ids,refused", [

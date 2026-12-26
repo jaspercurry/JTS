@@ -406,9 +406,9 @@ def test_playback_pipe_path_omitted_never_raises_even_after_the_default_rebinds(
 ):
     """A `!= DEFAULT_PLAYBACK_FORMAT` check would compare the live global with the
     default bound at definition time, and refuse callers that pass nothing."""
-    import jasper.active_speaker.graph.emit.flat as camilla_yaml
+    import jasper.active_speaker.graph.emit.flat as emit_flat
 
-    monkeypatch.setattr(camilla_yaml, "DEFAULT_PLAYBACK_FORMAT", "S32_LE")
+    monkeypatch.setattr(emit_flat, "DEFAULT_PLAYBACK_FORMAT", "S32_LE")
     yaml = emit_sound_config(
         SoundProfile(enabled=False),
         enable_rate_adjust=False,

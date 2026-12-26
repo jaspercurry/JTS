@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.tune import applied as baseline_profile
+from jasper.active_speaker.tune import applied as tune_applied
 from jasper.active_speaker.tune.applied_identity import applied_identity
 from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.takes.round_inputs import take_artifact_path
@@ -35,8 +35,8 @@ def campaign(tmp_path, monkeypatch):
     (under an applied tune) and r2, room r3."""
     monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     applied = tmp_path / "applied-profile.json"
-    applied.write_text(json.dumps({**_applied_anchor(), "artifact_schema_version": baseline_profile.SCHEMA_VERSION,
-                                   "kind": baseline_profile.BASELINE_PROFILE_KIND}))
+    applied.write_text(json.dumps({**_applied_anchor(), "artifact_schema_version": tune_applied.SCHEMA_VERSION,
+                                   "kind": tune_applied.BASELINE_PROFILE_KIND}))
     for bank_live in (bank_measure_round, bank_verify_round, bank_seat_round):
         source = bank_live(tmp_path / "live")
         session_dir = round_inputs(source).session_dir

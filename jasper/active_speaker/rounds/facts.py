@@ -79,7 +79,8 @@ def round_facts(
     ``unviewed`` maps each set no view takes (a timing set, a level probe) to the manifest's word for it: the
     answer names that word, never the set's id, so every id it prints is one a view accepts. A stage whose first
     section is in ``fit_stages`` (those ``jts-tune fit`` fits) names its fit call first, unless ``missing`` names it.
-    ``enclosures`` maps each target the bass extension boosts to its declared box (:func:`~jasper.active_speaker.bass.fit.bass_enclosures`).
+    ``enclosures`` maps each target the bass extension boosts to its declared box
+    (:func:`~jasper.active_speaker.bass.fit.bass_enclosures`).
     A speaker stage prints ``measured_at``, the crossover its round was measured with, when one is given; it names
     ``fit topology`` when ``fit_stages`` holds it, else ``schema topology``.
     """

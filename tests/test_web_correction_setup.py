@@ -5,7 +5,7 @@
 """Hardware-free tests for the measurement daemon's pages and dispatch."""
 from __future__ import annotations
 
-from jasper.active_speaker import refusals as refusal_copy
+from jasper.active_speaker import refusals
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from jasper.web import correction_crossover_v2_volume as v2volume
 from jasper.web import correction_crossover_v2_state as v2state
@@ -332,7 +332,7 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     spec = REASON_REGISTRY[REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID]
 
     def _refuse_coded(*_a, **_k):
-        raise refusal_copy.CrossoverV2Refused(
+        raise refusals.CrossoverV2Refused(
             spec.message, code=REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
         )
 
@@ -353,7 +353,7 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     )
 
     def _refuse_uncoded(*_a, **_k):
-        raise refusal_copy.CrossoverV2Refused(
+        raise refusals.CrossoverV2Refused(
             "the woofer and tweeter measurement targets are not both active"
         )
 
@@ -453,7 +453,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     # The refusal: the same 400, one level down.
     caplog.clear()
     monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
-        refusal_copy.CrossoverV2Refused("nothing to apply")
+        refusals.CrossoverV2Refused("nothing to apply")
     ))
     with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
         resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
@@ -645,7 +645,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
     monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {"crossover_v2": {}})
     correction_setup._recover_crossover_state()
     status, _ = correction_crossover_flow.handle_status()
-    assert status["crossover_v2"]["failure"]["code"] == refusal_copy.REASON_GRAPH_RESTORE_FAILED
+    assert status["crossover_v2"]["failure"]["code"] == refusals.REASON_GRAPH_RESTORE_FAILED
 
     def post(path):
         resp = _drive(path, method="POST", body=b"{}")
@@ -658,7 +658,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
         v2volume.set_volume_plan_for_tests(None)
     assert post("/crossover/capture-cancel") == (200, {"status": "stopping"})
     code, body = post("/crossover/v2/session")
-    assert (code, body["code"], opened) == (409, refusal_copy.REASON_GRAPH_RESTORE_FAILED, [])
+    assert (code, body["code"], opened) == (409, refusals.REASON_GRAPH_RESTORE_FAILED, [])
     camilla["up"] = True
     assert post("/crossover/v2/session")[0] == 200
     assert opened == ["session"] and correction_runtime.graph_restore_failed is False

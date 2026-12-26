@@ -27,9 +27,9 @@ import yaml
 import jasper.active_speaker.declaration.crossover_preview as crossover_preview_mod
 import jasper.active_speaker.tune.applied as baseline_profile_mod
 import jasper.active_speaker.declaration.draft as design_draft_mod
-from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
-from jasper.active_speaker.tune.apply import select as graph_selector
-from jasper.active_speaker.graph.proof import verdict as graph_types
+from jasper.active_speaker.graph.proof import dynamic_bass
+from jasper.active_speaker.tune.apply import select as apply_select
+from jasper.active_speaker.graph.proof import verdict as proof_verdict
 import jasper.camilla.apply as dsp_apply_mod
 import jasper.sound.profile as sound_profile_mod
 import jasper.sound.settings as sound_settings_mod
@@ -62,10 +62,10 @@ def _stable_live_graph_authority(monkeypatch):
         assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is not None
         assert await cam.get_config_file_path() == str(expected_config_path)
         assert expected_classification in {
-            graph_types.GRAPH_PROGRAM_BAKE_PIPE,
-            graph_types.GRAPH_APPROVED_ACTIVE_RUNTIME,
+            proof_verdict.GRAPH_PROGRAM_BAKE_PIPE,
+            proof_verdict.GRAPH_APPROVED_ACTIVE_RUNTIME,
         }
-        return graph_types.GraphSafety(
+        return proof_verdict.GraphSafety(
             classification=expected_classification,
             allowed=True,
             config_path=str(expected_config_path),
@@ -347,9 +347,9 @@ def test_precheck_refuses_unprovable_crossover_graph(monkeypatch, tmp_path) -> N
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
-    import jasper.active_speaker.graph.emit.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as emit_pipeline
 
-    original = camilla_yaml._driver_baseline_filter_chain
+    original = emit_pipeline._driver_baseline_filter_chain
 
     def omit_woofer_crossover(preset, role, *args, **kwargs):
         names = original(preset, role, *args, **kwargs)
@@ -358,7 +358,7 @@ def test_precheck_refuses_unprovable_crossover_graph(monkeypatch, tmp_path) -> N
         return names
 
     monkeypatch.setattr(
-        camilla_yaml, "_driver_baseline_filter_chain", omit_woofer_crossover
+        emit_pipeline, "_driver_baseline_filter_chain", omit_woofer_crossover
     )
 
     with pytest.raises(alc.ActiveLeaderError) as exc:
@@ -371,20 +371,20 @@ def test_precheck_emit_gate_refusal_surfaces_as_leader_error(
 ) -> None:
     """The emit gate refuses an unprotected tweeter with a ValueError. The reconciler's
     fail-safe to solo catches only RuntimeError, so the arm must convert it."""
-    import jasper.active_speaker.graph.emit.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as emit_pipeline
 
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
     # Without its high-pass the tweeter is unprotected, which provokes the gate.
-    original = camilla_yaml._driver_baseline_filter_chain
+    original = emit_pipeline._driver_baseline_filter_chain
 
     def _hp_stripped(preset, role, *args):
         names = original(preset, role, *args)
         return [n for n in names if not n.endswith("_hp")] if role == "tweeter" else names
 
-    monkeypatch.setattr(camilla_yaml, "_driver_baseline_filter_chain", _hp_stripped)
+    monkeypatch.setattr(emit_pipeline, "_driver_baseline_filter_chain", _hp_stripped)
 
     with pytest.raises(alc.ActiveLeaderError) as exc:
         asyncio.run(alc.precheck_active_leader(_cfg("left"), validate=_valid_config))
@@ -403,14 +403,14 @@ def test_precheck_refuses_unprovable_bake_graph(monkeypatch, tmp_path) -> None:
         return SimpleNamespace(
             allowed=ok,
             classification=(
-                graph_types.GRAPH_DRIVER_DOMAIN_BASELINE
+                proof_verdict.GRAPH_DRIVER_DOMAIN_BASELINE
                 if ok
                 else "unsafe"
             ),
             issues=[] if ok else [{"code": "forced_bake"}],
         )
 
-    monkeypatch.setattr(bass_extension, "classify_bass_extension_graph", _selective)
+    monkeypatch.setattr(dynamic_bass, "classify_bass_extension_graph", _selective)
 
     with pytest.raises(alc.ActiveLeaderError) as exc:
         asyncio.run(alc.precheck_active_leader(_cfg("left"), validate=_valid_config))
@@ -512,7 +512,7 @@ def test_apply_bake_live_proof_failure_rolls_back_before_unlock(
         assert expected_config_path == alc.LEADER_BAKE_CONFIG_PATH
         assert (
             expected_classification
-            == graph_types.GRAPH_PROGRAM_BAKE_PIPE
+            == proof_verdict.GRAPH_PROGRAM_BAKE_PIPE
         )
         assert await cam.get_config_file_path() == alc.LEADER_BAKE_CONFIG_PATH
         raise RuntimeError("candidate proof refused")
@@ -579,7 +579,7 @@ def _patch_restore_reproof(monkeypatch, *, allowed: bool):
         )
 
     monkeypatch.setattr(
-        graph_selector, "safe_graph_for_current_topology", decide
+        apply_select, "safe_graph_for_current_topology", decide
     )
 
 

@@ -14,7 +14,7 @@ from typing import Any
 
 from jasper.active_speaker.declaration.draft import _design_draft_path
 from jasper.active_speaker.state_paths import baseline_profile_state_path
-from jasper.audio_measurement.geometry import rig as measurement_geometry
+from jasper.audio_measurement.geometry import rig
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ def active_speaker_setup_state_paths() -> dict[str, Path]:
     return {
         "design_draft": _design_draft_path(),
         "baseline_profile": baseline_profile_state_path(),
-        "measurement_geometry": Path(measurement_geometry.DEFAULT_PATH),
+        "measurement_geometry": Path(rig.DEFAULT_PATH),
     }
 
 

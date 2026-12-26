@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal, Mapping
 
+from jasper.active_speaker.graph.emit.flat import extract_room_peqs_from_config_text, sound_audition_config_path
 from jasper.active_speaker.state_paths import (
     baseline_candidate_config_path, baseline_config_path, baseline_profile_state_path,
 )
@@ -42,10 +43,6 @@ async def load_composed_graph(
     sound_filter_count: int | None = None,
     applied_at: str | None = None,
 ) -> AsyncIterator[tuple[DspApplyState, dict[str, Any]]]:
-    from jasper.active_speaker.graph.emit.flat import (  # lazy: sound graph metadata
-        extract_room_peqs_from_config_text, sound_audition_config_path,
-    )
-
     directory = Path(config_dir) if config_dir is not None else baseline_config_path().parent
     target = sound_audition_config_path(directory) if audition else directory / baseline_config_path().name
     applied = dict(profile)

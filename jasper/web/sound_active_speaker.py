@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 if TYPE_CHECKING:
     from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate
 
-from jasper.active_speaker.rounds import setup_steps as commissioning_coordinator
+from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.declaration import draft as design_draft_store
 from jasper.active_speaker.graph.output_route import (
     ActiveLaneCapabilityGap, UnrecognizedDacProfile, active_lane_capability_gap,
@@ -337,7 +337,7 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 def _active_speaker_tuning_handoff_payload(program_id: str = "speaker") -> dict[str, Any]:
     payload = build_tuning_handoff(
-        commissioning_view=commissioning_coordinator.load_commissioning_view(),
+        commissioning_view=setup_steps.load_commissioning_view(),
         design_draft=design_draft_store.load_design_draft(),
         program_id=program_id,
     )

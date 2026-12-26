@@ -177,12 +177,14 @@ def load_commissioning_view(topology: OutputTopology | None = None, *, review: b
 
 def read_applied_profile_verdict(applied: Mapping[str, Any] | None) -> str:
     """``""`` while the speaker still plays the applied profile, else one of
-    :func:`baseline_profile.applied_profile_displacement`'s verdicts, or
+    :func:`~jasper.active_speaker.tune.applied.applied_profile_displacement`'s verdicts, or
     :data:`~jasper.active_speaker.tune.applied.APPLIED_PROFILE_CONFIG_MISSING`: the record's own
     ``config.exists`` is frozen at apply time, so only a fresh stat sees the file go missing under it.
     """
 
-    from jasper.active_speaker.tune.applied import APPLIED_PROFILE_CONFIG_MISSING, applied_profile_displacement
+    from jasper.active_speaker.tune.applied import (  # lazy: import cost — jasper-web loads this module
+        APPLIED_PROFILE_CONFIG_MISSING, applied_profile_displacement,
+    )
 
     if applied is None:
         return ""

@@ -159,7 +159,7 @@ def _production_seams(tmp_path, monkeypatch, program, readmit):
 
     Returns the seams, the WAV path and the bytes each fake aplay spawn read.
     """
-    from jasper.active_speaker.capture import admission as program_admission
+    from jasper.active_speaker.capture import admission as capture_admission
     from jasper.active_speaker.capture.wiring import bind_program_playback_seams
     from jasper.camilla import apply as dsp_apply
 
@@ -173,7 +173,7 @@ def _production_seams(tmp_path, monkeypatch, program, readmit):
         played.append(os.pread(fd, 1 << 16, 0))
         return _ExitedAplay()
 
-    monkeypatch.setattr(program_admission, "readmit_program_from_wav", readmit)
+    monkeypatch.setattr(capture_admission, "readmit_program_from_wav", readmit)
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: contextlib.nullcontext())
     monkeypatch.setattr(asyncio, "create_subprocess_exec", aplay)
     seams = bind_program_playback_seams(

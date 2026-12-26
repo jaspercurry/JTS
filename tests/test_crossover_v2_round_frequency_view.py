@@ -43,7 +43,7 @@ from jasper.audio_measurement.charts.frequency_view import (
     FrequencyRun, FrequencyViewError, frequency_series, build_frequency_view as neutral_view,
 )
 from jasper.audio_measurement.charts.plot import render_frequency_view
-from jasper.audio_measurement.charts import plot as frequency_plot
+from jasper.audio_measurement.charts import plot as charts_plot
 from jasper.active_speaker.rounds import measurement_archive
 from tests.crossover_v2_banked_round import bank_executor_take, bank_round_beside
 from jasper.cli._refusal import EXIT_REFUSED
@@ -107,16 +107,16 @@ def test_image_uses_shared_trust_markings_and_keeps_untrusted_data(tmp_path, mon
 @pytest.mark.parametrize("offset,shape", [(-30, False), (-30, True), (12, True)])
 def test_plot_power_reference_smoothing_and_statistics(monkeypatch, offset, shape):
     calls = []
-    smooth = frequency_plot.smooth_fractional_octave
+    smooth = charts_plot.smooth_fractional_octave
 
     def observed(freqs, values, *, fraction):
         calls.append(fraction)
         return smooth(freqs, values, fraction=fraction)
 
-    monkeypatch.setattr(frequency_plot, "smooth_fractional_octave", observed)
+    monkeypatch.setattr(charts_plot, "smooth_fractional_octave", observed)
     freqs = np.array([25, 35, 45, 55, 70, 100, 150, 300, 1000, 1010, 4000, 9000])
     raw = np.array([2] * 7 + [0, 0, 10 * np.log10(3), 0, 4]) if shape else np.zeros(12)
-    plot = frequency_plot.prepare_plot_curve({"id": "test", "freqs_hz": freqs[::-1].tolist(), "magnitude_db": (raw + offset)[::-1].tolist()})
+    plot = charts_plot.prepare_plot_curve({"id": "test", "freqs_hz": freqs[::-1].tolist(), "magnitude_db": (raw + offset)[::-1].tolist()})
     assert calls == [6]
     assert plot["freqs_hz"] == freqs.tolist()
     assert plot["display"] == "normalized"

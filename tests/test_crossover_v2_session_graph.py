@@ -18,10 +18,10 @@ import pytest
 import yaml
 
 from jasper.active_speaker.capture import (
-    admission as program_admission, playback as program_playback,
+    admission as capture_admission, playback as capture_playback,
 )
 from jasper.active_speaker.tune import (
-    applied as baseline_profile, bank as candidate_bank, base as candidate_parts,
+    applied as tune_applied, bank as tune_bank, base as tune_base,
 )
 from jasper.active_speaker.capture import door
 from jasper.active_speaker.plan.spec import MeasureSpec
@@ -403,8 +403,8 @@ async def test_scoped_startup_recovery_matches_real_graph_and_retained_anchor(
     async def play_wav(*_args, **_kwargs):
         return played
 
-    monkeypatch.setattr(program_playback, "verified_program_aplay", play_wav)
-    monkeypatch.setattr(program_admission, "readmit_program_from_wav", lambda *a, **kw: SimpleNamespace(allowed=True))
+    monkeypatch.setattr(capture_playback, "verified_program_aplay", play_wav)
+    monkeypatch.setattr(capture_admission, "readmit_program_from_wav", lambda *a, **kw: SimpleNamespace(allowed=True))
     (tmp_path / "program.wav").write_bytes(b"RIFF")
     playback = bind_program_playback_seams(
         cam, artifact=SimpleNamespace(sha256=hashlib.sha256(b"RIFF").hexdigest()),
@@ -590,7 +590,7 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
     caplog.set_level(logging.INFO)
     profile = _profile()
     draft = standard_design_draft(profile.topology, tweeter_gain_db=-21.3)
-    declared = candidate_parts.candidate_from_design_draft(profile.topology, draft)
+    declared = tune_base.candidate_from_design_draft(profile.topology, draft)
     profile = replace(profile, preset=declared.source_preset)
     candidate = replace(declared, role_attenuations_db={"woofer": -2, "tweeter": -10})
     bank = tmp_path / "sessions"
@@ -608,10 +608,10 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
     read = Mock(return_value=applied)
     read_draft = Mock(return_value={} if state == "undeclared" else draft)
     publish, cam = Mock(), Mock()
-    monkeypatch.setattr(baseline_profile, "load_applied_baseline_profile_state", read)
+    monkeypatch.setattr(tune_applied, "load_applied_baseline_profile_state", read)
     monkeypatch.setattr(door, "load_design_draft", read_draft)
-    monkeypatch.setattr(candidate_bank, "publish_authored_candidate", publish)
-    monkeypatch.setattr(candidate_parts, "publish_authored_candidate", publish)
+    monkeypatch.setattr(tune_bank, "publish_authored_candidate", publish)
+    monkeypatch.setattr(tune_base, "publish_authored_candidate", publish)
     if state == "invalid_explicit":
         with pytest.raises(MeasurementGraphRefused) as refused:
             door.bind_measurement_graph(profile, camilla_factory=cam,

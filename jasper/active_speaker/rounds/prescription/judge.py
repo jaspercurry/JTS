@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Judge one document atomically; candidate_parts owns layer resolution (ADR-0303)."""
+"""Judge one document atomically; ``compose`` owns layer resolution (ADR-0303)."""
 from __future__ import annotations
 
 import json
@@ -23,7 +23,7 @@ from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefu
 from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.drivers import prescription as driver
 from jasper.active_speaker.drivers.prescription import DRIVER_TRIM_CHANGED
-from jasper.active_speaker.graph import rear_stage as rear_calibration
+from jasper.active_speaker.graph import rear_stage
 from jasper.active_speaker.plan.phases import PHASE_MEASURE
 from jasper.active_speaker.plan.programs import (
     PRESCRIPTION_SECTIONS, PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER, prescription_sections,
@@ -275,7 +275,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
         bass_pin = bass.read_bass_prescription(raw, evidence=evidence.sources["bass_evidence"])
         return bass_pin.descriptor, bass_pin.to_dict()
     if name == "rear_calibration":
-        document = rear_calibration.read_rear_calibration(raw, sample_rate=DEFAULT_SAMPLE_RATE)
+        document = rear_stage.read_rear_calibration(raw, sample_rate=DEFAULT_SAMPLE_RATE)
         return document, document
     raise PrescriptionDocumentRefused("prescription_kind_unknown", name, "unknown section kind")
 
@@ -392,14 +392,14 @@ def preview_prescription_document(
                 kwargs = {"round_dir": round_dir, "base": base, "evidence": evidence, "capture_id": capture_id}
         preview = preview_function(payload, **kwargs)
         if kind == "rear_calibration":
-            validated = rear_calibration.read_rear_calibration(payload, sample_rate=DEFAULT_SAMPLE_RATE)
-            extra["compiled_stage"] = rear_calibration.compile_rear_stages(
+            validated = rear_stage.read_rear_calibration(payload, sample_rate=DEFAULT_SAMPLE_RATE)
+            extra["compiled_stage"] = rear_stage.compile_rear_stages(
                 validated, cabinets, channel_count=max(max(cabinet) for cabinet in cabinets) + 1)
             extra["program_charge_db"] = program_charge_db(judge_prescription_document(document, base=base, evidence=evidence))
     except room.RoomPrescriptionRefused as exc:
         raise PrescriptionDocumentRefused(exc.reason, kind, exc.detail, evidence=exc.evidence) from exc
-    except rear_calibration.RearCalibrationError as exc:
-        raise PrescriptionDocumentRefused(rear_calibration.REAR_CALIBRATION_INVALID, kind, str(exc)) from exc
+    except rear_stage.RearCalibrationError as exc:
+        raise PrescriptionDocumentRefused(rear_stage.REAR_CALIBRATION_INVALID, kind, str(exc)) from exc
     except PrescriptionDocumentRefused:
         raise
     except (KeyError, TypeError, ValueError) as exc:
@@ -504,8 +504,8 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
         except (BlendPrescriptionRefused, alignment.AlignmentPrescriptionRefused,
                 topology.TopologyPrescriptionRefused) as exc:
             raise PrescriptionDocumentRefused(exc.reason, name, exc.detail, evidence=getattr(exc, "evidence", {})) from exc
-        except rear_calibration.RearCalibrationError as exc:
-            raise PrescriptionDocumentRefused(rear_calibration.REAR_CALIBRATION_INVALID, name, str(exc)) from exc
+        except rear_stage.RearCalibrationError as exc:
+            raise PrescriptionDocumentRefused(rear_stage.REAR_CALIBRATION_INVALID, name, str(exc)) from exc
         except (ValueError, TypeError, KeyError) as exc:
             raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, name, str(exc)) from exc
     try:

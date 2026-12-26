@@ -17,7 +17,7 @@ from typing import Any, Callable, Mapping
 
 from jasper.active_speaker.run import arm_walk
 from jasper.active_speaker.rounds import (
-    setup_steps as commissioning_coordinator, bank as round_bank, packet as round_packet,
+    setup_steps, bank as rounds_bank, packet as rounds_packet,
 )
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.state_paths import sessions_dir
@@ -169,7 +169,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=exc.evidence or None)
     presets = preset_catalog(context)
     rows = presets if args.detail else [_catalog_row(row) for row in presets]
-    action = commissioning_coordinator.load_commissioning_view(review=False).get("next_action") or {}
+    action = setup_steps.load_commissioning_view(review=False).get("next_action") or {}
     ready = next((row["preset"] for row in map(_catalog_row, presets) if row["ready"]), None)
     words: tuple[str, ...]
     if action.get("id") == "run_program":
@@ -340,7 +340,7 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
     if result["status"] in ("lost", "failed"):
         code = str(result["reason"])
         # A restart of the service drops the run, not the session it had begun to bank.
-        cut = round_bank.cut_bundle() if code == REASON_RUN_NOT_LIVE and run_id is None else None
+        cut = rounds_bank.cut_bundle() if code == REASON_RUN_NOT_LIVE and run_id is None else None
         if cut is None:
             return failed(EXIT_UNREADABLE if result["status"] == "lost" else EXIT_REFUSED, code,
                           _NO_RUN if code == REASON_RUN_NOT_LIVE else {}, code=code,
@@ -358,14 +358,14 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
     session_dir = session_dir or _round_session_dir(str(result["run_id"]))
     if not session_dir:
         return failed(EXIT_UNREADABLE, "capture_bundle_unavailable", {}, evidence=arm, next_call=_WAIT_NOW)
-    banked, error = round_bank.finish_round(Path(session_dir))
+    banked, error = rounds_bank.finish_round(Path(session_dir))
     if banked is None:
-        known = error if isinstance(error, round_bank.RoundBankError) else None
+        known = error if isinstance(error, rounds_bank.RoundBankError) else None
         return failed(EXIT_REFUSED if known else EXIT_WRITE_FAILED, known.reason if known else "write_failed", str(error),
                       evidence=arm, next_call=((TUNE, "wait", "--timeout", "0"), "banks the round again"))
     coverage = packet_lines(str(banked.path))
     round_id = banked.path.name
-    found = round_packet.wait_answer(banked, result, verbose=getattr(args, "detail", False))
+    found = rounds_packet.wait_answer(banked, result, verbose=getattr(args, "detail", False))
     done = found.get("result") == "complete"
     view = _call("view", "--round", round_id,
                  why="lists the views that read this round" if done else "lists the views that read what it measured")

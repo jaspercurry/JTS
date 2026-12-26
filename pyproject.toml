@@ -342,6 +342,25 @@ source_modules = ["jasper.cli"]
 forbidden_modules = ["jasper.web"]
 
 [[tool.importlinter.contracts]]
+name = "The analysis of a take does not know what moved the microphone"
+type = "forbidden"
+source_modules = [
+  "jasper.active_speaker.run.analysis_provenance",
+  "jasper.active_speaker.run.analysis_record",
+  "jasper.active_speaker.run.capture_source",
+  "jasper.active_speaker.run.position_gate",
+  "jasper.active_speaker.run.retakes",
+  "jasper.active_speaker.run.take_verdict",
+  "jasper.active_speaker.run.walk",
+]
+forbidden_modules = [
+  "jasper.active_speaker.run.analysis_session",
+  "jasper.active_speaker.run.arm_walk",
+  "jasper.active_speaker.run.stops",
+]
+broken_contract_guidance = "An arm, a turntable and a hand give the same take. Give the analysis the pose, not the mover (ADR-0228, MS-17)."
+
+[[tool.importlinter.contracts]]
 name = "Active speaker layers"
 type = "layers"
 containers = ["jasper.active_speaker"]

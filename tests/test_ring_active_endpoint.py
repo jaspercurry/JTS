@@ -18,14 +18,14 @@ import pytest
 import yaml
 
 from jasper.active_speaker.tune import (
-    review as applied_tune, applied as baseline_profile,
-    candidate as measured_crossover_candidate,
+    review as tune_review, applied as tune_applied,
+    candidate as tune_candidate,
 )
-from jasper.active_speaker.graph import emit as camilla_yaml
-from jasper.active_speaker.graph.emit import devices as active_camilla_yaml_devices
-from jasper.active_speaker.graph.emit import baseline as active_camilla_yaml_emit_baseline
-from jasper.active_speaker.graph.emit import parked as active_camilla_yaml_emit_parked
-from jasper.active_speaker.graph.emit import program as active_camilla_yaml_emit_program
+from jasper.active_speaker.graph import emit as graph_emit
+from jasper.active_speaker.graph.emit import devices as emit_devices
+from jasper.active_speaker.graph.emit import baseline as emit_baseline
+from jasper.active_speaker.graph.emit import parked as emit_parked
+from jasper.active_speaker.graph.emit import program as emit_program
 from jasper.active_speaker.graph.emit.devices import active_emit_devices
 from jasper.active_speaker.graph.emit.devices import (
     FORBIDDEN_ACTIVE_PLAYBACK_TOKENS,
@@ -150,14 +150,14 @@ def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
     assert RING_PLAYBACK_DEVICE not in RING_ACTIVE_PLAYBACK_DEVICE
     # This near-miss would block itself.
     assert RING_PLAYBACK_DEVICE in "jts_ring_playback_active"
-    assert active_camilla_yaml_devices.forbidden_playback_token(
+    assert emit_devices.forbidden_playback_token(
         RING_ACTIVE_PLAYBACK_DEVICE
     ) is None
-    assert active_camilla_yaml_devices.forbidden_playback_token(RING_PLAYBACK_DEVICE) == (
+    assert emit_devices.forbidden_playback_token(RING_PLAYBACK_DEVICE) == (
         RING_PLAYBACK_DEVICE
     )
     assert (
-        active_camilla_yaml_devices.forbidden_playback_token("jts_ring_playback_active")
+        emit_devices.forbidden_playback_token("jts_ring_playback_active")
         == RING_PLAYBACK_DEVICE
     )
 
@@ -338,11 +338,11 @@ def test_the_unattended_arm_of_a_roleful_box_needs_a_baseline_for_these_drivers(
     monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "absent.yml"))
     monkeypatch.setattr(topology_store, "load_output_topology_strict", lambda *a, **k: topology)
     declare_applied_fixture(monkeypatch, topology, _applied(topology))
-    monkeypatch.setattr(baseline_profile, "applied_profile_displacement", _never)
+    monkeypatch.setattr(tune_applied, "applied_profile_displacement", _never)
     if applied is None:
         _corrupt_record(monkeypatch, tmp_path)
     else:
-        monkeypatch.setattr(baseline_profile, "load_applied_baseline_profile_state", lambda *a, **k: applied(topology))
+        monkeypatch.setattr(tune_applied, "load_applied_baseline_profile_state", lambda *a, **k: applied(topology))
 
     ok, detail = ring_readiness.ring_roleful_unattended_ready()
 
@@ -373,7 +373,7 @@ def _corrupt_record(monkeypatch, tmp_path):
     """Bytes that no UTF-8 reader accepts."""
     record = tmp_path / "baseline_profile.json"
     record.write_bytes(b'{"status": "applied", "x": "\xff\xfe not utf-8"}')
-    monkeypatch.setattr(baseline_profile, "baseline_profile_state_path", lambda *a, **k: record)
+    monkeypatch.setattr(tune_applied, "baseline_profile_state_path", lambda *a, **k: record)
 
 
 def test_the_stale_active_ring_file_is_deleted_like_the_other_two(tmp_path, monkeypatch):
@@ -422,16 +422,16 @@ _TWO_WAY_ROLES = {"woofer": 0, "tweeter": 1}
 def _active_emitters(preset):
     """(name, emit) for the two emitters that take the ring queue pair."""
     return {
-        "program": partial(active_camilla_yaml_emit_program.emit_active_speaker_program_config, preset,
+        "program": partial(emit_program.emit_active_speaker_program_config, preset,
                            role_channels=_TWO_WAY_ROLES,
                            protection_sections_by_role=sections_by_role(preset.crossover_regions)),
-        "baseline": partial(active_camilla_yaml_emit_baseline.emit_active_speaker_baseline_config, preset),
+        "baseline": partial(emit_baseline.emit_active_speaker_baseline_config, preset),
     }
 
 
 def test_the_emitters_default_to_the_aloop_queue_and_carry_the_rings_when_asked():
     emitters = _active_emitters(_mono_two_way_preset())
-    modules = [import_module(module.name) for module in walk_packages(camilla_yaml.__path__, f"{camilla_yaml.__name__}.")]
+    modules = [import_module(module.name) for module in walk_packages(graph_emit.__path__, f"{graph_emit.__name__}.")]
     assert len(emitters) == sum(
         "queuelimit" in inspect.signature(emit).parameters
         for module in modules for name, emit in vars(module).items()
@@ -448,7 +448,7 @@ def test_the_emitters_default_to_the_aloop_queue_and_carry_the_rings_when_asked(
 
 def test_the_parked_emitter_takes_its_queue_from_its_governing_device():
     """Its capture-rate window is an hour, see #6148."""
-    parked = active_camilla_yaml_emit_parked.emit_active_speaker_parked_config
+    parked = emit_parked.emit_active_speaker_parked_config
     assert "queuelimit" not in inspect.signature(parked).parameters
     devices = yaml.safe_load(parked(output_count=2))["devices"]
     assert (devices["queuelimit"], devices["enable_rate_adjust"], devices["rate_measure_interval"]) == (
@@ -496,7 +496,7 @@ def _never(*_args, **_kwargs):
 def _emit_active_baseline(preset, device, *, topology=None):
     """The complete device contract for this fixture."""
     flat = {"gain_db": 0.0, "delay_ms": 0.0}
-    return active_camilla_yaml_emit_baseline.emit_active_speaker_baseline_config(
+    return emit_baseline.emit_active_speaker_baseline_config(
         preset, playback_device=device, **vars(active_emit_devices(device, topology=topology)),
         corrections={"woofer": flat, "tweeter": flat},
     )
@@ -524,8 +524,8 @@ def _recorded_emit_kwargs(monkeypatch, call_site, module, emitter):
 
 def _commissioning_apply_site(cam):
     def call_site():
-        reviewed = applied_tune.compile_commissioning_profile(
-            applied_profile=baseline_profile.load_applied_baseline_profile_state())
+        reviewed = tune_review.compile_commissioning_profile(
+            applied_profile=tune_applied.load_applied_baseline_profile_state())
         assert reviewed["status"] == "ready_to_compile", reviewed["issues"]
         result = asyncio.run(apply_candidate(camilla_factory=lambda: cam))
         assert result["status"] == "applied", result["issues"]
@@ -538,7 +538,7 @@ def _commissioning_apply_site(cam):
 def _grouping_site(topology, tmp_path, *, applied=False):
     def call_site():
         if applied:
-            assert baseline_profile.load_applied_baseline_profile_state() is not None
+            assert tune_applied.load_applied_baseline_profile_state() is not None
         result = build_grouped_profile(
             topology, state_path=str(tmp_path / "grouped.json"),
             config_path=str(tmp_path / "grouped.yml"),
@@ -594,14 +594,14 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
     expected = vars(active_emit_devices(RING_ACTIVE_PLAYBACK_DEVICE, topology=topology))
     assert expected
     # In order: the applied-profile sites read what apply_candidate wrote.
-    baseline = (measured_crossover_candidate, "emit_active_speaker_baseline_config")
-    program = (active_camilla_yaml_emit_program, "emit_active_speaker_program_config")
+    baseline = (tune_candidate, "emit_active_speaker_baseline_config")
+    program = (emit_program, "emit_active_speaker_program_config")
     for label, call_site, emitter in (
         ("build_grouped_profile(declared)", _grouping_site(topology, tmp_path), baseline),
         ("apply_candidate", _commissioning_apply_site(cam), baseline),
         ("build_grouped_profile(applied)", _grouping_site(topology, tmp_path, applied=True), baseline),
         ("compile_tuning_graph", lambda: compile_applied_fixture(
-            topology, applied_profile=baseline_profile.load_applied_baseline_profile_state(),
+            topology, applied_profile=tune_applied.load_applied_baseline_profile_state(),
             playback_device=RING_ACTIVE_PLAYBACK_DEVICE), baseline),
         ("emit_measurement_graph", lambda: _measurement_graph(topology), program),
     ):

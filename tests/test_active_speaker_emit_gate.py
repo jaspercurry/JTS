@@ -14,7 +14,7 @@ from jasper.active_speaker.graph.emit.program import emit_active_speaker_program
 from jasper.active_speaker.declaration.crossover_section import sections_by_role
 from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
 from jasper.active_speaker.graph.emit import (
-    dynamic_bass as decorate_dynamic_bass, baseline as emit_baseline, program as emit_program,
+    dynamic_bass, baseline as emit_baseline, program as emit_program,
     pipeline,
 )
 from jasper.active_speaker.graph.emit import program as camilla_yaml_emit_program
@@ -258,14 +258,14 @@ def test_native_bass_tamper_is_rejected_at_emit_and_runtime_boundaries(monkeypat
     )
     assert not proof.allowed
     assert "bass_extension_block_invalid" in {issue["code"] for issue in proof.issues}
-    original = decorate_dynamic_bass.apply_dynamic_bass_graph
+    original = dynamic_bass.apply_dynamic_bass_graph
 
     def missing_detector(*args):
         payload = original(*args)
         del payload["filters"][f"{PREFIX}_detector_lowpass"]
         return payload
 
-    monkeypatch.setattr(decorate_dynamic_bass, "apply_dynamic_bass_graph", missing_detector)
+    monkeypatch.setattr(dynamic_bass, "apply_dynamic_bass_graph", missing_detector)
     with pytest.raises(ValueError):
         emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, bass_extension=descriptor)
 

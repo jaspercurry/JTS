@@ -715,7 +715,7 @@ def comparands(
     rounds = sorted(((banked_at, str(path), None if sets_of is None else frozenset(sets_of(packet)))
                      for path, packet, banked_at in banked_rounds(inputs.session_dir, limit=limit)),
                     key=lambda entry: entry[:2], reverse=True)
-    # round_bank copies a live bundle under the bundle's own name.
+    # ``rounds.bank`` copies a live bundle under the bundle's own name.
     own = bank_of(inputs) or next((Path(path) for _, path, _ in rounds
                                    if (Path(path) / "bundle" / inputs.session_dir.name).is_dir()), None)
     dated = read_banked_round(own, own.stat().st_mtime) if own else None

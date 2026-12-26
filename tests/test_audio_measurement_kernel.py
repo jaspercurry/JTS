@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from scipy.signal import fftconvolve
 
-from jasper.audio_measurement.response import magnitude as analysis, deconv, dbfs as quality
+from jasper.audio_measurement.response import magnitude, deconv, dbfs
 from jasper.audio_measurement.stimulus import sweep
 from jasper.audio_measurement.response.quality_model import DRIVER, QualityModel
 from tests._deconvolve import deconvolve
@@ -61,7 +61,7 @@ def _golden_pipeline():
     captured = fftconvolve(sig.astype(np.float64), ir, mode="full")
     recovered = deconvolve(captured, sig.astype(np.float64), sample_rate=SR)
     freqs, mag = deconv.magnitude_response(recovered, SR, normalize=True)
-    smoothed = analysis.smooth_fractional_octave(freqs, mag, 24)
+    smoothed = magnitude.smooth_fractional_octave(freqs, mag, 24)
     return sig, meta, recovered, freqs, mag, smoothed
 
 
@@ -128,7 +128,7 @@ def test_fractional_octave_smoothing_matches_scalar_reference(size, fraction):
         -45.0, 12.0, size
     )
     expected = _scalar_smooth_fractional_octave(freqs, magnitude_db, fraction)
-    actual = analysis.smooth_fractional_octave(freqs, magnitude_db, fraction)
+    actual = magnitude.smooth_fractional_octave(freqs, magnitude_db, fraction)
     max_error_db = float(np.max(np.abs(actual - expected)))
     # Prefix accumulation changes floating-point addition order. 2e-9 dB is
     # tight enough to catch a boundary/mean-domain change while remaining far
@@ -145,7 +145,7 @@ def test_fractional_octave_smoothing_matches_incident_sized_reference():
         + 2.0 * np.cos(2.0 * np.pi * freqs / 431.0)
     )
     expected = _scalar_smooth_fractional_octave(freqs, magnitude_db, 6)
-    actual = analysis.smooth_fractional_octave(freqs, magnitude_db, 6)
+    actual = magnitude.smooth_fractional_octave(freqs, magnitude_db, 6)
     max_error_db = float(np.max(np.abs(actual - expected)))
     assert max_error_db <= SMOOTH_EQUIVALENCE_ATOL_DB, max_error_db
 
@@ -157,7 +157,7 @@ def test_fractional_octave_smoothing_preserves_quiet_tail_after_loud_band(quiet_
     magnitude_db = np.full(freqs.shape, quiet_db)
     magnitude_db[: len(freqs) // 2] = 20.0
     expected = _scalar_smooth_fractional_octave(freqs, magnitude_db, 48)
-    actual = analysis.smooth_fractional_octave(freqs, magnitude_db, 48)
+    actual = magnitude.smooth_fractional_octave(freqs, magnitude_db, 48)
     max_error_db = float(np.max(np.abs(actual - expected)))
     assert max_error_db <= SMOOTH_EQUIVALENCE_ATOL_DB, max_error_db
     assert actual[-1] == pytest.approx(quiet_db, abs=SMOOTH_EQUIVALENCE_ATOL_DB)
@@ -169,7 +169,7 @@ def test_fractional_octave_smoothing_preserves_quiet_band_between_loud_bands():
     magnitude_db = np.full(freqs.shape, 20.0)
     magnitude_db[len(freqs) // 4:3 * len(freqs) // 4] = -100.0
     expected = _scalar_smooth_fractional_octave(freqs, magnitude_db, 48)
-    actual = analysis.smooth_fractional_octave(freqs, magnitude_db, 48)
+    actual = magnitude.smooth_fractional_octave(freqs, magnitude_db, 48)
     max_error_db = float(np.max(np.abs(actual - expected)))
     assert max_error_db <= SMOOTH_EQUIVALENCE_ATOL_DB, max_error_db
     assert actual[len(freqs) // 2] == pytest.approx(
@@ -181,7 +181,7 @@ def test_fractional_octave_smoothing_preserves_zero_and_nonfinite_edges():
     all_zero = np.full(7, -np.inf)
     freqs = np.array([-2.0, 0.0, 1.0, 2.0, 4.0, 8.0, 16.0])
     assert np.array_equal(
-        analysis.smooth_fractional_octave(freqs, all_zero, 3),
+        magnitude.smooth_fractional_octave(freqs, all_zero, 3),
         np.full(7, -120.0),
     )
 
@@ -189,7 +189,7 @@ def test_fractional_octave_smoothing_preserves_zero_and_nonfinite_edges():
     # contaminate later windows that do not contain the non-finite bin.
     magnitude_db = np.array([-np.inf, -12.0, np.inf, np.nan, -6.0, -3.0, 0.0])
     expected = _scalar_smooth_fractional_octave(freqs, magnitude_db, 3)
-    actual = analysis.smooth_fractional_octave(freqs, magnitude_db, 3)
+    actual = magnitude.smooth_fractional_octave(freqs, magnitude_db, 3)
     assert np.array_equal(actual, expected, equal_nan=True)
 
 
@@ -198,7 +198,7 @@ def test_fractional_octave_smoothing_preserves_dtype_and_shape(dtype):
     freqs = np.linspace(0.0, 24000.0, 129, dtype=dtype)
     magnitude_db = np.linspace(-30.0, 6.0, 129, dtype=dtype)
     expected = _scalar_smooth_fractional_octave(freqs, magnitude_db, 6)
-    actual = analysis.smooth_fractional_octave(freqs, magnitude_db, 6)
+    actual = magnitude.smooth_fractional_octave(freqs, magnitude_db, 6)
     assert actual.shape == magnitude_db.shape
     assert actual.dtype == expected.dtype
     assert np.allclose(actual, expected, rtol=2e-6, atol=2e-6)
@@ -206,10 +206,10 @@ def test_fractional_octave_smoothing_preserves_dtype_and_shape(dtype):
 
 def test_fractional_octave_smoothing_preserves_validation_and_empty_result():
     with pytest.raises(ValueError, match="fraction must be positive, got 0"):
-        analysis.smooth_fractional_octave(np.arange(2.0), np.arange(2.0), 0)
+        magnitude.smooth_fractional_octave(np.arange(2.0), np.arange(2.0), 0)
     with pytest.raises(ValueError, match="length mismatch: freqs=2 magnitude=1"):
-        analysis.smooth_fractional_octave(np.arange(2.0), np.arange(1.0))
-    empty = analysis.smooth_fractional_octave(
+        magnitude.smooth_fractional_octave(np.arange(2.0), np.arange(1.0))
+    empty = magnitude.smooth_fractional_octave(
         np.array([], dtype=np.float64), np.array([], dtype=np.float32)
     )
     assert empty.shape == (0,)
@@ -233,9 +233,9 @@ def test_fractional_octave_smoothing_uses_bulk_prefix_operations(monkeypatch):
         cumsum_shapes.append(np.shape(a))
         return original_cumsum(a, *args, **kwargs)
 
-    monkeypatch.setattr(analysis.np, "searchsorted", counted_searchsorted)
-    monkeypatch.setattr(analysis.np, "cumsum", counted_cumsum)
-    analysis.smooth_fractional_octave(freqs, magnitude_db, 6)
+    monkeypatch.setattr(magnitude.np, "searchsorted", counted_searchsorted)
+    monkeypatch.setattr(magnitude.np, "cumsum", counted_cumsum)
+    magnitude.smooth_fractional_octave(freqs, magnitude_db, 6)
 
     assert search_shapes == [(4096,), (4096,)]
     assert cumsum_shapes == [(4097,), (4097,)]
@@ -256,7 +256,7 @@ def test_quality_model_profile_carries_preextraction_values():
 
 def test_consumed_module_level_aliases_match_profiles():
     """Aliases still consumed across package boundaries stay profile-backed."""
-    assert quality.DBFS_FLOOR == DRIVER.dbfs_floor
+    assert dbfs.DBFS_FLOOR == DRIVER.dbfs_floor
 
 
 def test_quality_model_is_frozen():

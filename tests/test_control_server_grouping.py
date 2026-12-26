@@ -12,7 +12,7 @@ import logging
 
 import pytest
 
-from jasper.active_speaker.tune import review as applied_tune
+from jasper.active_speaker.tune import review as tune_review
 from jasper.control.handlers import grouping
 from jasper.multiroom.runtime_balance import LiveTrimApplyResult
 from jasper.multiroom.state import parse_grouping_response
@@ -234,7 +234,7 @@ def test_the_read_gives_the_bond_and_the_readiness_and_nothing_else(box, state, 
 def test_grouping_get_does_not_compile_an_active_speakers_tune(monkeypatch, box):
     """The home page polls this route every 10 s."""
     compiled = []
-    monkeypatch.setattr(applied_tune, "compile_commissioning_profile", lambda **_kwargs: compiled.append(1) or {})
+    monkeypatch.setattr(tune_review, "compile_commissioning_profile", lambda **_kwargs: compiled.append(1) or {})
     save_output_topology(mono_output_topology(topology_name="Bench mono"))
     status, body = box.get()
     assert (status, body["readiness"]["allowed"], compiled) == (200, False, [])

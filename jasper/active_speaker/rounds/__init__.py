@@ -2,4 +2,4 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A finished measurement round: its bank, its packet, its verdicts and what to run next."""
+"""The state of a tuning: the setup steps before a round, a finished round's bank, packet and verdicts, and what to run next."""

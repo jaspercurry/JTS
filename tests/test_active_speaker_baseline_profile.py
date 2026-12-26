@@ -12,12 +12,12 @@ from typing import Any
 import pytest
 import yaml as yaml_lib
 
-from jasper.active_speaker.tune import applied_record as baseline_record
+from jasper.active_speaker.tune import applied_record
 from jasper.active_speaker.tune.bank import bank_candidate, publish_authored_candidate
 from jasper.active_speaker.rounds.prescription.compose import compose_candidate
 from jasper.active_speaker.run.analysis_record import applied_profile_timing
 import jasper.active_speaker.tune.applied as baseline_profile_mod
-from jasper.active_speaker.tune.apply import load as baseline_apply
+from jasper.active_speaker.tune.apply import load as apply_load
 from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.graph.layer_identity import active_layer_a_fingerprint
 from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
@@ -368,11 +368,11 @@ def test_timing_record_round_trip_apply_to_priors(tmp_path, source, delay):
     if source == "composed":
         candidate = compose_candidate(publish_authored_candidate(candidate), sections={"room": _room_correction()},
                                       evidence={"packet_fingerprint": "room-round"})
-    prepared = baseline_record.prepare_applied_baseline_profile(bank_candidate(candidate), declaration=declaration,
+    prepared = applied_record.prepare_applied_baseline_profile(bank_candidate(candidate), declaration=declaration,
         design_draft=draft, applied_at=identity["at"], saved_timing=incumbent,
         provenance=None if source == "saved" else {} if source == "composed" else {"timing": incumbent})
     path = tmp_path / "applied.json"
-    baseline_apply.persist_applied_baseline_profile(prepared, apply_state={"result": "success"}, state_path=path)
+    apply_load.persist_applied_baseline_profile(prepared, apply_state={"result": "success"}, state_path=path)
     applied = load_applied(path)
     if source in ("cleared", "base"):
         assert "timing" not in applied
@@ -388,7 +388,7 @@ def test_timing_record_round_trip_apply_to_priors(tmp_path, source, delay):
     assert {key: value for key, value in asdict(applied_profile_timing(applied)).items() if value is not None} == expected
     corrections = applied["corrections"]
     assert 1000 * (corrections["tweeter"]["delay_ms"] - corrections["woofer"]["delay_ms"]) == pytest.approx(delay)
-    later = baseline_record.prepare_applied_baseline_profile(bank_candidate(replace(candidate, analysis={"measurement_status": "unmeasured"})), declaration=declaration,
+    later = applied_record.prepare_applied_baseline_profile(bank_candidate(replace(candidate, analysis={"measurement_status": "unmeasured"})), declaration=declaration,
         design_draft=draft, provenance=applied)
     assert later["timing"] == expected
     assert later["corrections"] == corrections
@@ -422,7 +422,7 @@ def test_the_runtime_door_proves_the_cardioid_graph_against_the_saved_section(tm
                                   sections={"rear_calibration": document})
     text = compile_tuning_graph(declaration, candidate=candidate)
 
-    applied = baseline_record.prepare_applied_baseline_profile(
+    applied = applied_record.prepare_applied_baseline_profile(
         bank_candidate(candidate), declaration=declaration, design_draft=draft,
         config_path=tmp_path / "baseline.yml",
         config_sha256=hashlib.sha256(text.encode()).hexdigest(),
@@ -436,7 +436,7 @@ def test_the_runtime_door_proves_the_cardioid_graph_against_the_saved_section(tm
     assert (proof.allowed, proof.classification) == (True, GRAPH_APPROVED_ACTIVE_RUNTIME)
     assert not proof.issues
 
-    pre_apply = baseline_record.recomposition_snapshot_for(
+    pre_apply = applied_record.recomposition_snapshot_for(
         candidate, declaration=declaration, design_draft=draft)
     assert set(pre_apply) == set(applied["recomposition_snapshot"])
     assert classify({"recomposition_snapshot": pre_apply}).classification == GRAPH_APPROVED_ACTIVE_RUNTIME
@@ -451,7 +451,7 @@ def test_rear_calibration_rides_the_recomposition_snapshot(cardioid_declaration)
     topology, draft, declaration, declared = cardioid_declaration
     candidate = replace(declared, rear_calibration=_rear_document())
 
-    prepared = baseline_record.prepare_applied_baseline_profile(
+    prepared = applied_record.prepare_applied_baseline_profile(
         bank_candidate(candidate), declaration=declaration, design_draft=draft,
         config_path=None, config_sha256="",
     )

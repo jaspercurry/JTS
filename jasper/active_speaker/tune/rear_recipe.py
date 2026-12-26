@@ -16,7 +16,7 @@ from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.active_speaker.graph.rear_stage import KIND, SCHEMA, chain, combo
 from jasper.active_speaker.tune.section_rules import Advisory, BriefRefused, advise
 from jasper.audio_measurement.evidence_reasons import unavailable
-from jasper.audio_measurement.geometry import rig as measurement_geometry
+from jasper.audio_measurement.geometry import rig
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
@@ -136,9 +136,9 @@ def declared_rear(topology: OutputTopology) -> dict[str, Any] | None:
     cabinets = topology_rear_cabinets(topology)
     if not cabinets:
         return None
-    geometry, error = measurement_geometry.read_declared_geometry(measurement_geometry.DEFAULT_PATH)
+    geometry, error = rig.read_declared_geometry(rig.DEFAULT_PATH)
     if error is not None:
-        return unavailable(measurement_geometry.DECLARED_GEOMETRY_UNREADABLE)
+        return unavailable(rig.DECLARED_GEOMETRY_UNREADABLE)
     return rear_recipe(geometry, sides=len(cabinets), sample_rate=DEFAULT_SAMPLE_RATE)
 
 

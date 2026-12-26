@@ -18,8 +18,8 @@ import yaml
 
 from pathlib import Path
 
-from jasper.active_speaker.tune.apply import select as graph_selector
-from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
+from jasper.active_speaker.tune.apply import select as apply_select
+from jasper.active_speaker.graph.proof import dynamic_bass
 from jasper.active_speaker.graph.proof.active import LINEARIZATION_HEADROOM_UNPROVEN_CODE
 from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.graph.emit.program_bake import (
@@ -241,7 +241,7 @@ async def test_compare_trim_cannot_become_durable_headroom_proof(tmp_path, monke
     paths = [authority[key] for key in ("config", "statefile_path", "applied_baseline_path")]
     before = [path.read_bytes() for path in paths]
     proof = Mock(side_effect=AssertionError("live compare reached durable proof"))
-    monkeypatch.setattr(bass_extension, "_classify_bass_extension_snapshot", proof)
+    monkeypatch.setattr(dynamic_bass, "_classify_bass_extension_snapshot", proof)
     async def active():
         return camilla_default_filled(compare)
     graph = await classify_active_bass_extension_graph(
@@ -2052,7 +2052,7 @@ def test_preserve_current_uses_exact_persisted_boot_snapshot(
         "- false\n",
         encoding="utf-8",
     )
-    real_classify = graph_selector.classify_bass_extension_graph
+    real_classify = apply_select.classify_bass_extension_graph
     switched = False
 
     def switch_selector_before_canonical_proof(*args, **kwargs):
@@ -2070,7 +2070,7 @@ def test_preserve_current_uses_exact_persisted_boot_snapshot(
         return real_classify(*args, **kwargs)
 
     monkeypatch.setattr(
-        graph_selector,
+        apply_select,
         "classify_bass_extension_graph",
         switch_selector_before_canonical_proof,
     )
@@ -2950,15 +2950,15 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jasper.active_speaker.graph.emit import parked as camilla_yaml_emit_parked
+    from jasper.active_speaker.graph.emit import parked as emit_parked
 
-    real_emit = camilla_yaml_emit_parked.emit_active_speaker_parked_config
+    real_emit = emit_parked.emit_active_speaker_parked_config
 
     def _too_narrow(*, output_count: int, topology_id: str) -> str:
         return real_emit(output_count=1, topology_id=topology_id)
 
     monkeypatch.setattr(
-        camilla_yaml_emit_parked, "emit_active_speaker_parked_config", _too_narrow
+        emit_parked, "emit_active_speaker_parked_config", _too_narrow
     )
 
     broken = _topology_with_unmuted_tweeter()
@@ -3457,9 +3457,9 @@ def test_parked_config_format_stays_pinned_regardless_of_playback_format():
 def test_parked_config_format_stays_pinned_after_the_default_rebinds(
     monkeypatch,
 ):
-    from jasper.active_speaker.graph.emit import parked as camilla_yaml_emit_parked
+    from jasper.active_speaker.graph.emit import parked as emit_parked
 
     monkeypatch.setattr("jasper.fanin.coupling.DEFAULT_PLAYBACK_FORMAT", "S32_LE")
-    yaml = camilla_yaml_emit_parked.emit_active_speaker_parked_config(output_count=2)
+    yaml = emit_parked.emit_active_speaker_parked_config(output_count=2)
     playback_block = yaml.split("playback:", 1)[1]
     assert "format: S16_LE" in playback_block  # DEFAULT_PIPE_SINK_FORMAT

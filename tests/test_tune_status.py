@@ -20,9 +20,9 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.tune import applied as baseline_profile, base as candidate_parts
+from jasper.active_speaker.tune import applied as tune_applied, base as tune_base
 from jasper.active_speaker import state_paths
-from jasper.active_speaker.rounds import status as tuning_status
+from jasper.active_speaker.rounds import status as rounds_status
 from jasper.active_speaker.tune import rear_recipe as rear_recipe_mod
 from jasper.active_speaker.tune.applied_identity import applied_identity
 from jasper.active_speaker.takes.bundle import open_bundle
@@ -40,7 +40,7 @@ from jasper.active_speaker.declaration.driver_safety import DriverSafetyProfileE
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverAlignment
 from jasper.active_speaker.capture.session_volume import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
-from jasper.audio_measurement.geometry import rig as measurement_geometry
+from jasper.audio_measurement.geometry import rig
 from jasper.audio_measurement.mic.calibration import store_calibration
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, unavailable
 from jasper.audio_measurement.mic.household import save_household_mic
@@ -84,7 +84,7 @@ def bank(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "unset-draft.json"))
     monkeypatch.setenv("JASPER_HOSTNAME", "jts3.local")
     monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: root)
-    monkeypatch.setattr(tuning_status, "load_output_topology", mono_output_topology)
+    monkeypatch.setattr(rounds_status, "load_output_topology", mono_output_topology)
     monkeypatch.setattr(state_paths, "DEFAULT_CAMPAIGN_ROOT", tmp_path / "campaigns")
     _declare_setup(tmp_path, monkeypatch, mic=True, geometry=True)
     return root
@@ -96,7 +96,7 @@ def _declare_setup(tmp_path: Path, monkeypatch, *, mic: bool, geometry: bool, se
     record.unlink(missing_ok=True)
     monkeypatch.setenv("JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(record))
     monkeypatch.setenv("JASPER_CORRECTION_CALIBRATION_DIR", str(tmp_path / "cal"))
-    monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(tmp_path / "geometry.json"))
+    monkeypatch.setattr(rig, "DEFAULT_PATH", str(tmp_path / "geometry.json"))
     if mic:
         header = "Sens Factor =-1.0dB\n" if sensitivity else ""
         save_household_mic(store_calibration(text=f"{header}20 -1\n100 0\n1000 1\n", provider="manual_upload", model="other",
@@ -145,8 +145,8 @@ def _local(call: str) -> list[str]:
 
 def _write_profile(tmp_path: Path, monkeypatch, profile: dict[str, Any]) -> None:
     path = tmp_path / "applied.json"
-    path.write_text(json.dumps({**profile, "artifact_schema_version": baseline_profile.SCHEMA_VERSION,
-                                "kind": baseline_profile.BASELINE_PROFILE_KIND}))
+    path.write_text(json.dumps({**profile, "artifact_schema_version": tune_applied.SCHEMA_VERSION,
+                                "kind": tune_applied.BASELINE_PROFILE_KIND}))
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(path))
 
 
@@ -166,7 +166,7 @@ def test_a_round_status_offers_the_calls_that_read_it(tmp_path, capsys):
         info_path.write_text(json.dumps({**info, "started_at": index, "session_id": f"s{index}"}))
         rounds.append(destination)
 
-    _, answer = tuning_status.round_status(rounds[1], detail=True)
+    _, answer = rounds_status.round_status(rounds[1], detail=True)
 
     assert [_local(one["call"])[0] for one in answer["next"]] == ["view", "schema"]
     assert tune.main(_local(answer["next"][0]["call"])) == 0
@@ -181,7 +181,7 @@ def test_a_fully_evidenced_round_reports_each_section_from_its_own_evidence(tmp_
     packet = evidence_packet_document.build_crossover_evidence_packet(session, driver_draft_path=draft,
                                                             applied_profile_path=applied)
 
-    sections = tuning_status.round_sections(packet, None)
+    sections = rounds_status.round_sections(packet, None)
 
     assert (sections["declared"]["status"], sections["declared"]["roles"]) == ("available", ["tweeter", "woofer"])
     assert sections["declared"]["passbands_hz"] == {"tweeter": list(TWEETER_BAND), "woofer": list(WOOFER_BAND)}
@@ -199,7 +199,7 @@ def test_a_live_round_is_built_from_the_resolvers_defaults(tmp_path, monkeypatch
         return build(session_dir, **kwargs)
 
     monkeypatch.setattr(evidence_packet_document, "build_crossover_evidence_packet", _spy)
-    _, answer = tuning_status.round_status(session)
+    _, answer = rounds_status.round_status(session)
 
     assert seen == {
         "session_dir": session, "round_context": round_inputs_mod.round_inputs(session),
@@ -222,7 +222,7 @@ def test_the_drivers_and_applied_profile_defaults_are_read(tmp_path, monkeypatch
     monkeypatch.setattr(round_inputs_mod, "DRIVERS_DEFAULT_PATH", draft)
     monkeypatch.setattr(round_inputs_mod, "APPLIED_PROFILE_DEFAULT_PATH", applied)
 
-    _, answer = tuning_status.round_status(_speaker_dirs(tmp_path, live=True))
+    _, answer = rounds_status.round_status(_speaker_dirs(tmp_path, live=True))
 
     assert (answer["declared"]["status"], answer["declared"]["roles"]) == ("available", ["tweeter", "woofer"])
     assert answer["applied"]["from_applied_profile"] == {"status": "available", "n_filters": 0}
@@ -233,7 +233,7 @@ def test_a_round_status_reads_the_builder_the_doors_read(tmp_path, monkeypatch):
     session = _speaker_dirs(tmp_path)
     monkeypatch.setattr(evidence_packet_document, "round_evidence", lambda *a, **k: {"session": {"bundle_session_id": "built"}})
 
-    assert tuning_status.round_status(session)[1]["banked"]["bundle_session_id"] == "built"
+    assert rounds_status.round_status(session)[1]["banked"]["bundle_session_id"] == "built"
 
 
 @pytest.mark.parametrize("lateral, walk", [
@@ -245,7 +245,7 @@ def test_a_round_status_reads_the_builder_the_doors_read(tmp_path, monkeypatch):
 ], ids=["flat walk", "raised walk", "no walk"])
 def test_a_walk_is_read_from_its_accepted_takes(lateral, walk):
     packet = {"lateral_poses": lateral} if lateral else None
-    assert tuning_status.round_sections(packet, None)["banked"]["walk"] == walk
+    assert rounds_status.round_sections(packet, None)["banked"]["walk"] == walk
 
 
 @pytest.mark.parametrize("packet, packet_gap", [
@@ -253,7 +253,7 @@ def test_a_walk_is_read_from_its_accepted_takes(lateral, walk):
     ({"drivers": unavailable("source_absent", "why the drivers block is empty")}, None),
 ], ids=["the packet did not build", "a block is empty"])
 def test_a_gap_reaches_status_as_its_code_and_its_detail(packet, packet_gap):
-    declared = tuning_status.round_sections(packet, packet_gap)["declared"]
+    declared = rounds_status.round_sections(packet, packet_gap)["declared"]
 
     expected = packet_gap or packet["drivers"]
     assert (declared["status"], declared["reason"], declared["detail"]) == ("unavailable", expected["reason"], expected["detail"])
@@ -265,7 +265,7 @@ def test_a_take_banked_before_its_pose_kind_is_a_gap_status_names(tmp_path):
     take = _bank_take_with_diagnostic(session, "measure_01_a01")
     take.write_text(json.dumps({key: value for key, value in json.loads(take.read_text()).items() if key != "pose_kind"}))
 
-    _, answer = tuning_status.round_status(session)
+    _, answer = rounds_status.round_status(session)
 
     assert (answer["declared"]["reason"], answer["declared"]["detail"]["field"], answer["next"]) == (
         TAKE_CURVES_NOT_BANKED, "pose_kind", [])
@@ -289,7 +289,7 @@ def test_a_bank_input_the_currency_check_cannot_read_is_a_gap_with_a_registered_
         raise OSError("no such design draft")
 
     monkeypatch.setattr(evidence_packet_document, "_contract_digests", unreadable)
-    _, answer = tuning_status.round_status(session, detail=True)
+    _, answer = rounds_status.round_status(session, detail=True)
 
     gap = answer["packet_contracts"]["error"]
     assert (answer["contract_current"], gap["status"], gap["detail"]) == (None, "unavailable", "no such design draft")
@@ -306,7 +306,7 @@ def test_each_state_comes_from_the_named_reader_its_gate_uses(tmp_path, monkeypa
     session = _speaker_dirs(tmp_path, classification=_classification())
     monkeypatch.setattr(readers, reader, replacement)
 
-    assert section(tuning_status.round_status(session)[1]) == expected
+    assert section(rounds_status.round_status(session)[1]) == expected
 
 
 def test_a_speaker_with_no_crossover_has_the_one_door_it_has(tmp_path):
@@ -319,7 +319,7 @@ def test_a_speaker_with_no_crossover_has_the_one_door_it_has(tmp_path):
     session = _speaker_dirs(tmp_path, classification=_classification())
     packet = evidence_packet_document.build_crossover_evidence_packet(session, driver_draft_path=draft)
 
-    sections = tuning_status.round_sections(packet, None)
+    sections = rounds_status.round_sections(packet, None)
 
     assert (sections["declared"]["status"], sections["declared"]["roles"]) == ("available", ["full_range"])
 
@@ -344,8 +344,8 @@ def test_status_declares_each_drivers_cap_or_the_declarations_refusal(monkeypatc
             raise refusal
         return {"driver_safety_profile": safety}
 
-    monkeypatch.setattr(tuning_status, "load_design_draft", load)
-    declared = tuning_status.speaker_status(detail=True)["declared"]
+    monkeypatch.setattr(rounds_status, "load_design_draft", load)
+    declared = rounds_status.speaker_status(detail=True)["declared"]
 
     assert {target: {key: one[key] for key in ("role", "cap_dbfs", "cap_source")}
             for target, one in declared["drivers"].items()} == expected
@@ -359,8 +359,8 @@ def test_status_lists_the_banked_tunes_a_document_can_name(tmp_path, bank):
     for index, candidate in enumerate((plain, flipped, filtered)):
         _publish(bank, candidate, capture=f"capture-{index}")
 
-    short = tuning_status.speaker_status()["base"]
-    detail = tuning_status.speaker_status(detail=True)
+    short = rounds_status.speaker_status()["base"]
+    detail = rounds_status.speaker_status(detail=True)
 
     names = {one.fingerprint for one in (plain, flipped, filtered)}
     assert (short["n_banked"], set(short["banked"]) <= names) == (3, True)
@@ -377,7 +377,7 @@ def test_every_printed_url_follows_the_configured_hostname(monkeypatch, hostname
     """A hard-coded name sends its reader to another box."""
     monkeypatch.setenv("JASPER_HOSTNAME", hostname)
 
-    answer = tuning_status.speaker_status(detail=True)
+    answer = rounds_status.speaker_status(detail=True)
 
     assert answer["speaker"]["hostname"] == hostname
     assert answer["speaker"]["crossover_url"] == f"http://{hostname}/sound/speaker/crossover/"
@@ -389,7 +389,7 @@ def test_every_printed_url_follows_the_configured_hostname(monkeypatch, hostname
 def test_the_handoff_url_survives_an_unset_hostname(monkeypatch):
     monkeypatch.delenv("JASPER_HOSTNAME", raising=False)
 
-    assert tuning_status.speaker_status(detail=True)["speaker"]["crossover_url"].startswith("http://jts.local/")
+    assert rounds_status.speaker_status(detail=True)["speaker"]["crossover_url"].startswith("http://jts.local/")
 
 
 def test_the_handoff_page_is_the_one_the_household_actually_opens():
@@ -420,14 +420,14 @@ def test_status_names_the_base_a_call_uses_and_its_source(tmp_path, monkeypatch,
     topology = mono_output_topology()
     draft = standard_design_draft(topology)
     if designed:
-        monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
-        monkeypatch.setattr(candidate_parts, "load_design_draft", lambda **_kw: draft)
+        monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
+        monkeypatch.setattr(tune_base, "load_design_draft", lambda **_kw: draft)
     banked = _candidate()
     _publish(bank, banked, capture="capture-0")
 
     _, answer = _tune([], capsys)
 
-    declared = candidate_parts.candidate_from_design_draft(topology, draft).fingerprint
+    declared = tune_base.candidate_from_design_draft(topology, draft).fingerprint
     assert {key: answer["base"].get(key) for key in ("source", "id", "banked")} == {
         "source": "declared", "id": None if page else declared, "banked": [banked.fingerprint]}
     assert (answer["base"].get("person_saves_tune_at") == "http://jts3.local/sound/speaker/") is page
@@ -445,7 +445,7 @@ def test_an_unreadable_bank_is_a_context_error_not_an_empty_one(tmp_path, monkey
     def unreadable(**_kwargs):
         raise PermissionError(13, "Permission denied", str(tmp_path / "campaigns"))
 
-    monkeypatch.setattr(tuning_status, "banked_candidates", unreadable)
+    monkeypatch.setattr(rounds_status, "banked_candidates", unreadable)
     code, answer = _tune([], capsys)
 
     assert (code, answer["base"]["error"]) == (0, answer["context_error"]["reason"])
@@ -471,7 +471,7 @@ def test_a_flag_that_does_nothing_here_is_a_usage_refusal(capsys, argv):
 ])
 def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear, layers, rounds, expected, stale):
     topology = _rear_topology() if rear else mono_output_topology()
-    monkeypatch.setattr(tuning_status, "load_output_topology", lambda: topology)
+    monkeypatch.setattr(rounds_status, "load_output_topology", lambda: topology)
     previous = {"tune": "f" * 64, "at": "2026-12-08T12:00:00Z", "graph": "e" * 64, "timing": {"delay_us": 22}}
     profile = {**_applied_anchor(layers=layers), **({"previous": previous} if stale else {})}
     _write_profile(tmp_path, monkeypatch, profile)
@@ -496,7 +496,7 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     before = _tree(tmp_path)
 
     code, answer = _tune([], capsys)
-    detail = tuning_status.speaker_status(detail=True)
+    detail = rounds_status.speaker_status(detail=True)
 
     assert code == 0
     assert set(answer) == _SHORT_KEYS | _ENVELOPE
@@ -527,7 +527,7 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
 @pytest.mark.parametrize("toe_in_degrees", [0.0, 25.0])
 def test_status_discloses_a_rear_tune_fitted_to_another_cabinet_and_the_call_that_refits_it(
         tmp_path, monkeypatch, capsys, toe_in_degrees):
-    monkeypatch.setattr(tuning_status, "load_output_topology", _rear_topology)
+    monkeypatch.setattr(rounds_status, "load_output_topology", _rear_topology)
     cabinet = DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0, cabinet_width_m=0.2,
                                cabinet_height_m=0.35, cabinet_depth_m=0.22, toe_in_degrees=0.0)
     rear = rear_recipe_mod.rear_recipe(cabinet, sides=1, sample_rate=48000)
@@ -566,7 +566,7 @@ def test_detail_lists_bounded_recent_rounds_without_selecting_one(tmp_path, monk
         paths.append((path, bundle))
     before = _tree(tmp_path)
 
-    answer = tuning_status.speaker_status(detail=True)
+    answer = rounds_status.speaker_status(detail=True)
 
     assert len(answer["recent_rounds"]) == min(count, 32)
     for entry, (path, bundle) in zip(answer["recent_rounds"], reversed(paths), strict=False):
@@ -599,7 +599,7 @@ def test_the_short_answer_is_small_and_every_next_call_runs_as_printed(tmp_path,
     assert code == 0 and set(answer) == _SHORT_KEYS | _ENVELOPE
     assert len(printed.encode()) <= 4000
     assert answer["base"]["source"] == "applied" and "person_saves_tune_at" not in answer["base"]
-    assert len(answer["next"]) <= tuning_status.MAX_NEXT and all("person" not in one for one in answer["next"])
+    assert len(answer["next"]) <= rounds_status.MAX_NEXT and all("person" not in one for one in answer["next"])
     _no_call_is_status_itself(answer)
 
 
@@ -671,7 +671,7 @@ def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_pe
 
 
 def test_a_normal_speaker_is_not_asked_for_the_geometry_that_only_a_gated_take_uses(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(tuning_status, "load_output_topology", lambda: mono_output_topology(mode="full_range_passive"))
+    monkeypatch.setattr(rounds_status, "load_output_topology", lambda: mono_output_topology(mode="full_range_passive"))
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
 
     _, answer = _tune([], capsys)
@@ -687,7 +687,7 @@ def test_a_normal_speaker_is_not_asked_for_the_geometry_that_only_a_gated_take_u
 def test_an_empty_rear_stage_asks_for_the_cabinet_before_its_recipe_and_the_mic_after(
         tmp_path, monkeypatch, capsys, geometry, expected):
     """The recipe computes from the declared cabinet and refuses without it; it plays nothing."""
-    monkeypatch.setattr(tuning_status, "load_output_topology", _rear_topology)
+    monkeypatch.setattr(rounds_status, "load_output_topology", _rear_topology)
     _write_profile(tmp_path, monkeypatch, _applied_anchor(layers=("speaker",)))
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=geometry)
 
@@ -768,14 +768,14 @@ def test_an_open_bundle_is_a_run_only_while_its_start_reads_as_recent(age_s, ope
         stored["started_at"] = age_s if isinstance(age_s, str) else time.time() - age_s
     path.write_text(json.dumps(stored))
 
-    assert ("run" in tuning_status.speaker_status()) is open_run
+    assert ("run" in rounds_status.speaker_status()) is open_run
 
 
 @pytest.mark.parametrize("bass_round, bass_applied, names_bass", [
     ("r3", False, True), ("r2", False, False), (None, False, False), ("r3", True, False),
 ])
 def test_the_room_row_names_the_bass_stage_designed_on_its_round(bass_round, bass_applied, names_bass):
-    speaker = object.__new__(tuning_status._Speaker)
+    speaker = object.__new__(rounds_status._Speaker)
     row = {"set_id": "s", "stale": False}
     speaker.programs = ("speaker", "bass", "room")
     speaker.rounds = {"room": {**row, "round_id": "r3"}, **({"bass": {**row, "round_id": bass_round}} if bass_round else {})}

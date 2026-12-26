@@ -20,7 +20,7 @@ from jasper.audio_measurement.program_analysis.model import (
     SummedAlignmentReference, SummedFit,
 )
 from jasper.audio_measurement.program_analysis.response import predicted_branch_sum, summed_model_residual_delay_us
-from jasper.audio_measurement.response import magnitude as analysis
+from jasper.audio_measurement.response import magnitude
 
 Score = Callable[[int, float], float]
 
@@ -51,9 +51,9 @@ def summed_fit_comparator(W, T, reference, band_hz, anchor_delay_us) -> Score:
     band = (axis >= lo) & (axis <= hi)
     if not np.any(band):
         raise ValueError("the timing fit's band has no frequency bins")
-    measured = analysis.smooth_fractional_octave(axis, reference.magnitude_db[mask], SMOOTHING_FRACTION)[band]
+    measured = magnitude.smooth_fractional_octave(axis, reference.magnitude_db[mask], SMOOTHING_FRACTION)[band]
     # smooth_fractional_octave's boxes, read in band only: the search scores thousands of delays (#6227).
-    first, last = analysis.fractional_octave_windows(axis, axis[band], SMOOTHING_FRACTION)
+    first, last = magnitude.fractional_octave_windows(axis, axis[band], SMOOTHING_FRACTION)
 
     # The pooled fit and each repeat's fit revisit the same delays.
     @functools.cache

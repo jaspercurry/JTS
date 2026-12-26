@@ -28,7 +28,7 @@ from jasper.active_speaker.declaration.preset import (
 from jasper.active_speaker.declaration.sweep_bounds import declared_protection_floor_hz
 from jasper.active_speaker.diagnosis.feature_verdicts import UNCERTAINTY_RANDOM
 from jasper.active_speaker.drivers import prescription as driver
-from jasper.active_speaker.graph import rear_stage as rear_calibration
+from jasper.active_speaker.graph import rear_stage
 from jasper.active_speaker.graph.branch_chain import branch_chain_peak_db
 from jasper.active_speaker.graph.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES
 from jasper.active_speaker.graph.emit.filters import PROGRAM_HEADROOM_BINDING, PROGRAM_HEADROOM_EXHAUSTED
@@ -466,14 +466,14 @@ def _rear_biquad_shape(kinds: set[str], q: dict[str, Any], *, with_gain: bool = 
     props = {"type": {"enum": sorted(kinds)}, "freq": _number(0, exclusive_lo=True), "q": q}
     required = ["type", "freq", "q"]
     if with_gain:
-        props["gain"] = _number(hi=rear_calibration.MAX_CHAIN_BOOST_DB)
+        props["gain"] = _number(hi=rear_stage.MAX_CHAIN_BOOST_DB)
         required.append("gain")
     return _object(props, required)
 
 
 def _rear_combo_shape(kinds: set[str], *, even: bool) -> dict[str, Any]:
     """One BiquadCombo kind-group's `parameters`; LinkwitzRiley order is even."""
-    order: dict[str, Any] = {"type": "integer", "minimum": 1, "maximum": rear_calibration.MAX_COMBO_ORDER}
+    order: dict[str, Any] = {"type": "integer", "minimum": 1, "maximum": rear_stage.MAX_COMBO_ORDER}
     if even:
         order["multipleOf"] = 2
     return _object({"type": {"enum": sorted(kinds)}, "freq": _number(0, exclusive_lo=True), "order": order},
@@ -485,17 +485,17 @@ def _rear_filter() -> dict[str, Any]:
     kind's key set and numeric caps match ``rear_calibration``'s validator. ``freq``'s
     Nyquist ceiling depends on the document's own ``sample_rate_hz``, so it is not a
     schema constant; see ``bounds.freq_hz_upper_bound_rule``."""
-    resonant_capped = rear_calibration.BIQUADS - rear_calibration.SHELVING - {"Allpass"}
-    shelf_capped = rear_calibration.SHELVING - {"Peaking"}
-    linkwitz_riley = {kind for kind in rear_calibration.COMBOS if kind.startswith("LinkwitzRiley")}
+    resonant_capped = rear_stage.BIQUADS - rear_stage.SHELVING - {"Allpass"}
+    shelf_capped = rear_stage.SHELVING - {"Peaking"}
+    linkwitz_riley = {kind for kind in rear_stage.COMBOS if kind.startswith("LinkwitzRiley")}
     biquads = [
-        _rear_biquad_shape(resonant_capped, _number(0, rear_calibration.MAX_RESONANT_Q, exclusive_lo=True)),
-        _rear_biquad_shape({"Allpass"}, _number(0, rear_calibration.MAX_ALLPASS_Q, exclusive_lo=True)),
-        _rear_biquad_shape(shelf_capped, _number(0, rear_calibration.MAX_RESONANT_Q, exclusive_lo=True), with_gain=True),
+        _rear_biquad_shape(resonant_capped, _number(0, rear_stage.MAX_RESONANT_Q, exclusive_lo=True)),
+        _rear_biquad_shape({"Allpass"}, _number(0, rear_stage.MAX_ALLPASS_Q, exclusive_lo=True)),
+        _rear_biquad_shape(shelf_capped, _number(0, rear_stage.MAX_RESONANT_Q, exclusive_lo=True), with_gain=True),
         _rear_biquad_shape({"Peaking"}, _number(0, exclusive_lo=True), with_gain=True),
     ]
     combos = [
-        _rear_combo_shape(rear_calibration.COMBOS - linkwitz_riley, even=False),
+        _rear_combo_shape(rear_stage.COMBOS - linkwitz_riley, even=False),
         _rear_combo_shape(linkwitz_riley, even=True),
     ]
     return {"type": "object", "oneOf": [
@@ -506,32 +506,32 @@ def _rear_filter() -> dict[str, Any]:
 
 
 def _rear_filters_array() -> dict[str, Any]:
-    return {"type": "array", "maxItems": rear_calibration.MAX_FILTERS_PER_CHAIN, "items": _rear_filter()}
+    return {"type": "array", "maxItems": rear_stage.MAX_FILTERS_PER_CHAIN, "items": _rear_filter()}
 
 
 def _rear_chain(filters: dict[str, Any]) -> dict[str, Any]:
     return _object({
-        "gain_db": _number(rear_calibration.MIN_CHAIN_GAIN_DB, 0.0),
+        "gain_db": _number(rear_stage.MIN_CHAIN_GAIN_DB, 0.0),
         "inverted": {"type": "boolean"}, "delay_ms": _number(0.0), "muted": {"type": "boolean"},
         "filters": filters,
-    }, sorted(rear_calibration.CHAIN_KEYS))
+    }, sorted(rear_stage.CHAIN_KEYS))
 
 
 def _rear_calibration_schema() -> dict[str, Any]:
     chain = _rear_chain(_rear_filters_array())
     allpass = _object({"freq": _number(0, exclusive_lo=True),
-                       "q": _number(0, rear_calibration.MAX_ALLPASS_Q, exclusive_lo=True)},
-                      sorted(rear_calibration.ALLPASS_KEYS))
+                       "q": _number(0, rear_stage.MAX_ALLPASS_Q, exclusive_lo=True)},
+                      sorted(rear_stage.ALLPASS_KEYS))
     properties = {
-        "kind": {"const": rear_calibration.KIND},
-        "schema": {"const": rear_calibration.SCHEMA},
+        "kind": {"const": rear_stage.KIND},
+        "schema": {"const": rear_stage.SCHEMA},
         "sample_rate_hz": {"type": "integer", "minimum": 1, "description": "must equal the installed DSP rate"},
-        "direct_allpass": {"type": "array", "maxItems": rear_calibration.MAX_DIRECT_ALLPASS, "items": allpass},
-        "rear": _object({branch: chain for branch in rear_calibration.BRANCHES}, list(rear_calibration.BRANCHES)),
+        "direct_allpass": {"type": "array", "maxItems": rear_stage.MAX_DIRECT_ALLPASS, "items": allpass},
+        "rear": _object({branch: chain for branch in rear_stage.BRANCHES}, list(rear_stage.BRANCHES)),
         "rear_muted": {"type": "boolean"},
         "basis": {"type": "object", "description": "what made the document; the stage never reads it"},
     }
-    return _object(properties, sorted(rear_calibration.DOCUMENT_KEYS))
+    return _object(properties, sorted(rear_stage.DOCUMENT_KEYS))
 
 
 def _rear(geometry: DeclaredGeometry | None, preset: ActiveSpeakerPreset | None) -> dict[str, Any]:
@@ -547,22 +547,22 @@ def _rear(geometry: DeclaredGeometry | None, preset: ActiveSpeakerPreset | None)
                 "every filter's and all-pass section's freq must stay strictly below the document's own "
                 "sample_rate_hz / 2 (Nyquist); freq is otherwise required to be > 0"
             ),
-            "max_filters_per_chain": rear_calibration.MAX_FILTERS_PER_CHAIN,
-            "max_direct_allpass": rear_calibration.MAX_DIRECT_ALLPASS,
-            "chain_gain_db": [rear_calibration.MIN_CHAIN_GAIN_DB, 0.0],
+            "max_filters_per_chain": rear_stage.MAX_FILTERS_PER_CHAIN,
+            "max_direct_allpass": rear_stage.MAX_DIRECT_ALLPASS,
+            "chain_gain_db": [rear_stage.MIN_CHAIN_GAIN_DB, 0.0],
             "chain_gain_rule": (
                 "rear.bass and rear.cancellation gain_db is an attenuation between "
-                f"{rear_calibration.MIN_CHAIN_GAIN_DB:g} and 0 dB: a rear weight above 1 is the same "
+                f"{rear_stage.MIN_CHAIN_GAIN_DB:g} and 0 dB: a rear weight above 1 is the same "
                 "filter boost on both rear branches (ADR-0327)"
             ),
-            "resonant_q_max": rear_calibration.MAX_RESONANT_Q,
-            "allpass_q_max": rear_calibration.MAX_ALLPASS_Q,
-            "combo_order_max": rear_calibration.MAX_COMBO_ORDER,
-            "biquad_kinds": sorted(rear_calibration.BIQUADS),
-            "combo_kinds": sorted(rear_calibration.COMBOS),
-            "gain_kinds": sorted(rear_calibration.SHELVING),
+            "resonant_q_max": rear_stage.MAX_RESONANT_Q,
+            "allpass_q_max": rear_stage.MAX_ALLPASS_Q,
+            "combo_order_max": rear_stage.MAX_COMBO_ORDER,
+            "biquad_kinds": sorted(rear_stage.BIQUADS),
+            "combo_kinds": sorted(rear_stage.COMBOS),
+            "gain_kinds": sorted(rear_stage.SHELVING),
             "gain_rule": (
-                f"Peaking, Lowshelf and Highshelf gain must not exceed +{rear_calibration.MAX_CHAIN_BOOST_DB:g} dB. "
+                f"Peaking, Lowshelf and Highshelf gain must not exceed +{rear_stage.MAX_CHAIN_BOOST_DB:g} dB. "
                 f"A boost uses shared program headroom (ceiling {MAX_PROGRAM_HEADROOM_DB:g} dB), applied "
                 "as broadband attenuation pre-split to every driver, including the tweeter (ADR-0327)."
             ),

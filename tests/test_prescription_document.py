@@ -36,7 +36,7 @@ from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.geometry.piston import beaming_onset_hz
 from jasper.audio_measurement.stimulus.program import RoleBand, build_measure_program
-from jasper.active_speaker.tune import base as candidate_parts
+from jasper.active_speaker.tune import base as tune_base
 from jasper.active_speaker.graph.emit.filters import ProgramHeadroomExhausted
 from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
@@ -448,7 +448,7 @@ def test_composition_judges_the_charge_the_emitted_graph_applies(bank, evidence,
     child = judge_prescription_document(raw, base=base, evidence=evidence)
     graph = yaml.safe_load(compile_candidate_config(child, playback_device="null"))
     charge = -graph["filters"]["active_baseline_headroom"]["parameters"]["gain"]
-    assert candidate_parts.program_charge_db(child) == pytest.approx(charge)
+    assert tune_base.program_charge_db(child) == pytest.approx(charge)
 
 
 @pytest.fixture
@@ -715,7 +715,7 @@ def test_cli_proves_without_writes_until_composition(base, bank, tmp_path, capsy
     })
     assert answer["candidate_fingerprint"] == direct.fingerprint
     assert answer["resolution"]["bass"] == "document"
-    assert answer["program_charge_db"] == candidate_parts.program_charge_db(direct)
+    assert answer["program_charge_db"] == tune_base.program_charge_db(direct)
     if verb == "check":
         assert {p for p in tmp_path.rglob("*")} == before
         assert answer["sections"]["bass"] == receipt
@@ -790,16 +790,16 @@ def test_status_names_the_one_banked_base_that_loads_past_seventy_that_do_not(
     base, bank, bass_round, tmp_path, capsys, monkeypatch,
 ):
     """Status lists the base over the full scan ``check`` resolves it over, so no pile of old artifacts hides it."""
-    from jasper.active_speaker.rounds import status as tuning_status  # lazy: only this pin reads status
+    from jasper.active_speaker.rounds import status as rounds_status  # lazy: only this pin reads status
 
     for index in range(70):
         broken = bank / f"zz-old-{index:02d}" / "evidence/v1/artifacts/crossover_v2/capture/candidate.json"
         broken.parent.mkdir(parents=True)
         broken.write_text("{}")
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(tmp_path / "unset-applied.json"))
-    monkeypatch.setattr(tuning_status, "load_output_topology", mono_output_topology)
+    monkeypatch.setattr(rounds_status, "load_output_topology", mono_output_topology)
 
-    named = tuning_status.speaker_status()["base"]
+    named = rounds_status.speaker_status()["base"]
 
     assert (named["banked"], named["n_banked"]) == ([base.fingerprint], 1)
     path = tmp_path / "prescription.json"
@@ -943,8 +943,8 @@ def test_bass_compose_uses_saved_layers_without_reviving_old_candidate(bank, sav
     v2state.set_state_path_for_tests(tmp_path / "v2_state.json")
     topology, applied = saved_tune
     original = deepcopy(applied)
-    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
-    monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: applied)
+    monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(tune_base, "load_applied_baseline_profile_state", lambda: applied)
     # The applied tune is the base, not the round's own candidate.
     monkeypatch.setattr(tune_document, "unnamed_base", prescription_document_mod.unnamed_base)
     bass = tmp_path / "bass.json"
@@ -1168,8 +1168,8 @@ def test_driver_numeric_refusals_keep_the_judges_code(base, evidence, value):
 @pytest.mark.parametrize("base_choice", ["saved", "banked"])
 def test_saved_base_preview_and_invalid_composition_banks_no_child(bank, saved_tune, tmp_path, monkeypatch, capsys, base_choice):
     topology, applied = saved_tune
-    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
-    monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: applied)
+    monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(tune_base, "load_applied_baseline_profile_state", lambda: applied)
     base_name = None if base_choice == "saved" else publish_authored_candidate(candidate_from_applied_profile(topology, applied), root=bank).fingerprint
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(document(base_name)))
@@ -1186,8 +1186,8 @@ def test_a_saved_base_judge_reads_the_applied_profile_state_once(saved_tune, mon
     serves both, so a judge cannot see two different files."""
     topology, applied = saved_tune
     reads = []
-    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
-    for owner in (candidate_parts, prescription_document_mod):
+    monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
+    for owner in (tune_base, prescription_document_mod):
         monkeypatch.setattr(owner, "load_applied_baseline_profile_state", lambda: (reads.append(1), applied)[1])
 
     base, state = prescription_document_mod.unnamed_base()

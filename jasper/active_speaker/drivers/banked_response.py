@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from jasper.active_speaker.takes import curves as position_cycle
+from jasper.active_speaker.takes import curves as takes_curves
 from jasper.active_speaker.takes.round_inputs import RoundViewsError
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from jasper.audio_measurement.program_analysis.model import DriverResponse
@@ -24,7 +24,7 @@ def response_from_banked_curve(curve: Mapping[str, Any]) -> tuple[DriverResponse
     floor was resolved". A curve it cannot read raises :class:`RoundViewsError`.
     """
     role = str(curve.get("role") or "")
-    level, parsed = position_cycle.parse_curve_magnitude(curve), position_cycle.parse_curve_complex(curve)
+    level, parsed = takes_curves.parse_curve_magnitude(curve), takes_curves.parse_curve_complex(curve)
     if level is None or parsed is None:
         raise RoundViewsError(f"the banked {role} curve is unreadable")
     for field_name in ("validity_floor_hz", "repeat_curves"):

@@ -19,7 +19,7 @@ import pytest
 
 from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.plan.programs import Pose
-from jasper.active_speaker.run import walk as capture_plan
+from jasper.active_speaker.run import walk as run_walk
 from jasper.active_speaker.refusals import CrossoverV2Refused, REASON_REGISTRY
 from jasper.active_speaker.run.walk import (
     AUTO_ADVANCE_COUNTDOWN,
@@ -63,7 +63,7 @@ def _entry(degrees, role=POSITION_ROLE_ONAX):
 
 
 def test_an_unsigned_lateral_pose_is_refused():
-    unsigned = capture_plan.CloudPositionPrompt(
+    unsigned = run_walk.CloudPositionPrompt(
         headline="Same measurement, wider spot.",
         offset_cm=75.0,
         role=POSITION_ROLE_OFFAX,
@@ -73,7 +73,7 @@ def test_an_unsigned_lateral_pose_is_refused():
     with pytest.raises(CrossoverV2FlowError, match="declares no side"):
         position_angle_deg(unsigned)
     # An at-mark pose has no sign either: it is truly 0 degrees.
-    assert position_angle_deg(capture_plan.CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0))) == 0
+    assert position_angle_deg(run_walk.CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0))) == 0
 
 
 def test_the_gate_defers_until_the_driver_releases_and_then_admits():

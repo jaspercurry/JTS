@@ -13,7 +13,7 @@ from jasper.active_speaker.plan.programs import (
 from jasper.active_speaker.run.words import pose_line, round_lines
 from jasper.active_speaker.crossover.timing_status import timing_status_lines
 
-from jasper.active_speaker.run import arm_walk, plan_choices as measurement_view, runner as plan_run
+from jasper.active_speaker.run import arm_walk, plan_choices, runner
 from jasper.active_speaker.rounds import setup_steps as coordinator
 from jasper.active_speaker.refusals import (
     REASON_MEASUREMENT_CANDIDATE_REQUIRED,
@@ -39,11 +39,11 @@ def test_choices_use_registry_and_engine_counts(monkeypatch):
                         lambda *a, **kw: context)
     monkeypatch.setattr(coordinator, "load_commissioning_view", lambda **_: _VIEW)
     planned = []
-    preview = plan_run.preview_schedule
-    monkeypatch.setattr(plan_run, "preview_schedule", lambda request, *args: (
+    preview = runner.preview_schedule
+    monkeypatch.setattr(runner, "preview_schedule", lambda request, *args: (
         planned.append((request.program, request.layout, len(request.stops))), preview(request, *args))[1])
     visible = [(preset_id, layout) for preset_id in available_presets() for layout in run_preset(preset_id).layouts]
-    choices = measurement_view.round_choices({}, "room/seat@seat_cube")
+    choices = plan_choices.round_choices({}, "room/seat@seat_cube")
     assert planned == [("room/seat", "seat_cube", 7)]
     assert [c["id"] for c in choices] == [
         preset if layout == run_preset(preset).layout else f"{preset}@{layout}" for preset, layout in visible]
@@ -77,7 +77,7 @@ def test_an_arm_plan_reads_its_arm_and_asks_before_it_starts(monkeypatch, select
     monkeypatch.setattr(arm_walk.TurntableMover, "available", lambda self: discoveries.append(self.timeout_s) or arm)
 
     for _ in range(2):
-        choice = next(c for c in measurement_view.round_choices({}, selected) if c["id"] == selected)
+        choice = next(c for c in plan_choices.round_choices({}, selected) if c["id"] == selected)
 
     assert len(discoveries) == reads
     if code:
@@ -123,7 +123,7 @@ def test_a_program_the_speaker_does_not_offer_is_refused_on_its_row(monkeypatch,
     monkeypatch.setattr(coordinator, "load_commissioning_view", lambda **_: {
         **_VIEW, "programs": tuple(name for name in RUNNABLE_PROGRAMS if name != "rear"),
         "near_field_drivers": ("tweeter", "woofer")})
-    choices = measurement_view.round_choices({}, selected)
+    choices = plan_choices.round_choices({}, selected)
     refused = next(c for c in choices if c["id"] == selected)
     assert (refused["code"], refused["default"], "action" in refused) == (
         REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, True, False)
@@ -161,7 +161,7 @@ def test_pre_round_choice_survives_a_stopped_run(monkeypatch):
     choices = [{"id": "tournament/full", "lines": [], "action": {"id": "run_program"}}]
     monkeypatch.setattr(flow, "handle_status", lambda **kw: ({"active": True,
         "setup": {"active": True, "status": "ready"}, "capture": {"status": "stopped"}}, 200))
-    monkeypatch.setattr(measurement_view, "round_choices", lambda status, selected: choices)
+    monkeypatch.setattr(plan_choices, "round_choices", lambda status, selected: choices)
     envelope, code = flow.handle_envelope()
     assert code == 200
     assert envelope["round_choices"] is choices
@@ -194,7 +194,7 @@ def test_a_retake_names_its_release_only_while_it_waits_for_one(mover, action, h
     hold = {"mover": mover, "actions": [{"id": "position_ready", "label": release}] if mover == "human" else []}
     facts = {"mover": mover, "retake_pose": 2, "retake_measurement": 5,
              "retake_reason": "anchor_ambiguous", "retake_action": action}
-    line = measurement_view.round_status({"run": facts, **({"position_pending": hold} if held else {})})[0]
+    line = plan_choices.round_status({"run": facts, **({"position_pending": hold} if held else {})})[0]
     assert refusal_copy_for("anchor_ambiguous")[0] in line
     assert (release in line) is names_release
 

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.takes import evidence_store as commissioning_evidence_store
+from jasper.active_speaker.takes import evidence_store as takes_evidence_store
 from jasper.active_speaker.takes.bundle import BUNDLE_KIND, DEFAULT_SESSIONS_MAX_BYTES, open_bundle
 from jasper.active_speaker.takes.evidence_store import (
     MAX_EVIDENCE_ARTIFACT_BYTES,
@@ -88,13 +88,13 @@ def test_live_snapshot_replaces_atomically_or_keeps_the_previous_document(tmp_pa
     if fail:
         def unavailable(*args, **kwargs):
             raise OSError(errno.ENOSPC, "")
-        monkeypatch.setattr(commissioning_evidence_store, "atomic_write_json", unavailable)
+        monkeypatch.setattr(takes_evidence_store, "atomic_write_json", unavailable)
         with pytest.raises(CommissioningEvidenceStoreError) as raised:
             store.write_live(relative, after)
         assert raised.value.code is CommissioningEvidenceStoreErrorCode.PERSIST_FAILED
     else:
         store.write_live(relative, after)
-    document = json.loads((store.bundle_dir / commissioning_evidence_store.EVIDENCE_ROOT / "artifacts" / relative).read_text())
+    document = json.loads((store.bundle_dir / takes_evidence_store.EVIDENCE_ROOT / "artifacts" / relative).read_text())
     assert document == (before if fail else after)
 
 

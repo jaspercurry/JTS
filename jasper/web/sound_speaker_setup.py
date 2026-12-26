@@ -10,8 +10,8 @@ import json
 import re
 from typing import Any, Mapping, TypedDict
 
-from jasper.active_speaker.rounds import setup_steps as commissioning_coordinator
-from jasper.active_speaker.declaration import draft as design_draft
+from jasper.active_speaker.rounds import setup_steps
+from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.declaration.driver_fields import MINIMUM_CROSSOVER_LABEL
 from jasper.active_speaker.declaration.draft_inputs import resolve_design_inputs
 from jasper.active_speaker.declaration.driver_pad import PAD_KINDS
@@ -92,7 +92,7 @@ def preview_layout(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 def _research_refuses(research: Any) -> bool:
     try:
-        design_draft.normalise_driver_research(research)
+        declaration_draft.normalise_driver_research(research)
     except CodedFieldError:
         return True
     return False
@@ -154,7 +154,7 @@ def _run_refusals(topology) -> list[dict[str, Any]]:
     """What the run door refuses in this declaration, each refusal before the driver issues it lists."""
     from jasper.active_speaker.plan.speaker_inputs import declaration_refusals  # lazy: refusal copy imports NumPy; sound_setup imports numpy-free
 
-    profile = design_draft.load_design_draft(topology=topology).get("driver_safety_profile") or {}
+    profile = declaration_draft.load_design_draft(topology=topology).get("driver_safety_profile") or {}
     return [entry for refusal in declaration_refusals(profile)
             for entry in (issue("blocker", refusal.code, str(refusal)), *refusal.issues)]
 
@@ -187,10 +187,10 @@ def load_setup_view() -> SpeakerSetupView:
     layers = applied_layers(profile)
     if topology.speaker_groups and PURPOSE_SPEAKER not in programs_for_topology(topology):
         return _normal_setup_view(topology, layers)
-    draft = design_draft.load_design_draft(computed=False)
+    draft = declaration_draft.load_design_draft(computed=False)
     refused: list[dict[str, Any]] = []
     try:
-        coordinator = commissioning_coordinator.load_commissioning_view(topology)
+        coordinator = setup_steps.load_commissioning_view(topology)
     except CodedFieldError as exc:
         # A stored shape this build refuses still opens here, where it is fixed (#2902).
         declared = getattr(exc, "declared", None)
@@ -264,8 +264,8 @@ def save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     from .sound_active_speaker import _save_output_topology_payload  # lazy: existing topology operation owner
 
     topology = load_output_topology()
-    prior = design_draft.load_design_draft(computed=False)
-    inputs = design_draft.normalise_operator_inputs(raw.get("operator_inputs"))
+    prior = declaration_draft.load_design_draft(computed=False)
+    inputs = declaration_draft.normalise_operator_inputs(raw.get("operator_inputs"))
     styles = raw.get("driver_styles") or {}
     changed = topology.to_dict()
     for group, group_data in zip(topology.speaker_groups, changed["speaker_groups"]):
@@ -283,7 +283,7 @@ def save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     same_drivers = not style_changed and models(inputs) == models(prior.get("operator_inputs") or {})
     # Refused research is not in effect, and its refusal already asks for a new import (#2902).
     research = prior.get("driver_research") if same_drivers and not _research_refuses(prior.get("driver_research")) else None
-    design_draft.save_design_draft(topology, driver_research=research,
+    declaration_draft.save_design_draft(topology, driver_research=research,
                                   manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))
     return result if (result.get("save") or {}).get("status") == "needs_attention" else {}
 
@@ -300,8 +300,8 @@ def import_research(raw: Mapping[str, Any]) -> None:
     if not isinstance(research, dict):
         raise ValueError("The result is not a JSON object. Paste the complete result and try again.")
     topology = load_output_topology()
-    prior = design_draft.load_design_draft(computed=False)
-    design_draft.save_design_draft(topology, driver_research=research,
+    prior = declaration_draft.load_design_draft(computed=False)
+    declaration_draft.save_design_draft(topology, driver_research=research,
                                   manual_settings=prior.get("manual_settings"), operator_inputs=prior.get("operator_inputs"))
 
 
@@ -330,7 +330,7 @@ def update_setup(path: str, raw: Mapping[str, Any], *, camilla_factory) -> dict[
         from jasper.active_speaker.tune.base import candidate_from_design_draft  # lazy: graph compilation
 
         topology = load_output_topology()
-        candidate = candidate_from_design_draft(topology, design_draft.load_design_draft(topology=topology))
+        candidate = candidate_from_design_draft(topology, declaration_draft.load_design_draft(topology=topology))
         result = asyncio.run(_active_speaker_baseline_profile_apply_payload(candidate=candidate, camilla_factory=camilla_factory))
     elif path == "/setup/reset":
         from .correction_crossover_v2_state import reset_v2_journey_state  # lazy: import cost on the socket-activated sound host's start

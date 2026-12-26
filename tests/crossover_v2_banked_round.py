@@ -40,16 +40,15 @@ from jasper.audio_measurement.stimulus.program import ExcitationProgram, build_v
 from jasper.audio_measurement.mic.wired_capture import encode_wav_s32
 from jasper.active_speaker.takes.bundle import open_bundle
 from jasper.active_speaker.takes.evidence_store import EVIDENCE_ROOT, CommissioningEvidenceStore
-from jasper.active_speaker.run import stops as angle_capture
-from jasper.active_speaker.takes import bundle as bundles
-from jasper.active_speaker.plan import programs as measurement_programs
+from jasper.active_speaker.run import stops as run_stops
+from jasper.active_speaker.takes import bundle as takes_bundle
+from jasper.active_speaker.plan import programs
 from jasper.active_speaker.plan.programs import Pose
-from jasper.active_speaker.plan import vocabulary as spatial_contracts
-from jasper.audio_measurement.response import evidence_grid as spatial_evidence_grid
+from jasper.active_speaker.plan import vocabulary
+from jasper.audio_measurement.response import evidence_grid
 from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
-from jasper.active_speaker.plan import spec as spatial_measure_spec
-from jasper.active_speaker.plan import programs as spatial_measurement_programs
-from jasper.active_speaker.takes import pose_curve as spatial_pose_curve
+from jasper.active_speaker.plan import spec as plan_spec
+from jasper.active_speaker.takes import pose_curve
 from jasper.active_speaker.run.walk import position_geometry
 from jasper.active_speaker.plan.vocabulary import DRIVER_ROLE_TWEETER, DRIVER_ROLE_WOOFER
 from jasper.active_speaker.plan.phases import (
@@ -101,8 +100,8 @@ _SOLO_GATE_MS = 15.0
 VERIFY_GRID_HZ = np.geomspace(SOLO_BAND_HZ[0], SOLO_BAND_HZ[1], 301)
 
 #: A seat take covers the full band.
-SEAT_BAND_HZ = spatial_evidence_grid.LATERAL_EVIDENCE_BAND_HZ
-SEAT_GRID_HZ = spatial_evidence_grid.lateral_evidence_grid_hz()
+SEAT_BAND_HZ = evidence_grid.LATERAL_EVIDENCE_BAND_HZ
+SEAT_GRID_HZ = evidence_grid.lateral_evidence_grid_hz()
 
 #: Synthetic: it only has to sit inside :data:`SOLO_BAND_HZ`.
 _CROSSOVER_HZ = 1800.0
@@ -117,7 +116,7 @@ def _lr4(freqs_hz: np.ndarray, *, highpass: bool) -> np.ndarray:
     return butter2**2
 
 
-def _pose_curves(mode: str) -> tuple[spatial_pose_curve.LateralPoseCurve, ...]:
+def _pose_curves(mode: str) -> tuple[pose_curve.LateralPoseCurve, ...]:
     branches = (
         (("full_range", np.ones_like(SOLO_GRID_HZ, dtype=complex)),)
         if mode == MODE_WAY1 else (
@@ -134,12 +133,12 @@ def _pose_curves(mode: str) -> tuple[spatial_pose_curve.LateralPoseCurve, ...]:
 
 
 def _solo_curves(mode: str) -> list[dict[str, Any]]:
-    return [spatial_pose_curve.pose_curve_record(curve) for curve in _pose_curves(mode)]
+    return [pose_curve.pose_curve_record(curve) for curve in _pose_curves(mode)]
 
 
 def _tilted(
-    curves: tuple[spatial_pose_curve.LateralPoseCurve, ...], db_per_octave: float,
-) -> tuple[spatial_pose_curve.LateralPoseCurve, ...]:
+    curves: tuple[pose_curve.LateralPoseCurve, ...], db_per_octave: float,
+) -> tuple[pose_curve.LateralPoseCurve, ...]:
     if not db_per_octave:
         return curves
     return tuple(
@@ -159,7 +158,7 @@ def _open_round(
     root: Path, name: str, mode: str, round_id: str,
 ) -> tuple[Path, BankedRecordStore, str]:
     round_dir = Path(root) / name
-    with mock.patch.object(bundles, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=round_id))):
+    with mock.patch.object(takes_bundle, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=round_id))):
         info = open_bundle(
             mono_output_topology(mode=mode),
             calibration_id="calibration-test",
@@ -198,9 +197,9 @@ class LateralPose:
     role: str
     offset_cm: float
     at_mark: bool
-    curves: tuple[spatial_pose_curve.LateralPoseCurve, ...]
+    curves: tuple[pose_curve.LateralPoseCurve, ...]
 
-    def curve(self, role: str) -> spatial_pose_curve.LateralPoseCurve | None:
+    def curve(self, role: str) -> pose_curve.LateralPoseCurve | None:
         for curve in self.curves:
             if curve.role == role:
                 return curve
@@ -208,7 +207,7 @@ class LateralPose:
 
 
 def pose_kind_fields(
-    geometry: spatial_measure_spec.PositionGeometry, *, gating_applied: bool | None = None,
+    geometry: plan_spec.PositionGeometry, *, gating_applied: bool | None = None,
 ) -> dict[str, Any]:
     return {
         "mark_distance_m": geometry.mark_distance_m,
@@ -216,7 +215,7 @@ def pose_kind_fields(
         **({"gating_applied": gating_applied} if gating_applied is not None else {}),
         **({
             "seat_offset_m": list(geometry.seat_offset_m) if geometry.seat_offset_m is not None else None,
-        } if geometry.kind != measurement_programs.POSE_KIND_BEARING else {}),
+        } if geometry.kind != programs.POSE_KIND_BEARING else {}),
     }
 
 
@@ -281,7 +280,7 @@ def cloud_position_record(
     prompt: str,
     wide: bool,
     role: str,
-    geometry: spatial_measure_spec.PositionGeometry,
+    geometry: plan_spec.PositionGeometry,
     captured_at: float,
     session_id: str,
     gate_window_ms: float | None,
@@ -322,7 +321,7 @@ def cloud_position_record(
 def lateral_pose_record(
     pose: LateralPose,
     *,
-    geometry: spatial_measure_spec.PositionGeometry,
+    geometry: plan_spec.PositionGeometry,
     lateral_consumer: str,
     run_id: str,
     graph_fingerprint: str,
@@ -343,13 +342,13 @@ def lateral_pose_record(
         "prompt": pose.prompt,
         "role": pose.role,
         "position_deg": int(geometry.degrees),
-        "position_axis": spatial_contracts.POSITION_AXIS_HORIZONTAL,
+        "position_axis": vocabulary.POSITION_AXIS_HORIZONTAL,
         "vertical_deg": int(geometry.vertical_deg),
         "offset_cm": float(pose.offset_cm),
         "at_mark": bool(pose.at_mark),
         "lateral_consumer": lateral_consumer,
         "captured_at": captured_at,
-        "curves": [spatial_pose_curve.pose_curve_record(curve) for curve in pose.curves],
+        "curves": [pose_curve.pose_curve_record(curve) for curve in pose.curves],
         **pose_kind_fields(geometry, gating_applied=gating_applied),
     }
 
@@ -380,9 +379,9 @@ def phase_capture_record(
         "captured_at": captured_at,
         "prompt": prompt,
         "position_deg": DESIGN_AXIS_DEG,
-        "position_axis": spatial_contracts.POSITION_AXIS_HORIZONTAL,
+        "position_axis": vocabulary.POSITION_AXIS_HORIZONTAL,
         "vertical_deg": 0,
-        "pose_kind": measurement_programs.POSE_KIND_BEARING,
+        "pose_kind": programs.POSE_KIND_BEARING,
         "curves": [dict(curve) for curve in curves],
     }
 
@@ -418,9 +417,9 @@ def timing_take_record(
         "stimulus_id": stimulus_id,
         "prompt": prompt,
         "position_deg": DESIGN_AXIS_DEG,
-        "position_axis": spatial_contracts.POSITION_AXIS_HORIZONTAL,
+        "position_axis": vocabulary.POSITION_AXIS_HORIZONTAL,
         "vertical_deg": 0,
-        "pose_kind": measurement_programs.POSE_KIND_BEARING,
+        "pose_kind": programs.POSE_KIND_BEARING,
         "captured_at": captured_at,
         "validity_floor_hz": validity_floor_hz,
         "gate_window_ms": gate_window_ms,
@@ -430,10 +429,10 @@ def timing_take_record(
     }
 
 
-_DESIGN_AXIS_GEOMETRY = spatial_measure_spec.PositionGeometry(
-    axis=spatial_contracts.POSITION_AXIS_HORIZONTAL,
+_DESIGN_AXIS_GEOMETRY = plan_spec.PositionGeometry(
+    axis=vocabulary.POSITION_AXIS_HORIZONTAL,
     degrees=0,
-    mark_distance_m=spatial_measurement_programs.MARK_DISTANCE_M,
+    mark_distance_m=programs.MARK_DISTANCE_M,
 )
 
 
@@ -458,8 +457,8 @@ def bank_measure_round(
                 prompt="", role="", offset_cm=0.0, at_mark=True,
                 curves=_tilted(_pose_curves(mode), float(rung)),
             ),
-            geometry=spatial_measure_spec.PositionGeometry(
-                spatial_contracts.POSITION_AXIS_HORIZONTAL, 7, spatial_measurement_programs.MARK_DISTANCE_M,
+            geometry=plan_spec.PositionGeometry(
+                vocabulary.POSITION_AXIS_HORIZONTAL, 7, programs.MARK_DISTANCE_M,
             ),
             lateral_consumer="fc_selector",
             claim=TakeClaim(candidate_id=candidate_id), **stamp,
@@ -485,7 +484,7 @@ def bank_measure_round(
             glitch_detected=False, **stamp,
         ),
     )
-    _bank(store, *({**take, "measurement_purpose": measurement_programs.PURPOSE_SPEAKER} for take in takes))
+    _bank(store, *({**take, "measurement_purpose": programs.PURPOSE_SPEAKER} for take in takes))
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
 
@@ -512,7 +511,7 @@ def bank_verify_round(
         phase_capture_record(
             phase=PHASE_VERIFY, index=1, attempt=1,
             curves=[
-                spatial_pose_curve.pose_curve_record(
+                pose_curve.pose_curve_record(
                     smooth_pose_curve(
                         role="summed", freqs_hz=VERIFY_GRID_HZ,
                         complex_tf=10.0 ** (measured / 20.0),
@@ -553,8 +552,8 @@ def bank_seat_round(
     magnitudes_db: Sequence[np.ndarray] | None = None,
 ) -> Path:
     round_dir, store, session_id = _open_round(root, name, MODE_TWO_WAY, "r3")
-    stops = angle_capture.resolve_request(
-        angle_capture.request_for_preset(measurement_programs.run_preset("room", "seat_cube"))
+    stops = run_stops.resolve_request(
+        run_stops.request_for_preset(programs.run_preset("room", "seat_cube"))
     )
     magnitudes = (
         [np.full(SEAT_GRID_HZ.shape, -30.0)] * len(stops)
@@ -588,7 +587,7 @@ def bank_seat_round(
                 lateral_consumer="forward_model_evidence",
                 gating_applied=False,
                 **stamp,
-            ), **_seat_capture(store, program, stop.index, magnitude), "measurement_purpose": measurement_programs.PURPOSE_ROOM}
+            ), **_seat_capture(store, program, stop.index, magnitude), "measurement_purpose": programs.PURPOSE_ROOM}
             for stop, magnitude in zip(stops, magnitudes)
         ),
     )
@@ -646,9 +645,9 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
         manifest = RunManifest("executor", BankedRecordStore(store, "executor"))
         stated = dict(pose or {})
         purpose = stated.pop("purpose", "speaker")
-        stop = planned.stop if planned else angle_capture.AngleStop(
-            Pose(0, 0, **stated), angle_capture.REGIME_SUMMED, candidate_id="speaker-candidate", purpose=purpose)
-        request = request or angle_capture.AngleCaptureRequest(stops=(stop,), candidates=(stop.candidate_id,))
+        stop = planned.stop if planned else run_stops.AngleStop(
+            Pose(0, 0, **stated), run_stops.REGIME_SUMMED, candidate_id="speaker-candidate", purpose=purpose)
+        request = request or run_stops.AngleCaptureRequest(stops=(stop,), candidates=(stop.candidate_id,))
         spec = planned.spec if planned else MeasureSpec(kind="candidate", graph_scope="candidate",
                                                         candidate_id=stop.candidate_id, program_phase=program.phase)
         samples = np.zeros(32, dtype=np.int32) if recording is None else recording
@@ -670,7 +669,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
         capture = SimpleNamespace(take_answer=take_answer, bundle_dir=store.bundle_dir)
         conductor = (_conductor(FakeSeams(), index_phase_map={1: program.phase}) if recording is None else
                      _conductor(FakeSeams(), index_phase_map={1: PHASE_LATERAL},
-                                lateral_prompts=(angle_capture.resolve_request(request)[0].prompt,)))
+                                lateral_prompts=(run_stops.resolve_request(request)[0].prompt,)))
         refs: dict[str, Any] = {}
         conductor.analyze = bind_production_analyze(meta=refs)
         seams = TwinSeams(play=FakePlay(wav_path=answer.wav_path))
@@ -685,7 +684,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
 
         async def bank():
             records, analyze = bound(manifest)
-            await run_plan(replace(request, level=angle_capture.LevelPolicy(level_db=-20)),
+            await run_plan(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
                            door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
                            manifest=manifest, analyze=analyze,
                            captures=(PlanCapture(stop, spec),), assessor=assessor,

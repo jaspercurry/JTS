@@ -17,7 +17,7 @@ import yaml
 from jasper.active_speaker.tune.compile import compile_tuning_graph
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.active_speaker.takes import index as record_index, captures as round_captures
+from jasper.active_speaker.takes import index as takes_index, captures as takes_captures
 from jasper.active_speaker.rounds.prescription.capture_prediction import (
     ForwardModelError,
     capture_prediction,
@@ -234,7 +234,7 @@ def test_the_common_window_reconstructs_each_named_take_in_its_recording_clock(
 def test_a_diagnostic_reads_each_record_once(diagnostic_round: Path, monkeypatch) -> None:
     record = capture_record(diagnostic_round, "old")
     reads: Counter = Counter()
-    read_text, load_mapping = Path.read_text, record_index.read_json_mapping
+    read_text, load_mapping = Path.read_text, takes_index.read_json_mapping
 
     def read(path, *args, **kwargs):
         reads[path] += 1
@@ -248,7 +248,7 @@ def test_a_diagnostic_reads_each_record_once(diagnostic_round: Path, monkeypatch
         return load_mapping(path)
 
     monkeypatch.setattr(Path, "read_text", read)
-    monkeypatch.setattr(record_index, "read_json_mapping", load)
+    monkeypatch.setattr(takes_index, "read_json_mapping", load)
     basis = read_diagnostic(diagnostic_round, "old", 7.0)
 
     assert reads[record] == 1
@@ -350,7 +350,7 @@ def test_the_diagnostic_reader_refuses_an_unanswerable_exact_read(
     with pytest.raises(error) as excinfo:
         read_diagnostic(diagnostic_round, capture_id, window_ms)
     if error is EvidenceUnavailable and capture_id == "old":
-        assert excinfo.value.reason == round_captures.REFUSE_CAPTURE_UNREADABLE
+        assert excinfo.value.reason == takes_captures.REFUSE_CAPTURE_UNREADABLE
     if capture_id == "missing":
         assert excinfo.value.reason == REFUSE_CLOSE_REFERENCE_NO_CAPTURE
 

@@ -20,7 +20,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence, TypeVar
 
-from jasper.active_speaker.rounds import bank as round_bank
+from jasper.active_speaker.rounds import bank as rounds_bank
 from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import TUNE, program_call
@@ -111,11 +111,11 @@ def round_ref(convert: Callable[[str], Any], value: str) -> Any:
     ref that names nothing passes as typed, so the view says what it could not read; an
     ambiguous id is a usage error that names its matches."""
     try:
-        return convert(str(round_bank.resolve_round(value)))
-    except round_bank.RoundBankError as exc:
-        if exc.reason in (round_bank.REASON_ROUND_AMBIGUOUS, ID_AMBIGUOUS):
+        return convert(str(rounds_bank.resolve_round(value)))
+    except rounds_bank.RoundBankError as exc:
+        if exc.reason in (rounds_bank.REASON_ROUND_AMBIGUOUS, ID_AMBIGUOUS):
             raise ArgumentRefused(exc.reason, str(exc), evidence=exc.evidence,
-                                  next_call=NEXT_CALLS[round_bank.REASON_ROUND_NOT_FOUND]) from exc
+                                  next_call=NEXT_CALLS[rounds_bank.REASON_ROUND_NOT_FOUND]) from exc
         return convert(value)
 
 

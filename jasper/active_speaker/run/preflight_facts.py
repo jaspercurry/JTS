@@ -16,11 +16,11 @@ from jasper.active_speaker.plan.speaker_inputs import published_driver_caps, res
 from jasper.active_speaker.refusals import REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, CrossoverV2Refused
 from jasper.active_speaker.run.preflight import PreflightFacts, PreflightIssue
 from jasper.active_speaker.run.stops import AngleCaptureRequest
-from jasper.active_speaker.tune import bank as candidate_bank
+from jasper.active_speaker.tune import bank as tune_bank
 from jasper.active_speaker.tune.apply.status import conductor_status
 from jasper.active_speaker.tune.base import named_base
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate
-from jasper.audio_measurement.geometry import rig as measurement_geometry
+from jasper.audio_measurement.geometry import rig
 from jasper.audio_measurement.mic.household import resolved_household_sensitivity
 from jasper.audio_measurement.mic.wired_capture import WiredCaptureError, require_wired_mic
 from jasper.audio_measurement.response.band_ladders import NEAR_FIELD_BANDS_HZ
@@ -33,7 +33,7 @@ def _geometry_unreadable() -> str | None:
     """The declared room's unreadable field, ``None`` when it reads or none is
     declared: declared but unreadable is not undeclared (ADR-0388)."""
     try:
-        measurement_geometry.load_declared_geometry()
+        rig.load_declared_geometry()
     except (OSError, ValueError, TypeError) as exc:
         return getattr(exc, "field", None) or type(exc).__name__
     return None
@@ -74,9 +74,9 @@ def read_preflight_facts(
             # reads each candidate by its whole id, so a start of one is not taken.
             named = named_base(name, bank=False)
             if named.fingerprint != name:
-                raise candidate_bank.CandidateBankRefusal("not_found", f"no banked candidate is {name}")
+                raise tune_bank.CandidateBankRefusal("not_found", f"no banked candidate is {name}")
             candidates[name] = named.candidate
-        except candidate_bank.CandidateBankRefusal as exc:
+        except tune_bank.CandidateBankRefusal as exc:
             candidates[name] = PreflightIssue.from_code(exc.code, f"{name}: {exc.detail}")
     swept_floors = [(stop.pose.driver, stop.stimulus["band_hz"][0]) for stop in plan.stops
                     if stop.pose.driver and stop.stimulus is not None]

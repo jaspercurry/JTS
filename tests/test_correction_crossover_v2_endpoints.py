@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker import refusals as refusal_copy
+from jasper.active_speaker import refusals
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
@@ -39,7 +39,7 @@ from tests.active_speaker_fixtures import mono_output_topology, research_design_
 from jasper.audio_measurement.mic.calibration import CalibrationCurve
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.plan.speaker_inputs import V2ConductorContext
-from jasper.active_speaker.declaration import draft as design_draft
+from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output import topology_store as output_topology_store
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
@@ -50,8 +50,8 @@ from jasper.active_speaker.run.walk import (
     POSITION_BATCH_START_KEY,
 )
 from jasper.active_speaker.run.request import RunRequest, resolve_plan
-from jasper.active_speaker.run import mover_screens as v2projection, runner as plan_run
-from jasper.active_speaker.tune import applied as baseline_profile
+from jasper.active_speaker.run import mover_screens as v2projection, runner
+from jasper.active_speaker.tune import applied as tune_applied
 
 from jasper.web import correction_crossover_v2 as v2host
 from jasper.web import correction_crossover_backend, correction_runtime, correction_setup
@@ -296,11 +296,11 @@ def test_prepare_refuses_when_volume_needs_recovery():
         needs_recovery = True
 
     v2volume.set_volume_plan_for_tests(_NeedsRecovery())
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as excinfo:
+    with pytest.raises(refusals.CrossoverV2Refused) as excinfo:
         v2host.prepare_v2_session(
             _inline_body(), status={}, camilla_factory=None
         )
-    assert excinfo.value.code == refusal_copy.REASON_VOLUME_UNRESOLVED
+    assert excinfo.value.code == refusals.REASON_VOLUME_UNRESOLVED
     assert correction_runtime.refusal_envelope(excinfo.value)["next_action"]["id"] == "recover_volume"
 
 
@@ -308,7 +308,7 @@ def test_prepare_refuses_when_volume_needs_recovery():
                                   {"request": {"layouts": "seat_cloud"}}, {"request": {}, "plan": {}}])
 def test_session_requires_a_request(body):
     from jasper.web.correction_runtime import refusal_envelope
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as caught:
+    with pytest.raises(refusals.CrossoverV2Refused) as caught:
         v2host.prepare_v2_session(body, status={}, camilla_factory=None)
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == "program_plan_shape_invalid"
@@ -316,7 +316,7 @@ def test_session_requires_a_request(body):
 
 
 def test_session_open_refuses_the_preflight_candidate_code(monkeypatch):
-    from jasper.active_speaker.run import preflight_facts as preflight_live
+    from jasper.active_speaker.run import preflight_facts
     from jasper.active_speaker.refusals import refusal_copy_for
     from tests.test_preflight import ready_facts
 
@@ -326,8 +326,8 @@ def test_session_open_refuses_the_preflight_candidate_code(monkeypatch):
     ))
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda *_: pytest.fail("bundle opened before preflight"))
     monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", lambda: object())
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(plan))
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kwargs: ready_facts(plan))
+    with pytest.raises(refusals.CrossoverV2Refused) as exc:
         v2host.prepare_v2_session({"request": {"program": "room", "candidates": ["unbanked"]}},
                                   status={}, camilla_factory=None)
     assert exc.value.code == "not_found"
@@ -353,7 +353,7 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
         v2evidence, "open_v2_evidence_store",
         lambda *_: pytest.fail("bundle opened before protection preflight"),
     )
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+    with pytest.raises(refusals.CrossoverV2Refused) as refused:
         v2host.prepare_v2_session(_inline_body(), status={}, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
     assert correction_runtime.refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
@@ -367,10 +367,10 @@ def test_prepare_refuses_two_sides_with_different_floors_before_bundle(monkeypat
     topology, view, status = stereo_declaration(floors=(3500.0, 2500.0))
     v2volume.set_volume_plan_for_tests(_Ready())
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
-    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
+    monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: view)
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda *_: pytest.fail("bundle opened"))
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+    with pytest.raises(refusals.CrossoverV2Refused) as refused:
         v2host.prepare_v2_session(_inline_body(), status=status, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
     assert correction_runtime.refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
@@ -938,7 +938,7 @@ def test_recover_session_volume_routes_to_the_plan(monkeypatch):
 
 
 def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch, tmp_path):
-    from jasper.active_speaker.capture import wiring as composition, door
+    from jasper.active_speaker.capture import wiring as capture_wiring, door
 
     bound = {}
     graph = SimpleNamespace(installed_graph_yaml=lambda: "graph", level_reference_yaml="graph")
@@ -949,7 +949,7 @@ def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch,
         bound["composer"] = kwargs
         return "composer"
     monkeypatch.setattr(door, "bind_measurement_graph", bind_graph)
-    monkeypatch.setattr(composition, "bind_program_composer", bind_compose)
+    monkeypatch.setattr(capture_wiring, "bind_program_composer", bind_compose)
     protection = {"woofer": (), "tweeter": ()}
     play = v2evidence.bind_production_play(
         program_for_spec=lambda spec, level: spec, camilla_factory=lambda: None,
@@ -1163,7 +1163,7 @@ def test_a_below_floor_apply_is_refused_before_sound_is_written(
 
     with caplog.at_level(logging.INFO):
         with pytest.raises(
-            refusal_copy.CrossoverV2Refused,
+            refusals.CrossoverV2Refused,
             match=(
                 "it crosses at 1500 Hz, below the tweeter's own declared "
                 "protective high-pass floor of"
@@ -1336,7 +1336,7 @@ def test_a_blocked_apply_moves_no_level(monkeypatch, tmp_path):
     )
     ensure_crossover_preview_ready()
 
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+    with pytest.raises(refusals.CrossoverV2Refused) as refused:
         _apply({"expected_candidate_fingerprint": candidate.fingerprint, "candidate": candidate.to_dict()},
                _bg_run_async, _FakeApplyAndVolumeCam)
     assert refused.value.code == "measurement_candidate_speaker_mismatch"
@@ -1601,7 +1601,7 @@ def test_v2_session_start_refuses_by_name_when_draft_cannot_produce_a_ready_prev
         str(tmp_path / "design_draft_never_saved.json"),
     )
 
-    with pytest.raises(refusal_copy.CrossoverV2Refused, match="not ready for measurement"):
+    with pytest.raises(refusals.CrossoverV2Refused, match="not ready for measurement"):
         ensure_crossover_preview_ready()
 
 
@@ -1674,7 +1674,7 @@ def test_apply_refuses_a_banked_candidate_after_pruning(monkeypatch, tmp_path):
 
     offered = _apply_prior_then_v2_candidate(monkeypatch, tmp_path)
     find_banked_candidate(offered).path.unlink()
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
+    with pytest.raises(refusals.CrossoverV2Refused) as exc:
         _apply({"expected_candidate_fingerprint": offered}, _bg_run_async, _FakeApplyCam)
     assert exc.value.code == "not_found"
 
@@ -1723,7 +1723,7 @@ def test_graph_refusal_reaches_the_http_client_with_its_code_and_action(
     assert set(body) == {"ok", "code", "next_action", "error"}
     assert body["ok"] is False
     assert body["code"] == "measurement_candidate_required"
-    assert body["next_action"] == refusal_copy.REASON_REGISTRY["measurement_candidate_required"].own_action
+    assert body["next_action"] == refusals.REASON_REGISTRY["measurement_candidate_required"].own_action
 
 
 def _inline_body():
@@ -1749,9 +1749,9 @@ def test_a_session_request_its_door_refuses_answers_its_code(monkeypatch, body, 
 
 
 def _ready_inline(monkeypatch):
-    from jasper.active_speaker.run import preflight_facts as preflight_live
+    from jasper.active_speaker.run import preflight_facts
     from tests.test_preflight import ready_facts
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
         plan, declared_target_ids=tuple(kwargs["context"].role_targets), roles_bands=kwargs["context"].roles_bands))
 
 
@@ -1794,7 +1794,7 @@ def test_a_branch_pair_this_box_never_declared_refuses_by_name(monkeypatch, tmp_
     from jasper.active_speaker.refusals import refusal_copy_for
 
     assert "woofer:rear" not in _inline_context().role_targets
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
+    with pytest.raises(refusals.CrossoverV2Refused) as exc:
         _inline_prepared(monkeypatch, tmp_path, {"request": {"program": "rear/pair"}})
     assert exc.value.code == "walk_branch_pair_undeclared"
     message, action = refusal_copy_for(exc.value.code)
@@ -1807,14 +1807,14 @@ def test_a_branch_pair_this_box_never_declared_refuses_by_name(monkeypatch, tmp_
     (True, {"attest_rig_clear": True}, None),
 ], ids=["no word", "no arm", "both"])
 def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch, tmp_path, arm, word, code):
-    from jasper.active_speaker.run import arm_walk, preflight_facts as preflight_live
+    from jasper.active_speaker.run import arm_walk, preflight_facts
     from jasper.active_speaker.refusals import REASON_REGISTRY
     from tests.test_preflight import ready_facts
 
     monkeypatch.setattr(arm_walk, "_arm_discovered", [])
     monkeypatch.setattr(arm_walk.TurntableMover, "available", lambda self: arm)
     monkeypatch.setattr(arm_walk.TurntableMover, "move_to", lambda self, degrees: pytest.fail("the arm moved"))
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
         plan, declared_target_ids=tuple(kwargs["context"].role_targets), roles_bands=kwargs["context"].roles_bands,
         rig_clear_attested=kwargs["rig_clear_attested"], mover_available=kwargs["mover_available"]))
     context = _inline_context()
@@ -1830,7 +1830,7 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
         prepared = v2host.prepare_v2_session(body, status={}, camilla_factory=None)
         assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION and opened
         return
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
+    with pytest.raises(refusals.CrossoverV2Refused) as exc:
         v2host.prepare_v2_session(body, status={}, camilla_factory=None)
     assert (exc.value.code, exc.value.next_action) == (code, REASON_REGISTRY[code].next_action)
     assert not opened
@@ -1839,7 +1839,7 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
 def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monkeypatch, tmp_path):
     """The plan reads the declared tune without a write (ADR-0465); the door banks
     it, so the run finds it by id."""
-    from jasper.active_speaker.run import preflight_facts as preflight_live
+    from jasper.active_speaker.run import preflight_facts
     from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate
     from jasper.active_speaker.tune.base import tuning_base
     from jasper.output.topology_store import save_output_topology
@@ -1854,7 +1854,7 @@ def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monke
                        ("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", "draft.json")):
         monkeypatch.setenv(name, str(tmp_path / path))
     declared = tuning_base(bank=False)[0]
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
         plan, declared_target_ids=tuple(kwargs["context"].role_targets), roles_bands=kwargs["context"].roles_bands,
         candidates={declared.fingerprint: declared.candidate}))
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
@@ -1977,7 +1977,7 @@ def test_staging_a_second_plan_preserves_the_first_and_refuses_by_code(monkeypat
     kind = capture.CaptureKind("crossover_v2:session", lambda: None, lambda _: None,
                               session_id="first", join_entry=SimpleNamespace(screen={}))
     first = capture._stage_capture(kind, idle_hold=no_hold)
-    with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+    with pytest.raises(refusals.CrossoverV2Refused) as refused:
         capture._stage_capture(replace(kind, session_id="second"), idle_hold=no_hold)
     assert refused.value.code == "capture_slot_busy"
     assert capture._get_capture_slot_for("crossover_v2:") == first
@@ -2029,7 +2029,7 @@ def test_concurrent_same_pose_joins_replay_the_accepted_payload(monkeypatch, run
         assert opens == [True]
         assert gate.join(kind.join_entry)["index"] == 1
         for payload in ({"index": 9, "attempt": 1}, {"index": 1, "attempt": 1, "run_id": "old"}):
-            with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+            with pytest.raises(refusals.CrossoverV2Refused) as refused:
                 handlers._handle_crossover_v2_position_ready(_fake_handler(json.dumps(payload).encode()))
             assert refused.value.code == "capture_slot_busy"
     finally:
@@ -2200,16 +2200,16 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
         assert result["apply"]["result"] == "load_failed"
         assert result["apply"]["rollback_attempted"] is False
     else:
-        with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
+        with pytest.raises(refusals.CrossoverV2Refused) as refused:
             v2apply.handle_v2_apply(raw, _bg_run_async, lambda: cam)
         assert refused.value.code == code
         if fault == "graph":
-            from jasper.active_speaker.graph.proof import verdict as graph_types
+            from jasper.active_speaker.graph.proof import verdict as proof_verdict
             from jasper.web.correction_runtime import refusal_envelope
 
             envelope = refusal_envelope(refused.value)
             assert envelope["code"] == code
-            assert envelope["error"] != graph_types.GRAPH_APPROVED_ACTIVE_RUNTIME
+            assert envelope["error"] != proof_verdict.GRAPH_APPROVED_ACTIVE_RUNTIME
             assert [(issue["severity"], issue["code"]) for issue in envelope["issues"]] == [
                 ("blocker", "volume_limit_positive")]
     fields = event_fields(caplog, "correction.crossover_v2_apply")
@@ -2217,7 +2217,7 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
     assert fields["code"] == code
     assert cam.path is None
     assert (tmp_path / "design_draft.json").read_bytes() == before
-    assert baseline_profile.load_applied_baseline_profile_state() is None
+    assert tune_applied.load_applied_baseline_profile_state() is None
     assert v2state.load_v2_state() == state_before
     if fault == "load":
         failed = json.loads((tmp_path / "baseline_profile.json").read_text())
@@ -2233,14 +2233,14 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
 
 def test_apply_proves_the_snapshot_it_persists(monkeypatch, tmp_path):
     """See ADR-0322."""
-    from jasper.active_speaker.tune import applied as baseline_profile
-    from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
+    from jasper.active_speaker.tune import applied as tune_applied
+    from jasper.active_speaker.graph.proof import dynamic_bass
     from jasper.active_speaker.tune.bank import publish_authored_candidate
 
     _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     candidate = replace(_run6_measured_candidate(preset), analysis={"measurement_status": "unmeasured"})
     publish_authored_candidate(candidate)
-    classify, proved = bass_extension.classify_bass_extension_graph, []
+    classify, proved = dynamic_bass.classify_bass_extension_graph, []
 
     def record(*args, **kwargs):
         snapshot = (kwargs.get("applied_baseline_state") or {}).get("recomposition_snapshot")
@@ -2248,16 +2248,16 @@ def test_apply_proves_the_snapshot_it_persists(monkeypatch, tmp_path):
             proved.append(dict(snapshot))
         return classify(*args, **kwargs)
 
-    monkeypatch.setattr(bass_extension, "classify_bass_extension_graph", record)
+    monkeypatch.setattr(dynamic_bass, "classify_bass_extension_graph", record)
     assert v2apply.handle_v2_apply({"expected_candidate_fingerprint": candidate.fingerprint},
                                    _bg_run_async, lambda: _FakeApplyCam())["status"] == "applied"
-    applied = baseline_profile.load_applied_baseline_profile_state()
+    applied = tune_applied.load_applied_baseline_profile_state()
     assert set(proved[0]) == set(applied["recomposition_snapshot"])
 
 
 @pytest.mark.parametrize("measured", [True, False])
 def test_apply_record_preserves_domain_and_measured_level_evidence(monkeypatch, tmp_path, measured):
-    from jasper.active_speaker.tune import applied as baseline_profile
+    from jasper.active_speaker.tune import applied as tune_applied
     from jasper.sound.settings import saved_sound_layers
 
     topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
@@ -2266,7 +2266,7 @@ def test_apply_record_preserves_domain_and_measured_level_evidence(monkeypatch, 
         candidate = replace(candidate, analysis={"measurement_status": "unmeasured"})
     cam = _FakeApplyCam()
     result = _apply({"expected_candidate_fingerprint": candidate.fingerprint, "candidate": candidate.to_dict()}, _bg_run_async, lambda: cam)
-    applied = baseline_profile.load_applied_baseline_profile_state()
+    applied = tune_applied.load_applied_baseline_profile_state()
     from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
     from jasper.active_speaker.tune.base import candidate_from_applied_profile
     assert applied["recomposition_snapshot"]["domain"] == "full"
@@ -2294,9 +2294,9 @@ def test_apply_does_not_turn_untyped_faults_into_refusals(monkeypatch, tmp_path,
     if phase == "compose":
         monkeypatch.setattr(v2apply, "compile_tuning_graph", fail)
     elif phase == "load":
-        monkeypatch.setattr(v2apply.baseline_apply, "load_composed_graph", failed_load)
+        monkeypatch.setattr(v2apply.apply_load, "load_composed_graph", failed_load)
     else:
-        monkeypatch.setattr(v2apply.baseline_apply, "apply_result", fail)
+        monkeypatch.setattr(v2apply.apply_load, "apply_result", fail)
     with pytest.raises(ValueError) as caught:
         v2apply.handle_v2_apply({"expected_candidate_fingerprint": candidate.fingerprint}, _bg_run_async, _FakeApplyCam)
     assert caught.value is failure
@@ -2327,7 +2327,7 @@ async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_pa
 
     async def execute(*args, **kwargs):
         if restore is None:
-            raise refusal_copy.CrossoverV2Refused("refused", code="measurement_door_volume_not_open")
+            raise refusals.CrossoverV2Refused("refused", code="measurement_door_volume_not_open")
         tuning.isolation = IsolationHold(
             graph=SimpleNamespace(install=AsyncMock(side_effect=RuntimeError("graph install failed"))),
             claim=SimpleNamespace(release=AsyncMock()), volume_door=None,
@@ -2338,9 +2338,9 @@ async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_pa
             pytest.fail("the graph was installed")
 
     monkeypatch.setattr(v2host, "bind_run_door", lambda **kw: (tuning, None, None))
-    monkeypatch.setattr(plan_run, "run_plan", execute)
+    monkeypatch.setattr(runner, "run_plan", execute)
     opened = prepared.open()
-    with pytest.raises((refusal_copy.CrossoverV2Refused, RuntimeError)):
+    with pytest.raises((refusals.CrossoverV2Refused, RuntimeError)):
         await prepared.run_and_consume(opened.pi_session)
     assert v2state.load_v2_state()["execution"]["volume_restore"] == (restore or "not_opened")
     path = Path(store.bundle_dir) / "info.json"

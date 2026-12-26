@@ -76,19 +76,15 @@ def _iter_candidate_paths(root: Path) -> Iterator[Path]:
 
 
 def _bank_root(root: Path | None) -> Path:
-    from jasper.active_speaker.state_paths import sessions_dir  # lazy: import cost — jasper-control loads this module
-
-    return Path(root) if root is not None else sessions_dir()
+    return Path(root) if root is not None else state_paths.sessions_dir()
 
 
 def _candidate_roots(root: Path) -> tuple[Path, ...]:
-    from jasper.active_speaker.state_paths import DEFAULT_SESSIONS_DIR  # lazy: keep discovery imports cheap
-
     campaigns = state_paths.DEFAULT_CAMPAIGN_ROOT.name
     root = Path(root)
     paired = {
-        DEFAULT_SESSIONS_DIR.name: campaigns,
-        campaigns: DEFAULT_SESSIONS_DIR.name,
+        state_paths.DEFAULT_SESSIONS_DIR.name: campaigns,
+        campaigns: state_paths.DEFAULT_SESSIONS_DIR.name,
     }.get(root.name)
     if root == _bank_root(None):
         paired = campaigns

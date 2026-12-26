@@ -18,7 +18,7 @@ from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_ca
 pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 import yaml
 
-from jasper.active_speaker.tune.apply import load as baseline_apply
+from jasper.active_speaker.tune.apply import load as apply_load
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER
 from jasper.active_speaker.graph.proof.verdict import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
@@ -989,11 +989,11 @@ async def active_sound_box(tmp_path, monkeypatch):
 async def test_eq_state_reads_only_the_selected_tune_without_writes(tmp_path, monkeypatch, active_sound_box, artifact):
     import asyncio
     import urllib.request
-    from jasper.active_speaker.tune import applied as baseline_profile, bank as candidate_bank
+    from jasper.active_speaker.tune import applied as tune_applied, bank as tune_bank
     from tests.test_sound_setup import sound_server
 
     _, _, cam, _ = active_sound_box
-    applied = baseline_profile.load_applied_baseline_profile_state()
+    applied = tune_applied.load_applied_baseline_profile_state()
     selected = Path(applied["candidate_artifact_path"])
     if artifact == "missing":
         selected.unlink()
@@ -1005,9 +1005,9 @@ async def test_eq_state_reads_only_the_selected_tune_without_writes(tmp_path, mo
         selected.write_text(json.dumps(raw))
     before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: cam)
-    with mock.patch.object(candidate_bank, "_iter_candidate_paths", side_effect=AssertionError("bank scan")), \
-         mock.patch.object(candidate_bank, "publish_authored_candidate", side_effect=AssertionError("bank write")), \
-         mock.patch.object(candidate_bank, "load_candidate_artifact", wraps=candidate_bank.load_candidate_artifact) as read, \
+    with mock.patch.object(tune_bank, "_iter_candidate_paths", side_effect=AssertionError("bank scan")), \
+         mock.patch.object(tune_bank, "publish_authored_candidate", side_effect=AssertionError("bank write")), \
+         mock.patch.object(tune_bank, "load_candidate_artifact", wraps=tune_bank.load_candidate_artifact) as read, \
          mock.patch("jasper.active_speaker.tune.review.compile_applied_tune", side_effect=AssertionError("page compiled DSP")):
         with sound_server(tmp_path) as base:
             def request():
@@ -1024,7 +1024,7 @@ async def test_eq_state_reads_only_the_selected_tune_without_writes(tmp_path, mo
 
 @pytest.mark.parametrize("sound", [SoundProfile(), SoundProfile(enabled=False, simple_eq=SimpleEq(bass_db=2)), SoundProfile(simple_eq=SimpleEq(bass_db=2))])
 async def test_active_sound_save_and_reconcile_match_the_candidate_compiler(tmp_path, monkeypatch, active_sound_box, sound):
-    from jasper.active_speaker.tune import applied as baseline_profile
+    from jasper.active_speaker.tune import applied as tune_applied
     from jasper.active_speaker.tune.base import candidate_from_applied_profile
     from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
     from jasper.sound.profile import build_sound_filter_slots
@@ -1033,15 +1033,15 @@ async def test_active_sound_save_and_reconcile_match_the_candidate_compiler(tmp_
     )
 
     topology, candidate, cam, config_dir = active_sound_box
-    before = baseline_profile.load_baseline_profile_state()
+    before = tune_applied.load_baseline_profile_state()
     bookkeeping = mock.Mock(side_effect=AssertionError("sound save ran apply bookkeeping"))
-    monkeypatch.setattr(baseline_apply, "persist_applied_baseline_profile", bookkeeping)
+    monkeypatch.setattr(apply_load, "persist_applied_baseline_profile", bookkeeping)
     declaration = load_tuning_declaration(topology)
     save_sound_settings(SoundSettings(headroom_trim_db=3.0))
     profile_path = tmp_path / "sound.json"
-    from jasper.active_speaker.tune import bank as candidate_bank
-    with mock.patch.object(candidate_bank, "_iter_candidate_paths", side_effect=AssertionError("bank scan")), \
-         mock.patch.object(candidate_bank, "load_candidate_artifact", wraps=candidate_bank.load_candidate_artifact) as read:
+    from jasper.active_speaker.tune import bank as tune_bank
+    with mock.patch.object(tune_bank, "_iter_candidate_paths", side_effect=AssertionError("bank scan")), \
+         mock.patch.object(tune_bank, "load_candidate_artifact", wraps=tune_bank.load_candidate_artifact) as read:
         state, target, _ = await load_profile_config(sound, profile_path=profile_path, config_dir=config_dir,
             camilla_factory=lambda: cam, source="sound", persist_profile=True, output_trim_db=3.0)
         read.assert_called_once_with(Path(before["candidate_artifact_path"]))
@@ -1049,14 +1049,14 @@ async def test_active_sound_save_and_reconcile_match_the_candidate_compiler(tmp_
     expected = compile_tuning_graph(declaration, candidate=candidate, preference_filters=build_sound_filter_slots(sound), output_trim_db=3.0)
     assert target.read_text() == expected
     assert not (config_dir / "sound_current.yml").exists()
-    applied = baseline_profile.load_applied_baseline_profile_state()
+    applied = tune_applied.load_applied_baseline_profile_state()
     assert applied["config"]["path"] == str(target)
     assert candidate_from_applied_profile(topology, applied).fingerprint == candidate.fingerprint
     assert len([name for name in yaml.safe_load(expected)["filters"] if name.startswith("sound_")]) == 15
     result = await reconcile_current_dsp(profile_path=profile_path, config_dir=config_dir, camilla_factory=lambda: cam, force=True)
     assert result["status"] == "reconciled"
     assert Path(result["active_config_path"]).read_text() == expected
-    after = baseline_profile.load_baseline_profile_state()
+    after = tune_applied.load_baseline_profile_state()
     assert {key: after[key] for key in before if key not in {"config", "source", "recomposition_snapshot"}} == {
         key: before[key] for key in before if key not in {"config", "source", "recomposition_snapshot"}}
     assert after["config"]["sound_layer"] == {"profile": sound.to_dict(), "output_trim_db": 3.0}
@@ -1084,7 +1084,7 @@ async def test_active_audition_has_its_own_path_and_keeps_the_apply_record(tmp_p
 
 
 async def test_active_neutral_to_touched_edit_updates_in_place(tmp_path, monkeypatch, active_sound_box):
-    from jasper.active_speaker.tune import compile as measurement_emit
+    from jasper.active_speaker.tune import compile as tune_compile
     import hashlib
     from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
     from jasper.active_speaker.tune.apply.preference_eq import load_profile_config
@@ -1092,8 +1092,8 @@ async def test_active_neutral_to_touched_edit_updates_in_place(tmp_path, monkeyp
     _, _, cam, config_dir = active_sound_box
     initial = Path(cam.current_path)
     cam.running = initial.read_text()
-    compiler = mock.Mock(wraps=measurement_emit.compile_tuning_graph)
-    monkeypatch.setattr(measurement_emit, "compile_tuning_graph", compiler)
+    compiler = mock.Mock(wraps=tune_compile.compile_tuning_graph)
+    monkeypatch.setattr(tune_compile, "compile_tuning_graph", compiler)
     kwargs = dict(profile_path=tmp_path / "sound.json", config_dir=config_dir, camilla_factory=lambda: cam,
                   source="sound", persist_profile=True)
     _, target, _ = await load_profile_config(SoundProfile(), **kwargs)
@@ -1117,12 +1117,12 @@ async def test_active_neutral_to_touched_edit_updates_in_place(tmp_path, monkeyp
 @pytest.mark.parametrize("failure", ["compile", "carrier_changed"])
 async def test_active_prepare_failure_in_the_lock_is_recorded(tmp_path, monkeypatch, active_sound_box, failure):
     from jasper.camilla.apply import DspApplyError, last_dsp_apply_state
-    from jasper.active_speaker.tune.apply import carrier as graph_carrier
+    from jasper.active_speaker.tune.apply import carrier as apply_carrier
     from jasper.active_speaker.tune.apply.preference_eq import load_profile_config
 
     _, _, cam, config_dir = active_sound_box
     boundary = "_compile_active_baseline_with_eq" if failure == "compile" else "carrier_for_loaded_config"
-    original = getattr(graph_carrier, boundary)
+    original = getattr(apply_carrier, boundary)
     calls = 0
     def disappear(*args, **kwargs):
         nonlocal calls
@@ -1133,7 +1133,7 @@ async def test_active_prepare_failure_in_the_lock_is_recorded(tmp_path, monkeypa
             from types import SimpleNamespace
             return SimpleNamespace(kind="base_flat", reemit=lambda *a, **k: ReemitResult("", 0))
         return original(*args, **kwargs)
-    monkeypatch.setattr(graph_carrier, boundary, disappear)
+    monkeypatch.setattr(apply_carrier, boundary, disappear)
     with pytest.raises(DspApplyError) as error:
         await load_profile_config(SoundProfile(), profile_path=tmp_path / "sound.json", config_dir=config_dir,
                                   camilla_factory=lambda: cam, source="sound", persist_profile=True)
@@ -1162,15 +1162,15 @@ async def test_active_sound_save_records_the_live_protection(tmp_path, active_so
 
 @pytest.mark.parametrize("missing", ["source", "recomposition_snapshot"])
 async def test_partial_applied_record_refuses_sound_save(tmp_path, monkeypatch, active_sound_box, missing):
-    from jasper.active_speaker.tune import applied as baseline_profile
+    from jasper.active_speaker.tune import applied as tune_applied
     from jasper.camilla.apply import DspApplyError
 
     _, _, cam, config_dir = active_sound_box
-    applied = baseline_profile.load_applied_baseline_profile_state()
+    applied = tune_applied.load_applied_baseline_profile_state()
     partial = {key: value for key, value in applied.items() if key != missing}
-    monkeypatch.setattr(baseline_apply, "load_baseline_profile_state", lambda: partial)
+    monkeypatch.setattr(apply_load, "load_baseline_profile_state", lambda: partial)
     with pytest.raises(DspApplyError) as error:
-        async with baseline_apply.load_composed_graph(Path(cam.current_path).read_text(),
+        async with apply_load.load_composed_graph(Path(cam.current_path).read_text(),
                 source="sound", profile=applied, config_dir=config_dir, record="sound",
                 load_config=cam.set_config_file_path, get_current_config_path=cam.get_config_file_path):
             pytest.fail("Partial applied record was loaded")

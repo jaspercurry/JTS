@@ -17,9 +17,9 @@ pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 
 import yaml as yaml_lib
 
-from jasper.active_speaker.plan import vocabulary as contracts
-from jasper.active_speaker.declaration import commission_preset as commission_wiring
-from jasper.active_speaker.run import analysis_session as crossover_v2_flow
+from jasper.active_speaker.plan import vocabulary
+from jasper.active_speaker.declaration import commission_preset
+from jasper.active_speaker.run import analysis_session
 from jasper.active_speaker.drivers.branch_fit import DriverEvidence, fit_branches
 from jasper.active_speaker.run.analysis_record import analysis_json
 from jasper.active_speaker.drivers.fit import FitVocabulary
@@ -53,8 +53,8 @@ def test_the_way1_stage_one_walk_names_one_role():
 
 
 def test_a_three_role_session_is_still_refused():
-    with pytest.raises(contracts.CrossoverV2FlowError):
-        crossover_v2_flow.CrossoverV2Session(
+    with pytest.raises(vocabulary.CrossoverV2FlowError):
+        analysis_session.CrossoverV2Session(
             session_id="cap_way1_three",
             source_preset=_one_way_preset(),
             roles_bands=_roles_way1() * 3,
@@ -184,7 +184,7 @@ def _way1_ready_to_apply_payload(tmp_path):
         FakeSeams(),
         index_phase_map=_WAY1_INDEX_PHASE_MAP,
         gain_plan_db={"full_range": -11.0},
-        source_preset=commission_wiring.resolve_commission_preset(topology, None),
+        source_preset=commission_preset.resolve_commission_preset(topology, None),
     )
     candidate = _way1_candidate(conductor,
         _way1_measure_analysis(_phase_program(conductor, PHASE_MEASURE))

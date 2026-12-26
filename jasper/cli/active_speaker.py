@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
-from jasper.active_speaker.tune import applied as baseline_profile
+from jasper.active_speaker.tune import applied as tune_applied
 from jasper.active_speaker.tune.apply.reemit import reemit_applied_baseline
 from jasper.active_speaker.tune.bank import CandidateBankRefusal
 from jasper.active_speaker.graph.output_route import resolve_active_playback_device
@@ -208,7 +208,7 @@ def describe_safe_graph_for_refusal(decision: SafeGraphDecision) -> str:
 
 def _cmd_baseline_reemit(args: argparse.Namespace) -> int:
     topology = load_output_topology_strict(args.topology)
-    applied = baseline_profile.load_applied_baseline_profile_state(args.applied_baseline_state)
+    applied = tune_applied.load_applied_baseline_profile_state(args.applied_baseline_state)
     device, source = _baseline_reemit_endpoint(topology, args.endpoint)
     if not device:
         print(

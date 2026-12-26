@@ -23,7 +23,7 @@ from jasper.active_speaker.takes.evidence_store import (
     CommissioningEvidenceStoreError,
     CommissioningEvidenceStoreErrorCode,
 )
-from jasper.active_speaker.takes import curve_records as spatial_records
+from jasper.active_speaker.takes import curve_records
 from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_BASELINE, MEASURE_KIND_CANDIDATE
 from jasper.active_speaker.takes.round_inputs import round_artifact_dir
@@ -173,7 +173,7 @@ async def test_a_measure_takes_fit_inputs_reach_the_bytes_on_disk(real_store):
 
     record_id = await real_store.bank({
         **_take(kind=MEASURE_KIND_CANDIDATE),
-        "curves": spatial_records.analysis_curve_records(analysis, program),
+        "curves": curve_records.analysis_curve_records(analysis, program),
     })
 
     (curve,) = _banked_file(real_store, record_id)["curves"]

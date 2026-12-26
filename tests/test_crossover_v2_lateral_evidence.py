@@ -10,7 +10,7 @@ import pytest
 
 from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.plan.programs import Pose
-from jasper.active_speaker.run import walk as capture_plan
+from jasper.active_speaker.run import walk as run_walk
 from jasper.active_speaker.takes import pose_curve
 from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_MEASURE
 from jasper.audio_measurement.response import evidence_grid
@@ -27,7 +27,7 @@ from tests.crossover_v2_fixtures import (
 )
 
 LATERAL_PROMPTS = tuple(
-    capture_plan.CloudPositionPrompt("pose", pose=Pose(azimuth, 0)) for azimuth in (0, -7, 7, -22, 22, 0)
+    run_walk.CloudPositionPrompt("pose", pose=Pose(azimuth, 0)) for azimuth in (0, -7, 7, -22, 22, 0)
 )
 LATERAL_COUNT = len(LATERAL_PROMPTS)
 FIRST_LATERAL_INDEX = 3
@@ -57,10 +57,10 @@ def test_an_inline_summed_lateral_entry_states_its_bearing():
         ac.AngleStop(Pose(22, 0), ac.REGIME_SUMMED, candidate_id="trial", purpose="speaker"),
     ), candidates=("trial",))
     captures = prepare_plan_captures(request, roles_bands=_roles())
-    (entry,) = capture_plan.build_inline_session_spec(
+    (entry,) = run_walk.build_inline_session_spec(
         [(c.resolved(request).prompt, c.stop.candidate_id) for c in captures],
     )
-    assert entry.screen[capture_plan.POSITION_DEG_KEY] == "22"
+    assert entry.screen[run_walk.POSITION_DEG_KEY] == "22"
 
 
 def test_a_pose_is_analyzed_neutrally_while_the_anchor_is_composed():

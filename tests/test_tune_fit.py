@@ -45,7 +45,7 @@ from jasper.active_speaker.tune.rear_recipe import (
 )
 from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
-from jasper.audio_measurement.geometry import rig as measurement_geometry
+from jasper.audio_measurement.geometry import rig
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.active_speaker.room.limits import admit_boost
 from jasper.cli import tune, tune_document, tune_fit
@@ -396,7 +396,7 @@ def _declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, geometry: Declare
         monkeypatch.setattr(module, "load_output_topology", lambda: topology or cardioid)
     base_is(monkeypatch, _candidate(preset=preset))
     path = tmp_path / "measurement_geometry.json"
-    monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(path))
+    monkeypatch.setattr(rig, "DEFAULT_PATH", str(path))
     if geometry is not None:
         geometry.save(path)
 

@@ -145,7 +145,7 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
   active_speaker/     The speaker tuning engine, one package for each step: declaration,
                         graph, plan, tune, takes, capture, crossover, drivers, bass,
                         rear, room, diagnosis, rounds, run
-  audio_measurement/  The measurement kernel: stimulus, mic, response, geometry, charts
+  audio_measurement/  The measurement kernel: stimulus, mic, response, geometry, charts, program_analysis
   mics/               Mic family profiles, input presence, mute persistence
   xvf/                XVF3800 USB vendor-control interface
   turntable/          USB turntable controller

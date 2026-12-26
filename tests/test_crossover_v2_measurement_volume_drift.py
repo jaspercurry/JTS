@@ -455,9 +455,9 @@ def _drive(
     on_emit: Any = None,
 ) -> list[str]:
     from jasper.camilla import apply as dsp_apply
-    from jasper.active_speaker.tune import compile as measurement_emit
+    from jasper.active_speaker.tune import compile as tune_compile
     from jasper.active_speaker.capture import (
-        admission as program_admission, playback as program_playback,
+        admission as capture_admission, playback as capture_playback,
     )
     from jasper.active_speaker.capture import door
     from jasper.active_speaker.plan.spec import MeasureSpec
@@ -473,13 +473,13 @@ def _drive(
             on_emit()
         return SimpleNamespace(ok=True)
 
-    monkeypatch.setattr(program_playback, "verified_program_aplay", emit)
-    monkeypatch.setattr(measurement_emit, "measurement_graph_evidence", lambda **kw: {})
+    monkeypatch.setattr(capture_playback, "verified_program_aplay", emit)
+    monkeypatch.setattr(tune_compile, "measurement_graph_evidence", lambda **kw: {})
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: _Window(cam))
     monkeypatch.setattr(program_mod, "write_program_wav", lambda path, program: open(path, "wb").close())
     for name in ("readmit_program_from_wav", "readmit_summed_program_from_wav"):
         monkeypatch.setattr(
-            program_admission, name,
+            capture_admission, name,
             lambda *a, **kw: SimpleNamespace(allowed=True, refusals=()),
         )
     monkeypatch.setattr(
@@ -511,7 +511,7 @@ def _drive(
             candidate_id="baseline" if phase == PHASE_VERIFY else "",
             program_phase=phase,
         ), level_db=DECLARED_DB)
-        await program_playback.play_program(
+        await capture_playback.play_program(
             prepared.program, session_volume_plan=plan, **prepared.seams,
         )
 

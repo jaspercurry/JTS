@@ -149,7 +149,7 @@ def _require_one_set_of_numbers(
     safety_profile: Mapping[str, Any], target_id: str, outputs: Mapping[str, str],
 ) -> None:
     """Refuse a role whose outputs would give the session different protection numbers (ADR-0477)."""
-    from jasper.active_speaker.declaration.excitation_limits import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
+    from jasper.active_speaker.declaration.excitation_limits import (  # lazy: test_correction_crossover_v2_conductor_context patches declaration.excitation_limits
         effective_sweep_duration_limit_s, resolve_driver_excitation_ceilings,
     )
     from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections  # lazy: import cost (NumPy)
@@ -176,13 +176,13 @@ def _require_one_set_of_numbers(
 
 def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None) -> V2ConductorContext:
     """Resolve confirmed limits before capture starts, not at play time."""
-    from jasper.active_speaker.declaration.commission_preset import (  # lazy: test_correction_crossover_v2_conductor_context patches commission_wiring
+    from jasper.active_speaker.declaration.commission_preset import (  # lazy: test_correction_crossover_v2_conductor_context patches declaration.commission_preset
         resolve_commission_preset,
     )
     from jasper.active_speaker.declaration.draft import (  # lazy: reader boundary is patched by conductor tests
         load_design_draft,
     )
-    from jasper.active_speaker.declaration.excitation_limits import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
+    from jasper.active_speaker.declaration.excitation_limits import (  # lazy: test_correction_crossover_v2_conductor_context patches declaration.excitation_limits
         effective_sweep_duration_limit_s, resolve_driver_excitation_ceilings, resolve_driver_measurement_band_hz,
     )
     from jasper.output.topology_store import (  # lazy: test_correction_crossover_v2_conductor_context pins the store lookup

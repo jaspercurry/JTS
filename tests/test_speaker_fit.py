@@ -75,7 +75,7 @@ from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_active_speaker_profile import _two_way_preset
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from jasper.active_speaker.tune.bank import find_banked_candidate
-from jasper.active_speaker.tune import base as candidate_parts
+from jasper.active_speaker.tune import base as tune_base
 from jasper.active_speaker.tune.base import baseline_candidate_id, candidate_from_design_draft
 from tests.active_speaker_fixtures import base_is, mono_output_topology, standard_design_draft
 from tests.run_manifest_fixture import manifest_set, own_record, write_manifest
@@ -614,7 +614,7 @@ def test_speaker_fit_reads_the_rounds_candidate_or_applied_profile(speaker_round
         looked_up.append(fingerprint)
         return SimpleNamespace(candidate=MeasuredCrossoverCandidate.from_mapping(stored))
 
-    monkeypatch.setattr(candidate_parts, "find_banked_candidate", find)
+    monkeypatch.setattr(tune_base, "find_banked_candidate", find)
     inputs = round_inputs(root)
     fit, = _fits(inputs, _joined(inputs), prescription_sources(inputs), {})
     assert looked_up == ([] if trial else ["base-fp"])

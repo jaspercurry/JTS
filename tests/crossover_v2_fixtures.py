@@ -10,8 +10,8 @@ from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
 import sys
 import pytest
-from jasper.active_speaker.declaration import commission_preset as commission_wiring
-from jasper.active_speaker.declaration import draft as design_draft
+from jasper.active_speaker.declaration import commission_preset
+from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.declaration import excitation_limits as excitation_safety_plan_mod
 from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
@@ -101,10 +101,10 @@ def _roles_way1() -> list[RoleBand]:
 
 def _one_way_preset() -> ActiveSpeakerPreset:
     """The preset the PRODUCTION resolver answers for a subless passive box."""
-    from jasper.active_speaker.declaration import commission_preset as commission_wiring
+    from jasper.active_speaker.declaration import commission_preset
     from tests.active_speaker_fixtures import mono_output_topology
 
-    return commission_wiring.resolve_commission_preset(
+    return commission_preset.resolve_commission_preset(
         mono_output_topology(mode="full_range_passive"), None,
     )
 
@@ -784,11 +784,11 @@ def _jasper_modules_binding(symbol: str, value: Any):
 
 @pytest.fixture(autouse=True)
 def _production_host_seams(monkeypatch, tmp_path):
-    from jasper.active_speaker.run import preflight_facts as preflight_live
+    from jasper.active_speaker.run import preflight_facts
     from tests.test_preflight import ready_facts
 
     fake_program_baselines(monkeypatch)
-    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
+    monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
     monkeypatch.setattr(v2host, "secrets", SimpleNamespace(
         token_hex=lambda _: "minted_by_this_stage", token_urlsafe=v2host.secrets.token_urlsafe))
     monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", fake_measurement_mic)
@@ -797,22 +797,22 @@ def _production_host_seams(monkeypatch, tmp_path):
     preset = epique_preset()
     _originals = {
         "load_output_topology": output_topology_mod.load_output_topology,
-        "resolve_commission_preset": commission_wiring.resolve_commission_preset,
-        "load_design_draft": design_draft.load_design_draft,
+        "resolve_commission_preset": commission_preset.resolve_commission_preset,
+        "load_design_draft": declaration_draft.load_design_draft,
         "resolve_driver_excitation_ceilings": (
             excitation_safety_plan_mod.resolve_driver_excitation_ceilings
         ),
     }
     _home = {
         "load_output_topology": output_topology_mod,
-        "resolve_commission_preset": commission_wiring,
-        "load_design_draft": design_draft,
+        "resolve_commission_preset": commission_preset,
+        "load_design_draft": declaration_draft,
         "resolve_driver_excitation_ceilings": excitation_safety_plan_mod,
     }
     monkeypatch.setattr(output_topology_mod, "load_output_topology", lambda *a, **k: _topology())
-    monkeypatch.setattr(commission_wiring, "resolve_commission_preset", lambda topo, preview: preset)
+    monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
     monkeypatch.setattr(
-        design_draft, "load_design_draft",
+        declaration_draft, "load_design_draft",
         lambda **kw: {"driver_safety_profile": {
             "targets": [
                 {

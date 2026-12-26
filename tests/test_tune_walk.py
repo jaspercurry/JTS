@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.declaration import draft as design_draft
+from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.run import wizard_client as wc
 from jasper.active_speaker.tune.review import compile_commissioning_profile
 from jasper.active_speaker.takes.bundle import mark_state, open_bundle
@@ -270,8 +270,8 @@ def test_a_speaker_with_no_driver_profile_is_led_to_the_page_that_sets_it(tmp_pa
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
     base = _status(capsys)["base"]["id"]
-    read = design_draft.load_design_draft
-    monkeypatch.setattr(design_draft, "load_design_draft",
+    read = declaration_draft.load_design_draft
+    monkeypatch.setattr(declaration_draft, "load_design_draft",
                         lambda *args, **kwargs: {**read(*args, **kwargs), "driver_safety_profile": None})
 
     assert tune.main(["plan", "--program", "branches/express", "--candidates", base]) == 1

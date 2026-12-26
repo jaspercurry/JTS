@@ -46,9 +46,9 @@ from jasper.active_speaker.takes.round_inputs import (
 from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle  # noqa: F401
-from jasper.active_speaker.run import stops as angle_capture
-from jasper.active_speaker.plan import programs as measurement_programs
-from jasper.active_speaker.diagnosis import view_catalog as round_view_artifacts
+from jasper.active_speaker.run import stops
+from jasper.active_speaker.plan import programs
+from jasper.active_speaker.diagnosis import view_catalog
 from jasper.active_speaker.diagnosis.view_catalog import bookkeeping_views
 
 from jasper.active_speaker.rounds.bank import (
@@ -215,7 +215,7 @@ def test_a_round_its_bookkeeping_refuses_leaves_no_half_built_round(tmp_path):
     session_dir = _live_session(tmp_path)
     write_manifest(session_dir, program="close/woofer")
 
-    with pytest.raises(measurement_programs.UnknownPresetError):
+    with pytest.raises(programs.UnknownPresetError):
         bank_round_beside(session_dir, campaign_root=tmp_path / "campaigns")
 
     assert not any((tmp_path / "campaigns").iterdir())
@@ -268,7 +268,7 @@ def test_bookkeeping_unavailable_does_not_fail_the_bank(tmp_path, monkeypatch, v
     session = _live_session(tmp_path)
     artifacts, _ = round_artifact_dir(session)
     (artifacts / RUN_MANIFEST_FILENAME).write_text(json.dumps({"preset": "room/seat", "run_id": session.name}))
-    monkeypatch.setattr(round_view_artifacts, "bookkeeping_views", lambda program, **kwargs: ((view, False, False),))
+    monkeypatch.setattr(view_catalog, "bookkeeping_views", lambda program, **kwargs: ((view, False, False),))
     banked = bank_round_beside(session, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping)
     assert banked.provenance["views"] == [{"view": view, "status": "unavailable", "reason": reason}]
 
@@ -336,7 +336,7 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
         session, _, _, bank = request.getfixturevalue("summed_capture_bundle")
         for group in groups:
             records = []
-            for index, pose in enumerate(measurement_programs.preset("rear/seat").poses):
+            for index, pose in enumerate(programs.preset("rear/seat").poses):
                 record_id = asyncio.run(bank(
                     f"{group['set_id']}-{index}", candidate=group["capture_basis"]["candidate_id"],
                     phase="lateral", measurement_purpose="rear", gating_applied=False,
@@ -382,8 +382,8 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
 def test_the_in_room_round_files_the_room_and_the_bass_view_from_one_seat_set(tmp_path, request):
     """The in-room round's base plays with bass and room cleared, and its bank files the room view
     and the bass view from that one seat set, so the round counts for both programs (ADR-0429)."""
-    plan = angle_capture.request_for_preset(measurement_programs.run_preset("room/seat"))
-    cleared, = {angle_capture.played_layers(stop) for stop in plan.stops}
+    plan = stops.request_for_preset(programs.run_preset("room/seat"))
+    cleared, = {stops.played_layers(stop) for stop in plan.stops}
     assert set(cleared) == {"bass_extension", "room_correction"}
     session, _, _, bank = request.getfixturevalue("summed_capture_bundle")
     records = []
@@ -823,19 +823,19 @@ def test_candidates_reads_every_pose_and_window_of_a_banked_trial(request, tmp_p
 def test_finish_round_banks_packet_or_records_save_failure(tmp_path, monkeypatch, failure):
     """A bank that fails, on the disk or on evidence that refuses by code, is
     logged and handed back, never raised (#5737 C1b)."""
-    from jasper.active_speaker.rounds import bank as round_bank
+    from jasper.active_speaker.rounds import bank as rounds_bank
 
     def bank(*args, **kwargs):
         if failure is not None:
             raise failure
-        return round_bank.BankedRound(tmp_path, {})
-    monkeypatch.setattr(round_bank, "bank_round", bank)
+        return rounds_bank.BankedRound(tmp_path, {})
+    monkeypatch.setattr(rounds_bank, "bank_round", bank)
     manifest = tmp_path / "evidence/v1/artifacts/crossover_v2/run" / RUN_MANIFEST_FILENAME
     manifest.parent.mkdir(parents=True)
     manifest.write_text(json.dumps({"status": "complete", "sets": []}))
     logged = Mock()
-    monkeypatch.setattr(round_bank, "log_event", logged)
-    banked, error = round_bank.finish_round(tmp_path)
+    monkeypatch.setattr(rounds_bank, "log_event", logged)
+    banked, error = rounds_bank.finish_round(tmp_path)
     assert (banked is None, error) == (failure is not None, failure)
     if banked:
         assert banked.path == tmp_path

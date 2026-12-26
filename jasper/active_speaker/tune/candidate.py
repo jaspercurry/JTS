@@ -301,7 +301,7 @@ class MeasuredCrossoverCandidate:
     when it is not empty.
 
     ``linearization`` entries come in two shapes: a FITTED role (``drivers.fit.LinearizationFit.to_dict``) and a
-    COMPOSED role (``filters`` only, from ``candidate_parts.compose_candidate``), so a reader must treat a fit-quality
+    COMPOSED role (``filters`` only, from ``rounds.prescription.compose.compose_candidate``), so a reader must treat a fit-quality
     key as OPTIONAL.
 
     ``exclusion_evidence`` is ``{"trusted_floor_hz"}``: the floor below which the speaker sections' gated woofer

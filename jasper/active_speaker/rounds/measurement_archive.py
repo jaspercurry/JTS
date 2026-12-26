@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.rounds.measurement_document import frequency_run_from_documents
-from jasper.active_speaker.takes import bundle as bundles
+from jasper.active_speaker.takes import bundle as takes_bundle
 from jasper.active_speaker.takes.banked_analysis import banked_document
 from jasper.active_speaker.takes.index import Measurement, has_banked_take, measurement_documents
 from jasper.audio_measurement.charts.frequency_view import FrequencyRun
@@ -36,7 +36,7 @@ class ArchivedMeasurement:
 
 def list_measurements(sessions_dir: Path) -> tuple[ArchivedMeasurement, ...]:
     runs = []
-    for entry in bundles.list_bundles(sessions_dir):
+    for entry in takes_bundle.list_bundles(sessions_dir):
         run_id = str(entry.get("session_id") or "")
         bundle_dir = Path(str(entry.get("bundle_dir") or ""))
         if not run_id or not has_banked_take(bundle_dir):

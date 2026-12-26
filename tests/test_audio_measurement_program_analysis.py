@@ -4165,7 +4165,7 @@ def test_alignment_snr_uses_the_shared_sweep_band(monkeypatch):
 
 @pytest.mark.parametrize("bins", [4097, 262145])
 def test_summed_fit_sliced_comparator_matches_full_axis(bins):
-    from jasper.audio_measurement.response import magnitude as analysis
+    from jasper.audio_measurement.response import magnitude as response_magnitude
     freqs = np.linspace(0, SR / 2, bins)
     W = np.ones(bins, dtype=complex)
     T = .45 * np.exp(.02j * (freqs / FC_HZ) ** 2)
@@ -4174,7 +4174,7 @@ def test_summed_fit_sliced_comparator_matches_full_axis(bins):
     score = summed_fit_comparator(W, T, reference, (1200, 5000), 0)
     predicted = 20 * np.log10(abs(predicted_branch_sum(W, T, 0, 0, 1, freqs_hz=freqs, residual_delay_us=125)))
     band = (freqs >= 1200) & (freqs <= 5000)
-    error = (analysis.smooth_fractional_octave(freqs, measured, 6) - analysis.smooth_fractional_octave(freqs, predicted, 6))[band]
+    error = (response_magnitude.smooth_fractional_octave(freqs, measured, 6) - response_magnitude.smooth_fractional_octave(freqs, predicted, 6))[band]
     assert score(1, 125) == pytest.approx(np.std(error), rel=0, abs=1e-9)
 
 

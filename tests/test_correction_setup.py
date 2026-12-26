@@ -486,8 +486,8 @@ def test_status_outside_a_live_capture_reads_the_timing_fresh(monkeypatch, tmp_p
 
 def test_a_status_poll_names_the_applied_tune_and_compiles_no_graph(monkeypatch, tmp_path):
     """The open page asks every 5 s (#6674)."""
-    from jasper.active_speaker.tune import compile as measurement_emit
-    from jasper.active_speaker.tune.apply import status as setup_status
+    from jasper.active_speaker.tune import compile as tune_compile
+    from jasper.active_speaker.tune.apply import status as apply_status
     from jasper.active_speaker.declaration.draft import load_design_draft
     from jasper.web import correction_crossover_flow as flow
     from tests.apply_fixtures import prepare_candidate
@@ -498,9 +498,9 @@ def test_a_status_poll_names_the_applied_tune_and_compiles_no_graph(monkeypatch,
     applied = prepare_candidate(_run6_measured_candidate(preset), topology, tmp_path / "applied.yml",
                                 design_draft=load_design_draft(topology=topology))
     (tmp_path / "baseline_profile.json").write_text(json.dumps({**applied, "status": "applied"}))
-    monkeypatch.setattr(setup_status, "active_config_path_from_statefile", lambda: str(tmp_path / "applied.yml"))
+    monkeypatch.setattr(apply_status, "active_config_path_from_statefile", lambda: str(tmp_path / "applied.yml"))
     compiled = []
-    monkeypatch.setattr(measurement_emit, "compile_tuning_graph", lambda *_args, **_kwargs: compiled.append(1) or "")
+    monkeypatch.setattr(tune_compile, "compile_tuning_graph", lambda *_args, **_kwargs: compiled.append(1) or "")
 
     envelope, _ = flow.handle_envelope(capture=_capture(monkeypatch, None))
 
@@ -938,16 +938,16 @@ def test_e2e_correction_posts_require_csrf():
 @pytest.mark.parametrize("code", [None, "unknown_refusal", "measure_box_not_ready"])
 @pytest.mark.parametrize("explicit", [False, True])
 def test_refusal_envelope_preserves_codes_and_classifies_at_most_once(code, explicit, monkeypatch):
-    from jasper.active_speaker.capture import failures as program_failure  # lazy: numpy import cost
+    from jasper.active_speaker.capture import failures  # lazy: numpy import cost
 
     classified = []
-    classify = program_failure.classify_program_failure
+    classify = failures.classify_program_failure
 
     def once(exc):
         classified.append(exc)
         return classify(exc)
 
-    monkeypatch.setattr(program_failure, "classify_program_failure", once)
+    monkeypatch.setattr(failures, "classify_program_failure", once)
     exc = ValueError("request")
     if code is not None:
         exc.code = code

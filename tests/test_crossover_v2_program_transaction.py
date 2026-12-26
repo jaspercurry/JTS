@@ -506,7 +506,7 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
     from types import SimpleNamespace
 
     from jasper.active_speaker.capture import (
-        admission as program_admission, playback as program_playback,
+        admission as capture_admission, playback as capture_playback,
     )
     from jasper.active_speaker.capture.wiring import bind_program_composer
     from jasper.audio_measurement.stimulus.program import build_verify_program
@@ -566,9 +566,9 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
         return SimpleNamespace(allowed=True)
 
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lock)
-    monkeypatch.setattr(program_playback, "verified_program_aplay", play)
-    monkeypatch.setattr(program_admission, "readmit_program_from_wav", readmit)
-    monkeypatch.setattr(program_admission, "readmit_summed_program_from_wav", readmit_summed)
+    monkeypatch.setattr(capture_playback, "verified_program_aplay", play)
+    monkeypatch.setattr(capture_admission, "readmit_program_from_wav", readmit)
+    monkeypatch.setattr(capture_admission, "readmit_summed_program_from_wav", readmit_summed)
     compose = bind_program_composer(
         program_for_spec=lambda spec, level: (
             _measure_program(-20) if scope == "drivers"
@@ -589,11 +589,11 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
     assert paths == [f"crossover_v2/same-pose/{phase}_{ordinal:02d}_program.wav" for ordinal in range(2)]
     assert len(list((tmp_path / "crossover_v2/same-pose").glob("*_program.wav"))) == 2
     assert all((tmp_path / relative).is_file() for relative in paths)
-    await program_playback.play_program(first.program, session_volume_plan=_Plan(), **first.seams)
+    await capture_playback.play_program(first.program, session_volume_plan=_Plan(), **first.seams)
     assert events == ["lock", "prove", "before_play", "play"]
     live.text = "devices:\n  samplerate: 44100\nfilters: {}\npipeline: []\n"
     with pytest.raises(ProgramPlaybackError):
-        await program_playback.play_program(second.program, session_volume_plan=_Plan(), **second.seams)
+        await capture_playback.play_program(second.program, session_volume_plan=_Plan(), **second.seams)
     assert events.count("play") == 1
 
 

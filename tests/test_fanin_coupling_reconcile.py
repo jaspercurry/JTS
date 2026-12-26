@@ -29,7 +29,7 @@ from jasper.route.coupling import CAMILLA_PARKED_DETAIL, SPEAKER_PARKED_REFUSAL,
 from jasper.route.fanin_env_actions import _write_env_actions
 from jasper.route.ring_readiness import ring_edge_width_ready
 from jasper.route.settings import RuntimeEnvAction
-from jasper.active_speaker.tune.apply import preference_eq as runtime
+from jasper.active_speaker.tune.apply import preference_eq
 from jasper.sound.profile import SoundProfile, save_profile
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import event_fields, event_records
@@ -219,14 +219,14 @@ def test_a_camilla_down_reconcile_never_satisfies_the_camilla_step(build, force,
     _config, config_dir, _statefile = build(tmp_path, monkeypatch)
     profile_path = tmp_path / "sound_profile.json"
     save_profile(SoundProfile(), profile_path)
-    real_reconcile, payloads = runtime.reconcile_current_dsp, []
+    real_reconcile, payloads = preference_eq.reconcile_current_dsp, []
 
     async def over_the_box(**kwargs):
         payloads.append(await real_reconcile(
             profile_path=profile_path, config_dir=config_dir, camilla_factory=_DownCamilla, **kwargs))
         return payloads[0]
 
-    monkeypatch.setattr(runtime, "reconcile_current_dsp", over_the_box)
+    monkeypatch.setattr(preference_eq, "reconcile_current_dsp", over_the_box)
     ok, detail = coupling._reconcile_camilla(reason="t", force=force)
 
     assert payloads[0]["transport"] == "statefile"
@@ -267,7 +267,7 @@ def test_the_camilla_step_accepts_a_load_or_the_parked_pick(
             raise answer
         return answer
 
-    monkeypatch.setattr(runtime, "reconcile_current_dsp", answers)
+    monkeypatch.setattr(preference_eq, "reconcile_current_dsp", answers)
     ok, detail = coupling._reconcile_camilla(reason="t", force=force)
 
     assert (ok, accepted[1] in detail) == (accepted[0], True), detail

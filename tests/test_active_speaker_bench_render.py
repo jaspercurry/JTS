@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 import yaml
 
-from jasper.active_speaker.diagnosis.replay import bass as bass_replay, render
+from jasper.active_speaker.diagnosis.replay import bass as replay_bass, render
 from jasper.active_speaker.diagnosis.replay.levels import replay_graph, replay_levels
 from jasper.platform.json_fields import sha256_file
 from jasper.bass_extension.dynamic_graph import apply_dynamic_bass_graph
@@ -113,8 +113,8 @@ def test_bass_replay_derives_only_the_requested_comparisons(tmp_path, monkeypatc
         calls.append((yaml.safe_load(path.read_text()), faders))
         return {'output': str(out / 'output.f64le')}
 
-    monkeypatch.setattr(bass_replay, 'replay_graph', replay)
-    result = bass_replay.replay_bass(graph, tmp_path / 'tone.wav', tmp_path / 'replay',
+    monkeypatch.setattr(replay_bass, 'replay_graph', replay)
+    result = replay_bass.replay_bass(graph, tmp_path / 'tone.wav', tmp_path / 'replay',
         main_db=-16, descriptor=descriptor.payload(), channels=(0, 2), preset=preset)
     assert calls[0][0] == base
     assert calls[-1][0] == source
@@ -123,7 +123,7 @@ def test_bass_replay_derives_only_the_requested_comparisons(tmp_path, monkeypatc
     assert result['bass_attribution']['channels'] == [0, 2]
     assert yaml.safe_load(graph.read_text()) == source
     with pytest.raises(ValueError):
-        bass_replay.replay_bass(graph, tmp_path / 'tone.wav', tmp_path / 'replay',
+        replay_bass.replay_bass(graph, tmp_path / 'tone.wav', tmp_path / 'replay',
             main_db=-16, descriptor=descriptor.payload(), channels=(1, 3))
     assert len(calls) == 3
 
@@ -141,7 +141,7 @@ def test_bass_replay_cli_passes_the_optional_preset(tmp_path, monkeypatch, with_
         calls.append(kwargs)
         return {"output": str(tmp_path / "output.f64le")}
 
-    monkeypatch.setattr(bass_replay, "replay_bass", replay)
+    monkeypatch.setattr(replay_bass, "replay_bass", replay)
     parser = argparse.ArgumentParser()
     dsp_replay.add_parser(parser.add_subparsers(dest="command"))
     args = parser.parse_args([
@@ -169,7 +169,7 @@ def test_bass_levels_attribute_output_changes_and_reject_unmatched_evidence(tmp_
     manifest = manifests.pop('delivered')
     manifest['bass_attribution'] = {'stages': manifests, 'channels': [0], 'descriptor': {}, 'scope': 'net output'}
     raw = tmp_path / 'output.f64le'
-    result = bass_replay.bass_replay_levels(manifest, raw, (0, 1))
+    result = replay_bass.bass_replay_levels(manifest, raw, (0, 1))
     band = next(b for b in result['channels'][0]['bands'] if b['band_hz'] == [50., 63.])
     assert [band[key] for key in ('full_boost_gain_db', 'compressor_output_change_db', 'delivered_gain_db')] == [9, -7, 2]
     assert result['channels'][0]['bass_owner'] is True
@@ -177,11 +177,11 @@ def test_bass_levels_attribute_output_changes_and_reject_unmatched_evidence(tmp_
     assert all(b['delivered_gain_db'] is None for b in result['channels'][1]['bands'])
     manifests['baseline']['main_db'] = -30
     with pytest.raises(ValueError):
-        bass_replay.bass_replay_levels(manifest, raw, (0, 1))
+        replay_bass.bass_replay_levels(manifest, raw, (0, 1))
     manifests['baseline']['main_db'] = -16
     (tmp_path / 'full_boost' / 'output.f64le').write_bytes(b'changed')
     with pytest.raises(ValueError):
-        bass_replay.bass_replay_levels(manifest, raw, (0, 1))
+        replay_bass.bass_replay_levels(manifest, raw, (0, 1))
 
 
 def _stub_subprocess_run(

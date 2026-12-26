@@ -44,8 +44,8 @@ from jasper.active_speaker.takes.round_inputs import (
     DESIGN_DRAFT_FILENAME, ROUND_PACKET_SCHEMA, contract_sources, default_out,
     prescription_sources, read_run_manifest, RoundViewsError, round_inputs,
 )
-from jasper.active_speaker.tune import bank as candidate_bank, base as candidate_parts
-from jasper.active_speaker.graph import headroom as program_headroom
+from jasper.active_speaker.tune import bank as tune_bank, base as tune_base
+from jasper.active_speaker.graph import headroom
 from jasper.active_speaker.graph.emit.filters import ProgramHeadroomExhausted
 from jasper.active_speaker.graph.emit.gates import _assert_tweeter_crossover_honours_declared_floor
 from jasper.active_speaker.tune.candidate import compile_candidate_config
@@ -672,12 +672,12 @@ def test_the_layers_the_bass_contract_calls_uncharged_leave_the_charge_unmoved()
     block = prescription_contracts(programs=("bass",))["bass"]["shared_headroom"]
     named = [getattr(importlib.import_module(module), name) for module, _, name in
              (block[field].rpartition(".") for field in ("charge_function", "bass_reserve_function"))]
-    assert named == [program_headroom.charge_db, dynamic.dynamic_bass_gain_reserve_db]
+    assert named == [headroom.charge_db, dynamic.dynamic_bass_gain_reserve_db]
     assert "bass_extension" in set(block["uncharged_layers"]) - set(block["charged_layers"])
     candidate = _candidate(linearization={"woofer": {"filters": [
         {"biquad_type": "Peaking", "freq": 100.0, "q": 1.0, "gain": 4.0}]}})
     boosted = replace(candidate, bass_extension=_descriptor().payload())
-    assert candidate_parts.program_charge_db(boosted) == candidate_parts.program_charge_db(candidate) > 0.0
+    assert tune_base.program_charge_db(boosted) == tune_base.program_charge_db(candidate) > 0.0
 
 
 def test_bass_contract_reads_the_saved_packet(round_bank, bass_packet, capsys):
@@ -871,7 +871,7 @@ def test_a_one_way_trim_nets_the_boost_it_follows(trim_db, charge_db):
     graph = yaml.safe_load(compile_candidate_config(candidate, playback_device="null"))
     row = prescription_contracts(candidate=candidate.to_dict())["speaker"]["driver"]["bounds"]["boost_headroom"]["full_range"]
     assert (-graph["filters"]["active_baseline_headroom"]["parameters"]["gain"], row["program_headroom_spent_db"],
-            candidate_parts.program_charge_db(candidate)) == pytest.approx((charge_db,) * 3, abs=1e-4)
+            tune_base.program_charge_db(candidate)) == pytest.approx((charge_db,) * 3, abs=1e-4)
 
 
 def test_an_exhausted_base_spends_the_charge_the_emitter_refused():
@@ -902,7 +902,7 @@ def test_a_round_without_a_candidate_charges_no_base_and_never_touches_the_bank(
     def touched(*args, **kwargs):
         raise AssertionError("the candidate bank was touched")
 
-    for module in (candidate_bank, candidate_parts):
+    for module in (tune_bank, tune_base):
         for name in ("find_banked_candidate", "load_applied_candidate", "publish_authored_candidate"):
             monkeypatch.setattr(module, name, touched)
     assert banked_evidence(round_inputs(bank))[EVIDENCE_KEY] is not None
@@ -921,10 +921,10 @@ def test_a_base_the_emitter_refuses_names_its_code_and_the_packet_still_builds(r
     assert banked_evidence(round_inputs(bank))[EVIDENCE_KEY] is not None
     rows = prescription_contracts(candidate=candidate.to_dict())["speaker"]["driver"]["bounds"]["boost_headroom"]
     assert {role: (row["program_headroom_spent_db"], row["reason"]) for role, row in rows.items()} == {
-        role: (None, candidate_parts.COMPOSITION_INVALID) for role in ("woofer", "tweeter")}
+        role: (None, tune_base.COMPOSITION_INVALID) for role in ("woofer", "tweeter")}
     with pytest.raises(RoundViewsError) as refused:
         _fit_vocabularies(candidate, {"woofer": {}})
-    assert refused.value.code == candidate_parts.COMPOSITION_INVALID
+    assert refused.value.code == tune_base.COMPOSITION_INVALID
 
 
 def test_rear_contract_bounds_equal_the_rear_calibration_constants():

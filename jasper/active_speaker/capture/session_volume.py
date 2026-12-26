@@ -460,8 +460,8 @@ class SessionVolumePlan:
         """Prove this session's measurement volume for ONE stimulus. It reads and never writes.
 
         Returns the proven fader reading, or ``None`` when this plan owns no volume to hold: whether a program may play
-        is :meth:`assert_ready`'s question. Raises :class:`~jasper.active_speaker.capture.fader_hold.MeasurementFaderDrift` when
-        the fader is not at the declared level.
+        is :meth:`assert_ready`'s question. Raises
+        :class:`~jasper.active_speaker.capture.fader_hold.MeasurementFaderDrift` when the fader is not at the declared level.
 
         **Under the restore lock**, so a hold does not judge the fader while a drain moves it.
         """

@@ -562,7 +562,7 @@ def graph_at_active_ring_endpoint(
     graphs = [graph]
     capture_device = RING_CAPTURE_DEVICE
     if graph.devices.get("playback_type") == "File":
-        from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path  # lazy: cycle through playback_route
+        from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path  # lazy: import cost
 
         if (
             graph.devices.get("capture_device") != RING_CAPTURE_DEVICE

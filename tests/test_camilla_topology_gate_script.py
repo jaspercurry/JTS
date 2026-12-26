@@ -252,7 +252,7 @@ def test_a_real_failed_convergence_refuses_the_real_gate(
         _empty_topology,
         _unassigned_passive_mono,
     )
-    from jasper.active_speaker.tune.apply import converge as runtime_convergence
+    from jasper.active_speaker.tune.apply import converge as apply_converge
 
     # Redirects only where the generated PARKED graph lands.
     monkeypatch.setattr(
@@ -262,13 +262,13 @@ def test_a_real_failed_convergence_refuses_the_real_gate(
     gate = _Gate(tmp_path)
     gate.env["JASPER_CAMILLA_STATEFILE"] = str(paths["statefile_path"])
 
-    proved = runtime_convergence.converge_boot_statefile(
+    proved = apply_converge.converge_boot_statefile(
         topology=_empty_topology(), write_statefile=True, **paths
     )
     assert proved.ok is True
     assert gate.run().returncode == ALLOW
 
-    refused = runtime_convergence.converge_boot_statefile(
+    refused = apply_converge.converge_boot_statefile(
         topology=_unassigned_passive_mono(), write_statefile=True, **paths
     )
     assert refused.ok is False
@@ -278,7 +278,7 @@ def test_a_real_failed_convergence_refuses_the_real_gate(
     monkeypatch.setenv("JASPER_CAMILLA_TOPOLOGY_GATE_STATE", str(gate.record))
     assert gate_state.snapshot()["refused"] is True
 
-    assert runtime_convergence.converge_boot_statefile(
+    assert apply_converge.converge_boot_statefile(
         topology=_empty_topology(), write_statefile=True, **paths
     ).ok is True
     assert gate.run().returncode == ALLOW

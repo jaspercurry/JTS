@@ -9,7 +9,7 @@ import ast
 from pathlib import Path
 from typing import get_args
 
-from jasper.active_speaker.diagnosis import feature_verdicts as feature_classification
+from jasper.active_speaker.diagnosis import feature_verdicts
 from jasper.audio_measurement.response import snr_policy
 from jasper.audio_measurement.response.quality_model import TRUST_UNAVAILABLE, TrustLevel
 _REPO = Path(__file__).resolve().parent.parent
@@ -85,10 +85,10 @@ def test_an_unknown_confidence_is_kept_verbatim() -> None:
     wrote the artifact, and repairing it would erase that."""
     banked = {
         "hz": 1037.0,
-        "classification": feature_classification.DEFECT_BOOSTABLE,
+        "classification": feature_verdicts.DEFECT_BOOSTABLE,
         "confidence": "extremely-confident",
     }
-    verdict = feature_classification.read_feature_verdicts([banked])[0]
+    verdict = feature_verdicts.read_feature_verdicts([banked])[0]
     assert verdict.confidence == "extremely-confident"
 
 

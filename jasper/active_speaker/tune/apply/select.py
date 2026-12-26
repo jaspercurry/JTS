@@ -136,7 +136,7 @@ def build_parked_muted_graph(
     verdict, so no caller can persist parked bytes that were not proved safe.
     """
 
-    from jasper.active_speaker.graph.emit.parked import (  # lazy: test_active_speaker_runtime_contract patches camilla_yaml
+    from jasper.active_speaker.graph.emit.parked import (  # lazy: test_active_speaker_runtime_contract patches graph.emit.parked
         emit_active_speaker_parked_config,
     )
 
@@ -473,7 +473,7 @@ def _materialise_parked_muted_config(
 
     import tempfile
 
-    from jasper.camilla.apply import (  # lazy: test_active_speaker_runtime_contract patches dsp_apply.validate_camilla_config
+    from jasper.camilla.apply import (  # lazy: test_active_speaker_runtime_contract patches camilla.apply.validate_camilla_config
         validate_camilla_config,
     )
 

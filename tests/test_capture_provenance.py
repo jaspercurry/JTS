@@ -397,7 +397,7 @@ def _drive_one_capture(
     """Run the shared session, composer and analyzer with hardware stand-ins."""
     from jasper.camilla import apply as dsp_apply
     from jasper.active_speaker.capture import (
-        admission as program_admission, playback as program_playback,
+        admission as capture_admission, playback as capture_playback,
     )
     from jasper.active_speaker.capture import door
     from jasper.active_speaker.capture.wiring import bind_engine_seams
@@ -440,13 +440,13 @@ def _drive_one_capture(
     graph, records = Graph(), FakeRecords()
     monkeypatch.setattr(door, "bind_measurement_graph", lambda *a, **kw: graph)
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: _FakeWindow(cam))
-    monkeypatch.setattr(program_playback, "verified_program_aplay", emit)
+    monkeypatch.setattr(capture_playback, "verified_program_aplay", emit)
     from dataclasses import replace
-    from jasper.active_speaker.tune import bank as candidate_bank
+    from jasper.active_speaker.tune import bank as tune_bank
     from tests.test_active_speaker_measured_crossover_candidate import _candidate
 
     candidate = replace(_candidate(), bass_extension=bass_extension or {})
-    monkeypatch.setattr(candidate_bank, "find_banked_candidate", lambda *_: SimpleNamespace(candidate=candidate))
+    monkeypatch.setattr(tune_bank, "find_banked_candidate", lambda *_: SimpleNamespace(candidate=candidate))
     def readmit(*args, **kwargs):
         if scope != "drivers":
             assert kwargs["graph_evidence"] == {
@@ -455,7 +455,7 @@ def _drive_one_capture(
             }
         return SimpleNamespace(allowed=True)
     for name in ("readmit_program_from_wav", "readmit_summed_program_from_wav"):
-        monkeypatch.setattr(program_admission, name, readmit)
+        monkeypatch.setattr(capture_admission, name, readmit)
     v2volume.set_volume_plan_for_tests(plan)
     recorder = CaptureProvenanceRecorder()
     production = v2evidence.bind_production_play(

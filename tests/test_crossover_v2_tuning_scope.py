@@ -35,7 +35,7 @@ from jasper.active_speaker.crossover.summed_alignment import reference_from_grap
 from jasper.active_speaker.capture.standing_graph import tuning_scope_fingerprint
 from jasper.active_speaker.tune.base import candidate_from_applied_profile
 from jasper.active_speaker.run import stops as ac
-from jasper.active_speaker.tune import base as candidate_parts
+from jasper.active_speaker.tune import base as tune_base
 from jasper.active_speaker.plan import programs as mp
 from jasper.active_speaker.tune.bank import (
     CandidateBankRefusal, find_banked_candidate, load_candidate_artifact,
@@ -397,14 +397,14 @@ def test_trial_plays_composed_layers_independent_of_the_applied_profile(tuning_p
 
 @pytest.mark.parametrize("scope", sorted(CANDIDATE_SCOPES))
 def test_an_unprovable_composed_graph_refuses_before_play(tuning_profile, monkeypatch, scope):
-    from jasper.active_speaker.tune import compile as measurement_emit
+    from jasper.active_speaker.tune import compile as tune_compile
 
     candidate = replace(_room_candidate(tuning_profile), bass_extension=BASS_EXTENSION)
     graph = yaml.safe_load(compile_tuning_graph(tuning_profile, candidate=candidate))
     for entry in graph["filters"].values():
         if "Highpass" in entry.get("parameters", {}).get("type", ""):
             entry["parameters"]["type"] = entry["parameters"]["type"].replace("Highpass", "Lowpass")
-    monkeypatch.setattr(measurement_emit, "compile_candidate_config", lambda *a, **kw: yaml.safe_dump(graph))
+    monkeypatch.setattr(tune_compile, "compile_candidate_config", lambda *a, **kw: yaml.safe_dump(graph))
     with pytest.raises(MeasuredCrossoverCandidateError) as exc:
         compile_tuning_graph(tuning_profile, scope=scope, candidate=candidate,
                              branch_channels=tuning_profile.role_channels
@@ -463,15 +463,15 @@ def test_program_base_is_banked_and_reopens_by_its_fingerprint(tuning_profile, t
 def test_an_authored_file_that_no_longer_loads_is_rewritten(tuning_profile, monkeypatch):
     topology = tuning_profile.topology
     draft = standard_design_draft(topology)
-    candidate = candidate_parts.candidate_from_design_draft(topology, draft)
+    candidate = tune_base.candidate_from_design_draft(topology, draft)
     path = publish_authored_candidate(candidate).path
     path.write_text(json.dumps({**candidate.to_dict(), "linearization_outcome": ""}))
     assert load_candidate_artifact(path) is None
-    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
-    monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: None)
+    monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(tune_base, "load_applied_baseline_profile_state", lambda: None)
     monkeypatch.setattr("jasper.active_speaker.tune.base.load_design_draft", lambda **kw: draft)
 
-    assert candidate_parts.baseline_candidate_id() == candidate.fingerprint
+    assert tune_base.baseline_candidate_id() == candidate.fingerprint
     reopened = load_candidate_artifact(path)
     assert reopened is not None and reopened.fingerprint == candidate.fingerprint
 
@@ -486,9 +486,9 @@ def test_an_authored_file_that_no_longer_loads_is_rewritten(tuning_profile, monk
 def test_baseline_open_refuses_by_registry_code(monkeypatch, fault):
     def broken():
         raise fault
-    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", broken)
+    monkeypatch.setattr(tune_base, "load_output_topology_strict", broken)
     with pytest.raises(MeasurementGraphRefused) as refused:
-        candidate_parts.baseline_candidate_id()
+        tune_base.baseline_candidate_id()
     assert refused.value.code == "measurement_baseline_unavailable"
     assert refused.value.code in REASON_REGISTRY
 

@@ -325,7 +325,7 @@ def test_figures_band_and_gradient_reason_are_independent(tmp_path, capsys, monk
         {"type": "BiquadCombo", "parameters": {"type": kind, "freq": hz, "order": 2}}
         for kind, hz in zip(("ButterworthHighpass", "ButterworthLowpass"), declared or ())
     ]
-    monkeypatch.setattr(rear_preview.rear_evidence, "confident_arrival_gap_s", lambda gap: None)
+    monkeypatch.setattr(rear_preview.pair_evidence, "confident_arrival_gap_s", lambda gap: None)
     preview = _preview(tmp_path, capsys, {"rear_calibration": section}, root)["preview"]
     for row in preview["positions"].values():
         assert row["figures_band_hz"] == (row["band_hz"] if declared is None else expected)
@@ -392,7 +392,7 @@ def test_compare_delta_is_broadband(pose, key):
 
 @pytest.fixture
 def compare_evidence(tmp_path, monkeypatch):
-    from jasper.active_speaker.tune import applied as baseline_profile
+    from jasper.active_speaker.tune import applied as tune_applied
     from jasper.active_speaker.rear import compare as rear_compare
     from jasper.active_speaker import state_paths
     from jasper.active_speaker.rear import pair_round as readers
@@ -406,8 +406,8 @@ def compare_evidence(tmp_path, monkeypatch):
     section = full_band_rear_document({"inverted": True}, {"muted": True})
     applied = {"candidate_fingerprint": "later-tune", "applied_at": "2026-09-21T12:00:00Z",
                "recomposition_snapshot": {"rear_calibration": section}}
-    load = baseline_profile.load_applied_baseline_profile_state
-    monkeypatch.setattr(baseline_profile, "load_applied_baseline_profile_state", lambda path=None: applied if path is None else load(path))
+    load = tune_applied.load_applied_baseline_profile_state
+    monkeypatch.setattr(tune_applied, "load_applied_baseline_profile_state", lambda path=None: applied if path is None else load(path))
     monkeypatch.setattr(state_paths, "DEFAULT_CAMPAIGN_ROOT", root.parent)
     monkeypatch.setattr(rear_compare, "_levels", {})
     rear_compare._build_sha.cache_clear()
@@ -492,12 +492,12 @@ def test_compare_level_bounds(compare_evidence, monkeypatch, delta, trim, louder
 def test_compare_cache_invalidates_for_each_identity_field(compare_evidence, monkeypatch, identity_field, fresh):
     import os
     from unittest.mock import Mock
-    from jasper.active_speaker.takes import bundle as bundles
+    from jasper.active_speaker.takes import bundle as takes_bundle
     from jasper.active_speaker.rear import compare as rear_compare
 
     build = compare_evidence[0].parents[1] / "build.txt"
     build.write_text("JASPER_GIT_SHA=build-a\n")
-    monkeypatch.setattr(bundles, "_BUILD_MANIFEST_PATH", build)
+    monkeypatch.setattr(takes_bundle, "_BUILD_MANIFEST_PATH", build)
     preview = Mock(return_value={})
     delta = Mock(return_value=None)
     monkeypatch.setattr(rear_preview, "preview_rear_section", preview)
