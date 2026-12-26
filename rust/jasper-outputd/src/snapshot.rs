@@ -5,7 +5,7 @@
 use super::{frames_to_ms, rate_per_hour, unpack_optional_u64, OutputdState};
 use crate::config::{
     ContentSource, CHIP_REF_BUFFER_FRAMES, CHIP_REF_PERIOD_FRAMES, CHIP_REF_SAMPLE_RATE,
-    CONTENT_FORMAT, DEFAULT_DAC_CONTENT_RING_PATH,
+    CONTENT_FORMAT, DAC_PCM, DEFAULT_DAC_CONTENT_RING_PATH,
 };
 use jasper_daemon::json::{event_age_ms, round_to};
 use jasper_pcm::SAMPLE_RATE;
@@ -141,7 +141,7 @@ impl OutputdState {
         let delay_frames = self.dac_delay_frames();
         let xrun_count = self.dac_xrun_count.load(Ordering::Relaxed);
         json!({
-            "pcm": self.dac_pcm,
+            "pcm": DAC_PCM,
             // The declaration, until outputd opens an edge of its own: this
             // socket binds before the sink opens.
             "format": self

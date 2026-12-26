@@ -154,11 +154,11 @@ nonnegative_int_or_empty() {
 # The live line goes out before the conf import and parse, so neither can cost
 # it. Heredoc, not a module: install.sh installs this script before the package.
 queue_depths() {
-    local python="${JASPER_STATUS_PYTHON:-}"
-    if [[ -z "$python" && -x /opt/jasper/.venv/bin/python ]]; then
+    local python=python3
+    if [[ -x /opt/jasper/.venv/bin/python ]]; then
         python=/opt/jasper/.venv/bin/python
     fi
-    "${python:-python3}" - "$FANIN_STATUS_SOCKET" "$OUTPUTD_STATUS_SOCKET" \
+    "$python" - "$FANIN_STATUS_SOCKET" "$OUTPUTD_STATUS_SOCKET" \
         "$RING_ALSA_CONF" <<'PY' 2>/dev/null || true
 import sys
 

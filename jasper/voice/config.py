@@ -30,7 +30,6 @@ from jasper.tools.location_state import (
 )
 from ..mics.xvf3800 import CHIP_AEC_ENABLED_ENV
 from ..chip_aec.health import AlignmentHealth
-from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from jasper.voice.assistant_loudness import (
     DEFAULT_PROFILE_PATH as DEFAULT_ASSISTANT_LOUDNESS_PROFILE_PATH,
 )
@@ -227,10 +226,6 @@ def _parse_tts_env() -> dict[str, Any]:
             "JASPER_ASSISTANT_LOUDNESS_AUTO_SEED",
             False,
         ),
-        # Apple dongle drain measured ~60–85 ms; leave a small margin.
-        tts_drain_tail_sec=_env_float(
-            "JASPER_TTS_DRAIN_TAIL_SEC", 0.085,
-        ),
         # Silero default is 0.5; raise toward 0.7 for bleed false-triggers,
         # lower for missed interrupts. Used only when provider barge-in is
         # enabled; see jasper.voice.provider_state.read_barge_in_enabled.
@@ -289,7 +284,7 @@ def _parse_usage_env() -> dict[str, Any]:
     )
 
 
-def _parse_spotify_env(hostname: str) -> dict[str, Any]:
+def _parse_spotify_env() -> dict[str, Any]:
     return dict(
         spotify_client_id=_env("SPOTIFY_CLIENT_ID"),
         # Manual mode uses http://127.0.0.1:8888/callback, Spotify's loopback exception.
@@ -299,35 +294,16 @@ def _parse_spotify_env(hostname: str) -> dict[str, Any]:
         spotify_device_name=_speaker_runtime_name(),
         # See jasper.local_sources.spotify_accounts for the household-account registry shape.
         spotify_accounts_path=registry_path(),
-        # Override for a reverse proxy with a different hostname or path.
-        spotify_setup_url=_env(
-            "JASPER_SPOTIFY_SETUP_URL", f"http://{hostname}/spotify"
-        ),
     )
 
 
-def _parse_google_env(hostname: str) -> dict[str, Any]:
+def _parse_google_env() -> dict[str, Any]:
     return dict(
         # One OAuth client serves all household members; tokens stay per account.
         google_client_id=_env("GOOGLE_CLIENT_ID"),
         google_client_secret=_env("GOOGLE_CLIENT_SECRET"),
         google_redirect_uri=resolved_google_redirect_uri(),
         google_accounts_path=google_registry_path(),
-        google_setup_url=_env(
-            "JASPER_GOOGLE_SETUP_URL", f"http://{hostname}/assistant/google/",
-        ),
-    )
-
-
-def _parse_local_services_env(hostname: str) -> dict[str, Any]:
-    return dict(
-        # Cues use this hostname when directing users to a wake-blocking failure.
-        management_url=_env(
-            "JASPER_MANAGEMENT_URL", f"http://{hostname}",
-        ),
-        sounds_dir=_env(
-            "JASPER_SOUNDS_DIR", SOUNDS_DIR,
-        ),
     )
 
 
@@ -348,21 +324,11 @@ def _parse_volume_env() -> dict[str, Any]:
     )
 
 
-def _parse_control_env(
-    mic_mute_persistence: ModuleType, peering_config: ModuleType,
-) -> dict[str, Any]:
+def _parse_control_env(mic_mute_persistence: ModuleType) -> dict[str, Any]:
     return dict(
         # Restore at WakeLoop init so a restart cannot silently unmute.
         mic_mute_state_path=mic_mute_persistence.DEFAULT_PATH,
-        # Systemd creates /run/jasper as RuntimeDirectory with mode 0750.
-        voice_control_socket=_env(
-            "JASPER_VOICE_CONTROL_SOCKET", VOICE_CONTROL_SOCKET_PATH,
-        ),
         peering_enabled=env_bool("JASPER_PEERING", False),
-        # jasper-control owns the server and its RuntimeDirectory.
-        peering_uds_socket=_env(
-            "JASPER_PEERING_UDS", peering_config.PEERING_UDS_PATH,
-        ),
     )
 
 
@@ -445,7 +411,6 @@ class Config:
     tts_socket: str
     assistant_loudness_profile_path: str
     assistant_loudness_auto_seed: bool
-    tts_drain_tail_sec: float
     vad_barge_in_threshold: float
 
     camilla_host: str
@@ -472,16 +437,11 @@ class Config:
     spotify_redirect_uri: str
     spotify_device_name: str
     spotify_accounts_path: str
-    spotify_setup_url: str
 
     google_client_id: str
     google_client_secret: str = field(repr=False)
     google_redirect_uri: str
     google_accounts_path: str
-    google_setup_url: str
-
-    # Cue templates take the hostname from this URL.
-    management_url: str
 
     sounds_dir: str
 
@@ -503,21 +463,13 @@ class Config:
 
     mic_mute_state_path: str
 
-    voice_control_socket: str
-
     # See jasper.peering. A change needs a jasper-voice restart, which the
     # wizard performs.
     peering_enabled: bool
-    peering_uds_socket: str
-
-    # `gemini-2.5-flash-preview-tts` returned `FinishReason.OTHER` with empty
-    # content for ~60 % of calls in production, so it must not be the default.
-    gemini_tts_model: str
 
     @classmethod
     def from_env(cls) -> "Config":
         from jasper.mics import mute_persistence  # lazy: keep config imports light
-        from ..peering import config as peering_config  # lazy: keep config imports light
 
         # No default: an empty value means first-time setup hasn't happened
         # yet, not a silent "use gemini" fallback.
@@ -539,11 +491,10 @@ class Config:
         gemini_key = _env("GEMINI_API_KEY")
         openai_key = _env("OPENAI_API_KEY")
         grok_key = _env("XAI_API_KEY")
-        hostname = resolve_hostname()
         weather_lat, weather_lon, weather_name = _weather_defaults()
         return _validate(cls(
             voice_provider=provider,
-            hostname=hostname,
+            hostname=resolve_hostname(),
             **_parse_provider_env(gemini_key, openai_key, grok_key),
             **_parse_wake_input_env(),
             **_parse_tts_env(),
@@ -553,19 +504,16 @@ class Config:
             librespot_state_path=_env(
                 "JASPER_LIBRESPOT_STATE", DEFAULT_LIBRESPOT_STATE,
             ),
-            **_parse_spotify_env(hostname),
-            **_parse_google_env(hostname),
-            **_parse_local_services_env(hostname),
-            gemini_tts_model=_env(
-                "JASPER_GEMINI_TTS_MODEL", "gemini-3.1-flash-tts-preview",
-            ),
+            **_parse_spotify_env(),
+            **_parse_google_env(),
+            sounds_dir=_env("JASPER_SOUNDS_DIR", SOUNDS_DIR),
             weather_default_lat=weather_lat,
             weather_default_lon=weather_lon,
             weather_default_display_name=weather_name,
             weather_units=_env(WEATHER_UNITS_ENV, "celsius"),
             **_parse_home_assistant_env(),
             **_parse_volume_env(),
-            **_parse_control_env(mute_persistence, peering_config),
+            **_parse_control_env(mute_persistence),
         ))
 
     @property

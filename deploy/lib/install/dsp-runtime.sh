@@ -36,10 +36,9 @@ deadline = time.monotonic() + 3.0
 while True:
     try:
         status = read_status_socket(OUTPUTD_STATUS_SOCKET, timeout=0.5)
-        backend, pcm = status.get("backend"), (status.get("dac") or {}).get("pcm")
-        if (backend, pcm) == ("alsa", "outputd_dac"):
+        if status.get("backend") == "alsa":
             sys.exit(0)
-        problem = f"backend={backend!r} dac.pcm={pcm!r}"
+        problem = f"backend={status.get('backend')!r}"
     except (OSError, ValueError) as e:
         problem = str(e)
     if time.monotonic() >= deadline:

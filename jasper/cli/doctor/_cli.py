@@ -26,7 +26,6 @@ from jasper.platform.env_load import (
     bounded_env_int,
     load_env_files as _load_env_files,
 )
-from ...identity.reader import resolve_hostname
 from jasper.identity.install_profile import (
     BUILD_MANIFEST_FILE,
     is_streambox_install_profile,
@@ -233,7 +232,6 @@ def _local_audio_config_from_env() -> SimpleNamespace:
     """Cfg surface for a box without a voice brain: a streambox needs no voice provider and a
     full box may have none yet. Carries only the attributes the retained checks read.
     """
-    hostname = resolve_hostname()
     spotify_client_id = os.environ.get("SPOTIFY_CLIENT_ID", "")
     return SimpleNamespace(
         usage_db=os.environ.get("JASPER_USAGE_DB", DEFAULT_USAGE_DB),
@@ -249,10 +247,6 @@ def _local_audio_config_from_env() -> SimpleNamespace:
         spotify_redirect_uri=resolved_spotify_redirect_uri(),
         spotify_device_name=_speaker_runtime_name(),
         spotify_accounts_path=registry_path(),
-        spotify_setup_url=os.environ.get(
-            "JASPER_SPOTIFY_SETUP_URL",
-            f"http://{hostname}/spotify",
-        ),
         spotify_enabled=bool(spotify_client_id),
     )
 

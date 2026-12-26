@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import logging
 import os
-import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
 from ..config import Config, VoiceProviderNotConfigured
+from jasper.identity.reader import resolve_hostname
 from jasper.platform.env_load import load_env_files
 from jasper.platform.log_event import log_event
 from .generator import (
@@ -59,14 +59,11 @@ def build_provider_tts_backend(
         return None, ""
     voice = cfg.provider_setting(provider, "voice")
     generator_cls = resolve(entry.tts_generator)
-    tts_model = getattr(cfg, entry.tts_model_setting) if entry.tts_model_setting else ""
-    model = {"model": tts_model} if tts_model else {}
     backend: TTSBackend = generator_cls(
         api_key=api_key,
         voice=voice,
         max_attempts=attempts,
         retry_backoff_sec=backoff,
-        **model,
     )
     return backend, voice
 
@@ -118,7 +115,6 @@ def build_env_cue_manager(
         cfg = Config.from_env()
         backend, voice = build_cue_tts_backend(cfg)
         sounds_dir = cfg.sounds_dir
-        management_url = cfg.management_url
     except VoiceProviderNotConfigured as e:
         warn(
             "no TTS provider configured; cue audio is a local chime, not "
@@ -130,9 +126,6 @@ def build_env_cue_manager(
         sounds_dir = os.environ.get(
             "JASPER_SOUNDS_DIR", SOUNDS_DIR,
         )
-        management_url = os.environ.get(
-            "JASPER_MANAGEMENT_URL", "http://jts.local",
-        )
     except RuntimeError as e:
         warn(f"TTS backend disabled ({e})", err=type(e).__name__)
         backend = None
@@ -140,13 +133,9 @@ def build_env_cue_manager(
         sounds_dir = os.environ.get(
             "JASPER_SOUNDS_DIR", SOUNDS_DIR,
         )
-        management_url = os.environ.get(
-            "JASPER_MANAGEMENT_URL", "http://jts.local",
-        )
-    hostname = urllib.parse.urlparse(management_url).hostname or "this speaker"
     return AudioCueManager(
         sounds_dir=sounds_dir,
-        hostname=hostname,
+        hostname=resolve_hostname(),
         voice=voice,
         backend=backend,
         tts_playout=tts_playout,

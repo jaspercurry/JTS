@@ -130,7 +130,6 @@ def wake_loop_for_tests(
             mic_device="udp:9876",
             mic_mute_state_path="/tmp/jasper-voice-daemon-test-mute.env",
             peering_enabled=False,
-            peering_uds_socket="/tmp/jasper-peering-test.sock",
             response_stall_timeout_sec=120.0,
             vad_barge_in_threshold=0.5,
             voice_provider="test",

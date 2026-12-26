@@ -52,7 +52,6 @@ RuntimeDirectoryMode=0750
 
 EnvironmentFile=/etc/jasper/jasper.env
 Environment="JASPER_OUTPUTD_BACKEND=alsa"
-Environment="JASPER_OUTPUTD_DAC_PCM=outputd_dac"
 # No JASPER_OUTPUTD_DAC_BUFFER_FRAMES here: its default is in
 # rust/jasper-outputd/src/config.rs, the bottom layer of jasper.route.plan.
 Environment="JASPER_OUTPUTD_CONTROL_SOCKET=/run/jasper-outputd/control.sock"

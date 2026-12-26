@@ -157,9 +157,8 @@ class AudioCueManager:
         self._hostname = hostname
         self._voice = voice
         self._backend = backend
-        # The backend's actual synthesis model, so a JASPER_GEMINI_TTS_MODEL
-        # flip invalidates baked WAVs. With backend None, `play()`'s
-        # any-cached-version fallback keeps cues audible.
+        # With backend None, `play()`'s any-cached-version fallback keeps cues
+        # audible.
         self._model = backend_model(backend)
         self._tts = tts_playout
         self._outcome_counts: dict[str, int] = {outcome: 0 for outcome in _OUTCOMES}

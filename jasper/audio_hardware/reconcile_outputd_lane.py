@@ -160,10 +160,7 @@ def _apply_single_runtime_env(run: Pass) -> bool:
         # The lane-cap probe itself failed: transient, the next pass converges,
         # so NOT the permanent dac_no_active_lane.
         graph_status = "lane_probe_failed"
-    actions: list[EnvAction] = [
-        ("JASPER_OUTPUTD_BACKEND", "alsa"),
-        ("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
-    ]
+    actions: list[EnvAction] = [("JASPER_OUTPUTD_BACKEND", "alsa")]
     format_actions, dac_format = dac_format_actions_for_recognized(
         run, run.output_dac_id
     )
@@ -217,7 +214,6 @@ def _apply_parked_runtime_env(run: Pass) -> bool:
         run.outputd_env_target,
         [
             ("JASPER_OUTPUTD_BACKEND", "fake"),
-            ("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
             # Explicit empty, not omitted: a hot-swap to an unrecognized card
             # must not leave a stale format.
             ("JASPER_OUTPUTD_DAC_FORMAT", ""),

@@ -81,7 +81,6 @@ def test_outputd_unit_runtime_and_exec_paths():
     assert OUTPUTD_TTS_SOCKET_ENV not in unit
     for expected in [
         'Environment="JASPER_OUTPUTD_BACKEND=alsa"',
-        'Environment="JASPER_OUTPUTD_DAC_PCM=outputd_dac"',
         'Environment="JASPER_OUTPUTD_CONTROL_SOCKET=/run/jasper-outputd/control.sock"',
     ]:
         assert expected in unit

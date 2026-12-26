@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Optional
+from jasper.identity.reader import speaker_url
 from jasper.local_sources.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
 from ...bluetooth.rfkill import read_bluetooth_rfkill_state
 from ...voice.config import Config
@@ -478,7 +479,7 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
     if not cfg.spotify_enabled or not registry.accounts:
         return CheckResult(
             label, "skipped",
-            f"not configured — visit {cfg.spotify_setup_url} to link an account",
+            f"not configured — visit {speaker_url('/spotify/')} to link an account",
             reason=REASON_SPOTIFY_NOT_CONFIGURED,
         )
     unlinked = _unlinked_spotify_accounts(registry)
@@ -486,7 +487,7 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
         return CheckResult(
             label, "warn",
             f"no saved token for {', '.join(unlinked)}, so Spotify cannot play "
-            f"for them. Visit {cfg.spotify_setup_url} and link again.",
+            f"for them. Visit {speaker_url('/spotify/')} and link again.",
             reason=REASON_SPOTIFY_NO_TOKENS,
         )
     return CheckResult(
@@ -544,7 +545,7 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
             label, "warn",
             f"could not build Spotify clients: {exception_detail(e)}. "
             f"This usually means no accounts have OAuth tokens — visit "
-            f"{cfg.spotify_setup_url} to link an account.",
+            f"{speaker_url('/spotify/')} to link an account.",
             reason=REASON_SPOTIFY_CLIENT_BUILD_FAILED,
         )
     unlinked = _unlinked_spotify_accounts(accounts)
@@ -561,7 +562,7 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
         login_problem = CheckResult(
             label, "warn",
             f"the saved Spotify login of {', '.join(relink)} no longer works. "
-            f"Visit {cfg.spotify_setup_url} and link again.",
+            f"Visit {speaker_url('/spotify/')} and link again.",
             reason=REASON_SPOTIFY_RELINK_NEEDED,
         )
     elif unchecked:

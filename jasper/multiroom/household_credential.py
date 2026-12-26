@@ -23,9 +23,7 @@ from jasper.platform.atomic_io import atomic_write_text
 # Mode 0640 group jasper (NOT 0600): jasper-web mints this file and jasper-control
 # adopts, clears and verifies it, so each must read what the other wrote. Both run with
 # Group=jasper, and atomic_write_text gives the file its parent directory's group.
-SECRET_FILE = os.environ.get(
-    "JASPER_HOUSEHOLD_SECRET_FILE", "/var/lib/jasper/household_secret"
-)
+SECRET_FILE = "/var/lib/jasper/household_secret"
 _MODE = 0o640
 
 

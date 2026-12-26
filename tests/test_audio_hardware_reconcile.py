@@ -513,7 +513,7 @@ hw:CARD=sndrpimerusamp,DEV=0
 def _lane(dac_format: str, **changed: str) -> dict[str, str]:
     """outputd's env by key, without the JASPER_OUTPUTD_ prefix."""
     return {
-        "BACKEND": "alsa", "DAC_PCM": "outputd_dac", "DAC_FORMAT": dac_format,
+        "BACKEND": "alsa", "DAC_FORMAT": dac_format,
         "ACTIVE_CHANNELS": "", "ACTIVE_LANE": "", "RING_ACTIVE_ENDPOINT": "",
         "SHM_RING_PATH": "/dev/shm/jts-ring/content.ring", "DAC_BUFFER_FRAMES": "256",
     } | changed
@@ -978,11 +978,7 @@ def test_a_candidate_refused_after_convergence_keeps_the_preliminary_env(
 
     assert result.returncode == 78, result.stderr
     assert len(seen) == 2, seen
-    _assert_states(
-        _outputd_env(tmp_path),
-        "JASPER_OUTPUTD_BACKEND=alsa",
-        "JASPER_OUTPUTD_DAC_PCM=outputd_dac",
-    )
+    _assert_states(_outputd_env(tmp_path), "JASPER_OUTPUTD_BACKEND=alsa")
     refusal = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_graph")[-1]
     assert refusal["reason"] == "post_convergence_outputd_env_rejected"
     assert refusal["action"] == "preserve_preliminary_env"

@@ -13,6 +13,7 @@ use jasper_pcm::hw::{is_xrun_errno, prepare_hw_params, BufferSize, HwRequest};
 
 use crate::config::{
     Config, CHIP_REF_BUFFER_FRAMES, CHIP_REF_PERIOD_FRAMES, CHIP_REF_SAMPLE_RATE, CONTENT_FORMAT,
+    DAC_PCM,
 };
 use crate::types::{narrow_period, narrow_period_i24_le, SampleFormat};
 use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
@@ -74,7 +75,6 @@ pub struct IoCounters {
 
 pub struct AlsaBackend {
     dac: PCM,
-    pub dac_pcm: String,
     pub dac_negotiated: NegotiatedPcm,
     counters: IoCounters,
     /// JASPER_OUTPUTD_ACTIVE_CHANNELS sets the lane width; reference/chip-ref stays stereo.
@@ -105,13 +105,13 @@ fn final_sink_startup<T>(result: Result<T>) -> Result<T> {
 impl AlsaBackend {
     pub fn new(config: &Config) -> Result<Self> {
         let dac = final_sink_startup(
-            PCM::new(&config.dac_pcm, Direction::Playback, false)
-                .with_context(|| format!("opening outputd DAC PCM {}", config.dac_pcm)),
+            PCM::new(DAC_PCM, Direction::Playback, false)
+                .with_context(|| format!("opening outputd DAC PCM {DAC_PCM}")),
         )?;
         let dac_negotiated = final_sink_startup(
             configure_pcm(PcmConfig {
                 role: "dac",
-                pcm_name: &config.dac_pcm,
+                pcm_name: DAC_PCM,
                 pcm: &dac,
                 sample_rate: SAMPLE_RATE,
                 period_frames: config.period_frames,
@@ -121,7 +121,7 @@ impl AlsaBackend {
                 buffer_frames: config.dac_buffer_frames,
                 manual_start: true,
             })
-            .with_context(|| format!("configuring outputd DAC PCM {}", config.dac_pcm)),
+            .with_context(|| format!("configuring outputd DAC PCM {DAC_PCM}")),
         )?;
 
         // `format=` is the DAC edge, `content_format=` the ring's wire. Operators and
@@ -129,7 +129,7 @@ impl AlsaBackend {
         log::info!(
             "event=outputd.alsa.opened content_source=shm_ring content_format={} dac_pcm={} channels={} dac_channels={} sample_rate={} dac_period_frames={} dac_buffer_frames={} format={}",
             CONTENT_FORMAT.as_str(),
-            config.dac_pcm,
+            DAC_PCM,
             config.content_channels,
             dac_negotiated.channels,
             dac_negotiated.sample_rate,
@@ -140,7 +140,6 @@ impl AlsaBackend {
 
         Ok(Self {
             dac,
-            dac_pcm: config.dac_pcm.clone(),
             dac_negotiated,
             counters: IoCounters::default(),
             content_channels: config.content_channels,
@@ -203,7 +202,7 @@ impl AlsaBackend {
                 write_dac_frames(
                     &io,
                     &self.dac,
-                    &self.dac_pcm,
+                    DAC_PCM,
                     &self.dac_narrow_buf,
                     channels,
                     &mut self.counters.dac_xrun_count,
@@ -221,7 +220,7 @@ impl AlsaBackend {
                 write_dac_frames(
                     &io,
                     &self.dac,
-                    &self.dac_pcm,
+                    DAC_PCM,
                     &self.dac_pack_buf,
                     channels * jasper_pcm::I24_LE_BYTES_PER_SAMPLE,
                     &mut self.counters.dac_xrun_count,
@@ -235,7 +234,7 @@ impl AlsaBackend {
                 write_dac_frames(
                     &io,
                     &self.dac,
-                    &self.dac_pcm,
+                    DAC_PCM,
                     samples,
                     channels,
                     &mut self.counters.dac_xrun_count,

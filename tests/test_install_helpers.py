@@ -3070,6 +3070,7 @@ def test_retire_leftovers_removes_only_listed_paths_and_is_idempotent(tmp_path):
         "JASPER_OUTPUTD_SINK=single_alsa\n"
         "JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring\n"
         "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n"
+        "JASPER_OUTPUTD_DAC_PCM=outputd_dac\n"
         "JASPER_OUTPUTD_DAC_FORMAT=S24_LE\n"
     )
     result = run_bash(

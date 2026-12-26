@@ -494,7 +494,6 @@ def test_a_box_with_no_voice_provider_still_reports_its_audio_path(main, monkeyp
 def test_the_streambox_config_comes_from_the_environment_alone(monkeypatch):
     for name in ("JASPER_VOICE_PROVIDER", "SPOTIFY_CLIENT_ID"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("JASPER_HOSTNAME", "jts4.local")
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS4")
     monkeypatch.setenv("JASPER_USAGE_DB", "/tmp/jasper-streambox-usage.db")
 
@@ -502,5 +501,4 @@ def test_the_streambox_config_comes_from_the_environment_alone(monkeypatch):
 
     assert (cfg.usage_db, cfg.camilla_host, cfg.camilla_port) == (
         "/tmp/jasper-streambox-usage.db", "127.0.0.1", 1234)
-    assert (cfg.spotify_enabled, cfg.spotify_device_name, cfg.spotify_setup_url) == (
-        False, "JTS4", "http://jts4.local/spotify")
+    assert (cfg.spotify_enabled, cfg.spotify_device_name) == (False, "JTS4")

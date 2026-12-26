@@ -92,18 +92,13 @@ def test_require_outputd_ready_is_owned_by_the_shared_core_graph_tail():
     )
 
 
-@pytest.mark.parametrize(
-    ("backend", "pcm", "ready"),
-    [("alsa", "outputd_dac", True), ("null", "outputd_dac", False), ("alsa", "null", False)],
-)
-def test_the_probe_reads_the_dac_edge_and_makes_no_content_lane_claim(
-    tmp_path, backend, pcm, ready
-):
+@pytest.mark.parametrize(("backend", "ready"), [("alsa", True), ("null", False)])
+def test_the_probe_reads_the_dac_edge_and_makes_no_content_lane_claim(tmp_path, backend, ready):
     daemon = tmp_path / "jasper-outputd"
     daemon.write_text("#!/bin/sh\n", encoding="utf-8")
     daemon.chmod(0o755)
     # The content lane belongs to the doctor (#2285).
-    reply = {"backend": backend, "dac": {"pcm": pcm}, "content": {"pcm": "unattached"}}
+    reply = {"backend": backend, "content": {"pcm": "unattached"}}
     with JsonStatusSocket(reply) as socket_path:
         python = tmp_path / "python"
         python.write_text(

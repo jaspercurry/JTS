@@ -428,6 +428,11 @@ async def _torn_down_mid_hold(
              "turn_lost": True, "event_reason": "connection_lost"},
             "internal_error", 0, None, id="lost_before_input_ended",
         ),
+        pytest.param(
+            {"chunks": 0, "input_ended": False, "user_speech": True,
+             "turn_lost": True, "event_reason": "connection_lost"},
+            "internal_error", 1, None, id="lost_before_any_answer",
+        ),
         # A press proves intent, and nothing scores the frames of a button turn: a deaf press
         # is what the cue is for.
         pytest.param(
