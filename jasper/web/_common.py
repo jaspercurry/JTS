@@ -59,7 +59,6 @@ import contextlib
 import functools
 import html
 import http
-import json
 import logging
 import os
 import re
@@ -77,7 +76,7 @@ from ..control.service_restart import (
 )
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
 from jasper.platform.atomic_io import locked_transform_env_file
-from jasper.platform.http_json import JsonBodyError, read_json_object
+from jasper.platform.http_json import JsonBodyError, Refused, answer_json, read_json_object
 from jasper.platform.log_event import log_event
 from ..grouping import config as grouping_config, effective_role
 from jasper.platform.secret_redaction import redact_secrets
@@ -486,9 +485,6 @@ def reject_csrf(handler: BaseHTTPRequestHandler) -> None:
 
 
 # A JSON route's answer: the body, or the body and a status that is not 200.
-JsonAnswer = dict[str, Any] | tuple[dict[str, Any], int]
-
-
 @dataclass(frozen=True)
 class Flash:
     """A form route's answer: a 303 to `to`, which shows `text` as a banner.
@@ -498,20 +494,6 @@ class Flash:
     tone: FlashTone = "ok"
     to: str = "./"
     restart: RestartOutcome | None = None
-
-
-class Refused(Exception):
-    """A route stops here. `to` and `render` are for a form route: where the
-    danger banner shows, or the page's own render function bound to the
-    submitted values (`send_rejected_form`)."""
-
-    def __init__(
-        self, message: str, status: int = http.HTTPStatus.BAD_REQUEST, code: str = "",
-        *, to: str = "./", render: Callable[..., bytes] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.message, self.status, self.code = message, status, code
-        self.to, self.render = to, render
 
 
 # Cap on the provider/OS text a failure flash quotes: the whole message is
@@ -682,23 +664,18 @@ def _route_for(
 
 
 def _answer(handler: Any, route: RouteFn) -> None:
-    try:
+    def run(handler: Any) -> Any:
         answer = route(handler)
-    except Refused as exc:
-        answer = {"error": exc.message}, exc.status
-        if exc.code:
-            answer[0]["code"] = exc.code
-    if isinstance(answer, Flash):
+        if not isinstance(answer, Flash):
+            return answer
         text, tone = answer.text, answer.tone
         if answer.restart is not None:
             text += RESTART_CLAUSE[answer.restart]
             if answer.restart is RestartOutcome.REFUSED:
                 tone = "danger"
         send_see_other(handler, answer.to, flash=text, tone=tone)
-    elif isinstance(answer, tuple):
-        send_json_response(handler, answer[0], status=answer[1])
-    elif answer is not None:
-        send_json_response(handler, answer)
+        return None
+    answer_json(handler, run)
 
 
 def dispatch_get(
@@ -873,24 +850,3 @@ def mask_secret(value: str) -> str:
 
 def api_key_token_is_valid(value: str) -> bool:
     return bool(_API_KEY_TOKEN_RE.fullmatch(value))
-
-
-def send_proxy_json(
-    handler: BaseHTTPRequestHandler, body: bytes, *, status: int = 200,
-) -> None:
-    handler.send_response(status)
-    handler.send_header("Content-Type", "application/json")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.send_header("Cache-Control", "no-store")
-    handler.end_headers()
-    handler.wfile.write(body)
-
-
-def send_json_response(
-    handler: BaseHTTPRequestHandler,
-    payload: Any,
-    *,
-    status: int = 200,
-) -> None:
-    body = json.dumps(payload).encode("utf-8")
-    send_proxy_json(handler, body, status=status)

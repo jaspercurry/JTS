@@ -23,7 +23,6 @@ import pytest
 from jasper.accessories import status as accessory_status
 from jasper.cli import doctor as doctor_mod
 from jasper.cli.doctor import _harness as doctor_harness
-from jasper.control import server as srv_mod
 from jasper.control import service_restart, state_aggregate
 from jasper.control.handlers import peering
 from jasper.control.handlers import system as system_routes
@@ -445,7 +444,7 @@ async def test_state_outputd_section_drops_the_chip_ref_write_ring():
         key: value for key, value in writer.items() if key != "recent_writes"}
 
 
-def test_each_field_that_the_voice_daemon_reports_is_published_or_withheld(monkeypatch, get):
+async def test_each_field_that_the_voice_daemon_reports_is_published_or_withheld(monkeypatch, tmp_path):
     """/state.voice is built by hand: a new field is otherwise lost in silence."""
     # With cues, else a field that only a configured daemon reports is not seen.
     reported = set(wake_loop_for_tests(cues=SpyCues()).session_status())
@@ -456,8 +455,7 @@ def test_each_field_that_the_voice_daemon_reports_is_published_or_withheld(monke
     async def status(*_args, **_kwargs):
         return {key: f"the {key}" for key in reported} | {"state": "WAKE"}
 
-    monkeypatch.setattr(srv_mod, "_voice_socket_command", status)
-    voice = get("/state")[1]["voice"]
+    voice = (await _state_payload(monkeypatch, tmp_path, voice_socket_command=status))["voice"]
     assert (voice["reachable"], voice["session_active"]) == (True, False)
     nested = state_aggregate._VOICE_STATUS_NESTED_FIELDS
     assert {voice["barge_in"][field] for field in nested} == {f"the {key}" for key in nested.values()}
@@ -546,7 +544,7 @@ def test_state_502_when_aggregator_raises(monkeypatch, get):
     async def boom(**_kwargs):
         raise RuntimeError("aggregator broken")
 
-    monkeypatch.setattr(srv_mod, "_get_state", boom)
+    monkeypatch.setattr(state_aggregate, "get_state", boom)
     status, body = get("/state")
     assert status == 502
     assert "error" in body
@@ -561,7 +559,7 @@ def test_state_concurrent_requests_share_one_aggregate(monkeypatch, serve):
         assert release.wait(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         return {"calls": len(calls)}
 
-    monkeypatch.setattr(srv_mod, "_get_state", aggregate)
+    monkeypatch.setattr(state_aggregate, "get_state", aggregate)
     base = serve()
     with ThreadPoolExecutor(2) as pool:
         first = pool.submit(_get, f"{base}/state")

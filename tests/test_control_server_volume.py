@@ -47,11 +47,9 @@ def test_get_volume_uses_persistence_only_read_path(
     async def coordinator_construction_is_forbidden(*args, **kwargs):
         raise AssertionError("GET /volume must not construct volume actuators")
 
-    import jasper.control.server as srv_mod
+    from jasper.control import volume_ops
     monkeypatch.setattr(
-        srv_mod,
-        "_with_coordinator",
-        coordinator_construction_is_forbidden,
+        volume_ops, "with_coordinator", coordinator_construction_is_forbidden,
     )
 
     status, body = _get(f"{base}/volume")

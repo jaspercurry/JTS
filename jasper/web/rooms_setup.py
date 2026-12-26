@@ -31,18 +31,17 @@ from ..multiroom.airplay_latency import with_airplay_latency_fit
 from ..grouping.config import TRIM_DB_MIN, TRIM_DB_MAX
 from ..multiroom.state import read_grouping_state
 from ..peering import config as peering_config
+from jasper.platform.http_json import JsonAnswer, send_json_response
 from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import locked_transform_env_file
 from ..multiroom import peers as rooms_peers
 from ..control.service_restart import restart_systemd_units
 from ._common import (
-    JsonAnswer,
     WizardHandler,
     begin_request,
     local_web_host,
     read_json_body,
     send_html_response,
-    send_json_response,
 )
 from .chrome import canonical_page
 

@@ -28,7 +28,7 @@ from jasper.active_speaker.audition import (
     set_compare_state, start_web_audition_holder,
 )
 from jasper.platform.systemd import no_hold
-from jasper.platform.http_json import read_json_object
+from jasper.platform.http_json import JsonAnswer, read_json_object
 from jasper.platform.log_event import log_event
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.sound.profile import (
@@ -44,7 +44,6 @@ from jasper.sound.settings import load_sound_settings
 
 from ..control.service_restart import bonded_follower_active
 from ._common import (
-    JsonAnswer,
     Refused,
     RouteFn,
     WizardHandler,

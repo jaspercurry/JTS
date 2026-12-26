@@ -16,11 +16,11 @@ from typing import Any
 from ..platform import wire
 from ..platform.uds import mux_socket_command
 from ..local_sources import status as source_status
+from jasper.platform.http_json import JsonAnswer
 from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, Source
 from jasper.local_sources.source_intent import request_source_intent, source_intent_enabled
 from ._common import (
-    JsonAnswer,
     Refused,
     WizardHandler,
     begin_request,

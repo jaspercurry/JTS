@@ -602,15 +602,8 @@ def _system_snapshot_payload() -> dict:
             self._ha_status_cache = type(
                 "_HaCache", (), {"snapshot": staticmethod(dict)},
             )
-            self._install_profile = staticmethod(lambda: "full")
-            self.payload: dict = {}
 
-        def _send_json(self, payload, **_status) -> None:
-            self.payload = payload
-
-    probe = _Probe()
-    probe._get_system_snapshot()
-    return probe.payload
+    return _Probe()._get_system_snapshot()
 
 
 def test_dashboard_snapshot_top_level_keys_exist_in_server_payload():

@@ -37,6 +37,7 @@ from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.measurement_window.hold import read_measurement_hold
 from jasper.measurement_window.window import MEASUREMENT_GATE_OWNER
 
+from jasper.platform.http_json import send_json_response
 from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging
 from ..platform.systemd import no_hold
@@ -47,7 +48,6 @@ from ._common import (
     begin_request,
     route_path,
     send_html_response,
-    send_json_response,
 )
 from . import correction_capture, correction_handlers, correction_runtime
 from .correction_runtime import (

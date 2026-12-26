@@ -17,9 +17,9 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-import jasper.control.server as srv_mod
 from jasper.active_speaker import session_volume_plan as svp
-from jasper.control import state_aggregate
+from jasper.control import state_aggregate, volume_ops
+from jasper.control.server import _make_handler
 from jasper.measurement_window import hold as mh
 from jasper.measurement_window import window as coordinator
 from jasper.measurement_window.window import (
@@ -165,15 +165,15 @@ def control(monkeypatch, tmp_path):
     topology_path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
     save_output_topology(_full_range_stereo(), topology_path)
-    handler = srv_mod._make_handler("127.0.0.1", 9, "/nonexistent.sock", ha_status_cache=object())
+    handler = _make_handler("127.0.0.1", 9, "/nonexistent.sock", ha_status_cache=object())
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     control = _Control(server.server_port)
 
     async def with_coordinator(op, **_kwargs):
         return await op(control.fader)
 
-    monkeypatch.setattr(srv_mod, "_with_coordinator", with_coordinator)
-    monkeypatch.setattr(srv_mod, "_read_volume_state", control.fader.get_volume_state)
+    monkeypatch.setattr(volume_ops, "with_coordinator", with_coordinator)
+    monkeypatch.setattr(volume_ops, "read_volume_state", control.fader.get_volume_state)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -189,7 +189,7 @@ def unreadable_volume(control, monkeypatch) -> None:
     def explode():
         raise RuntimeError("persistence unreadable")
 
-    monkeypatch.setattr(srv_mod, "_read_volume_state", explode)
+    monkeypatch.setattr(volume_ops, "read_volume_state", explode)
 
 
 async def test_the_routes_take_renew_show_and_release_the_hold(control, tmp_path):

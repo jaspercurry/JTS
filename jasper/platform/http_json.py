@@ -3,13 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The HTTP seam that the settings pages and jasper-control share: one strict JSON
-body reader, and a 500 for a route that raises."""
+body reader, one refusal, one JSON answer, and a 500 for a route that raises."""
 from __future__ import annotations
 
 import contextlib
+import http
 import json
 import logging
 import sys
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
@@ -18,12 +20,28 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger(__name__)
 
 
-class JsonBodyError(ValueError):
+JsonAnswer = dict[str, Any] | tuple[dict[str, Any], int]
+
+
+class Refused(Exception):
+    """A route stops here. `to` and `render` are for a form route: where the
+    danger banner shows, or the page's own render function bound to the
+    submitted values (`send_rejected_form`). `fields` join the JSON answer."""
+
+    def __init__(
+        self, message: str, status: int = http.HTTPStatus.BAD_REQUEST, code: str = "",
+        *, to: str = "./", render: Callable[..., bytes] | None = None, **fields: Any,
+    ) -> None:
+        super().__init__(message)
+        self.message, self.status, self.code = message, status, code
+        self.to, self.render, self.fields = to, render, fields
+
+
+class JsonBodyError(Refused, ValueError):
     """Validation failure from :func:`read_json_object`."""
 
     def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
+        super().__init__(message, code=code)
 
 
 def read_json_object(
@@ -77,6 +95,36 @@ def read_json_object(
     if not isinstance(parsed, dict):
         raise JsonBodyError("non_object", "JSON body must be an object")
     return parsed
+
+
+def send_json_response(
+    handler: BaseHTTPRequestHandler,
+    payload: Any,
+    *,
+    status: int = 200,
+) -> None:
+    body = json.dumps(payload).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def answer_json(handler: Any, route: Callable[[Any], Any]) -> None:
+    """Run a route and write the `JsonAnswer` it returns, or its refusal. A route
+    that wrote its own answer returns None."""
+    try:
+        answer = route(handler)
+    except Refused as exc:
+        answer = {**exc.fields, "error": exc.message}, exc.status
+        if exc.code:
+            answer[0]["code"] = exc.code
+    if isinstance(answer, tuple):
+        send_json_response(handler, answer[0], status=answer[1])
+    elif answer is not None:
+        send_json_response(handler, answer)
 
 
 _REQUEST_FAILED = (

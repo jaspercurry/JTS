@@ -9,12 +9,14 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from jasper.platform import uds as uds_mod
 
+from tests._log_events import event_fields
 from tests.control_server_fixtures import (
     _explicit_passive_output_topology,
     _get,
@@ -179,7 +181,7 @@ def test_session_start_succeeds_once_the_late_socket_appears(
 
 
 def test_session_start_still_unreachable_logs_manual_refused_event(
-    monkeypatch, server_with_coordinator,
+    monkeypatch, server_with_coordinator, caplog,
 ):
     """When the retry window closes with the socket still missing, the
     refusal is not silent: jasper-control logs a structured
@@ -189,26 +191,14 @@ def test_session_start_still_unreachable_logs_manual_refused_event(
     monkeypatch.setattr(uds_mod, "_CONNECT_RETRY_INTERVAL_SEC", 0.001)
     monkeypatch.setattr(uds_mod, "_CONNECT_RETRY_BUDGET_SEC", 0.01)
 
-    import jasper.control.server as srv_mod
-
-    logged: list[tuple[str, dict]] = []
-
-    def spy_log_event(
-        _logger, name, /, *, level=None, exc_info=False, fields=None, **kwfields,
-    ):
-        logged.append((name, {**(fields or {}), **kwfields}))
-
-    monkeypatch.setattr(srv_mod, "log_event", spy_log_event)
-
     base, _ = server_with_coordinator
-    status, body = _post(f"{base}/session/start", None)
+    with caplog.at_level(logging.INFO, logger="jasper.control"):
+        status, body = _post(f"{base}/session/start", None)
 
     assert status == 503
     assert body["reason"] == "voice_daemon_unreachable"
-    manual_refused = [e for e in logged if e[0] == "session.manual_refused"]
-    assert len(manual_refused) == 1
-    assert manual_refused[0][1]["reason"] == "voice_daemon_unreachable"
-    assert manual_refused[0][1]["cmd"] == "START"
+    refused = event_fields(caplog, "session.manual_refused")
+    assert (refused["reason"], refused["cmd"]) == ("voice_daemon_unreachable", "START")
 
 
 def test_get_mic_reports_voice_starting_when_socket_missing(

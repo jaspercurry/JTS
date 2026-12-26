@@ -11,12 +11,13 @@ import json
 from typing import Any
 
 from ...voice.cues.manager import REASON_BUSY, REASON_UNKNOWN_SLUG
+from jasper.platform.http_json import JsonAnswer, Refused
 from jasper.platform.log_event import log_event
 from ...platform import wire
 from ...platform.uds import voice_socket_command
 from jasper.platform.service_units import JASPER_VOICE_SERVICE, read_unit_states
 from . import peering as _peering
-from ._base import ControlHandlerMixin, logger
+from ._base import ControlHandlerMixin, logger, refusing_failure
 
 _VOICE_TRANSIENT_ACTIVE_STATES = frozenset({
     "activating",
@@ -77,13 +78,39 @@ def _voice_offline_mic_payload(error: str) -> dict[str, Any]:
 
 
 class VoiceRoutes(ControlHandlerMixin):
-    def _get_mic(self) -> None:
+    def _voice_command(
+        self,
+        cmd: str,
+        *,
+        label: str,
+        missing_error: str = "voice_daemon not running",
+        refusal_event: str | None = None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        with refusing_failure(label):
+            try:
+                return asyncio.run(
+                    voice_socket_command(self._voice_socket_path, cmd, **options),
+                )
+            except (OSError, asyncio.TimeoutError) as e:
+                # The daemon could not be reached right now.
+                if refusal_event:
+                    log_event(
+                        logger, refusal_event,
+                        reason="voice_daemon_unreachable", cmd=cmd,
+                    )
+                raise Refused(
+                    missing_error if isinstance(e, FileNotFoundError)
+                    else f"voice_daemon unreachable: {e}",
+                    503, reason="voice_daemon_unreachable",
+                ) from e
+
+    def _get_mic(self) -> JsonAnswer:
         # A bonded follower parks local voice on purpose, and a restarting daemon
         # has no UDS socket yet: both are first-class states, not failures.
         leader = _peering.pair_follower_leader_addr()
         if leader:
-            self._send_json(_bonded_follower_mic_payload(leader))
-            return
+            return _bonded_follower_mic_payload(leader)
         try:
             st = asyncio.run(
                 voice_socket_command(
@@ -95,27 +122,19 @@ class VoiceRoutes(ControlHandlerMixin):
         except (FileNotFoundError, OSError, asyncio.TimeoutError) as e:
             starting = _voice_starting_mic_payload()
             if starting is not None:
-                self._send_json(starting)
-                return
-            self._send_json(
-                _voice_offline_mic_payload(f"voice_daemon unreachable: {e}"),
-                status=503,
-            )
-            return
+                return starting
+            return _voice_offline_mic_payload(f"voice_daemon unreachable: {e}"), 503
         except (RuntimeError, json.JSONDecodeError, UnicodeDecodeError) as e:
             logger.exception("mic STATUS failed")
-            self._send_json({"error": str(e)}, status=502)
-            return
+            raise Refused(str(e), 502) from e
         muted = bool(st.get("mic_muted", False))
-        self._send_json(
-            {
-                "status": "muted" if muted else "listening",
-                "available": True,
-                "muted": muted,
-            }
-        )
+        return {
+            "status": "muted" if muted else "listening",
+            "available": True,
+            "muted": muted,
+        }
 
-    def _post_session(self) -> None:
+    def _post_session(self) -> JsonAnswer:
         is_start = self.path.endswith("start")
         cmd = wire.voice_start() if is_start else wire.VOICE_END
         if is_start:
@@ -127,28 +146,18 @@ class VoiceRoutes(ControlHandlerMixin):
                     or not source.strip()
                     or any(ch.isspace() for ch in source)
                 ):
-                    self._send_json(
-                        {"error": "source must be a non-empty token"},
-                        status=400,
-                    )
-                    return
+                    raise Refused("source must be a non-empty token")
                 try:
                     source.encode("ascii")
                 except UnicodeEncodeError:
-                    self._send_json(
-                        {"error": "source must be ASCII"},
-                        status=400,
-                    )
-                    return
+                    raise Refused("source must be ASCII")
                 cmd = wire.voice_start(source.strip())
-        result = self._voice_cmd_or_error(
+        result = self._voice_command(
             cmd,
             missing_error="voice_daemon not running (socket not found)",
-            log_label=f"session {cmd}",
+            label=f"session {cmd}",
             refusal_event="session.manual_refused" if is_start else None,
         )
-        if result is None:
-            return
         # Non-OK outcomes map to non-2xx so remote and automation callers get an
         # actionable status.
         http_status = 200
@@ -164,30 +173,20 @@ class VoiceRoutes(ControlHandlerMixin):
                 http_status = 400
             else:
                 http_status = 502
-        self._send_json(result, status=http_status)
-        return
+        return result, http_status
 
-    def _post_cue_play(self) -> None:
+    def _post_cue_play(self) -> JsonAnswer:
         # POST /cue/play  body: {"slug": "<cue_slug>"}
         # Through the voice daemon, so the cue plays at its TtsPlayout's gain; a
         # standalone client would have to recreate that volume math.
         body = self._read_json()
         slug = (body.get("slug") or "").strip()
         if not slug:
-            self._send_json(
-                {"error": "missing 'slug' in body"},
-                status=400,
-            )
-            return
+            raise Refused("missing 'slug' in body")
         # A cue runs ~5-6 s of audio plus duck, restore and drain.
-        result = self._voice_cmd_or_error(
-            wire.voice_cue_play(slug),
-            timeout=30.0,
-            missing_error="voice_daemon not running",
-            log_label="cue play",
+        result = self._voice_command(
+            wire.voice_cue_play(slug), timeout=30.0, label="cue play",
         )
-        if result is None:
-            return
         http_status = 200
         if result.get("result") == "missing_slug":
             http_status = 400
@@ -199,33 +198,20 @@ class VoiceRoutes(ControlHandlerMixin):
             http_status = 409
         elif result.get("result") != "ok":
             http_status = 502
-        self._send_json(result, status=http_status)
-        return
+        return result, http_status
 
-    def _post_mic_mute(self) -> None:
+    def _post_mic_mute(self) -> JsonAnswer:
         # POST /mic/mute  body: {"muted": bool}. Idempotent set. The voice daemon
         # drops mic frames at the wake-loop gate and plays a click on either edge.
         leader = _peering.pair_follower_leader_addr()
         if leader:
             payload = _bonded_follower_mic_payload(leader)
-            self._send_json({**payload, "error": payload["message"]}, status=409)
-            return
+            return {**payload, "error": payload["message"]}, 409
         body = self._read_json()
         if "muted" not in body:
-            self._send_json(
-                {"error": "missing 'muted' in body"},
-                status=400,
-            )
-            return
+            raise Refused("missing 'muted' in body")
         cmd = wire.voice_mic_mute(bool(body["muted"]))
-        result = self._voice_cmd_or_error(
-            cmd,
-            timeout=3.0,
-            missing_error="voice_daemon not running",
-            log_label=f"mic {cmd}",
-        )
-        if result is None:
-            return
+        result = self._voice_command(cmd, timeout=3.0, label=f"mic {cmd}")
         log_event(
             logger,
             "mic.set",
@@ -244,5 +230,4 @@ class VoiceRoutes(ControlHandlerMixin):
             muted_now = bool(st.get("mic_muted", False))
         except Exception:  # noqa: BLE001
             muted_now = bool(body["muted"])
-        self._send_json({"muted": muted_now, "result": result.get("result")})
-        return
+        return {"muted": muted_now, "result": result.get("result")}

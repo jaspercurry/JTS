@@ -9,9 +9,10 @@ import logging
 from typing import Any
 
 from jasper.net import wifi
+from jasper.platform.http_json import JsonAnswer
 from jasper.platform.log_event import log_event
 from ._common import (
-    JsonAnswer, Refused, RouteFn, WizardHandler, begin_request, json_body,
+    Refused, RouteFn, WizardHandler, begin_request, json_body,
     send_html_response,
 )
 from .chrome import canonical_page

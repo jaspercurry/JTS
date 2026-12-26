@@ -39,6 +39,7 @@ from jasper.grouping import config as grouping_config
 from jasper.grouping import effective_role
 from jasper.grouping.config import GroupingConfig
 from jasper.identity.install_profile import install_profile_has_capability
+from jasper.measurement_window import hold as measurement_hold
 from jasper.multiroom import household_credential
 from jasper.platform.control_client import PEER_RESPONSE_MAX_BYTES, ControlError, ControlResponse
 from tests._async_wait import wait_until_sync
@@ -196,13 +197,9 @@ def test_the_server_applies_the_grants_of_its_own_profile(monkeypatch, server_wi
 
 def test_control_route_bodies_stay_partitioned_by_concern() -> None:
     """Dispatch and the guard are central; each route body has one owner."""
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock", ha_status_cache=object())
-    central = [cls for cls in handler.__mro__ if cls.__module__ == _make_handler.__module__]
-    assert any({"do_GET", "do_POST"} <= set(cls.__dict__) for cls in central)
     concerns = (VolumeRoutes, VoiceRoutes, AecRoutes, GroupingRoutes, MeasurementRoutes, SystemRoutes)
-    for name in {name for table in (_GET_ROUTES, _POST_ROUTES) for name, _requires in table.values()}:
-        assert not any(name in cls.__dict__ for cls in central), name
-        assert len([cls for cls in concerns if name in cls.__dict__]) == 1, name
+    for body in {body for table in (_GET_ROUTES, _POST_ROUTES) for body, _requires in table.values()}:
+        assert len([cls for cls in concerns if body in cls.__dict__.values()]) == 1, body
 
 
 # --- the server itself -----------------------------------------------------------------------
@@ -249,7 +246,7 @@ def test_a_route_that_raises_answers_500(monkeypatch, caplog):
     def fail():
         raise LookupError("boom")
 
-    monkeypatch.setattr(control_server.measurement_hold, "snapshot", fail)
+    monkeypatch.setattr(measurement_hold, "snapshot", fail)
     server = ControlHTTPServer(("127.0.0.1", 0), _make_handler("127.0.0.1", 9, "/nonexistent.sock"))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

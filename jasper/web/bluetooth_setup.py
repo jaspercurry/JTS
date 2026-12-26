@@ -35,7 +35,6 @@ from jasper.local_sources.status import (
 )
 from ..control.service_restart import bonded_follower_active
 from ._common import (
-    JsonAnswer,
     Refused,
     RouteFn,
     WizardHandler,
@@ -56,6 +55,7 @@ from ..bluetooth.adapter import (
 )
 from ..bluetooth import engine_loop
 from ..bluetooth.models import BluetoothActionResult
+from jasper.platform.http_json import JsonAnswer
 from jasper.platform.log_event import log_event
 from ..local_sources.registry import local_source_lifecycle
 from jasper.local_sources.music_sources import Source
