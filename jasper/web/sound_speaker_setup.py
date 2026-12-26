@@ -322,9 +322,9 @@ def save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
 def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     topology = load_output_topology()
     prior = declaration_draft.load_design_draft(computed=False)
-    inputs = declaration_draft.normalise_operator_inputs(raw.get("operator_inputs"))
-    # Before the driver type is stored, so that a refused value stores nothing.
-    declaration_draft.normalise_manual_settings(raw.get("manual_settings"))
+    # Built before the driver type is stored, so that a refused value stores nothing.
+    inputs = declaration_draft.build_design_draft(
+        topology, manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))["operator_inputs"]
     styles = raw.get("driver_styles") or {}
     changed = topology.to_dict()
     for group, group_data in zip(topology.speaker_groups, changed["speaker_groups"]):

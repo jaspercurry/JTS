@@ -3924,6 +3924,7 @@ def test_a_shared_card_says_that_the_research_differs_until_a_new_import_makes_i
     ({'installation': {'supply_voltage_v': -1}}, 'supply_voltage_v', 'field_not_positive'),
     ({'model': ''}, 'model', 'field_required'),
     ({'driver_spacing_mm': 0}, 'driver_spacing_mm', 'field_not_positive'),
+    ({'target_id': 'gone:tweeter'}, '', 'manual_target_unknown'),
 ], ids=lambda value: value if isinstance(value, str) else '')
 def test_a_refused_value_is_named_by_its_card_and_label_and_nothing_is_stored(tmp_path, monkeypatch, typed, key, code):
     from tests.active_speaker_fixtures import standard_design_draft
@@ -3942,8 +3943,8 @@ def test_a_refused_value_is_named_by_its_card_and_label_and_nothing_is_stored(tm
         sound_speaker_setup.save_details({
             'operator_inputs': {'target_models': models}, 'driver_styles': {'left:tweeter': 'dome_tweeter'},
             'manual_settings': {'drivers': [row], 'driver_spacing_mm': typed.get('driver_spacing_mm')}})
-    label = sound_speaker_setup.FIELD_LABELS[key]
-    if key != 'driver_spacing_mm':
+    label = sound_speaker_setup.FIELD_LABELS.get(key, '')
+    if key not in ('driver_spacing_mm', ''):
         card = next(target for target in view['draft']['targets'] if target['target_id'] == 'left:tweeter')
         label = f"{card['label']}: {label}"
     assert str(refused.value).startswith(label)
