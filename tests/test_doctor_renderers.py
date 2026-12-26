@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor renderers domain."""
-
 import dataclasses
 import json
 import subprocess
@@ -20,9 +18,7 @@ from .doctor_test_support import _fresh_cfg, _grouping_cfg
 
 
 def _seed_unit_states(**by_unit):
-    """Seed the batched-roster evidence read so `evidence.unit_state(unit)`
-    (and `unit_active`) answer from these fields without spawning
-    `systemctl`."""
+    """``evidence.unit_state(unit)`` then answers without a ``systemctl`` call."""
     fields = ("unit", "load_state", "active_state", "sub_state",
               "unit_file_state", "result", "n_restarts", "main_pid")
     states = {
@@ -33,8 +29,6 @@ def _seed_unit_states(**by_unit):
 
 
 def _seed_unit_environment(monkeypatch, **by_unit):
-    """Answer the batched ``systemctl show -p Environment`` the renderer
-    checks read through the evidence cache, without spawning systemctl."""
     monkeypatch.setattr(
         _evidence,
         "read_unit_property",
@@ -81,10 +75,8 @@ def _bt_show(discoverable: str, pairable: str) -> SimpleNamespace:
 
 
 def _run_bt_pairing_probe(monkeypatch, *, exec_path: str, bt_result):
-    """Seed the agent's `ExecStart` evidence and stand in for the one
-    subprocess `check_bluetooth_pairing_policy` still runs, `bluetoothctl
-    show` — skipped by the wrong-agent case, which returns before ever
-    reaching it."""
+    """``bluetoothctl show`` is the only subprocess; the wrong-agent case returns
+    before it."""
     _evidence.evidence.seed(
         "prop:ExecStart:bt-agent.service", [f"{{ path={exec_path} ; }}"],
     )
@@ -105,9 +97,8 @@ def _run_bt_pairing_probe(monkeypatch, *, exec_path: str, bt_result):
         (_JTS_BT_AGENT_EXEC, _bt_show("no", "no"), "ok", ""),
         ("/usr/bin/bt-agent", _bt_show("no", "no"), "fail", "REASON_BT_PAIRING_WRONG_AGENT"),
         (
-            # The wrong-agent fail must win even when bluetoothctl would
-            # itself be unavailable — it must never reach bluetoothctl at
-            # all, so a skip can never mask this fail.
+            # The wrong-agent fail wins when bluetoothctl is missing too, so a skip
+            # can never mask it.
             "/usr/bin/bt-agent", FileNotFoundError("bluetoothctl"), "fail",
             "REASON_BT_PAIRING_WRONG_AGENT",
         ),
@@ -140,10 +131,8 @@ def _run_bt_pairing_probe(monkeypatch, *, exec_path: str, bt_result):
 def test_check_bluetooth_pairing_policy_verdicts(
     monkeypatch, exec_path, bt_result, status, reason,
 ):
-    """`bluetoothctl` missing means the adapter gate was never observed
-    (skipped); every other arm is `bluetoothctl` answering — an exit
-    failure, an unparseable field, or a real pairing-window state — so all
-    of those are findings (warn/fail/ok), never skipped."""
+    """Without `bluetoothctl` the gate was never observed, so the row is skipped.
+    Every other arm is an answer, so it is a finding."""
     _seed_bt_agent_running()
     _run_bt_pairing_probe(monkeypatch, exec_path=exec_path, bt_result=bt_result)
 
@@ -227,8 +216,8 @@ def _seed_airplay_empty_hostname(monkeypatch) -> None:
 def test_check_airplay_advert_resolves_verdicts(
     monkeypatch, setup, expected_status, expected_reason,
 ):
-    """A stranded SRV/TXT record still shows a `+` (or another host's `=`)
-    row; only a resolved `=` row naming THIS speaker counts as reachable."""
+    """A stranded SRV/TXT record still shows a `+` row, or another host's `=` row.
+    Only a resolved `=` row that names this speaker counts."""
     setup(monkeypatch)
 
     r = renderers.check_airplay_advert_resolves()
@@ -316,17 +305,7 @@ def test_the_connect_row_asks_for_a_new_link_only_when_a_login_is_dead(
     assert (result.status, result.reason) == (status, reason)
 
 
-# ---- renderer ALSA device resolvable (PR #223 — the bug-class catch) ---
-
-# These tests mock the parse helpers + the systemd-user lookup + the
-# probe subprocess. They don't actually shell out — we're testing the
-# orchestration, not aplay. The integration angle (does aplay actually
-# open the device?) only meaningfully runs on the Pi via `jasper-doctor`.
-
-
 def test_renderer_resolvable_all_ok(monkeypatch):
-    """Happy path: every renderer has a discoverable device and the
-    probe succeeds for each."""
     monkeypatch.setattr(
         renderers, "_renderer_device_shairport", lambda: "shairport_substream"
     )
@@ -353,8 +332,6 @@ def test_renderer_resolvable_all_ok(monkeypatch):
     r = renderers.check_renderer_device_resolvable()
     assert r.status == "ok"
     assert r.reason == ""
-    # The per-renderer summary the one-code reason vocabulary cannot carry,
-    # read off the structured probes the check formats.
     assert [
         (p.name, p.user, p.device, p.outcome)
         for p in renderers.renderer_probes()
@@ -373,8 +350,8 @@ _UNKNOWN_PCM_STDERR = (
     "aplay: main:850: audio open error: No such file or directory\n"
 )
 
-# The REAL shape on a JTS box: renderer units declare `Slice=jts-audio.slice`,
-# so an owner's cgroup is NOT under /system.slice/ and nothing may assume it is.
+# Renderer units declare `Slice=jts-audio.slice`, so an owner's cgroup is not
+# under /system.slice/.
 _OWNED_CGROUP = "0::/jts.slice/jts-audio.slice/librespot.service\n"
 _STRAY_CGROUP = "0::/user.slice/user-1000.slice/session-1461.scope\n"
 # A same-named unit run by a per-user manager must not satisfy the gate.
@@ -384,21 +361,20 @@ _USER_MANAGER_CGROUP = (
 )
 
 
-# Captured on jts3: aplay's own refusal for an snd-aloop substream that
-# already has a writer. Aloop lanes refuse at `snd_pcm_open`, so this is the
-# ONLY marker they produce — there is no ioplug line and no `rc=-16`.
+# aplay's refusal for an snd-aloop substream that has a writer. Aloop lanes
+# refuse at `snd_pcm_open`, so this is their only marker: no ioplug line, no
+# `rc=-16`.
 _BUSY_ALOOP_STDERR = "aplay: main:850: audio open error: Device or resource busy\n"
 
-# An ordinary alsa-lib warning, used to push the busy marker off both ends of
-# the stderr so no fixed slice — head or tail — can classify.
+# Pushes the busy marker off both ends of the stderr, so no fixed slice can
+# classify.
 _ALSA_CONFIG_WARNING = "ALSA lib conf.c:5205:(parse_args) Unknown parameter CARD\n"
 
 _ALOOP_OWNER_PID = 4242
 
 
 class _FakeProcPath:
-    """Serves the two /proc reads the ownership gate makes: the aloop
-    substream status (which names an owner pid) and that pid's cgroup."""
+    """The cgroup file of the lane's owner pid, as the ownership gate reads it."""
 
     def __init__(self, text):
         self._text = text
@@ -413,16 +389,13 @@ _OUTCOME = renderers.ProbeOutcome
 #: librespot's ALSA device — its private snd-aloop fan-in lane.
 _ALOOP = "librespot_substream"
 
-# Each row: the device the renderer resolves to; what the probe subprocess does
-# — an (exit code, stderr) pair, or an exception it raises instead of running —
-# the cgroup the lane's published owner pid resolves to; and the verdict and
-# check status that must follow.
+# Name, device, probe result (exit code and stderr, or an exception), cgroup of
+# the lane's owner pid, verdict, check status.
 _PROBE_ROWS = [
-    # A lane refused by its OWN renderer: the probe reached snd_pcm_open's
-    # single-writer refusal, so the PCM resolved.
+    # The probe reached the single-writer refusal, so the PCM resolved.
     ("busy-owned", _ALOOP, (1, _BUSY_ALOOP_STDERR),
      _OWNED_CGROUP, _OUTCOME.BUSY, "ok"),
-    # The ownership gate is fail-closed: an unreadable cgroup proves nothing.
+    # Fail closed: an unreadable cgroup proves nothing.
     (
         "cgroup-unreadable", _ALOOP, (1, _BUSY_ALOOP_STDERR),
         PermissionError(13, "Permission denied"), _OUTCOME.BUSY, "fail",
@@ -432,39 +405,33 @@ _PROBE_ROWS = [
         "user-manager-impostor", _ALOOP, (1, _BUSY_ALOOP_STDERR),
         _USER_MANAGER_CGROUP, _OUTCOME.BUSY, "fail",
     ),
-    # The PR #223 bug class stays a hard failure.
     ("unknown-pcm", _ALOOP, (1, _UNKNOWN_PCM_STDERR),
      _OWNED_CGROUP, _OUTCOME.FAILED, "fail"),
-    # Busy, but a stray process holds the lane — not the renderer.
+    # A stray process holds the lane, not the renderer.
     ("busy-stray", _ALOOP, (1, _BUSY_ALOOP_STDERR),
      _STRAY_CGROUP, _OUTCOME.BUSY, "fail"),
-    # Busy on a device in NO lane map: nothing can prove who holds it.
+    # In no lane map, so nothing can prove who holds it.
     ("busy-unknown-device", "some_other_pcm", (1, _BUSY_ALOOP_STDERR),
      _OWNED_CGROUP, _OUTCOME.BUSY, "fail"),
-    # The probe never executed. A live writer must not excuse that: the
-    # owner pid proves the RENDERER opened the lane, never that the probe
-    # resolved it as the unit's User=.
+    # The probe never ran. A live writer proves that the renderer opened the
+    # lane, not that the probe resolved it as the unit's User=.
     (
         "sudo-refused", _ALOOP, (1, "sudo: a password is required\n"),
         _OWNED_CGROUP, _OUTCOME.FAILED, "fail",
     ),
-    # One extra alsa-lib line must not defeat the Unknown-PCM failure:
-    # nothing here may key on a fixed slice of stderr.
+    # Nothing may key on a fixed slice of stderr.
     (
         "unknown-pcm-plus-a-line", _ALOOP,
         (1, _UNKNOWN_PCM_STDERR + _ALSA_CONFIG_WARNING),
         _OWNED_CGROUP, _OUTCOME.FAILED, "fail",
     ),
-    # The same from the other end: a warning above the marker and another
-    # below it. Neither a head slice nor a tail slice can classify this.
     (
         "busy-between-two-warnings", _ALOOP,
         (1, _ALSA_CONFIG_WARNING + _BUSY_ALOOP_STDERR + _ALSA_CONFIG_WARNING),
         _OWNED_CGROUP, _OUTCOME.BUSY, "ok",
     ),
-    # A slave open deeper in the chain reports its own -16 and busy text; the
-    # PCM the probe asked for still did not resolve. The marker may not match
-    # on a bare substring, or this reads as a healthy busy lane.
+    # A slave open deeper in the chain reports its own busy text, so the marker
+    # may not match on a bare substring.
     (
         "slave-busy-then-unknown-pcm", _ALOOP,
         (
@@ -474,22 +441,19 @@ _PROBE_ROWS = [
         ),
         _OWNED_CGROUP, _OUTCOME.FAILED, "fail",
     ),
-    # Nothing was contending: the burst completed and aplay exited 0 itself.
-    # This is the ONLY success shape.
+    # The only success shape.
     (
         "idle-burst-completed", _ALOOP, (0, ""),
         _OWNED_CGROUP, _OUTCOME.OPENED, "ok",
     ),
-    # Killed with the burst unfinished. Nothing completed, so nothing is
-    # proven — a kill is a failure, not a success reached by outlasting a
-    # timer.
+    # A kill before the burst ends proves nothing.
     (
         "timeout-kill-no-marker", _ALOOP, (124, ""),
         _OWNED_CGROUP, _OUTCOME.FAILED, "fail",
     ),
-    # The marker outranks the exit code: the refusal fires the instant the
-    # open is rejected, and the outer `timeout` can land anywhere in the
-    # hw_params dump that follows, so a contended probe can carry BOTH.
+    # The open is refused at once and the outer `timeout` can land in the
+    # hw_params dump after it, so a contended probe can carry both. The marker
+    # outranks the exit code.
     (
         "busy-and-timeout-killed", _ALOOP, (124, _BUSY_ALOOP_STDERR),
         _STRAY_CGROUP, _OUTCOME.BUSY, "fail",
@@ -501,8 +465,7 @@ _PROBE_ROWS = [
     ),
     ("exit-127", _ALOOP, (127, "aplay: command not found\n"),
      _OWNED_CGROUP, _OUTCOME.FAILED, "fail"),
-    # The probe binary is missing, or the outer guard fired: nothing ran, so
-    # nothing is proven, however healthy the lane looks.
+    # Nothing ran, so nothing is proven, however healthy the lane looks.
     (
         "exec-missing", _ALOOP, FileNotFoundError("timeout"),
         _OWNED_CGROUP, _OUTCOME.FAILED, "fail",
@@ -512,8 +475,8 @@ _PROBE_ROWS = [
         subprocess.TimeoutExpired(cmd=["timeout", "aplay"], timeout=4.0),
         _OWNED_CGROUP, _OUTCOME.FAILED, "fail",
     ),
-    # A fork that cannot allocate on a 1 GB Pi must fail this renderer, not
-    # escape as an exception and crash the whole check.
+    # A fork that cannot allocate on a 1 GB Pi fails this renderer, not the whole
+    # check.
     (
         "fork-enomem", _ALOOP, OSError(12, "Cannot allocate memory"),
         _OWNED_CGROUP, _OUTCOME.FAILED, "fail",
@@ -529,7 +492,6 @@ _PROBE_ROWS = [
 def test_probe_verdict_and_check_status(
     monkeypatch, device, probe, cgroup, expect_outcome, expect_status
 ):
-    """(probe argv, probe result, lane owner) -> verdict -> check status."""
     monkeypatch.setattr(renderers, "_renderer_device_shairport", lambda: None)
     monkeypatch.setattr(renderers, "_renderer_device_bluealsa", lambda: None)
     monkeypatch.setattr(
@@ -555,9 +517,7 @@ def test_probe_verdict_and_check_status(
         return SimpleNamespace(returncode=returncode, stdout="", stderr=stderr)
 
     monkeypatch.setattr(renderers, "run", fake_run)
-    # Aloop ownership reads through the evidence cache (not `Path`); seed
-    # every private-lane substream so whichever aloop device a row uses finds
-    # its owner_pid.
+    # Aloop ownership reads the evidence cache, not `Path`.
     _evidence.evidence.seed(
         "loopback_substreams",
         {i: f"owner_pid : {_ALOOP_OWNER_PID}\n" for i in range(3)},
@@ -622,13 +582,10 @@ def test_absent_unit_is_not_a_root_probe(monkeypatch, load_state, expect_status)
 
     monkeypatch.setattr(renderers, "run", fake_run)
     assert renderers.check_renderer_device_resolvable().status == expect_status
-    # An unloaded unit must not even be probed.
     assert bool(probed) is (load_state == "loaded")
 
 
 def test_one_unparseable_block_does_not_widen_into_a_roster_wide_none(monkeypatch):
-    """A batched `User` reply the parser cannot split must not cost the OTHER
-    units their user."""
     _seed_unit_states(**{
         unit: {"load_state": "loaded"} for unit in renderers._RENDERER_UNITS
     })
@@ -653,15 +610,13 @@ def test_one_unparseable_block_does_not_widen_into_a_roster_wide_none(monkeypatc
         ("librespot", "loaded"),
         (None, "loaded"),
     ]
-    # The batch stays the fast path: it is attempted once (memoized), and only
-    # its failure costs one call per unit.
+    # One batched attempt; only its failure costs one call per unit.
     assert batched.count(renderers._RENDERER_UNITS) == 1
 
 
 def test_renderer_resolvable_catches_pr214_regression(monkeypatch):
-    """The exact bug PR #223 fixes: configs look right, services look
-    active, but shairport-sync's runtime user can't open the device.
-    Pre-#223 the doctor missed this entirely."""
+    """Non-negotiable 5: the config looks right and the service is active, but the
+    unit's own user cannot open the device."""
     monkeypatch.setattr(
         renderers, "_renderer_device_shairport", lambda: "shairport_substream"
     )
@@ -681,9 +636,6 @@ def test_renderer_resolvable_catches_pr214_regression(monkeypatch):
         }[unit], "loaded"),
     )
 
-    # Simulate the bug: as shairport-sync user, the open fails with
-    # the canonical "Unknown PCM" pattern. Root + pi (somehow) succeed
-    # — only shairport-sync fails. Doctor must still fail-the-check.
     def fake_probe(dev, user):
         if user == "shairport-sync":
             return (
@@ -705,8 +657,7 @@ def test_renderer_resolvable_catches_pr214_regression(monkeypatch):
 
 
 def test_renderer_resolvable_failure_names_the_probing_user(monkeypatch):
-    """A failure must carry the user it probed as — the key diagnostic for any
-    "device works as root, fails as non-root" bug."""
+    """The key fact for any "works as root, fails as non-root" bug."""
     monkeypatch.setattr(
         renderers, "_renderer_device_shairport", lambda: "weird-device"
     )
@@ -736,8 +687,6 @@ def test_renderer_resolvable_failure_names_the_probing_user(monkeypatch):
 
 
 def test_renderer_resolvable_skips_missing_renderers(monkeypatch):
-    """A stripped image without all renderers installed should
-    `ok` for what works, `warn` only if nothing was probeable."""
     monkeypatch.setattr(
         renderers, "_renderer_device_shairport", lambda: "shairport_substream"
     )
@@ -793,8 +742,7 @@ def test_a_renderer_off_its_own_lane_is_a_warning(monkeypatch, device):
 
 
 def test_renderer_resolvable_no_renderers_at_all_is_warn(monkeypatch):
-    """If literally nothing is configured, no audio path exists —
-    surface as warn, not fail (could be a doctor-only image)."""
+    """Not a fail: it can be a doctor-only image."""
     monkeypatch.setattr(renderers, "_renderer_device_shairport", lambda: None)
     monkeypatch.setattr(renderers, "_renderer_device_librespot", lambda: None)
     monkeypatch.setattr(renderers, "_renderer_device_bluealsa", lambda: None)
@@ -804,7 +752,6 @@ def test_renderer_resolvable_no_renderers_at_all_is_warn(monkeypatch):
 
 
 def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
-    """Operator overrides can still use `${VAR}` device indirection."""
     monkeypatch.setattr(
         renderers, "_renderer_device_shairport", lambda: "shairport_substream"
     )  # already literal
@@ -828,8 +775,6 @@ def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
         }[unit], "loaded"),
     )
 
-    # Mock _resolve_systemd_env_vars to simulate systemd returning
-    # operator-supplied fan-in lane names.
     def fake_resolve(device, unit):
         env = {
             "librespot.service": {
@@ -849,7 +794,6 @@ def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
 
     monkeypatch.setattr(renderers, "_resolve_systemd_env_vars", fake_resolve)
 
-    # Probe sees the RESOLVED device — record what it gets called with.
     received: list[str] = []
 
     def fake_probe(device, user):
@@ -861,14 +805,10 @@ def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
     r = renderers.check_renderer_device_resolvable()
     assert r.status == "ok"
     assert r.reason == ""
-    # Probe must have been called with the RESOLVED value, not the
-    # literal ${VAR} string.
     assert "librespot_substream" in received
     assert "bluealsa_substream" in received
     assert "${JASPER_LIBRESPOT_DEVICE}" not in received
     assert "${JASPER_BLUEALSA_DEVICE}" not in received
-    # Both the declared and the resolved device are carried, so the operator
-    # can see env-var resolution; the shairport literal declares itself.
     assert {
         p.name: (p.declared_device, p.device)
         for p in renderers.renderer_probes()
@@ -880,8 +820,6 @@ def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
 
 
 def test_resolve_systemd_env_vars_no_op_when_no_placeholder():
-    """Strings without ${VAR} pass through unchanged — avoids the
-    subprocess call entirely."""
     assert (
         renderers._resolve_systemd_env_vars("librespot_substream", "librespot.service")
         == "librespot_substream"
@@ -893,15 +831,12 @@ def test_resolve_systemd_env_vars_no_op_when_no_placeholder():
 
 
 def test_resolve_systemd_env_vars_returns_original_on_failure(monkeypatch):
-    """If systemctl is unavailable / errors, return the original
-    string unchanged."""
     import subprocess as sp
 
     def fake_run(*args, **kwargs):
         raise FileNotFoundError("systemctl missing")
 
     monkeypatch.setattr(sp, "run", fake_run)
-    # The function should swallow the error and return the input.
     assert (
         renderers._resolve_systemd_env_vars(
             "${JASPER_LIBRESPOT_DEVICE}", "librespot.service"
@@ -910,12 +845,8 @@ def test_resolve_systemd_env_vars_returns_original_on_failure(monkeypatch):
     )
 
 
-# ---- renderer device parsers ----------------------------------------
-
-
 def test_parse_shairport_device_from_conf(tmp_path, monkeypatch):
-    """shairport-sync.conf uses libconfig syntax. Parser must handle
-    double quotes, leading whitespace, and ignore // comments."""
+    """libconfig syntax: double quotes, leading whitespace, // comments."""
     conf = tmp_path / "shairport-sync.conf"
     conf.write_text(
         "alsa = {\n"
@@ -935,8 +866,6 @@ def test_parse_shairport_device_from_conf(tmp_path, monkeypatch):
 
 
 def test_parse_librespot_device_from_systemd_unit(tmp_path, monkeypatch):
-    """librespot.service has a multi-line ExecStart= with backslash
-    continuations. Parser must handle line joining and grab --device."""
     unit = tmp_path / "librespot.service"
     unit.write_text(
         "[Service]\n"
@@ -958,7 +887,6 @@ def test_parse_librespot_device_from_systemd_unit(tmp_path, monkeypatch):
 
 
 def test_parse_bluealsa_device_from_dropin(tmp_path, monkeypatch):
-    """bluealsa-aplay's device is configured via a drop-in's --pcm= flag."""
     dropin_dir = tmp_path / "bluealsa-aplay.service.d"
     dropin_dir.mkdir()
     dropin = dropin_dir / "jts-output.conf"
@@ -972,7 +900,6 @@ def test_parse_bluealsa_device_from_dropin(tmp_path, monkeypatch):
     def fake_path(arg):
         if arg == "/etc/systemd/system/bluealsa-aplay.service.d/jts-output.conf":
             return dropin
-        # The other candidate (override.conf) should not exist for this test.
         if arg == "/etc/systemd/system/bluealsa-aplay.service.d/override.conf":
             return tmp_path / "does-not-exist"
         return real_path_cls(arg)
@@ -982,9 +909,7 @@ def test_parse_bluealsa_device_from_dropin(tmp_path, monkeypatch):
 
 
 def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
-    """The dumb-follower profile deliberately stops the renderer stack —
-    every liveness check for a parked unit must read ok/'parked', never
-    fail against intended state."""
+    """The follower profile stops the renderer stack on purpose."""
     import jasper.grouping.config as mr_config
     monkeypatch.setattr(
         mr_config,
@@ -1009,8 +934,7 @@ def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
 
 
 def test_renderer_checks_probe_normally_when_solo(monkeypatch):
-    """The parked skip must vanish on a solo speaker — a dead librespot
-    is a real failure there. (Fail-open contract of the predicate.)"""
+    """A dead librespot is a real failure on a solo speaker."""
     import jasper.grouping.config as mr_config
     monkeypatch.setattr(
         mr_config,
@@ -1023,7 +947,6 @@ def test_renderer_checks_probe_normally_when_solo(monkeypatch):
 
 
 def test_renderer_checks_treat_household_source_off_as_healthy(monkeypatch):
-    """Intentional Off is desired state, not a dead-renderer incident."""
     from jasper.bluetooth.rfkill import BluetoothRfkillState
 
     monkeypatch.setattr(renderers, "parked_follower_result", lambda _label: None)
@@ -1147,9 +1070,7 @@ def test_bluealsa_desired_on_fails_when_rfkill_is_unreadable(monkeypatch):
 
 
 def test_voice_aec_checks_read_parked_on_bonded_follower(monkeypatch):
-    """PR-B: voice + the AEC stack park on a bonded follower — the
-    bridge/mic liveness checks must read parked, never fail against
-    intended state."""
+    """Voice and the AEC stack park on a bonded follower on purpose."""
     import jasper.grouping.config as mr_config
     from jasper.cli.doctor import aec as adoc
     from jasper.cli.doctor import audio as audoc
@@ -1172,30 +1093,18 @@ def test_voice_aec_checks_read_parked_on_bonded_follower(monkeypatch):
         adoc.check_audio_profile_runtime,
         lambda: audoc.check_mic_card_matches_config(None),
         lambda: audoc.check_mic_capture(None),
-        # Caught LIVE by the first on-pair doctor run after PR-B
-        # deployed: these three probed parked units and read fail/warn
-        # against intended state.
         renderers.check_bluetooth_pairing_policy,
         lambda: renderers.check_spotify_connect_device(None),
     ]
     for check in checks:
         r = check()
         assert r.status == "ok", r
-        # Each domain module owns its own closed reason vocabulary, but all
-        # converged on the identical value for this shared fact.
+        # Each domain module owns its reason vocabulary; all use this value here.
         assert r.reason == "parked_bonded_follower"
 
 
-# ---------------------------------------------------------------------------
-# The renderer device is a ${VAR}, and `systemctl show` cannot resolve it.
-# These pin the surfaces that CAN.
-# ---------------------------------------------------------------------------
-
-
 def test_resolve_device_falls_back_to_proc_environ(monkeypatch):
-    """The running daemon's own `/proc/<MainPID>/environ` is the most
-    authoritative surface — the arm.sh precedent — and it beats
-    `systemctl show`."""
+    """The running daemon's own environ beats `systemctl show`."""
     _seed_unit_environment(
         monkeypatch,
         **{"librespot.service": "JASPER_LIBRESPOT_DEVICE=librespot_substream"},
@@ -1215,8 +1124,6 @@ def test_resolve_device_falls_back_to_proc_environ(monkeypatch):
 
 
 def test_no_override_resolves_to_the_shipped_aloop_device(monkeypatch):
-    """No override — the in-unit default is what the renderer writes and what
-    the probe must open."""
     _seed_unit_environment(
         monkeypatch,
         **{"librespot.service": "JASPER_LIBRESPOT_DEVICE=librespot_substream"},
@@ -1232,7 +1139,6 @@ def test_no_override_resolves_to_the_shipped_aloop_device(monkeypatch):
 
 
 def test_unit_runtime_environ_parses_real_nul_delimited_bytes(monkeypatch, tmp_path):
-    """Execute the /proc tier end to end on real bytes."""
     environ = tmp_path / "environ"
     environ.write_bytes(
         b"PATH=/usr/bin\x00JASPER_LIBRESPOT_DEVICE=operator_override_pcm\x00"
@@ -1254,18 +1160,15 @@ def test_unit_runtime_environ_parses_real_nul_delimited_bytes(monkeypatch, tmp_p
 
 
 def test_unit_runtime_environ_returns_empty_for_a_parked_unit():
-    """MainPID 0 means stopped/parked/failed. There is no environ to read, and
-    guessing one would be worse than deferring to the next tier."""
+    """MainPID 0 means stopped, parked or failed."""
     for mainpid in (0, None):
         _evidence.evidence.reset()
         _seed_unit_states(**{"librespot.service": {"main_pid": mainpid}})
         assert renderers._unit_runtime_environ("librespot.service") == {}, mainpid
 
 
-# ---------------------------------------------------------------- mux mode
-#
-# The runtime reader is fail-open: missing/corrupt reads as "auto", which is
-# right at runtime but hides a dropped manual pin without this doctor line.
+# The runtime mux-mode reader is fail-open: missing or corrupt reads as "auto",
+# so only this check shows a dropped manual pin.
 
 
 @pytest.mark.parametrize(
@@ -1307,10 +1210,8 @@ def test_classify_mux_mode_reports_a_valid_manual_pin(tmp_path):
     assert res.reason == renderers.REASON_MUX_MODE_PINNED
 
 
-# ---------------------------------------------------------------------------
-# Spotify Connect device — exception text must route through
-# `_shared.exception_detail` (redact + length-cap), never bare `{e}`.
-# ---------------------------------------------------------------------------
+# Secrets: exception text goes through `_shared.exception_detail` (redact and
+# length cap), never bare `{e}`.
 
 
 def test_check_spotify_connect_device_redacts_client_build_crash(monkeypatch):

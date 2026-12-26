@@ -61,7 +61,7 @@ class _Status:
 
 
 class _Coded(Exception):
-    """A google-genai ``APIError``: the code is on ``.code``, never
+    """A google-genai ``APIError`` has the code on ``.code``, never on
     ``.status_code``."""
 
     def __init__(self, code: int) -> None:
@@ -75,33 +75,32 @@ class _StatusAndCode(_Coded):
 
 
 def _provider_closed(code: int) -> ConnectionClosedError:
-    """A real close the provider opened: it sent ``code``, we echoed it."""
+    """The provider opened the close; we echoed it."""
     close = Close(code, "")
     return ConnectionClosedError(close, close, rcvd_then_sent=True)
 
 
 def _we_closed(code: int) -> ConnectionClosedError:
-    """A real close OUR client opened — a truncated text frame from the
-    provider's edge rejected with 1007, say — which the server echoed
-    back as RFC 6455 requires."""
+    """OUR client opened the close, for example 1007 for a truncated text frame.
+    The server echoed it, as RFC 6455 requires."""
     close = Close(code, "")
     return ConnectionClosedError(close, close, rcvd_then_sent=False)
 
 
 def _closed_abnormally() -> ConnectionClosedError:
-    """A real close that exchanged no close frame in either direction."""
+    """No close frame in either direction."""
     return ConnectionClosedError(None, None, rcvd_then_sent=None)
 
 
 def _translated(code: int, close: ConnectionClosedError) -> _Coded:
-    """google-genai's shape: an ``APIError`` raised while handling the
-    close, which keeps it only as ``__context__``."""
+    """google-genai keeps the close only as the ``__context__`` of its
+    ``APIError``."""
     error = _Coded(code)
     error.__context__ = close
     return error
 
 
-# Captured verbatim from the live xAI 403 that motivated ADR-0215.
+# Captured verbatim from the live xAI 403 of ADR-0215.
 _CREDIT_BODY = (
     b'{"error":"Your team has either used all available credits or reached'
     b' its monthly spending limit."}'
@@ -109,7 +108,6 @@ _CREDIT_BODY = (
 
 
 def _dns() -> OSError:
-    """The shape a DNS failure reaches the supervisor as in production."""
     return OSError(socket.EAI_AGAIN, "Temporary failure in name resolution")
 
 
@@ -117,11 +115,6 @@ def _wrapped(inner: BaseException) -> Exception:
     outer = RuntimeError("sdk connect failed")
     outer.__cause__ = inner
     return outer
-
-
-# ---------------------------------------------------------------------------
-# is_transient
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -161,15 +154,12 @@ def _wrapped(inner: BaseException) -> Exception:
 def test_is_transient_classifies_by_who_must_act(
     exc: object, transient: bool,
 ) -> None:
-    """Terminal means a human must act; everything else retries in silence."""
     assert is_transient(exc) is transient  # type: ignore[arg-type]
 
 
 def test_is_transient_never_reads_the_deprecated_close_code() -> None:
-    """The RFC 6455 code must come from ``.rcvd.code``: reading the
-    deprecated ``ConnectionClosed.code`` property emits a
-    ``DeprecationWarning`` on every access, so a real close still has to
-    classify without ever touching it."""
+    """The code comes from ``.rcvd.code``: the ``ConnectionClosed.code`` property
+    gives a ``DeprecationWarning`` on every access."""
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         assert is_transient(_provider_closed(1007)) is False
@@ -185,8 +175,8 @@ def test_is_transient_never_reads_the_deprecated_close_code() -> None:
 async def test_the_sdk_setup_error_still_says_who_closed(
     monkeypatch: pytest.MonkeyPatch, close: ConnectionClosedError, transient: bool,
 ) -> None:
-    """The real google-genai connect re-raises a setup close as an
-    ``APIError`` without ``rcvd_then_sent``."""
+    """google-genai re-raises a setup close as an ``APIError`` without
+    ``rcvd_then_sent``."""
     from google import genai
     from google.genai import errors, live
 
@@ -207,11 +197,6 @@ async def test_the_sdk_setup_error_still_says_who_closed(
         async with client.aio.live.connect(model="fake-model"):
             pass
     assert is_transient(failure.value) is transient
-
-
-# ---------------------------------------------------------------------------
-# is_network_down
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -249,14 +234,8 @@ async def test_the_sdk_setup_error_still_says_who_closed(
 def test_is_network_down_only_for_a_missing_link(
     exc: BaseException, down: bool,
 ) -> None:
-    """Only a DNS or routing errno means the household's own link is the
-    fault; a refusal, a reset or a timeout is an ordinary blip."""
+    """Only a DNS or routing errno puts the fault on the household's own link."""
     assert is_network_down(exc) is down
-
-
-# ---------------------------------------------------------------------------
-# outage_cue
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -287,23 +266,13 @@ def test_is_network_down_only_for_a_missing_link(
 def test_outage_cue_names_the_remedy(
     exc: BaseException, cue: str | None,
 ) -> None:
-    """The provider's own rejection text picks between the two terminal
-    cues, a missing link names the network, and an ordinary transient
-    failure names no remedy at all."""
     assert outage_cue(exc) == cue
 
 
 def test_outage_cue_scans_past_the_display_limit() -> None:
-    """Classification reads the whole rejection body, not the clipped
-    string `/state` shows: a marker beyond FAILURE_DETAIL_LIMIT still
-    names the remedy."""
+    """The marker is beyond FAILURE_DETAIL_LIMIT, which clips what `/state` shows."""
     body = b"x" * 400 + b' "used all available credits"'
     assert outage_cue(Rejected(403, body)) == OUT_OF_CREDIT_CUE_SLUG
-
-
-# ---------------------------------------------------------------------------
-# OutageTracker
-# ---------------------------------------------------------------------------
 
 
 async def _drive(tracker: OutageTracker, events: list[object]) -> None:
@@ -312,7 +281,7 @@ async def _drive(tracker: OutageTracker, events: list[object]) -> None:
             tracker.on_recovery()
         else:
             tracker.on_failure(event)  # type: ignore[arg-type]
-        # The cue is fire-and-forget; let the spawned task run.
+        # The cue is fire-and-forget: let the spawned task run.
         await asyncio.sleep(0)
 
 
@@ -377,8 +346,8 @@ async def test_escalation_speaks_once_per_remedy_per_outage(
 
 
 async def test_cue_tracks_the_latest_failure() -> None:
-    """`cue` is what the wake path would play right now: the current
-    remedy, and nothing once a retry might still fix it."""
+    """`cue` is what the wake path would play now: nothing once a retry can still
+    fix the fault."""
     calls: list[str] = []
 
     async def cb(slug: str) -> None:
@@ -402,8 +371,7 @@ async def test_cue_tracks_the_latest_failure() -> None:
 
 
 async def test_a_transient_failure_restarts_the_network_streak() -> None:
-    """Only *consecutive* network failures reach the threshold, so a
-    link that flaps back to an ordinary error has to earn it again."""
+    """Only *consecutive* network failures count toward the threshold."""
     calls: list[str] = []
 
     async def cb(slug: str) -> None:
@@ -419,9 +387,7 @@ async def test_a_transient_failure_restarts_the_network_streak() -> None:
 
 
 async def test_on_recovery_logs_duration_and_announced(caplog) -> None:
-    """A recovery with nothing preceding it (the first successful
-    connect) emits no event; a recovery after a real outage reports how
-    long it ran and whether a cue was ever announced for it."""
+    """A first successful connect logs no event."""
     clock = iter([100.0, 137.5, 200.0, 209.0])
     tracker = OutageTracker(clock=lambda: next(clock))
 
@@ -429,7 +395,7 @@ async def test_on_recovery_logs_duration_and_announced(caplog) -> None:
         tracker.on_recovery()
     assert event_records(caplog, "voice.connection.restored") == []
 
-    tracker.on_failure(_Terminal())  # terminal: announces
+    tracker.on_failure(_Terminal())
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="jasper.voice._supervisor"):
         tracker.on_recovery()
@@ -437,7 +403,7 @@ async def test_on_recovery_logs_duration_and_announced(caplog) -> None:
     assert fields["duration_s"] == "37.5"
     assert fields["announced"] == "true"
 
-    tracker.on_failure(OSError("blip"))  # transient: never announces
+    tracker.on_failure(OSError("blip"))
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="jasper.voice._supervisor"):
         tracker.on_recovery()
@@ -447,9 +413,7 @@ async def test_on_recovery_logs_duration_and_announced(caplog) -> None:
 
 
 async def test_announce_task_failure_is_logged_not_swallowed(caplog) -> None:
-    """`_announce`'s fire-and-forget cue task must not vanish as an
-    unretrieved-exception warning at GC time: a callback failure is
-    promoted to `event=voice.supervisor.cue_failed` instead."""
+    """A fire-and-forget task would otherwise fail in silence."""
 
     async def boom(_slug: str) -> None:
         raise RuntimeError("cue backend wedged")
@@ -468,15 +432,9 @@ async def test_announce_task_failure_is_logged_not_swallowed(caplog) -> None:
     assert fields["exc_type"] == "RuntimeError"
 
 
-# ---------------------------------------------------------------------------
-# Integration: the Gemini supervisor's reconnect loop drives the trigger
-# ---------------------------------------------------------------------------
-
-
 @_needs_genai
 async def test_supervisor_speaks_once_then_recovers_silently() -> None:
-    """A terminal reopen failure announces once; the next open recovers
-    without a second cue and clears the /state failure detail."""
+    """The next good open also clears the /state failure detail."""
     from jasper.tools.registry import ToolRegistry
     from jasper.voice.gemini_session import GeminiLiveConnection
     from tests._provider_fakes import GeminiConnect

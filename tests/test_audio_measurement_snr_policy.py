@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Decision-class + band-specific SNR gate (P1b)."""
 from __future__ import annotations
 
 import math
@@ -48,16 +47,11 @@ def _bands(rows):
     ]
 
 
-# ---------- band_levels_dbfs / CROSSOVER_SNR_BANDS_HZ -----------------------
-
-
 def test_band_levels_dbfs_reports_true_band_power():
-    """D1 (#1838): a band's ``level_dbfs`` is what a band-pass + RMS meter
-    reads, in real dBFS — the defect that made the #1829 level solve read the
-    room 18-39 dB too quiet.
-    """
-    # 1) Pure tone, well inside `mid` (2 kHz, clear of both band edges so no
-    #    Hann skirt leaks across into `transition`).
+    """#1838: a band's ``level_dbfs`` is what a band-pass and an RMS meter read, in
+    real dBFS."""
+    # A pure tone well inside `mid`, clear of both edges, so no Hann skirt leaks into
+    # `transition`.
     t = np.arange(SR) / SR
     tone = (10.0 ** (-20.0 / 20.0)) * np.sqrt(2.0) * np.sin(2 * np.pi * 2000.0 * t)
     by_id = {
@@ -67,14 +61,11 @@ def test_band_levels_dbfs_reports_true_band_power():
         )
     }
     assert by_id["mid"] == pytest.approx(-20.0, abs=0.1)
-    # ...and the tone's energy is not double-counted into its neighbours.
     assert by_id["transition"] < -100.0
     assert by_id["treble"] < -100.0
 
-    # 2) White noise: every band reads its own closed-form share. Four
-    #    seconds so even the narrowest band (`sub_bass`, 60 Hz) averages
-    #    enough bins for the chi-square spread of the estimate to sit well
-    #    inside the tolerance.
+    # White noise: every band reads its own closed-form share. Four seconds, so that
+    # even the 60 Hz of `sub_bass` average enough bins for the tolerance.
     sigma = 0.001  # -60 dBFS broadband
     noise = np.random.default_rng(1838).normal(0.0, sigma, SR * 4)
     levels = {
@@ -86,18 +77,14 @@ def test_band_levels_dbfs_reports_true_band_power():
     for band_id, lo, hi in snr_policy.CROSSOVER_SNR_BANDS_HZ:
         expected = 20.0 * np.log10(sigma) + 10.0 * np.log10((hi - lo) / (SR / 2))
         assert levels[band_id] == pytest.approx(expected, abs=0.8), band_id
-        # And nowhere near the floor the pre-fix estimator pinned them to.
         assert levels[band_id] > snr_policy.DBFS_FLOOR + 25.0
 
 
 def test_band_levels_dbfs_is_independent_of_capture_length():
-    """The pre-fix estimator was not a stable statistic: because its per-bin
-    mean diluted with ``n_bins``, the SAME stationary noise read -111.4 /
-    -114.4 / -117.1 dBFS over 1 / 2 / 4 s.
-    """
+    """A per-bin mean diluted by ``n_bins`` would read the same noise lower as the
+    capture gets longer."""
     rng = np.random.default_rng(4242)
-    # One wide band, so the reading is dominated by the scaling under test
-    # rather than by the chi-square spread of a 60-bin narrow-band estimate.
+    # One wide band, to keep out the chi-square spread of a narrow-band estimate.
     wide = (("wide", 20.0, 12000.0),)
     levels = [
         snr_policy.band_levels_dbfs(
@@ -105,12 +92,8 @@ def test_band_levels_dbfs_is_independent_of_capture_length():
         )[0]["level_dbfs"]
         for seconds in (1, 2, 4)
     ]
-    # Pre-fix these spanned a full 10*log10(4) = 6 dB, monotonically
-    # decreasing with duration; the true band level does not move at all.
+    # A diluted mean would span 10*log10(4) = 6 dB here.
     assert max(levels) - min(levels) < 0.5
-
-
-# ---------- window="rectangular" for non-stationary sweep captures (#1847) --
 
 
 def _room_correction_sweep() -> tuple[np.ndarray, float, float, float]:
@@ -126,11 +109,7 @@ def _room_correction_sweep() -> tuple[np.ndarray, float, float, float]:
 
 
 def test_band_levels_dbfs_rectangular_window_matches_the_sweep_law():
-    """#1847: a chirp's band split, measured with ``window="rectangular"``,
-    matches the closed-form dwell-time law within a tight tolerance — on
-    room correction's OWN sweep shape and OWN four bands, both "near the
-    edge" and "mid-sweep".
-    """
+    """#1847: the band split of a chirp follows the closed-form dwell-time law."""
     stimulus, peak_dbfs, f1, f2 = _room_correction_sweep()
     levels = {
         row["band_id"]: row["level_dbfs"]
@@ -146,7 +125,6 @@ def test_band_levels_dbfs_rectangular_window_matches_the_sweep_law():
 
 
 def test_band_levels_dbfs_hann_default_still_biases_a_sweep():
-    """Contrast guard: the DEFAULT window is unchanged."""
     stimulus, peak_dbfs, f1, f2 = _room_correction_sweep()
     predicted_sub_bass = peak_dbfs - sweep_band_crest_factor_db(
         (f1, f2), (20.0, 80.0)
@@ -157,10 +135,8 @@ def test_band_levels_dbfs_hann_default_still_biases_a_sweep():
             stimulus, SR, snr_policy.SNR_BANDS_HZ,
         )  # default window="hann"
     }
-    # The reported bias was ~-10 dB; assert at least half of that survives
-    # under the unchanged default so this fails loudly if a future edit
-    # flips the default and silently loses the ambient-side regression
-    # coverage the Hann window still needs.
+    # The Hann bias is ~-10 dB. Half of it, so a flip of the default window fails
+    # here: ambient captures still need Hann.
     assert hann_levels["sub_bass"] < predicted_sub_bass - 5.0
 
 
@@ -172,7 +148,7 @@ def test_band_levels_dbfs_rejects_an_unknown_window():
 
 
 def test_band_snr_verdicts_are_unchanged_by_the_band_power_rescale():
-    """The ratio consumers' cancellation, SHOWN rather than assumed (#1838)."""
+    """#1838: a ratio consumer cancels the scale of the band power."""
     rng = np.random.default_rng(770)
     capture = rng.normal(0.0, 0.05, SR)
     noise = rng.normal(0.0, 0.0008, SR)
@@ -213,8 +189,7 @@ def test_band_snr_verdicts_are_unchanged_by_the_band_power_rescale():
     for fixed_band, pre_fix_band in zip(fixed["bands"], pre_fix["bands"], strict=True):
         assert fixed_band["band_id"] == pre_fix_band["band_id"]
         assert fixed_band["verdict"] == pre_fix_band["verdict"]
-        # Rounding of the two levels can move the difference by one 0.1 step;
-        # the SNR is otherwise identical.
+        # Rounding of the two levels can move the difference by one 0.1 step.
         assert fixed_band["estimated_snr_db"] == pytest.approx(
             pre_fix_band["estimated_snr_db"], abs=0.2
         )
@@ -242,9 +217,6 @@ def test_paired_signal_window_deconvolution_is_trusted_for_alignment():
     assert verdict["bands"][0]["method"] == (
         "paired_signal_window_deconvolution"
     )
-
-
-# ---------- band_snr_verdicts: magnitude class -------------------------------
 
 
 def test_magnitude_class_28db_reads_ok():
@@ -310,7 +282,6 @@ def test_magnitude_warn_boundary_uses_displayed_inclusive_precision(
 
 
 def test_magnitude_class_17db_reads_insufficient_with_missing_db_report():
-    # The design doc's own worked example ("17.4 dB SNR; 2.6 dB more needed"):
     # 20.0 dB (snr_warn_db) - 17.4 dB = 2.6 dB missing.
     capture = _bands([("mid", 1000.0, 4000.0, -20.0)])
     noise = _bands([("mid", 1000.0, 4000.0, -37.4)])  # 17.4 dB SNR
@@ -348,8 +319,6 @@ def test_magnitude_class_no_noise_reads_unknown():
 
 
 def test_partial_pass_worst_relevant_band_governs_overall_verdict():
-    # Mirrors the design doc's own woofer example: good 150-800 Hz (upper_bass
-    # + transition), reduced 80-150 Hz (bass), short below 80 Hz (sub_bass).
     capture = _bands([
         ("sub_bass", 20.0, 80.0, -20.0),
         ("bass", 80.0, 160.0, -20.0),
@@ -367,8 +336,7 @@ def test_partial_pass_worst_relevant_band_governs_overall_verdict():
         capture_bands=capture,
         noise_bands=noise,
         noise_floor_dbfs_scalar=None,
-        # sub_bass (the worst band in the WHOLE report) sits outside this
-        # decision's relevant window.
+        # sub_bass, the worst band of the whole report, is outside this window.
         relevant_hz=(80.0, 1000.0),
         model=DRIVER,
     )
@@ -379,12 +347,8 @@ def test_partial_pass_worst_relevant_band_governs_overall_verdict():
         "upper_bass": "ok",
         "transition": "ok",
     }
-    # The insufficient sub_bass band never vetoes: it's outside relevant_hz.
     assert out["verdict"] == "reduced"
     assert out["worst_relevant"]["band_id"] == "bass"
-
-
-# ---------- band_snr_verdicts: alignment class -------------------------------
 
 
 def test_alignment_class_40db_band_evidence_reads_ok():
@@ -426,8 +390,8 @@ def test_alignment_class_30db_reads_insufficient():
 
 
 def test_alignment_class_scalar_only_reads_unknown():
-    # A 1 kHz scalar level is explicitly NOT sufficient evidence for a
-    # null/alignment decision, even though it computes a clean-looking number.
+    # A 1 kHz scalar level is no evidence for a null or alignment decision, even
+    # though it computes a clean-looking number.
     fc = 2000.0
     capture = _bands([("mid", 1000.0, 4000.0, -20.0)])
     out = snr_policy.band_snr_verdicts(
@@ -457,9 +421,6 @@ def test_band_snr_verdicts_rejects_unknown_decision_class():
         )
 
 
-# ---------- worst_band_verdict -----------------------------------------------
-
-
 def test_worst_band_verdict_ignores_unknown_and_non_overlapping():
     bands = [
         {"band_id": "a", "band_hz": [100.0, 200.0], "verdict": "ok"},
@@ -478,15 +439,11 @@ def test_worst_band_verdict_none_when_nothing_covered():
     assert snr_policy.worst_band_verdict(None, 100.0, 200.0) is None
 
 
-# ---------- worst_band_verdict: the equal-verdict tie-break (issue #2026) -----
-#
-# Verdict rank still dominates (the refusal path is unchanged); among EQUAL
-# verdicts the entry with the LOWEST estimated_snr_db wins, because that is
-# the band that actually limits the measurement.
+# The verdict rank dominates. Among equal verdicts the lowest SNR wins, because
+# that band limits the measurement (#2026).
 
 
 def test_worst_band_verdict_breaks_equal_verdict_ties_on_lowest_snr():
-    """Issue #2026's reproduction: all-`ok` sweep bands, 17 dB apart."""
     bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9],
          "estimated_snr_db": 55.0, "verdict": "ok"},
@@ -501,7 +458,6 @@ def test_worst_band_verdict_breaks_equal_verdict_ties_on_lowest_snr():
 
 
 def test_worst_band_verdict_lowest_snr_wins_regardless_of_table_order():
-    """The pick is by value, not position — reversing the table cannot move it."""
     bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9],
          "estimated_snr_db": 38.0, "verdict": "ok"},
@@ -517,7 +473,6 @@ def test_worst_band_verdict_lowest_snr_wins_regardless_of_table_order():
 
 
 def test_worst_band_verdict_rank_still_dominates_snr():
-    """No-change guard on the REFUSAL path."""
     bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9],
          "estimated_snr_db": 5.0, "verdict": "ok"},
@@ -532,8 +487,7 @@ def test_worst_band_verdict_rank_still_dominates_snr():
 
 
 def test_worst_band_verdict_prefers_numeric_evidence_over_missing_snr():
-    """A same-verdict band with no usable number never displaces one that has
-    a number: a consumer cannot grade against ``None``/NaN."""
+    """A consumer cannot grade against ``None`` or NaN."""
     for absent in (None, float("nan"), "n/a"):
         bands = [
             {"band_id": "no_number", "band_hz": [800.0, 1600.0],
@@ -543,7 +497,6 @@ def test_worst_band_verdict_prefers_numeric_evidence_over_missing_snr():
         ]
         worst = snr_policy.worst_band_verdict(bands, 800.0, 3200.0)
         assert worst["band_id"] == "numeric", absent
-        # ... and in the other table order too.
         worst = snr_policy.worst_band_verdict(
             list(reversed(bands)), 800.0, 3200.0
         )
@@ -551,8 +504,6 @@ def test_worst_band_verdict_prefers_numeric_evidence_over_missing_snr():
 
 
 def test_band_snr_verdicts_worst_relevant_is_the_lowest_snr_ok_band():
-    """End-to-end through the builder: `worst_relevant` reports the
-    lowest-SNR band of the window, not the first one."""
     capture_bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9], "level_dbfs": -10.0},
         {"band_id": "sweep_mid", "band_hz": [1269.9, 2015.9], "level_dbfs": -10.0},
@@ -578,7 +529,6 @@ def test_band_snr_verdicts_worst_relevant_is_the_lowest_snr_ok_band():
 
 
 def test_magnitude_worst_relevant_is_the_lowest_of_equal_insufficient_bands():
-    """The LIVE magnitude route, which is where the tie-break actually bites."""
     capture_bands = [
         {"band_id": "sub_bass", "band_hz": [20.0, 80.0], "level_dbfs": -30.0},
         {"band_id": "bass", "band_hz": [80.0, 160.0], "level_dbfs": -30.0},
@@ -605,7 +555,6 @@ def test_magnitude_worst_relevant_is_the_lowest_of_equal_insufficient_bands():
         band_method="deconvolved_band_difference",
     )
 
-    # The refusal signal is unchanged — every in-window band is insufficient.
     assert block["verdict"] == "insufficient"
     assert {
         b["band_id"] for b in block["bands"]
@@ -616,6 +565,5 @@ def test_magnitude_worst_relevant_is_the_lowest_of_equal_insufficient_bands():
         if b["band_hz"][1] > 40.0 and b["band_hz"][0] < 400.0
     )
 
-    # ...but the graded number is the lowest, not `sub_bass`'s 14.2 dB.
     assert block["worst_relevant"]["band_id"] == "upper_bass"
     assert block["worst_relevant"]["estimated_snr_db"] == pytest.approx(7.8)

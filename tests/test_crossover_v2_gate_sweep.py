@@ -36,11 +36,9 @@ from tests.crossover_v2_fixtures import (
 
 PEAK_IDX = 480
 IR_LEN = 9600
-#: The band-0 feature every fixture carries, so the band's worst bin is a
-#: known frequency rather than whichever comb null happened to be deepest.
-#: Its depth is the r9 dip's own (-4.5 dB, P1 §5d): a much deeper one stops
-#: being additive with the null model's injected twin, which is a real limit
-#: of the method and not a regime the product measures in.
+#: The band-0 feature that every fixture carries, so the band's worst bin is a
+#: known frequency. A depth much below -4.5 dB stops being additive with the null
+#: model's injected twin.
 FEATURE_HZ = 800.0
 FEATURE_DEPTH_DB = -4.5
 FEATURE_Q = 8.0
@@ -49,11 +47,8 @@ LOW_BAND = 0  # SPEC_BANDS[0] == 250-2000 Hz
 #: A named bin that is resolution-valid at 20 ms and not at 5 ms.
 ANCHOR_UNRESOLVED_HZ = 300.0
 
-#: A round varying BOTH axes: (azimuth, elevation, late arrival). The three
-#: poses at ear height share one late arrival and the two above and below it
-#: each see their own, so the feature moves with HEIGHT alone -- the case an
-#: azimuth-only cloud cannot attribute (#3503). The (0, 0) anchor is in both
-#: families, which is why each reads three poses.
+#: (azimuth, elevation, late arrival). The late arrival changes with height
+#: alone (#3503). The (0, 0) anchor is in both families, so each reads three poses.
 MIXED_AXIS_POSES = (
     (0.0, 0.0, 8.0),
     (20.0, 0.0, 8.0),
@@ -82,7 +77,6 @@ def _low_band(report: dict) -> dict:
 
 @pytest.fixture(scope="module")
 def common_mode_report(tmp_path_factory: pytest.TempPathFactory) -> dict:
-    """Every pose sees the SAME late arrival."""
     root = bank_capture_round(
         tmp_path_factory.mktemp("common"),
         [_pose_ir(i, late_copy_ms=8.0) for i in range(len(AZIMUTHS_DEG))],
@@ -92,7 +86,6 @@ def common_mode_report(tmp_path_factory: pytest.TempPathFactory) -> dict:
 
 @pytest.fixture(scope="module")
 def pose_varying_report(tmp_path_factory: pytest.TempPathFactory) -> dict:
-    """Each pose sees the late arrival at its own delay."""
     root = bank_capture_round(
         tmp_path_factory.mktemp("varying"),
         [_pose_ir(i, late_copy_ms=8.0 + 0.9 * i) for i in range(len(AZIMUTHS_DEG))],
@@ -102,7 +95,7 @@ def pose_varying_report(tmp_path_factory: pytest.TempPathFactory) -> dict:
 
 @pytest.fixture(scope="module")
 def direct_only_report(tmp_path_factory: pytest.TempPathFactory) -> dict:
-    """No late arrival at all: whatever the long rung adds is the window."""
+    """Whatever the long rung adds here is the window."""
     root = bank_capture_round(
         tmp_path_factory.mktemp("direct"),
         [_pose_ir(i, late_copy_ms=None) for i in range(len(AZIMUTHS_DEG))],
@@ -112,7 +105,6 @@ def direct_only_report(tmp_path_factory: pytest.TempPathFactory) -> dict:
 
 @pytest.fixture(scope="module")
 def anchored_reports(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, dict]:
-    """One round read twice: bands alone, then bands plus caller-named bins."""
     root = bank_capture_round(
         tmp_path_factory.mktemp("anchored"),
         [_pose_ir(i, late_copy_ms=8.0 + 0.9 * i) for i in range(3)],
@@ -128,7 +120,6 @@ def anchored_reports(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, di
 def in_memory_round(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, tuple[PoseCapture, ...]]:
-    """One round on disk, and the same captures stripped to what is computed on."""
     root = bank_capture_round(
         tmp_path_factory.mktemp("in_memory"),
         [_pose_ir(i, late_copy_ms=8.0 + 0.9 * i) for i in range(3)],
@@ -142,7 +133,6 @@ def in_memory_round(
 
 @pytest.fixture(scope="module")
 def height_varying_feature() -> dict:
-    """One bin of a mixed-axis round whose late arrival moves with height."""
     captures = [
         PoseCapture(
             capture_id=f"mixed_{index:02d}",
@@ -169,7 +159,6 @@ def height_varying_feature() -> dict:
 def test_common_mode_arrival_leaves_across_pose_sigma_flat(
     common_mode_report: dict,
 ) -> None:
-    """An arrival identical at every pose cannot make the poses disagree."""
     band = _low_band(common_mode_report)
     sensitivity = band["sensitivity"]
     assert sensitivity is not None
@@ -180,7 +169,6 @@ def test_common_mode_arrival_leaves_across_pose_sigma_flat(
 def test_pose_varying_arrival_grows_across_pose_sigma(
     pose_varying_report: dict, common_mode_report: dict
 ) -> None:
-    """The discriminator, in its direction: growth, and growth over the twin."""
     varying = _low_band(pose_varying_report)["sensitivity"]
     common = _low_band(common_mode_report)["sensitivity"]
     assert varying is not None and common is not None
@@ -204,19 +192,16 @@ def test_null_model_recovers_the_windows_own_bias(direct_only_report: dict) -> N
     synthetic_bias = sensitivity["bias_delta_synthetic_host_db"]
 
     assert raw < -0.5, "the window's own bias should deepen the notch"
-    # Both hosts have to agree that the WINDOW deepens a notch as it grows.
-    # A correction of the wrong sign would deepen the corrected delta
-    # instead of shrinking it, and call the window's own doing the room's.
+    # Both hosts must agree that the window itself deepens a notch as it grows. A
+    # correction of the wrong sign would blame the room.
     assert sensitivity["bias_delta_db"] < 0.0
     assert synthetic_bias < 0.0
-    # The narrow-Q bracket corrects nothing and must not contradict either:
-    # a notch of the same depth and 1.5x the Q is still deepened by a longer
-    # window, and a bracket of the opposite sign would be reporting noise.
+    # The narrow-Q bracket (1.5x the Q) corrects nothing, but may not contradict
+    # either.
     assert sensitivity["bias_delta_narrow_q_db"] < 0.0
     assert abs(corrected) < 0.75 * abs(raw)
-    # The bare-impulse host cannot saturate against the capture's own
-    # feature, so it recovers the bias more completely — the gap between the
-    # two is the disclosure this fixture exists to keep honest.
+    # The bare-impulse host cannot saturate against the capture's own feature, so
+    # it recovers the bias more completely.
     assert abs(raw - synthetic_bias) < 0.4
     fit = sensitivity["null_model"]
     assert fit["centre_hz"] == pytest.approx(FEATURE_HZ, rel=0.06)
@@ -224,7 +209,6 @@ def test_null_model_recovers_the_windows_own_bias(direct_only_report: dict) -> N
 
 
 def test_resolution_masks_gate_the_sensitivity_not_the_table(tmp_path: Path) -> None:
-    """Too few readable rungs suppress sensitivity but retain every pose value."""
     root = bank_capture_round(tmp_path, [_pose_ir(i, late_copy_ms=None) for i in range(3)])
     # Even the band's 2 kHz ceiling has fewer than three cycles at either rung.
     report = sweep_round(root, rungs_ms=(0.5, 1.0))
@@ -237,8 +221,7 @@ def test_resolution_masks_gate_the_sensitivity_not_the_table(tmp_path: Path) -> 
     assert len(band["poses"]) == 3
     for pose in band["poses"]:
         assert set(pose["value_db_by_rung"]) == {"0.5", "1"}
-        # Only what varies with the BIN. Who the pose is is the round's fact
-        # and is published once, in the report's own `poses` block.
+        # Who the pose is is published once, in the report's `poses` block.
         assert set(pose) == {"pose_key", "value_db_by_rung", "detrended_db_by_rung"}
 
 
@@ -246,7 +229,6 @@ def test_resolution_masks_gate_the_sensitivity_not_the_table(tmp_path: Path) -> 
 def test_a_graded_band_narrower_than_the_grid_nulls_by_name(
     tmp_path: Path, radiated_lo_hz: float
 ) -> None:
-    """A band the DUT radiates only a few Hz of holds no bin to be worst."""
     root = bank_capture_round(
         tmp_path,
         [_pose_ir(i, late_copy_ms=8.0) for i in range(3)],
@@ -265,7 +247,7 @@ def test_a_graded_band_narrower_than_the_grid_nulls_by_name(
 def test_the_frame_every_number_is_stated_in_is_published(
     common_mode_report: dict,
 ) -> None:
-    """#3495 amendment 3: a number without its frame is the frame's number."""
+    """#3495: a number needs the frame it was read in."""
     frame = common_mode_report["frame"]
     assert frame["window"]["taper_fraction"] == 0.25
     assert frame["window"]["lead_ms"] == 1.0
@@ -279,9 +261,7 @@ def test_the_frame_every_number_is_stated_in_is_published(
 def test_the_summary_lines_label_the_bin_actually_read(
     anchored_reports: tuple[dict, dict],
 ) -> None:
-    """One line per band then per named bin, each carrying the bin it read: a
-    band's own worst bin, and a named request beside the grid bin it snapped
-    to. The unresolved anchor exercises the no-sensitivity branch."""
+    """The unresolved anchor exercises the no-sensitivity branch."""
     _plain, anchored = anchored_reports
     lines = gate_sweep.summary_lines(anchored)
 
@@ -303,7 +283,6 @@ def test_the_summary_lines_label_the_bin_actually_read(
 def test_a_named_frequency_is_read_the_way_a_worst_bin_is(
     anchored_reports: tuple[dict, dict],
 ) -> None:
-    """``at_hz`` anchors on the caller's bin, snapped, with its own null model."""
     _plain, anchored = anchored_reports
     named, unresolved = anchored["features"]
 
@@ -332,7 +311,6 @@ def test_a_named_frequency_is_read_the_way_a_worst_bin_is(
 def test_the_null_model_shows_its_fit_at_every_pose(
     anchored_reports: tuple[dict, dict],
 ) -> None:
-    """``per_pose_*`` discloses one fit per pose, each inside the search span."""
     _plain, anchored = anchored_reports
     named = anchored["features"][0]
     null_model = named["sensitivity"]["null_model"]
@@ -349,7 +327,6 @@ def test_the_null_model_shows_its_fit_at_every_pose(
 def test_naming_a_frequency_does_not_move_the_bands(
     anchored_reports: tuple[dict, dict],
 ) -> None:
-    """The per-band worst-bin report is what it was; ``features`` is additive."""
     plain, anchored = anchored_reports
     assert plain["features"] == []
     assert anchored["bands"] == plain["bands"]
@@ -366,7 +343,6 @@ def test_a_frequency_off_the_analysis_grid_is_an_input_error(
 
 
 def test_the_whole_sigma_surface_is_banked(anchored_reports: tuple[dict, dict]) -> None:
-    """P1 §5b's artifact: any bin, any rung pair, without re-running the sweep."""
     _plain, anchored = anchored_reports
     sigma_map = anchored["sigma_map"]
     points = gate_sweep.analysis_grid().size
@@ -381,7 +357,6 @@ def test_the_whole_sigma_surface_is_banked(anchored_reports: tuple[dict, dict]) 
 def test_the_in_memory_door_reads_what_the_round_door_reads(
     in_memory_round: tuple[Path, tuple[PoseCapture, ...]],
 ) -> None:
-    """One engine, two doors: the same bins, read to the same numbers."""
     root, captures = in_memory_round
     rungs = (5.0, 20.0)
     at_hz = (FEATURE_HZ, ANCHOR_UNRESOLVED_HZ)
@@ -395,7 +370,6 @@ def test_the_in_memory_door_reads_what_the_round_door_reads(
 def test_the_in_memory_door_refuses_fewer_than_two_poses(
     in_memory_round: tuple[Path, tuple[PoseCapture, ...]], n_poses: int
 ) -> None:
-    """Across-pose sigma needs two poses, whichever door asked for it."""
     _root, captures = in_memory_round
     with pytest.raises(EvidenceUnavailable) as refusal:
         sweep_features(captures[:n_poses], at_hz=(FEATURE_HZ,))
@@ -413,25 +387,16 @@ def test_the_in_memory_door_rejects_a_frequency_off_the_grid(
         sweep_features(captures, at_hz=(hz,))
 
 
-# --------------------------------------------------------------------------- #
-# the room/speaker rule the engine now owns
-# --------------------------------------------------------------------------- #
-
-
-#: A ladder whose poses genuinely disagree, so the sigma route is readable at
-#: all. Comfortably over the floor below which a ratio is capture noise.
+#: Over the floor below which a sigma ratio is capture noise.
 _READABLE = {"sigma_growth_readable": True}
-#: The two ends of a route that is NOT the one under test, held flat.
+#: Every route flat; a case moves the one under test.
 _FLAT = {"sigma_growth_ratio": 1.0, "corrected_delta_db": 0.0, "centre_shift_oct": 0.0}
 
 
 @pytest.mark.parametrize(
     ("moved", "expected"),
-    # Each case moves exactly ONE route and holds the other two flat, and every
-    # number is a literal bracketing a shipped bar from one side: a case written
-    # as a multiple of the constant it tests moves with the constant and pins
-    # nothing. 4.0x / 1.2x bracket 2.0x; 3.0 / 0.1 dB bracket 0.5 dB; 1/12 and
-    # 1/48 octave bracket 1/24.
+    # Literals that bracket each shipped bar: 4.0x / 1.2x around 2.0x, 3.0 / 0.1 dB
+    # around 0.5 dB, 1/12 and 1/48 octave around 1/24.
     [
         pytest.param({"sigma_growth_ratio": 4.0}, [gate_sweep.ROUTE_SIGMA_GROWTH], id="sigma-grew"),
         pytest.param({"sigma_growth_ratio": 1.2}, [], id="sigma-flat"),
@@ -446,12 +411,11 @@ _FLAT = {"sigma_growth_ratio": 1.0, "corrected_delta_db": 0.0, "centre_shift_oct
 def test_each_route_alone_says_the_window_moved_the_feature(
     moved: dict[str, float], expected: list[str]
 ) -> None:
-    """Three independent readings, any one alone. Signed either way."""
     assert moved_routes(**{**_FLAT, **_READABLE, **moved}) == expected
 
 
 def test_a_sigma_growth_over_capture_noise_is_not_read_as_the_room() -> None:
-    """A ratio of two noise figures is a coin toss with a room's name on it."""
+    """A ratio of two noise figures is a coin toss."""
     growing = {**_FLAT, "sigma_growth_ratio": 4.0}
     assert moved_routes(**growing, sigma_growth_readable=True) == [
         gate_sweep.ROUTE_SIGMA_GROWTH
@@ -462,14 +426,12 @@ def test_a_sigma_growth_over_capture_noise_is_not_read_as_the_room() -> None:
 def test_the_ladder_verdict_rides_the_report_beside_its_sensitivity(
     pose_varying_report: dict, direct_only_report: dict
 ) -> None:
-    """One word per feature, on every row, whether or not it could be priced."""
     varying = _low_band(pose_varying_report)
     assert varying["window_verdict"] == gate_sweep.WINDOW_MOVED
     assert gate_sweep.ROUTE_SIGMA_GROWTH in varying["window_verdict_reasons"]
     assert varying["sensitivity"]["sigma_growth_readable"] is True
 
-    # The top band of the round with no late arrival at all: nothing in the IR
-    # for a longer window to admit, so no route has anything to fire on.
+    # No late arrival, so a longer window has nothing to admit.
     direct = direct_only_report["bands"][-1]
     assert direct["window_verdict"] == gate_sweep.WINDOW_STABLE
     assert direct["window_verdict_reasons"] == []
@@ -484,11 +446,9 @@ def test_the_ladder_verdict_rides_the_report_beside_its_sensitivity(
     ]
 
 
-#: A driver notch and a reflection whose comb null lands beside it. The 5 ms
-#: copy is outside the 4 ms rung and inside the 20 ms one, and its nulls sit at
-#: odd multiples of 100 Hz -- so 1100 Hz, an eighth of an octave above the
-#: notch and well inside the 1/6-octave centre search, is a null the LONG
-#: window admits and the short one does not.
+#: The 5 ms copy is outside the 4 ms rung and inside the 20 ms one. Its nulls sit
+#: at odd multiples of 100 Hz, so the long window admits 1100 Hz: an eighth of an
+#: octave above the notch, inside the 1/6-octave centre search.
 _WALK_NOTCH_HZ = 1000.0
 _WALK_NOTCH_DB = -6.0
 _WALK_NOTCH_Q = 12.0
@@ -497,7 +457,7 @@ _WALK_COPY_GAIN = 0.4
 
 
 def test_a_feature_whose_centre_walks_between_the_rungs_reads_moved() -> None:
-    """The route the two depth readings are blind to, on a known answer."""
+    """The two depth readings are blind to this route."""
     captures = []
     for index in range(3):
         ir = np.zeros(IR_LEN, dtype=np.float64)
@@ -529,19 +489,12 @@ def test_a_feature_whose_centre_walks_between_the_rungs_reads_moved() -> None:
 
     assert feature["window_verdict"] == gate_sweep.WINDOW_MOVED
     assert gate_sweep.ROUTE_CENTRE_SHIFT in feature["window_verdict_reasons"]
-    # The short rung reads the driver's own notch; the long one reads the comb
-    # null the reflection puts an eighth of an octave above it.
     centres = sensitivity["centre_hz_by_rung"]
     assert centres["4"] == pytest.approx(_WALK_NOTCH_HZ, rel=0.02)
     assert centres["20"] > _WALK_NOTCH_HZ * 2 ** (1.0 / 12.0)
     assert sensitivity["centre_shift_oct"] == pytest.approx(
         math.log2(centres["20"] / centres["4"])
     )
-
-
-# --------------------------------------------------------------------------- #
-# which AXIS the feature moves with (#3503)
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize(
@@ -558,7 +511,6 @@ def test_only_the_axis_a_feature_moves_with_grows_its_own_sigma(
     hi_ratio: float,
     readable: bool,
 ) -> None:
-    """The split #3503 asks for: one round, one bin, two answers."""
     family = height_varying_feature["sigma_by_axis"][axis]
     sigma = family["sigma_db_by_rung"]
 
@@ -571,7 +523,6 @@ def test_only_the_axis_a_feature_moves_with_grows_its_own_sigma(
 def test_an_azimuth_only_round_reads_as_one_azimuth_family(
     pose_varying_report: dict,
 ) -> None:
-    """The legacy round shape: the second axis was never sampled, and says so."""
     band = _low_band(pose_varying_report)
     by_axis = band["sigma_by_axis"]
 
@@ -590,8 +541,7 @@ def test_an_azimuth_only_round_reads_as_one_azimuth_family(
 def test_a_round_that_declares_no_height_names_both_axes_unsampled(
     in_memory_round: tuple[Path, tuple[PoseCapture, ...]],
 ) -> None:
-    """An undeclared pose field is not a zero: neither axis has a member, and
-    each publishes that reason rather than vanishing (#3503)."""
+    """An undeclared pose field is not a zero (#3503)."""
     _root, captures = in_memory_round
     unposed = tuple(
         replace(capture, vertical_deg=None, mark_distance_m=None)
@@ -609,10 +559,8 @@ def test_a_round_that_declares_no_height_names_both_axes_unsampled(
 def test_every_published_sigma_declares_the_kind_of_spread_it_is(
     pose_varying_report: dict,
 ) -> None:
-    """The σ an attribution argument is built on carries the register the
-    evidence packet already declares: an across-pose spread pools the field's
-    real variation with each capture's noise and separates neither, and the
-    growth RATIO is a discriminator rather than an error bar."""
+    """An across-pose spread pools the field's real variation with each capture's
+    noise, and the growth ratio is a discriminator, not an error bar."""
     register = pose_varying_report["frame"]["uncertainty"]
 
     assert register["fields"] == {}
