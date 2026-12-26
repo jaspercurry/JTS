@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -193,7 +193,7 @@ def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str
 def _answer_fit(args: argparse.Namespace, fields: Mapping[str, Any], out: Path | None, written: Mapping[str, Any], *,
                 read: Mapping[str, Any] | None = None, line: str = "") -> int:
     """The stage's answer; what it read is the round alone, unless ``read`` says more."""
-    detail = {"detail": args.detail} if args.stage in ("room", "driver", "alignment") else {}
+    detail = {"detail": args.detail} if STAGES[args.stage].curves else {}
     subject = read if read is not None else {"round_id": Path(args.round).name} if args.round else {}
     return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject=subject, parameters={"stage": args.stage, **detail},
                   out=out, line=line, stage=args.stage, **fields, **written)
@@ -351,9 +351,9 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     return _answer_fit(args, fields, out, written)
 
 
-#: The alignment brief, one row per key: (key, values, default). ``rule`` writes no section, so the timing is
-#: what composition resolves; ``use: fit`` pins the fit, also one the commit rule holds back (ADR-0464).
-ALIGNMENT_BRIEF = (("use", ("rule", "fit"), "rule"),)
+#: Each brief field's shape and default. ``rule`` writes no section, so the timing is what composition resolves;
+#: ``use: fit`` pins the fit, also one the commit rule holds back (ADR-0464).
+ALIGNMENT_BRIEF = {"use": ("rule | fit", "rule")}
 #: A round whose timing fit did not run for no reason it states.
 NO_TIMING_FIT = "fit_no_timing_fit"
 _USE_FIT = json.dumps({"use": "fit"}, separators=(",", ":"))
@@ -361,11 +361,10 @@ _PLAN_WHY = "the run that takes the summed capture at the mark the timing fit re
 
 
 def _alignment_brief(raw: Any) -> dict[str, Any]:
-    raw = brief_fields(raw, (key for key, _, _ in ALIGNMENT_BRIEF))
-    for key, values, _ in ALIGNMENT_BRIEF:
-        if key in raw and raw[key] not in values:
-            raise BriefRefused(key, f"{key} must be one of {', '.join(values)}", {"value": raw[key]})
-    return {key: raw.get(key, default) for key, _, default in ALIGNMENT_BRIEF}
+    use = brief_fields(raw, ALIGNMENT_BRIEF).get("use", "rule")
+    if use not in ("rule", "fit"):
+        raise BriefRefused("use", "use must be one of rule, fit", {"value": use})
+    return {"use": use}
 
 
 def _fit_section(fit: Mapping[str, Any], round_id: str) -> dict[str, Any]:
@@ -548,11 +547,12 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
     return _answer_fit(args, fields, out, written, line=line)
 
 
-#: The topology brief, one row per key: (key, shape, default).
-TOPOLOGY_BRIEF = (("fc_hz", "number", From("none: the answer is the table, no section")),
-                  ("order", "one of the supported orders", From("the base's order")),
-                  ("corners_hz", "[number, ...]", From("sixth octaves from the floor to the ceiling, the base among them")),
-                  ("orders", "[order, ...]", From("the order alone")))
+_TABLE_WHY = "the table: each corner from the floor to the ceiling"
+#: Each brief field's shape and default.
+TOPOLOGY_BRIEF = {"fc_hz": ("number", From("none: the answer is the table, no section")),
+                  "order": ("one of the supported orders", From("the base's order")),
+                  "corners_hz": ("[number, ...]", From("sixth octaves from the floor to the ceiling, the base among them")),
+                  "orders": ("[order, ...]", From("the order alone"))}
 _TABLE_COLUMNS = ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
 #: What a row is, said once in the answer.
 _ROW_IS = "the tune fit driver makes at the corner: default brief, solved trims, the base's timing; the base row is the reference, not judged"
@@ -562,7 +562,7 @@ TABLE_NO_ARRIVAL_GAP = "corner_table_no_arrival_gap"
 
 def _topology_brief(raw: Any, orders: list[int]) -> dict[str, Any]:
     """The brief's shape; the door judges each corner and order it asks for."""
-    raw = brief_fields(raw, (key for key, _, _ in TOPOLOGY_BRIEF))
+    raw = brief_fields(raw, TOPOLOGY_BRIEF)
 
     def hz(value: Any) -> bool:
         return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")
@@ -574,7 +574,7 @@ def _topology_brief(raw: Any, orders: list[int]) -> dict[str, Any]:
                            ("corners_hz", lambda v: isinstance(v, list) and bool(v) and all(map(hz, v)), None),
                            ("orders", lambda v: isinstance(v, list) and bool(v) and all(map(order, v)), orders)):
         if key in raw and not ok(raw[key]):
-            raise BriefRefused(key, f"{key} is not {dict((k, s) for k, s, _ in TOPOLOGY_BRIEF)[key]}",
+            raise BriefRefused(key, f"{key} is not {TOPOLOGY_BRIEF[key][0]}",
                                {"value": raw[key], **({"valid": valid} if valid else {})})
     return dict(raw)
 
@@ -747,18 +747,83 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
     return _answer_fit(args, fields, out, written)
 
 
-#: Each stage's fitter, by the stage it fits; a stage adds its brief reader and fitter here, never a
-#: second verb.
-STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room, "driver": _fit_driver,
-                                                               "alignment": _fit_alignment, "bass": _fit_bass,
-                                                               "topology": _fit_topology, "rear": _fit_rear}
-
-
+_AVOID = "judging a document, which check does; the brief sets the knobs, never the filters"
 _DEFAULT_BRIEF_WHY = "prints the default brief, every field filled"
-_TABLE_WHY = "the table: each corner from the floor to the ceiling"
-#: What a stage's call with no brief prints, where that is not the default brief.
-_BRIEF_WHY = {"bass": "the price list: the source and each target's cost", "topology": _TABLE_WHY,
-              "rear": "the recipe from the declared cabinet alone"}
+_ARGV = ("--round", TAKES_THIS_ROUND, "--brief", "<json or @file>", "--out", "<document.json>")
+_DRIVER_DEFAULTS = brief_defaults()
+
+
+@dataclass(frozen=True)
+class Stage:
+    """One stage of ``fit``: a stage adds a record to :data:`STAGES`, never a second verb. ``brief`` holds each
+    field's shape and default, and ``no_brief`` says what the call without a brief prints. ``sets``: it takes
+    ``--set`` and ``--detail``; ``curves``: ``--detail`` adds curves."""
+
+    fit: Callable[[argparse.Namespace, Any], int]
+    row: CatalogRow
+    note: str
+    brief: Mapping[str, tuple[str, Any]]
+    brief_head: str = ""
+    no_brief: str = _DEFAULT_BRIEF_WHY
+    sets: bool = True
+    curves: bool = False
+
+
+STAGES = {
+    "room": Stage(
+        _fit_room, curves=True, brief=BRIEF_FIELDS,
+        row=CatalogRow(argv=_ARGV, avoid=_AVOID,
+                       question="Which room filters fit the brief, what would they leave, and what would check advise on them?"),
+        note=("max_cut_db and max_boost_db bound the COMBINED response of the filters at any frequency, in the shape "
+              "of the door's spread floor and taper. stop_at_db stops the fit when the band's RMS residual is below it "
+              "and no peak is past twice it. predicted.brief_band reads each curve about the band's own median, so its "
+              "figures differ from the level-normalised extremes.")),
+    "driver": Stage(
+        _fit_driver, curves=True,
+        brief={**{name: (" | ".join(values), _DRIVER_DEFAULTS[name]) for name, values in WHOLE_BRIEF_FIELDS.items()},
+               **{name: (BRIEF_FIELDS[name][0], _DRIVER_DEFAULTS[name]) for name in DRIVER_BRIEF_FIELDS},
+               "<role>": ("{field: value, ...}", From("the top-level fields"))},
+        brief_head="; a role's declared fit budget sets its max_filters, max_cut_db and max_boost_db",
+        row=CatalogRow(argv=_ARGV, avoid=_AVOID,
+                       question="Which filters fit each driver to the brief, and what would check advise on them?"),
+        note=("The top-level fields set every driver and a role's own object overrides them; the driver door judges "
+              "each filter and shrinks or drops what it refuses; a shelf is judged by its corner frequency.")),
+    "alignment": Stage(
+        _fit_alignment, curves=True, brief=ALIGNMENT_BRIEF,
+        row=CatalogRow(argv=_ARGV, avoid="reading the delay off the delay landscape, whose axis is an offset",
+                       question="What delay and polarity does the round's timing fit give, and does the commit rule take it?"),
+        note=("The default writes no alignment section: the timing is what composition resolves (saved, else a "
+              "fit the commit rule passes, else the base). use fit pins the fit; check then advises on it.")),
+    "bass": Stage(
+        _fit_bass, sets=False, brief=BASS_BRIEF,
+        no_brief="the price list: the source and each target's cost",
+        row=CatalogRow(argv=_ARGV, avoid="computing the threshold, which is the amplifier's (docs bass)",
+                       question="How deep may the box play, what does each target cost, and what section does it make?"),
+        note=("Without both target_hz and threshold_dbfs the answer is the price list: the source and the table, "
+              "no section. Table rows [target_hz, reserve_db] run from the source corner down in thirds of an octave, "
+              "each with the brief's source, target_q and corners, every other field at its default. The door judges the section; "
+              "a source or target it refuses exits 1. The section's threshold is threshold_dbfs less rear_excess: the rear "
+              "woofer's peak over the front below the detector corner, from the --out document's rear stage, else the base's.")),
+    "topology": Stage(
+        _fit_topology, brief=TOPOLOGY_BRIEF, no_brief=_TABLE_WHY,
+        row=CatalogRow(argv=_ARGV, avoid="a rank: the table has no best row; check judges the section",
+                       question="What does each crossover corner cost, predicted from this round's driver curves?"),
+        note=("Without fc_hz the answer is the table, no section; with fc_hz it prices that corner and the base, "
+              "and --out writes the topology section. A row is the tune fit driver makes at the corner (default brief, "
+              "solved trims) with the base's timing; linear, at the mark, on axis. error is this model against the timing take's measured sum. "
+              "A corner below the floor exits 1. To write the section by hand: schema topology.")),
+    "rear": Stage(
+        _fit_rear, sets=False, brief={name: ("number", From(source)) for name, source in BRIEF_DEFAULTS.items()},
+        no_brief="the recipe from the declared cabinet alone",
+        row=CatalogRow(argv=_ARGV[2:], avoid="editing the rear document by hand; the brief sets the recipe's inputs",
+                       question="What rear stage does the declared cabinet give, and what do the cabinet and the wall cost it?"),
+        note=("No round and no microphone: the recipe computes the rear_calibration section from the declared cabinet "
+              f"(setup geometry) and the speaker's sides. A rear/pair --round taken with the cabinet {OPEN_SPACE_WALL_M:g} m or more from "
+              "every wall replaces the computed path and the 0 dB level with measured ones; nearer, it only advises. "
+              "A brief field replaces that number. An undeclared cabinet field exits 1 and names the setup call. "
+              "Advisories never change the exit.")),
+}
+_BRIEF_NOTE = "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."
 
 
 def _cmd_fit(args: argparse.Namespace) -> int:
@@ -771,11 +836,11 @@ def _cmd_fit(args: argparse.Namespace) -> int:
                           next_call=((TUNE, "fit", args.stage, *_again(args)), _DEFAULT_BRIEF_WHY))
         if not args.round and args.stage != "rear":
             return _round_required(args, SECTION_PROGRAMS[args.stage])
-        return STAGES[args.stage](args, raw_brief)
+        return STAGES[args.stage].fit(args, raw_brief)
     except BriefRefused as exc:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
-                      next_call=((TUNE, "fit", args.stage, *_again(args)), _BRIEF_WHY.get(args.stage, _DEFAULT_BRIEF_WHY)))
+                      next_call=((TUNE, "fit", args.stage, *_again(args)), STAGES[args.stage].no_brief))
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc)
     except RoomPrescriptionRefused as exc:
@@ -789,75 +854,6 @@ def _cmd_fit(args: argparse.Namespace) -> int:
         return _document_failure(args, PrescriptionDocumentRefused(exc.code, None, exc.detail))
     except (CrossoverEvidencePacketError, OSError, ValueError) as exc:
         return _document_failure(args, PrescriptionDocumentRefused(evidence_code(exc), None, str(exc)), EXIT_UNREADABLE)
-
-
-_AVOID = "judging a document, which check does; the brief sets the knobs, never the filters"
-_FIT_ARGV = ("--round", TAKES_THIS_ROUND, "--brief", "<json or @file>", "--out", "<document.json>")
-_FIT_ROWS = {
-    "room": CatalogRow(argv=_FIT_ARGV, avoid=_AVOID,
-                       question="Which room filters fit the brief, what would they leave, and what would check advise on them?"),
-    "driver": CatalogRow(argv=_FIT_ARGV, avoid=_AVOID,
-                         question="Which filters fit each driver to the brief, and what would check advise on them?"),
-    "alignment": CatalogRow(argv=_FIT_ARGV, avoid="reading the delay off the delay landscape, whose axis is an offset",
-                            question="What delay and polarity does the round's timing fit give, and does the commit "
-                                     "rule take it?"),
-    "bass": CatalogRow(argv=_FIT_ARGV, avoid="computing the threshold, which is the amplifier's (docs bass)",
-                       question="How deep may the box play, what does each target cost, and what section does it make?"),
-    "topology": CatalogRow(argv=_FIT_ARGV, avoid="a rank: the table has no best row; check judges the section",
-                           question="What does each crossover corner cost, predicted from this round's driver curves?"),
-    "rear": CatalogRow(argv=_FIT_ARGV[2:], avoid="editing the rear document by hand; the brief sets the recipe's inputs",
-                       question="What rear stage does the declared cabinet give, and what do the cabinet and the wall cost it?"),
-}
-_BRIEF_NOTE = "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."
-_STAGE_NOTES = {
-    "room": ("max_cut_db and max_boost_db bound the COMBINED response of the filters at any frequency, in the shape "
-             "of the door's spread floor and taper. stop_at_db stops the fit when the band's RMS residual is below it "
-             "and no peak is past twice it. predicted.brief_band reads each curve about the band's own median, so its "
-             "figures differ from the level-normalised extremes."),
-    "driver": ("The top-level fields set every driver and a role's own object overrides them; the driver door judges "
-               "each filter and shrinks or drops what it refuses; a shelf is judged by its corner frequency."),
-    "alignment": ("The default writes no alignment section: the timing is what composition resolves (saved, else a "
-                  "fit the commit rule passes, else the base). use fit pins the fit; check then advises on it."),
-    "bass": ("Without both target_hz and threshold_dbfs the answer is the price list: the source and the table, "
-             "no section. Table rows [target_hz, reserve_db] run from the source corner down in thirds of an octave, "
-             "each with the brief's source, target_q and corners, every other field at its default. The door judges the section; "
-             "a source or target it refuses exits 1. The section's threshold is threshold_dbfs less rear_excess: the rear "
-             "woofer's peak over the front below the detector corner, from the --out document's rear stage, else the base's."),
-    "topology": ("Without fc_hz the answer is the table, no section; with fc_hz it prices that corner and the base, "
-                 "and --out writes the topology section. A row is the tune fit driver makes at the corner (default brief, "
-                 "solved trims) with the base's timing; linear, at the mark, on axis. error is this model against the timing take's measured sum. "
-                 "A corner below the floor exits 1. To write the section by hand: schema topology."),
-    "rear": ("No round and no microphone: the recipe computes the rear_calibration section from the declared cabinet "
-             f"(setup geometry) and the speaker's sides. A rear/pair --round taken with the cabinet {OPEN_SPACE_WALL_M:g} m or more from "
-             "every wall replaces the computed path and the 0 dB level with measured ones; nearer, it only advises. "
-             "A brief field replaces that number. An undeclared cabinet field exits 1 and names the setup call. "
-             "Advisories never change the exit."),
-}
-
-
-def _brief_lines(stage: str) -> str:
-    """The brief's fields, one line each: its shape and its default, from the brief readers' own table."""
-    head = "BRIEF (the answer prints the whole brief it used"
-    if stage == "room":
-        rows = [(name, shape, default) for name, (shape, default) in BRIEF_FIELDS.items()]
-        head += ")"
-    elif stage == "bass":
-        rows = [(name, shape, default) for name, (shape, default) in BASS_BRIEF.items()]
-        head += ")"
-    elif stage == "alignment":
-        rows = [(name, " | ".join(values), default) for name, values, default in ALIGNMENT_BRIEF]
-        head += ")"
-    elif stage == "topology":
-        rows, head = list(TOPOLOGY_BRIEF), head + ")"
-    elif stage == "rear":
-        rows, head = [(name, "number", From(source)) for name, source in BRIEF_DEFAULTS.items()], head + ")"
-    else:
-        defaults = brief_defaults()
-        rows = [*((name, " | ".join(values), defaults[name]) for name, values in WHOLE_BRIEF_FIELDS.items()),
-                *((name, BRIEF_FIELDS[name][0], defaults[name]) for name in DRIVER_BRIEF_FIELDS)]
-        rows.append(("<role>", "{field: value, ...}", From("the top-level fields")))
-        head += "; a role's declared fit budget sets its max_filters, max_cut_db and max_boost_db)"
-    return "\n".join([head, *(f"  {name}: {shape}; default {_shown(default)}" for name, shape, default in rows)])
 
 
 def _shown(default: Any) -> str:
@@ -875,21 +871,22 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
     round_type: Callable[[str], Any] = partial(round_ref, str) if resolve_rounds else str
     command = sub.add_parser("fit", help="fit a stage's filters to a brief; the answer prints the whole brief it used")
     stages = command.add_subparsers(dest="stage", required=True, metavar="<stage>")
-    for stage in STAGES:
-        child = stages.add_parser(stage, help=f"fit {stage} filters; its --help lists the brief's fields")
+    for name, stage in STAGES.items():
+        child = stages.add_parser(name, help=f"fit {name} filters; its --help lists the brief's fields")
         child.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
-        if stage not in ("bass", "rear"):
+        if stage.sets:
             add_set_argument(child)
-        if stage == "driver":
+        if name == "driver":
             child.add_argument("--take", help="the kept take to fit (a unique start of its id); default: the last kept take")
         child.add_argument("--brief", metavar="JSON", help="the brief: JSON, @FILE, or - for stdin; omitted, the default brief")
         child.add_argument("--base", metavar="FINGERPRINT", help=_BASE_HELP)
         child.add_argument("--root", help="tune bank root")
         child.add_argument("--out", metavar="FILE", help="write the whole document here, for check")
-        if stage not in ("bass", "rear"):
+        if stage.sets:
             child.add_argument("--detail", action="store_true", help="add the curves: before, after, target, seat spread")
         child.set_defaults(func=_cmd_fit, command="fit", round=None, take=None, set=None, detail=False)
-        help_from_rows(child, {f"{TUNE} fit {stage}": _FIT_ROWS[stage]}, note=f"{_STAGE_NOTES[stage]} {_BRIEF_NOTE}")
-        child.epilog = f"{_brief_lines(stage)}\n\n{child.epilog}"
+        help_from_rows(child, {f"{TUNE} fit {name}": stage.row}, note=f"{stage.note} {_BRIEF_NOTE}")
+        fields = "\n".join(f"  {field}: {shape}; default {_shown(default)}" for field, (shape, default) in stage.brief.items())
+        child.epilog = f"BRIEF (the answer prints the whole brief it used{stage.brief_head})\n{fields}\n\n{child.epilog}"
     command.set_defaults(func=_cmd_fit, command="fit")
-    help_from_rows(command, {f"{TUNE} fit {stage}": row for stage, row in _FIT_ROWS.items()}, note=_BRIEF_NOTE)
+    help_from_rows(command, {f"{TUNE} fit {name}": stage.row for name, stage in STAGES.items()}, note=_BRIEF_NOTE)

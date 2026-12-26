@@ -220,7 +220,7 @@ def test_an_empty_brief_holds_the_defaults_the_help_prints():
     assert fixed and {field: room[field] for field in fixed} == fixed and set(room) == set(BRIEF_FIELDS)
     whole, briefs = driver_brief({}, {"woofer": HELP_VOCABULARY})
     assert {**whole, **briefs["woofer"]} == brief_defaults() and whole == {"trims": "keep"}
-    assert _alignment_brief({}) == {name: default for name, _, default in ALIGNMENT_BRIEF}
+    assert _alignment_brief({}) == {name: default for name, (_, default) in ALIGNMENT_BRIEF.items()}
 
 
 def test_a_band_outside_the_coverage_fits_nothing_and_says_so(capsys, tmp_path):
