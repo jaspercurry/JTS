@@ -120,29 +120,36 @@ for (const [source, values, drivers, shown] of [
   assert.deepEqual(row.children.map(text), ['Usable range', shown]);
 });
 
-test('one card stores both sides of a pair, and an empty rear woofer gets the model and enclosure of the front one', async () => {
+for (const save of ['Save details', 'Save custom settings']) test(`one card stores both sides of a pair, and an empty rear woofer gets the model and enclosure of the front one: ${save}`, async () => {
   const initial = state('details'), woofer = (target_id, model, card) => ({target_id, role: 'woofer', label: target_id, model, values: {}, ...card});
   Object.assign(initial.draft, {
     targets: [woofer('left:woofer', 'W5'), woofer('left:woofer:rear', '', {front: 'left:woofer'}),
-      woofer('right:woofer', 'W5', {same_as: 'left:woofer'}), woofer('right:woofer:rear', '', {same_as: 'left:woofer:rear'})],
+      woofer('right:woofer', 'W5', {same_as: 'left:woofer'}), woofer('right:woofer:rear', '', {same_as: 'left:woofer:rear'}),
+      woofer('left:tweeter', 'T1', {role: 'tweeter'}), woofer('right:tweeter', 'T1', {role: 'tweeter', same_as: 'left:tweeter'})],
     manual_settings: {drivers: ['left:woofer', 'right:woofer'].map(target_id => ({target_id, role: 'woofer', gain_offset_db: -2}))},
     enclosures: [{value: 'sealed', label: 'Sealed'}, {value: 'unknown', label: 'Unknown'}], driver_fields: {gain_offset_db: 'Trim'},
   });
   const ui = setup(initial, async () => ({setup: initial}));
   await flush();
   const front = () => nodes(ui.root).filter(n => n.tag === 'legend').map(text);
-  assert.deepEqual(front().filter(label => label.includes('woofer')), ['left:woofer', 'left:woofer:rear']);
-  const type = (label, event, value) => nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n).startsWith(label)))
-    .find(n => ['input', 'select'].includes(n.tag)).on[event]({target: {value}});
+  assert.deepEqual(front().filter(label => label.includes(':')), ['left:woofer', 'left:woofer:rear', 'left:tweeter']);
+  // As in a browser, an event also reaches the elements around the control.
+  const type = (label, event, value) => {
+    const control = nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n).startsWith(label))).find(n => ['input', 'select'].includes(n.tag));
+    for (let node = control; node; node = node.parent) node.on[event]?.({target: {value}});
+  };
+  type('High-frequency driver type', 'change', 'dome_tweeter');
+  type('Enclosure', 'change', 'sealed');
   type('Manufacturer and model', 'input', 'W6');
   type('Trim', 'input', '');
-  type('Enclosure', 'change', 'sealed');
-  await ui.button('Save details').click();
-  const {operator_inputs: {target_models}, manual_settings: {drivers}} = ui.requests[0].body;
-  const ids = initial.draft.targets.map(target => target.target_id);
-  assert.deepEqual(target_models, Object.fromEntries(ids.map(id => [id, 'W6'])));
+  await ui.button(save).click();
+  const {operator_inputs: {target_models}, manual_settings: {drivers}, driver_styles} = ui.requests[0].body;
+  const woofers = ['left:woofer', 'left:woofer:rear', 'right:woofer', 'right:woofer:rear'], tweeters = ['left:tweeter', 'right:tweeter'];
+  const each = (ids, value) => Object.fromEntries(ids.map(id => [id, value]));
+  assert.deepEqual(target_models, {...each(woofers, 'W6'), ...each(tweeters, 'T1')});
+  assert.deepEqual(driver_styles, each(tweeters, 'dome_tweeter'));
   assert.deepEqual(Object.fromEntries(drivers.map(({target_id, ...row}) => [target_id, row])),
-    Object.fromEntries(ids.map(id => [id, {role: 'woofer', cabinet: {enclosure_kind: 'sealed'}}])));
+    {...each(woofers, {role: 'woofer', cabinet: {enclosure_kind: 'sealed'}}), ...each(tweeters, {role: 'tweeter'})});
 });
 
 const off = {on: false, source: null, stale: false}, on = {on: true, source: 'geometry', stale: false};
@@ -198,7 +205,9 @@ test('a cardioid speaker types its cabinet once, with its drivers, and each form
   assert.deepEqual(ui.requests[0].body, {cabinet_depth_m: 0.22});
   type('Speaker height (m)', '');
   type('Cabinet back to wall (mm)', '200');
+  type('Cabinet depth (mm)', '230');
   await ui.button('Save placement').click();
+  assert.equal(inputs('Cabinet depth (mm)')[0].value, 230);
   assert.deepEqual(ui.requests[2], {path: './setup/geometry', body: {speaker_height_m: null, cabinet_back_wall_m: 0.2}});
 });
 

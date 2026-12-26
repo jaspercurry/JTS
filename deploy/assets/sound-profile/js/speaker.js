@@ -10,7 +10,7 @@ import { badge } from '/assets/shared/js/ui.js';
 
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
-let view, layout, inputs, manual, driverStyles, geometry, customText, busy = false;
+let view, layout, inputs, manual, driverStyles, geometry, customText, customEditor, busy = false;
 const openSections = new Map();
 
 function adopt(next) {
@@ -214,10 +214,10 @@ const issueLines = () => view.issues.map(issue => h('p.form-hint', {}, issue.mes
 // In use, the issues are what a measurement run refuses; its refusal links to this card.
 const detailsIssues = () => ['details', 'tune'].includes(view.stage);
 
-async function postDetails() {
+async function postDetails(manual_settings = driverDetails().manual_settings) {
   const sizes = geometryEdits(view.geometry.cabinet_fields);
   if (Object.keys(sizes).length) await postJSON('./setup/geometry', sizes);
-  return postJSON('./setup/details', driverDetails());
+  return postJSON('./setup/details', { ...driverDetails(), manual_settings });
 }
 
 function detailsCard() {
@@ -231,6 +231,7 @@ function detailsCard() {
     field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
     button('Save details', () => run(postDetails, 'Details saved.'), true));
   card.id = 'driver-safety-issues';
+  card.addEventListener('input', () => { if (customText === null) customEditor.value = manualText(); });
   return card;
 }
 
@@ -297,15 +298,15 @@ function baseSummary() {
     view.stage === 'apply' && view.cardioid && h('p', {}, cardioidLine()));
 }
 
+const manualText = () => JSON.stringify(driverDetails().manual_settings, null, 2);
+
 function advancedSettings() {
-  const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: customText ?? JSON.stringify(manual, null, 2),
+  customEditor = h('textarea', { className: 'speaker-textarea', rows: 12, value: customText ?? manualText(),
     oninput: event => { customText = event.target.value; }, 'aria-label': 'Custom driver and crossover settings' });
   return h('details', {}, h('summary', {}, 'Details and custom settings'),
     h('p.form-hint', {}, 'Blank driver fields use research. Custom values take priority. Remove a custom value to use research again.'),
     h('details', {}, h('summary', {}, 'All resolved values'), h('pre', {}, JSON.stringify(view.draft.resolved, null, 2))),
-    editor, button('Save custom settings', () => run(() => postJSON('./setup/details', {
-      operator_inputs: driverDetails().operator_inputs, manual_settings: JSON.parse(editor.value)
-    }), 'Custom settings saved.')));
+    customEditor, button('Save custom settings', () => run(() => postDetails(JSON.parse(customEditor.value)), 'Custom settings saved.')));
 }
 
 function startingCard() {
