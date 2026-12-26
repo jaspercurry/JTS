@@ -58,6 +58,7 @@ lane_pipe_pytest "${phase_tmp}" "${pytest_bin}" -q --tb=short "${routing_policy_
 _lane_passed_total=$(( _lane_passed_total + $(lane_extract_passed_count "${phase_tmp}") ))
 
 ruff_bin="$(resolve_lane_tool test-fast ruff RUFF)" || exit 1
+lint_imports_bin="$(resolve_lane_tool test-fast lint-imports LINT_IMPORTS)" || exit 1
 
 selected_test_tmp="$(mktemp "${TMPDIR:-/tmp}/jts-test-fast-tests.XXXXXX")"
 
@@ -76,6 +77,9 @@ collect_changed_files \
 
 echo "==> ruff"
 "${ruff_bin}" check .
+
+echo "==> lint-imports (layers contract from pyproject.toml)"
+"${lint_imports_bin}"
 
 echo "==> pytest last failures"
 

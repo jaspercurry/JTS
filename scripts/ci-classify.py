@@ -95,7 +95,6 @@ DOCS_COMPANION_TEST_FILES = frozenset(DOCS_TEST_FILES) - DOCS_POLICY_TEST_FILES
 # Scanners of the whole repository. No file owns one, so no changed file selects one.
 # test_lazy_imports is one too, but slow: only the merge lane runs it.
 ALWAYS_ON_TEST_FILES = (
-    "tests/audio_measurement/test_audio_measurement_boundary_ssot.py",
     "tests/install/test_deploy_wiring_guards.py",
     "tests/platform/test_shell_env_source_convention.py",
     "tests/repo/test_dependency_groups.py",

@@ -41,9 +41,8 @@ _LANES = ("test-fast", "test-merge")
 
 
 def _other_gate_stand_ins(lane: str, stand_in: str = TRUE_BIN) -> dict[str, str]:
-    if lane == "test-fast":
-        return {"RUFF": stand_in}
-    return {"MYPY": stand_in, "LINT_IMPORTS": stand_in}
+    gate = "RUFF" if lane == "test-fast" else "MYPY"
+    return {gate: stand_in, "LINT_IMPORTS": stand_in}
 
 
 @pytest.fixture
@@ -111,16 +110,20 @@ def test_lane_refuses_loudly_when_pytest_is_unresolvable(
     assert "issue #1836" in combined
 
 
-def test_test_fast_also_refuses_on_a_missing_ruff(
-    lane_sandbox: tuple[Path, dict[str, str]],
+@pytest.mark.parametrize(
+    ("gate", "present"), [("ruff", ()), ("lint-imports", ("RUFF",))]
+)
+def test_test_fast_also_refuses_on_a_missing_gate(
+    gate: str, present: tuple[str, ...], lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
     repo, env = lane_sandbox
-    result = _run(repo, {**env, "PYTEST": TRUE_BIN}, "test-fast")
+    stand_ins = dict.fromkeys(("PYTEST", *present), TRUE_BIN)
+    result = _run(repo, {**env, **stand_ins}, "test-fast")
 
     assert result.returncode != 0
     combined = result.stdout + result.stderr
     assert "FATAL" in combined
-    assert "ruff" in combined
+    assert f"could not resolve '{gate}'" in combined
 
 
 @pytest.mark.parametrize("lane", _LANES)

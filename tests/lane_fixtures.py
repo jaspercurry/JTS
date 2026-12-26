@@ -45,6 +45,7 @@ def lane_env(pytest_path: Path, calls_path: Path) -> dict[str, str]:
         "PYTEST": str(pytest_path),
         "PYTEST_CALLS": str(calls_path),
         "RUFF": TRUE_BIN,
+        "LINT_IMPORTS": TRUE_BIN,
         "TEST_BASE": "missing-base",
     }
 
