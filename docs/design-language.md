@@ -55,6 +55,8 @@ before reaching for a bigger number.
 
 - A new size gets added here first. If you can't justify it in one sentence,
   one of the five already works.
+- **Text in a field is 16px.** iOS zooms the page into a field with smaller
+  text. `app.css` draws every field; a page sets only its layout and font.
 - **No off-ladder rem values.** `0.92rem` is 14.72px — a sixth size nobody
   chose, invisible in review and impossible to keep consistent. Held
   off-ladder values are listed per sheet in `tests/test_web_design_system.py`
@@ -114,7 +116,9 @@ they're named here rather than fixed in passing.
 is a separate decision: a 32px disc can be right for a 56px header row — what
 must not be 32px is the *hit* area. Grow it with an absolutely-positioned,
 paint-free `::after` overlay (or by sizing the transparent input that already
-carries the hit), never with padding, which reflows the layout you liked:
+carries the hit), never with padding, which reflows the layout you liked. Only `.btn` and
+`.segmented__btn` have a `min-height` of 40px, because a tab strip clips an
+overlay:
 
 ```css
 .icon-button { position: relative; }          /* visual stays 32x32 */
