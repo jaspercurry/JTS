@@ -13,7 +13,7 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from jasper.active_speaker.run import arm_walk
 from jasper.active_speaker.rounds import (
@@ -34,7 +34,7 @@ from jasper.active_speaker.plan.programs import (
     trial_preset,
 )
 from jasper.active_speaker.plan.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
-from jasper.active_speaker.run.preflight import PreflightReport, preflight
+from jasper.active_speaker.run.preflight import PreflightIssue, PreflightReport, preflight
 from jasper.active_speaker.run.preflight_facts import context_refusal_evidence, read_preflight_facts
 from jasper.active_speaker.run.preset_catalog import preset_catalog
 from jasper.active_speaker.run.words import packet_lines, status_lines
@@ -166,12 +166,24 @@ def _catalog_row(row: Mapping[str, Any]) -> dict[str, Any]:
             **({"layouts": [one["layout"] for one in row["layouts"]]} if len(row["layouts"]) > 1 else {})}
 
 
+def _plan_refused(issue: PreflightIssue, words: Sequence[str], evidence: Mapping[str, Any]) -> int:
+    """The refusal of ``plan`` with ``words`` by the blocker ``issue``. Words this speaker cannot run lead to the list
+    of runs; any other blocker is the person's to remove before the same call. The list itself leads to status."""
+    action = issue.next_action["id"]
+    next_call: NextCall = (
+        ((TUNE, "status"), f"shows where tuning stands: {issue.code} blocks every run here") if not words else
+        ((TUNE, "status"), "prints the whole id of each candidate") if action == "select_candidate" else
+        _PLAN if action in ("review_plan", "split_walk") else ((TUNE, "plan", *words), "checks this run again"))
+    return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code, next_action=issue.next_action,
+                  evidence={**issue.evidence, **evidence}, next_call=next_call)
+
+
 def _cmd_catalog(args: argparse.Namespace) -> int:
     try:
         context = resolve_conductor_context(conductor_status())
     except CrossoverV2Refused as exc:
-        code = exc.code or "measure_box_not_ready"
-        return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=context_refusal_evidence(exc) or None)
+        return _plan_refused(PreflightIssue.from_code(exc.code or "measure_box_not_ready", str(exc)), (),
+                             context_refusal_evidence(exc))
     presets = preset_catalog(context)
     short = [_catalog_row(row) for row in presets]
     rows = presets if args.detail else [row for row in short if row.get("reason") != REASON_MEASUREMENT_PROGRAM_NOT_OFFERED]
@@ -203,15 +215,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     subject, parameters = run_envelope(report.plan)
     short = _short_preflight(report)
     if report.blocking:
-        issue = report.blocking_issue
-        return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code, next_action=issue.next_action,
-                      evidence={**issue.evidence, "subject": subject, "parameters": parameters, **short},
-                      # A candidate no bank names is named again from the whole id status prints.
-                      next_call=((TUNE, "status"), "prints the whole id of each candidate")
-                      if issue.code == "not_found" else
-                      ((TUNE, "plan", *words), "checks this run again"
-                       + (f" after: {label[0].lower()}{label[1:]}" if (label := (issue.next_action or {})
-                                                                        .get("label")) else "")))
+        return _plan_refused(report.blocking_issue, words, {"subject": subject, "parameters": parameters, **short})
     return answer("plan", schema=ANSWER_SCHEMAS["plan --program"], subject=subject, parameters=parameters, line="",
                   **(report.to_dict() if args.detail else short), next=[_call("measure", *words, why="starts this run")])
 
@@ -223,8 +227,11 @@ def _refused(http: int, reason: str, payload: Any, next_call: NextCall, retry: t
         return failed(EXIT_UNREADABLE, REASON_ANSWER_LOST, {}, next_call=[next_call, _NO_SERVICE],
                       evidence={"http": http, **({"error": payload} if isinstance(payload, str) else {})})
     error = error_of(payload)
-    if isinstance(error, dict) and error.get("code") == REASON_RUN_NOT_LIVE:
+    code = error.get("code") if isinstance(error, dict) else None
+    if code == REASON_RUN_NOT_LIVE:
         return failed(EXIT_REFUSED, REASON_RUN_NOT_LIVE, _NO_RUN, code=REASON_RUN_NOT_LIVE, next_call=_PLAN)
+    if code == "capture_slot_busy":  # another run is live, which no plan shows
+        next_call = _WAIT_NOW
     return speaker_refused(EXIT_REFUSED, reason, payload, retry=retry, next_call=next_call, evidence={"http": http})
 
 

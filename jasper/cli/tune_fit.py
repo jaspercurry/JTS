@@ -80,7 +80,7 @@ from jasper.active_speaker.tune.candidate import (
     REAR_TOPOLOGY_UNSUPPORTED, ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError,
 )
 from jasper.active_speaker.plan.programs import (
-    PURPOSE_BASS, PURPOSE_REFERENCE, PURPOSE_SPEAKER, available_presets, preset,
+    PURPOSE_BASS, PURPOSE_REFERENCE, PURPOSE_SPEAKER, available_presets, near_field_drivers, preset,
 )
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT, required_driver_roles
@@ -474,12 +474,15 @@ def _fit_document(args: argparse.Namespace, stage: str, brief: Any, sections: Ma
 
 
 def _box_lead(args: argparse.Namespace) -> list[NextCall]:
-    """The box's own corner and Q: the near-field reference run, then the fit from the numbers it gives."""
+    """The fit from the box's own corner and Q; first, where this speaker plays one driver alone, the near-field
+    reference run that gives them."""
+    fit = (TUNE, "fit", "bass", *_again(args), "--brief", '{"source":{"hz":<hz>,"q":<q>}}')
+    if not near_field_drivers(load_output_topology()):
+        return [(fit, "the price list from the corner and Q that the box's maker publishes")]
     near_field = next(name for name in available_presets() if PURPOSE_REFERENCE in (row := preset(name)).purposes
                       and any(pose.near_field for pose in row.poses))
     return [((TUNE, "plan", "--program", near_field), "the box's own corner and Q, without the room"),
-            ((TUNE, "fit", "bass", *_again(args), "--brief", '{"source":{"hz":<hz>,"q":<q>}}'),
-             "the price list from the corner and Q that view bass-alignment reads on the near-field round")]
+            (fit, "the price list from the corner and Q that view bass-alignment reads on the near-field round")]
 
 
 def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
@@ -524,8 +527,7 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         follow = [_next("fit", "bass", *_again(args), "--brief", typed, "--out", "<document.json>",
                         why="the engineer's two choices: a target from the table, the threshold from the amplifier (docs bass)")]
         if source["from"] == "median":
-            (words, why), _ = _box_lead(args)
-            follow.append(_next(*words[1:], why=why))
+            follow += [_next(*words[1:], why=why) for words, why in _box_lead(args)[:-1]]
         detector = bass_section(source, {**brief, "target_hz": source["hz"]})["detector_lowpass_hz"]
         optional = {key: value for key, value in (("detector_lowpass_hz", detector),
                                                   ("delta_highpass_hz", BASS_BRIEF["delta_highpass_hz"][1].source))
