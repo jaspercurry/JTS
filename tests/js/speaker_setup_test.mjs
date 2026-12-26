@@ -140,6 +140,8 @@ for (const save of ['Save details', 'Save custom settings']) test(`one card stor
   };
   type('High-frequency driver type', 'change', 'dome_tweeter');
   type('Enclosure', 'change', 'sealed');
+  const custom = JSON.parse(nodes(ui.root).find(n => n['aria-label'] === 'Custom driver and crossover settings').value);
+  assert.equal(custom.drivers.filter(row => row.cabinet?.enclosure_kind === 'sealed').length, 4);
   type('Manufacturer and model', 'input', 'W6');
   type('Trim', 'input', '');
   await ui.button(save).click();
@@ -306,7 +308,9 @@ test('a value that a person typed stays through a placement save and is stored b
   const editor = () => nodes(ui.root).find(n => n['aria-label'] === 'Custom driver and crossover settings');
   input('Manufacturer and model').on.input({target: {value: 'W7'}});
   input('Speaker height (m)').on.input({target: {value: '1.2'}});
-  editor().on.input({target: {value: '{"crossover_candidates": []}'}});
+  Object.assign(editor(), {value: '{"crossover_candidates": []}'}).on.input({target: editor()});
+  nodes(ui.root).find(n => n.id === 'driver-safety-issues').on.input({target: {}});
+  assert.equal(editor().value, '{"crossover_candidates": []}');
   stored.geometry.values = {speaker_height_m: 1.2};
   await ui.button('Save placement').click();
   assert.deepEqual([input('Speaker height (m)').value, input('Manufacturer and model').value, editor().value],
