@@ -200,7 +200,7 @@ class GroupingSupervisor:
         if current is None:
             ok, detail = False, "no-answer"
         elif not cfg.peer_name or cfg.peer_name != await asyncio.to_thread(
-            peers.peer_name_from_directory, cfg.peer_addr,
+            peers.peer_name_from_directory, cfg.peer_addr, fresh=True,
         ):
             ok, detail = False, "not-the-recorded-peer"
         else:

@@ -376,9 +376,10 @@ def preflight_grouping_target(
     return True, readiness["detail"]
 
 
-def peer_name_from_directory(addr: str) -> str:
-    """The name that the speaker at ``addr`` advertises now, or ""."""
-    for peer in discover_speakers_cached():
+def peer_name_from_directory(addr: str, *, fresh: bool = False) -> str:
+    """The name that the speaker at ``addr`` advertises, or "". ``fresh`` browses now: the
+    cached list can still name a speaker that no longer has the address."""
+    for peer in _discover_speakers() if fresh else discover_speakers_cached():
         if peer.get("address") == addr:
             return str(peer.get("name") or "").strip()
     return ""

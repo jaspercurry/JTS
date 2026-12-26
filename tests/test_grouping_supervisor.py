@@ -333,8 +333,9 @@ FOLLOWER_BODY = {
 def peer_http(monkeypatch, tmp_path):
     """Answer the recorded peer's two endpoints: ``get`` and ``post`` hold the
     response to return or the exception to raise; ``posts`` records the sent
-    requests and ``name`` is what the peer advertises. The peer starts solo and
-    the household secret file absent."""
+    requests and ``name`` is what the address advertises now ("": nothing). The
+    last speaker list still names the peer. The peer starts solo and the household
+    secret file absent."""
     fake = SimpleNamespace(
         get=ControlResponse(200, json.dumps({"grouping": {"enabled": False}}).encode()),
         post=ControlResponse(200, b""), posts=[], name="Right",
@@ -353,8 +354,10 @@ def peer_http(monkeypatch, tmp_path):
     monkeypatch.setattr(peers, "control_post", fake_post)
     monkeypatch.setattr(peers, "self_addresses", lambda: set())
     monkeypatch.setattr(peers, "leader_handle", lambda: "jts.local")
+    monkeypatch.setitem(peers._disc_cache, "result", [{"address": PEER, "name": "Right"}])
     monkeypatch.setattr(
-        peers, "discover_speakers_cached", lambda: [{"address": PEER, "name": fake.name}],
+        peers, "_discover_speakers",
+        lambda: [{"address": PEER, "name": fake.name}] if fake.name else [],
     )
     monkeypatch.setattr(
         household_credential, "SECRET_FILE", str(tmp_path / "household_secret"),
@@ -381,16 +384,19 @@ async def test_leader_reasserts_its_recorded_follower_with_household_secret(peer
     assert sup.reassert_last_ok is True
 
 
-@pytest.mark.parametrize("answer", [
-    pytest.param({"name": "Kitchen"}, id="another-speaker-has-the-address"),
-    pytest.param({"name": ""}, id="nobody-advertises-the-address"),
-    pytest.param({"get": ControlResponse(404, b"")}, id="not-a-speaker"),
+@pytest.mark.parametrize(("recorded", "answer"), [
+    pytest.param("Right", {"name": "Kitchen"}, id="another-speaker-has-the-address"),
+    pytest.param("Right", {"name": ""}, id="only-an-old-list-names-the-address"),
+    pytest.param("", {"name": ""}, id="no-name-was-recorded"),
+    pytest.param("Right", {"get": ControlResponse(404, b"")}, id="not-a-speaker"),
 ])
-async def test_the_household_secret_goes_only_to_the_recorded_peer(peer_http, answer):
+async def test_the_household_secret_goes_only_to_the_recorded_peer(
+    peer_http, recorded, answer,
+):
     """A speaker that was never paired accepts the POST and joins the pair."""
     vars(peer_http).update(answer)
     sup = _FakeSupervisor()
-    sup.cfg = _cfg(**PAIRED)
+    sup.cfg = _cfg(**{**PAIRED, "peer_name": recorded})
     sup.status_results = [SERVING]
 
     await sup._tick()
