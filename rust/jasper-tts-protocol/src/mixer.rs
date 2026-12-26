@@ -1047,46 +1047,49 @@ mod tests {
 
     #[test]
     fn the_duck_attenuates_the_program_and_never_the_speech() {
-        let program = 8_000i64 << 16;
-        let render = |program: i64| {
-            let mut h = Harness::new();
+        let frames = PERIOD_FRAMES as usize;
+        let replying = || {
+            let h = Harness::new();
             h.send(TtsCommand::ProgramDuckOn);
             h.start(SegmentKind::Assistant);
-            h.audio(16 * PERIOD_FRAMES as usize);
-            let mut sum = vec![];
-            for _ in 0..16 {
-                sum = vec![program; PERIOD_FRAMES as usize * CHANNELS as usize];
-                h.mixer.mix_period(&mut sum);
-            }
-            sum
+            h.audio(16 * frames);
+            h
         };
+        let program = 8_000i64 << 16;
+        // `Harness::period` mixes the speech and applies no duck.
+        let (mut plain, mut ducked) = (replying(), replying());
+        let (mut speech, mut sum) = (vec![], vec![]);
+        for _ in 0..16 {
+            speech = plain.period(frames);
+            sum = vec![program; frames * CHANNELS as usize];
+            ducked.mixer.mix_period(&mut sum);
+        }
 
-        let speech = render(0);
         assert!(speech.iter().all(|sample| *sample > 0));
         let duck = f64::from(gain_db_to_linear(PROGRAM_DUCK_DB));
-        let ducked = (program as f64 * duck).round() as i64;
-        let expected: Vec<i64> = speech.iter().map(|sample| sample + ducked).collect();
-        assert_eq!(render(program), expected);
+        let quiet_program = (program as f64 * duck).round() as i64;
+        let expected: Vec<i64> = speech.iter().map(|s| s + quiet_program).collect();
+        assert_eq!(sum, expected);
     }
 
     /// The loudness reference must not follow the duck down.
     #[test]
-    fn the_meter_hears_the_program_before_the_duck() {
-        let measure = |ducked: bool| {
-            let mut h = Harness::new();
-            if ducked {
-                h.send(TtsCommand::ProgramDuckOn);
-            }
-            for _ in 0..200 {
-                let mut program: Vec<i64> = (0..PERIOD_FRAMES as i64)
-                    .flat_map(|frame| [(frame % 48 - 24) * (400 << 16); 2])
-                    .collect();
-                h.mixer.mix_period(&mut program);
-            }
-            h.loudness().content_short_lufs
-        };
-        assert!(measure(false).is_some());
-        assert_eq!(measure(true), measure(false));
+    fn the_meter_hears_the_program_at_i16_scale_before_the_duck() {
+        let program: Vec<i16> = (0..PERIOD_FRAMES as i16)
+            .flat_map(|frame| [(frame % 48 - 24) * 400; 2])
+            .collect();
+        let mut meter = AssistantLoudness::new(AssistantLoudnessConfig::default());
+        let mut h = Harness::new();
+        h.send(TtsCommand::ProgramDuckOn);
+        for _ in 0..200 {
+            meter.observe_content_period(&program);
+            let mut sum: Vec<i64> = program.iter().map(|&s| i64::from(s) << 16).collect();
+            h.mixer.mix_period(&mut sum);
+        }
+
+        let expected = meter.content_short_lufs();
+        assert!(expected.is_some());
+        assert_eq!(h.mixer.loudness.content_short_lufs(), expected);
     }
 
     /// Hearing: after the DSP nothing else turns the speech down, so it stays silent
@@ -1270,6 +1273,36 @@ mod tests {
         assert!(h.period(3).iter().all(|sample| *sample != 0));
 
         assert!(learned.try_recv().is_err());
+    }
+
+    /// Hearing: speech comes back from a mute on a ramp, never in one step.
+    #[test]
+    fn unmuted_speech_ramps_up_from_silence() {
+        let mut h = Harness::new();
+        h.send(prepare(-41.0, Some(volume(-30.0, -41.0, false, 1))));
+        h.send(reply("item_1", profile(-41.0, -20.0)));
+        h.audio(12);
+        let full = h.period(4)[0];
+
+        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, true, 2)));
+        assert!(h.period(4).iter().all(|sample| *sample == 0));
+
+        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, false, 3)));
+        let back = h.period(4);
+        assert!(back.iter().all(|sample| (1..full / 100).contains(sample)));
+    }
+
+    #[test]
+    fn a_content_meter_resume_drops_the_prepared_target() {
+        let mut h = Harness::new();
+        h.send(prepare(-20.0, None));
+        h.send(TtsCommand::ContentMeterResume);
+        h.send(reply("item_1", profile(-30.0, -18.0)));
+        h.audio(1);
+        h.period(1);
+
+        // The default envelope, -41 LUFS, less the -30 LUFS of the source.
+        assert_eq!(h.loudness().final_gain_db, Some(-11.0));
     }
 
     #[test]
