@@ -749,8 +749,7 @@ def test_wizards_do_not_reintroduce_json_posts_without_csrf_helper():
 
 
 # No HTML escape makes an untrusted string safe inside an inline on<event>= attribute. Use
-# an escaped data-* attribute and a delegated handler. The list above knows only some handler
-# names; these two find the shape.
+# an escaped data-* attribute and a delegated handler. The two patterns below find the shape.
 
 # Python f-string:  onclick="forget('{name}')"
 _PY_INLINE_HANDLER_INTERP_RE = re.compile(

@@ -535,7 +535,7 @@ def test_env_file_export_skips_jasper_prefixed_keys(
     plain_key: str,
     plain_value: str,
 ) -> None:
-    """These keys are the lib's own state: the include guard, the parser and the hold flag."""
+    """These keys are the lib's own state: the include guard and the parser."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text(f"{guard_key}={guard_value}\n{plain_key}={plain_value}\n")
 

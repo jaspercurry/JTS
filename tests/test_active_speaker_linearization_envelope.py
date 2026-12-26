@@ -219,7 +219,8 @@ def test_compute_sigma_corpus_regression_anchor(center_hz, target_sigma_db, labe
 
 def test_imm_3400hz_notch_uses_smoothed_sigma_never_raw_bin_spike():
     """A narrow notch whose center wanders a few Hz between occurrences makes a spike in raw-bin
-    sigma. The limit must come from the smoothed sigma."""
+    sigma. The limit must come from the smoothed sigma: at the measured mic's 3.4 kHz notch that is
+    at most 0.485 dB, against 0.74-1.19 dB in raw bins."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     # Fixed centers, not taken from the grid, so the bin nearest 3.4 kHz sits on the steep flank
     # of each notch at a different offset.
@@ -575,7 +576,7 @@ def test_compose_envelope_caller_supplied_sigma_db_used_verbatim():
 
 
 def test_compose_envelope_explicit_none_sigma_forces_all_zero_repeatability():
-    """The wiring layer passes None when the partner driver has not repeated enough. ``n_repeats``
+    """An explicit None means no evidence, even when the primary has real repeats. ``n_repeats``
     still reports the real count."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("woofer", freqs_hz=grid)  # 2 real in-capture repeats

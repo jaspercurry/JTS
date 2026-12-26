@@ -4,7 +4,7 @@
 
 """snapclient's sample stuffing is the only rate tracker in the synced chain: two rate adjusters
 oscillate. CamillaDSP cannot actuate rate_adjust on either member sink: a File sink has no output
-clock, and alsa-lib reports card -1 for every ioplug (ADR-0100)."""
+clock, and alsa-lib reports card -1 for every ioplug (ADR-0218)."""
 from __future__ import annotations
 
 import pytest
@@ -297,7 +297,7 @@ def test_doctor_check_warns_active_leader_with_rate_adjust_on(monkeypatch, tmp_p
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
     result = check_grouping_rate_adjust()
     assert result.status == "warn"
-    # One reason for both roles: a stray `true` oscillates on a leader and is inert on a follower.
+    # One reason for both roles: it names the invariant, that snapclient is the only rate tracker.
     assert result.reason == doctor_grouping.REASON_RATE_ADJUST_ON
 
 
