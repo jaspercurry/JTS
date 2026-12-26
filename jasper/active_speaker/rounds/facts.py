@@ -27,7 +27,6 @@ from jasper.active_speaker.room.prescription import RoomPrescriptionRefused, rea
 from jasper.active_speaker.takes.round_inputs import default_take
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, EvidenceUnavailable
-from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 
 #: The stages ``facts`` reads, in tuning order.
 STAGES = (PURPOSE_SPEAKER, PURPOSE_REAR, PURPOSE_BASS, PURPOSE_ROOM)
@@ -374,15 +373,12 @@ def _take_fit(record: Mapping[str, Any], take: Mapping[str, Any]) -> dict[str, A
 
 
 def _alignment(takes: Sequence[Mapping[str, Any]], enclosures: Mapping[str, str]) -> dict[str, Any]:
-    """Over the fitted takes: the spread of corner and Q, the transform's Q bound when a fit stands above it, and
-    the declared box of each boosted target; one advisory names the targets not declared sealed."""
+    """Over the fitted takes: the spread of corner and Q, and the declared box of each boosted target; one
+    advisory names the targets not declared sealed."""
     fits = [take["fit"] for take in takes if "source_q" in take["fit"]]
-    highest = max((fit["source_q"] for fit in fits), default=None)
     return {
         "spread": {"n_fits": len(fits), **({key: _n(max(fit[key] for fit in fits) - min(fit[key] for fit in fits))
                                             for key in ("source_hz", "source_q")} if len(fits) > 1 else {})},
-        **({"limit": {"at": "linkwitz_transform.source_q", "value": highest, "limit": LINKWITZ_Q_MAX, "unit": "Q"}}
-           if highest is not None and highest > LINKWITZ_Q_MAX else {}),
         "enclosure_kind": dict(enclosures),
         **({"advisories": advisories} if (advisories := sealed_advisories(enclosures)) else {}),
     }

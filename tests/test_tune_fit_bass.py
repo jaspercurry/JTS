@@ -28,11 +28,11 @@ from tests.test_tune_walk import DOCUMENT, _Walk, _speaker, _status
 _FITS = ((60.0, 0.9), (64.0, 1.0))
 
 
-def _with_bass(bank: Path, fits: tuple[tuple[float, float], ...] = _FITS) -> Path:
+def _with_bass(bank: Path) -> Path:
     """The banked round, its packet holding one bass set of a seat take per fit."""
     packet = json.loads((bank / PACKET_FILENAME).read_text())
     packet["bass"] = [{"set_id": "bass-set", "takes": [_bass_take(f"b{index}", corner, q, "seat")
-                                                       for index, (corner, q) in enumerate(fits)]}]
+                                                       for index, (corner, q) in enumerate(_FITS)]}]
     (bank / PACKET_FILENAME).write_text(json.dumps(packet))
     return bank
 
@@ -78,19 +78,19 @@ def test_the_walk_from_the_room_facts_prices_targets_then_writes_the_section_bes
     assert verdict["sections"]["bass"]["status"] == "accepted"
 
 
-def test_a_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_the_near_field_run(
+def test_a_typed_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_the_near_field_run(
         tmp_path, monkeypatch, capsys):
     _speaker(tmp_path, monkeypatch, _full_range_stereo())
-    _with_bass(_bank_room_round(tmp_path, _FLAT), fits=((84.0, 1.8),))
+    _with_bass(_bank_room_round(tmp_path, _FLAT))
     room = _status(capsys)["stages"]["room"]["round"]
 
-    assert tune.main(["fit", "bass", "--round", room]) == 1
+    assert tune.main(["fit", "bass", "--round", room, "--brief", '{"source": {"hz": 84, "q": 1.8}}']) == 1
     refused = json.loads(capsys.readouterr().out)
     plan = shlex.split(refused["next"][0]["call"])[2:]
 
     assert (refused["code"], refused["evidence"]["at"], refused["failed"]) == (
         "bass_linkwitz_transform_invalid", "linkwitz_transform.source_q",
-        {"value": pytest.approx(1.8, abs=0.05), "limit": 1.5, "unit": "Q"})
+        {"value": 1.8, "limit": 1.5, "unit": "Q"})
     assert plan[:2] == ["plan", "--program"] and tune.build_parser(resolve_rounds=False).parse_args(plan)
     assert preset(plan[2]).purposes == (PURPOSE_REFERENCE,) and all(pose.near_field for pose in preset(plan[2]).poses)
 

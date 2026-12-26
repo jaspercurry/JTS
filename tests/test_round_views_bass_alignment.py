@@ -17,6 +17,7 @@ from jasper.active_speaker.bass.evidence import qualified_bands
 from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.response.quality_model import DRIVER
 from jasper.audio_measurement.geometry.trusted_band import TrustedBand
+from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 from jasper.cli._refusal import EXIT_OK
 from jasper.cli import tune
 from tests.run_manifest_fixture import write_manifest
@@ -111,11 +112,12 @@ def test_each_driver_fits_at_its_nearest_placement_and_a_curve_that_cannot_place
 
 @pytest.mark.parametrize("corner_hz,q,band_hz,trusted,qualified_from_hz,why", [
     (60.0, 0.2, (25.0, 300.0), TrustedBand(), 0.0, {"at_bound": ["source_q"]}),
+    (84.1, 1.8, (25.0, 300.0), TrustedBand(), 0.0, {"at_bound": ["source_q"], "source_q": LINKWITZ_Q_MAX}),
     (250.0, 0.7, (25.0, 300.0), TrustedBand(), 0.0, {"at_bound": ["source_hz"]}),
     (84.1, 1.02, (150.0, 300.0), TrustedBand(), 0.0, {"at_bound": []}),
     (84.1, 1.02, (25.0, 300.0), _GATE_FLOOR, 0.0, {"trusted_band": asdict(_GATE_FLOOR)}),
     (84.1, 1.02, (25.0, 300.0), TrustedBand(), 400.0, {"qualified_bins": 0}),
-], ids=["q_on_its_bound", "corner_on_its_bound", "bins_above_the_corner", "gate_floor_above_the_band",
+], ids=["q_on_its_lower_bound", "q_above_what_the_transform_takes", "corner_on_its_bound", "bins_above_the_corner", "gate_floor_above_the_band",
         "no_qualified_bin_in_the_band"])
 def test_a_curve_that_cannot_place_its_corner_is_a_coverage_gap_that_says_why(
         corner_hz, q, band_hz, trusted, qualified_from_hz, why):

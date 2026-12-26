@@ -23,7 +23,7 @@ from jasper.audio_measurement.geometry.trusted_band import TrustedBand, within_t
 from jasper.audio_measurement.response.band_ladders import BASS_ALIGNMENT_BAND_HZ, BASS_BANDS_HZ
 from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.bass_extension.dynamic import (
-    COMPRESSOR_THRESHOLD_DBFS_MAX, LINKWITZ_SOURCE_HZ_MAX, OPTIONAL_FIELDS, DynamicBassDescriptor,
+    COMPRESSOR_THRESHOLD_DBFS_MAX, LINKWITZ_Q_MAX, LINKWITZ_SOURCE_HZ_MAX, OPTIONAL_FIELDS, DynamicBassDescriptor,
     DynamicBassDescriptorError, as_dynamic_bass_descriptor, dynamic_bass_gain_reserve_db, expected_boost_db,
 )
 from jasper.output.speaker_layout import measurement_target_id
@@ -67,7 +67,7 @@ def sealed_fit(freqs: np.ndarray, y_db: np.ndarray, lo: float, hi: float,
     fit = scipy.optimize.least_squares(
         lambda p: model(p) - y_db[sel], x0=(np.median(y_db[sel]), 70.0, 0.7),
         bounds=((-300, ADVISED_RANGES["source_hz"][0], ADVISED_RANGES["source_q"][0]),
-                (300, LINKWITZ_SOURCE_HZ_MAX, 3.0)))
+                (300, LINKWITZ_SOURCE_HZ_MAX, LINKWITZ_Q_MAX)))
     return SealedFit(float(fit.x[1]), float(fit.x[2]), float(np.sqrt(np.mean(fit.fun ** 2))), float(fit.x[0]),
                      y_db[sel] + fit.fun, fit.active_mask)
 
