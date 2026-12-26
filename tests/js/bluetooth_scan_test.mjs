@@ -35,12 +35,15 @@ async function openPage() {
       close() { this.closed = true; }
     },
   });
+  globalThis.__renderSection = (await loadEsm("deploy/assets/shared/js/ui.js", {
+    stripImports: true, prelude: aliasGlobals(["h"]),
+  })).renderSection;
   const loaded = await loadEsm(process.argv[2], {
     stripImports: true,
     guardNoImports: true,
     prelude: aliasGlobals([
       "h", "appendChildren", "cssIdSafe", "postJSON", "jtsAlert", "jtsConfirm", "startPolling",
-      "getJSON", "setTimeout", "EventSource",
+      "getJSON", "setTimeout", "EventSource", "renderSection",
     // Node caches a module by its text, and each page needs a fresh one.
     ]) + `// page ${pagesOpened += 1}\n`,
     truncateBefore: "// -------- bootstrap --------",
@@ -189,6 +192,32 @@ const {
   listeners.click({target: pairButton(phone.address), detail: 1});
   assert(posts.length === 1 && posts[0][1].mac === phone.address,
     "the tap did not pair the device under the finger");
+}
+
+{
+  // A new row loses the press and the keyboard focus of the old one.
+  const page = await openPage();
+  const phone = {path: "/device/1", address: "AA:00:00:00:00:01", name: "Phone", rssi: -61};
+  const row = () => page.elements.get("other-list").children[0];
+  const feed = (device) => {
+    page.applyDeviceEvent({action: "change", device});
+    page.renderDevices();
+  };
+  await page.fetchState();
+  feed(phone);
+  const first = row();
+  feed({...phone, rssi: -70});
+  await page.fetchState();
+  assert(row() === first, "a poll or a signal change that shows nothing new built the row again");
+  for (const change of [{rssi: -80}, {name: "Phone 2"}, {trusted: true}, {battery: 5}]) {
+    const before = row();
+    feed({...phone, ...change});
+    assert(row() !== before, `${JSON.stringify(change)} does not show`);
+  }
+  const before = row();
+  page.state = {powered: false, desired: true};
+  await page.fetchState();
+  assert(row() !== before, "the buttons do not follow the radio");
 }
 
 // Press one button of a device by keyboard, and give the page with that row.
