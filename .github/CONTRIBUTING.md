@@ -141,6 +141,9 @@ blockers fixed before merge
 
 ## Tests
 
+[docs/testing-tooling.md](../docs/testing-tooling.md) lists the test and
+measurement tools by question. Read it before you write one.
+
 - **Fast local lane** (`scripts/test-fast`) — default for humans and AI
   agents while iterating. Runs lint, last-failed tests, changed-file
   pytest selection, and always-on guard tests.
