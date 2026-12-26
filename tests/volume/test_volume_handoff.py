@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
@@ -14,10 +15,12 @@ from tests._log_events import event_field_maps, parse_event
 from tests.volume_coordinator_fixtures import (
     _assert_persisted,
     _coord,
+    _FakeBackend,
     pushes as pushes,
 )
 
 from jasper.local_sources.music_sources import Source
+from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_handoff import VolumeHandoff
 from jasper.volume.volume_persistence import VolumePersistence
@@ -69,50 +72,45 @@ async def test_handoff_spotify_to_airplay_guards_camilla_before_gate(carrier):
     assert cam.set_calls[-1] == pytest.approx(percent_to_db(50))
 
 
-async def test_handoff_finalize_honors_mute_landed_after_prepare(carrier):
-    """A remote mute between prepare and finalize must keep the new lane silent."""
-    owner, cam, persistence = carrier
-    persistence.save_listening_level(60)
-    handoff = await owner.prepare_source_handoff(
-        Source.SPOTIFY, Source.AIRPLAY, reason="manual",
-    )
-    assert handoff.ok
+@pytest.mark.parametrize(("command", "args", "landed"), [
+    ("set_listening_level", (20,), (percent_to_db(20), False)),
+    ("mute", (), (percent_to_db(0), True)),
+], ids=["lower", "mute"])
+async def test_a_level_asked_for_during_a_handoff_lands_after_it(tmp_path, command, args, landed):
+    """Two daemons, one record: the handoff reads the level once because no
+    writer can pass the lease that the mux holds."""
+    mux, cam, persistence = _coord(tmp_path, level=60)
+    control = VolumeCoordinator(
+        camilla=cam, persistence=VolumePersistence(str(persistence.path)), backend=_FakeBackend())
 
-    # jasper-control handling the remote while mux owns this coordinator's
-    # source-transition sequence.
-    persistence.save_mute_state(60, "remote-mute")
+    async with mux.source_handoff_operation():
+        handoff = await mux.prepare_source_handoff(Source.SPOTIFY, Source.AIRPLAY, reason="manual")
+        asked = asyncio.create_task(getattr(control, command)(*args))
+        done, _ = await asyncio.wait({asked}, timeout=0.1)
+        assert not done
+        assert await mux.finalize_source_handoff(handoff)
+        assert (cam._db, cam.muted) == (pytest.approx(percent_to_db(60)), False)
 
-    assert await owner.finalize_source_handoff(handoff) is True
-    assert cam.set_calls[-1] == pytest.approx(percent_to_db(0))
-    assert cam.mute_calls[-1] is True
+    await asked
+    assert (cam._db, cam.muted) == (pytest.approx(landed[0]), landed[1])
 
 
-async def test_handoff_catches_lower_level_during_guard_settle(carrier):
-    """If the user lowers volume while Camilla is settling, handoff
-    catches down before mux opens the target lane."""
+async def test_the_guard_settles_before_the_lane_opens(carrier, monkeypatch):
+    """The mux opens the lane when prepare returns, and Camilla ramps down for 400 ms."""
     owner, cam, persistence = carrier
     persistence.save_listening_level(50)
-    original_set_camilla_db = owner._set_camilla_db
-    lowered = False
+    waits = []
 
-    async def set_and_lower_once(db, *, context, persist):
-        nonlocal lowered
-        ok = await original_set_camilla_db(db, context=context, persist=persist)
-        if context == "source_handoff_guard" and not lowered:
-            persistence.save_listening_level(20, mark_user_change=True)
-            lowered = True
-        return ok
+    async def sleep(delay):
+        waits.append((delay, cam.db))
 
-    owner._set_camilla_db = set_and_lower_once
+    monkeypatch.setattr("jasper.volume.volume_handoff.asyncio.sleep", sleep)
+    owner._handoff_settle_sec = 0.45
 
-    handoff = await owner.prepare_source_handoff(
-        Source.SPOTIFY, Source.AIRPLAY, reason="manual",
-    )
+    handoff = await owner.prepare_source_handoff(Source.SPOTIFY, Source.AIRPLAY, reason="manual")
 
-    assert handoff.ok
-    assert handoff.level == 20
-    assert handoff.guard_db == pytest.approx(percent_to_db(20))
-    assert cam.set_calls[-1] == pytest.approx(percent_to_db(20))
+    assert handoff.settled_ms == 450
+    assert waits == [(0.45, pytest.approx(percent_to_db(50)))]
 
 
 async def test_handoff_airplay_to_spotify_pushes_before_finalize(carrier):
@@ -184,62 +182,19 @@ async def test_push_confirmation_reports_only_completed_carrier_changes(
     owner._set_camilla.assert_not_awaited()
 
 
-@pytest.mark.parametrize("push_ok", [True, False])
-async def test_finalize_catches_a_lower_level_before_repush(carrier, push_ok):
-    owner, cam, persistence = carrier
-    persistence.save_listening_level(60)
-    handoff = await owner.prepare_source_handoff(
-        Source.AIRPLAY, Source.SPOTIFY, reason="manual",
-    )
-    persistence.save_listening_level(20)
-
-    async def push(source, level):
-        assert cam.db == pytest.approx(percent_to_db(20))
-        assert (source, level) == (Source.SPOTIFY, 20)
-        return push_ok
-
-    owner._push_source.side_effect = push
-    assert await owner.finalize_source_handoff(handoff)
-    assert cam.db == pytest.approx(0.0 if push_ok else percent_to_db(20))
-    owner._set_camilla.assert_not_awaited()
-
-
 @pytest.mark.parametrize("prev", [Source.SPOTIFY, Source.AIRPLAY])
-async def test_abort_restores_the_previous_carrier_from_fresh_intent(carrier, prev):
+async def test_abort_restores_the_previous_carrier(carrier, prev):
     owner, cam, persistence = carrier
     persistence.save_listening_level(60)
     handoff = await owner.prepare_source_handoff(prev, Source.USBSINK, reason="manual")
-    persistence.save_listening_level(20)
 
     assert await owner.abort_source_handoff(handoff)
     if prev == Source.SPOTIFY:
         assert cam.db == pytest.approx(0.0)
         owner._set_camilla.assert_not_awaited()
     else:
-        owner._set_camilla.assert_awaited_once_with(20)
-        assert cam.db == pytest.approx(percent_to_db(20))
-
-
-async def test_guard_settle_bounds_continuous_catchdown(carrier, monkeypatch):
-    owner, cam, persistence = carrier
-    persistence.save_listening_level(90)
-    waits = []
-
-    async def sleep(delay):
-        waits.append(delay)
-        persistence.save_listening_level(persistence.load().listening_level - 10)
-
-    monkeypatch.setattr("jasper.volume.volume_handoff.asyncio.sleep", sleep)
-    owner._handoff_settle_sec = 0.45
-    handoff = await owner.prepare_source_handoff(
-        Source.SPOTIFY, Source.AIRPLAY, reason="manual",
-    )
-    assert not handoff.ok
-    assert handoff.detail == "camilla_guard_catchdown_failed"
-    assert handoff.level == 50
-    assert handoff.settled_ms == 1800
-    assert waits == [0.45] * 4
-    assert cam.set_calls == pytest.approx([percent_to_db(n) for n in (90, 80, 70, 60)])
+        owner._set_camilla.assert_awaited_once_with(60)
+        assert cam.db == pytest.approx(percent_to_db(60))
 
 
 @pytest.mark.parametrize("guard_ok", [True, False])

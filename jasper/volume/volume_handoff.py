@@ -5,7 +5,8 @@
 """Source-handoff transactions and downstream push-volume guards.
 
 The caller (jasper-mux) holds its volume mutation lease across prepare, lane
-selection, and finalize or abort.
+selection, and finalize or abort. Every writer of the level or the mute takes the
+same lease, so the level that prepare read stays true until the handoff ends.
 """
 from __future__ import annotations
 
@@ -204,63 +205,13 @@ class VolumeHandoff:
                         result="failed",
                         detail="camilla_guard_failed",
                     )
-                level, guard_db, settled_ms, ok = (
-                    await self._settle_handoff_guard(
-                        level, guard_db,
-                        context="source_handoff_guard_catchdown",
-                    )
-                )
-                if not ok:
-                    return _handoff(
-                        camilla_guarded=True,
-                        settled_ms=settled_ms,
-                        result="failed",
-                        detail="camilla_guard_catchdown_failed",
-                    )
-            else:
-                latest_level = self._effective_level()
-                latest_guard_db = percent_to_db(latest_level)
-                if latest_guard_db < guard_db - RECONCILE_DRIFT_DB:
-                    ok = await self._set_camilla_db(
-                        latest_guard_db,
-                        context="source_handoff_guard_catchdown",
-                        persist=True,
-                    )
-                    if not ok:
-                        level = latest_level
-                        guard_db = latest_guard_db
-                        return _handoff(
-                            result="failed",
-                            detail="camilla_guard_catchdown_failed",
-                        )
-                    level, guard_db, settled_ms, ok = (
-                        await self._settle_handoff_guard(
-                            latest_level,
-                            latest_guard_db,
-                            context="source_handoff_guard_catchdown",
-                        )
-                    )
-                    if not ok:
-                        return _handoff(
-                            camilla_guarded=True,
-                            settled_ms=settled_ms,
-                            result="failed",
-                            detail="camilla_guard_catchdown_failed",
-                        )
+                settled_ms = await self._settle_handoff_guard()
             return _handoff(
                 camilla_guarded=True,
                 settled_ms=settled_ms,
             )
 
         push_ok = await self._push_source(current_source, level)
-        if push_ok:
-            latest_level = self._effective_level()
-            if latest_level != level:
-                level = latest_level
-                guard_db = percent_to_db(level)
-                push_ok = await self._push_source(
-                    current_source, level,
-                )
         if push_ok:
             return _handoff(push_ok=True)
 
@@ -275,24 +226,10 @@ class VolumeHandoff:
                 result="failed",
                 detail="push_failed_and_camilla_guard_failed",
             )
-        level, guard_db, settled_ms, settle_ok = (
-            await self._settle_handoff_guard(
-                level, guard_db,
-                context="source_handoff_push_degraded_catchdown",
-            )
-        )
-        if not settle_ok:
-            return _handoff(
-                push_ok=False,
-                camilla_guarded=True,
-                settled_ms=settled_ms,
-                result="failed",
-                detail="push_failed_camilla_guard_catchdown_failed",
-            )
         return _handoff(
             push_ok=False,
             camilla_guarded=True,
-            settled_ms=settled_ms,
+            settled_ms=await self._settle_handoff_guard(),
             result="degraded_safe",
             detail="push_volume_failed_camilla_guarded",
         )
@@ -305,34 +242,9 @@ class VolumeHandoff:
             if handoff.push_ok:
                 if self._push_settle_sec > 0:
                     await asyncio.sleep(self._push_settle_sec)
-                latest_level = self._effective_level()
-                final_level = latest_level
-                if latest_level != handoff.level:
-                    if latest_level < handoff.level:
-                        guard_db = percent_to_db(latest_level)
-                        guard_ok = await self._set_camilla_db(
-                            guard_db,
-                            context="source_handoff_push_finalize_catchdown",
-                            persist=True,
-                        )
-                        if not guard_ok:
-                            return False
-                    push_ok = await self._push_source(
-                        handoff.current_source, latest_level,
-                    )
-                    if not push_ok:
-                        guard_db = percent_to_db(latest_level)
-                        guarded = await self._set_camilla_db(
-                            guard_db,
-                            context="source_handoff_push_finalize_degraded",
-                            persist=True,
-                        )
-                        return guarded
-                    if self._push_settle_sec > 0:
-                        await asyncio.sleep(self._push_settle_sec)
                 return await self.confirm_push_mode_carrier(
                     handoff.current_source,
-                    final_level,
+                    handoff.level,
                     context="source_handoff_push_finalize",
                 )
             # Keep the guard in place when the push surface failed.
@@ -340,42 +252,14 @@ class VolumeHandoff:
         if handoff.current_mode == VolumeMode.CAMILLA_MASTER:
             # The guard may be quieter than the canonical level. Converge now
             # that the lane is open; Camilla's own ramp makes this smooth.
-            return await self._set_camilla(self._effective_level())
+            return await self._set_camilla(handoff.level)
         return True
 
-    async def _settle_handoff_guard(
-        self, level: int, guard_db: float, *, context: str,
-    ) -> tuple[int, float, int, bool]:
-        """Wait for Camilla's volume ramp and catch a lowering user edit.
-
-        The mux must not expose a camilla-master lane while Camilla still ramps
-        down. A level lowered during the settle lowers Camilla again and
-        settles again; continuous dragging fails safe rather than opening the
-        lane at a stale louder level.
-        """
-        settled_ms = 0
-        adjustments = 0
-        while True:
-            if self._handoff_settle_sec > 0:
-                await asyncio.sleep(self._handoff_settle_sec)
-                settled_ms += round(self._handoff_settle_sec * 1000)
-            latest_level = self._effective_level()
-            latest_guard_db = percent_to_db(latest_level)
-            if latest_guard_db >= guard_db - RECONCILE_DRIFT_DB:
-                return latest_level, guard_db, settled_ms, True
-            if adjustments >= 3:
-                logger.warning(
-                    "source handoff guard could not catch lowering "
-                    "listening_level after %d adjustments", adjustments,
-                )
-                return latest_level, guard_db, settled_ms, False
-            ok = await self._set_camilla_db(
-                latest_guard_db, context=context, persist=True,
-            )
-            if not ok:
-                return latest_level, latest_guard_db, settled_ms, False
-            guard_db = latest_guard_db
-            adjustments += 1
+    async def _settle_handoff_guard(self) -> int:
+        """Wait for Camilla's volume ramp, so that the mux never exposes a lane
+        while Camilla still ramps down. Returns the wait in milliseconds."""
+        await asyncio.sleep(self._handoff_settle_sec)
+        return round(self._handoff_settle_sec * 1000)
 
     def _log_push_guard_clear_failed(
         self,
@@ -523,13 +407,12 @@ class VolumeHandoff:
         """
         if not handoff.ok:
             return True
-        effective_level = self._effective_level()
         if handoff.prev_mode == VolumeMode.PUSH:
             return await self.confirm_push_mode_carrier(
                 handoff.prev_source,
-                effective_level,
+                handoff.level,
                 context="source_handoff_abort_restore_push",
             )
         if handoff.prev_mode == VolumeMode.CAMILLA_MASTER:
-            return await self._set_camilla(effective_level)
+            return await self._set_camilla(handoff.level)
         return True
