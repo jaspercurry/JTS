@@ -1053,11 +1053,13 @@ mod tests {
         for rearm_by_idle in [true, false] {
             let mut hc = HostClock::new(true);
             let mut t = 1u64;
+            let mut write = None;
             while t < 140 && hc.ladder() != Ladder::L2Fallback {
-                hc.tick_with_control(obs_corr(200.0), t * 1000, ready_control(1));
+                write = hc.tick_with_control(obs_corr(200.0), t * 1000, ready_control(1));
                 t += 1;
             }
             assert_eq!(hc.fallback_reason(), FallbackReason::LostAuthority);
+            assert_eq!(write, Some(0.0), "the demotion writes neutral pitch");
 
             for _ in 0..15 {
                 let write = hc.tick_with_control(obs_corr(200.0), t * 1000, ready_control(1));
@@ -1414,14 +1416,14 @@ mod tests {
         }
     }
 
-    /// A stop and a new start inside ~1 s must not leave the ladder parked with a live
-    /// session. The host is beyond the lane's authority, so the lane rails until the
-    /// servo starts.
+    /// A stop or an unplugged host ends the session, and a new start inside ~1 s must not
+    /// leave the ladder parked. The host is beyond the lane's authority, so the lane
+    /// rails until the servo starts.
     #[test]
     fn a_fast_stop_and_start_locks_again_from_the_rail() {
         let mut hc = HostClock::new(true);
         let mut t = 0u64;
-        for _session in 0..2 {
+        for unplugged in [false, true] {
             for step in 0..=FILL_REST_SECS + 1 {
                 t += 1;
                 let correction = (600.0 + hc.commanded_ppm()).clamp(-500.0, 500.0);
@@ -1433,7 +1435,8 @@ mod tests {
             assert_eq!(hc.ladder(), Ladder::L0Locked);
             t += 1;
             let mut stop = obs_corr(100.0);
-            stop.playing = false;
+            stop.playing = unplugged;
+            stop.host_connected = !unplugged;
             assert_eq!(hc.tick(stop, t * 1000), Some(0.0));
             assert_eq!(hc.ladder(), Ladder::Waiting);
         }
