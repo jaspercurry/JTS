@@ -20,7 +20,6 @@ from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.platform.json_fields import as_float, issue as _issue
 
-SCHEMA_VERSION = 2
 CROSSOVER_PREVIEW_KIND = "jts_active_speaker_crossover_preview"
 #: What a candidate that declares no filter/slope is previewed and compiled as. Both are members of the compiler's own
 #: vocabulary.
@@ -117,20 +116,9 @@ def _slope(candidate: Mapping[str, Any]) -> float:
     )
 
 
-def _channel_payload(topology: OutputTopology, group_id: str, role: str) -> dict[str, Any]:
-    for group in topology.speaker_groups:
-        if group.id != group_id:
-            continue
-        for channel in group.channels:
-            if channel.role == role:
-                return channel.to_dict()
-    return {"role": role}
-
-
 def _build_crossover(
     *,
     topology: OutputTopology,
-    group_id: str,
     lower_role: str,
     upper_role: str,
     drivers: Mapping[str, Mapping[str, Any]],
@@ -180,8 +168,8 @@ def _build_crossover(
         )
 
     proposed_frequency = candidate_frequency
-    # Preview stays advisory, but a zero blocker_count on a design the apply gate must refuse is a dishonest green, so
-    # the conflict is named here (#2491). Scoped to the tweeter: the role the apply gate refuses on.
+    # Preview stays advisory, but a silent "ready" on a design the apply gate must refuse is a dishonest green, so the
+    # conflict is named here (#2491). Scoped to the tweeter: the role the apply gate refuses on.
     protection_floor = (
         declared_protection_highpass_floor_hz(upper_driver)
         if upper_role == "tweeter"
@@ -268,28 +256,6 @@ def _build_crossover(
                     )
                 )
 
-    filters: list[dict[str, Any]] = []
-    if proposed_frequency is not None:
-        filter_type = _filter_type(candidate or {})
-        filters = [
-            {
-                "role": lower_role,
-                "filter": "lowpass",
-                "frequency_hz": round(proposed_frequency, 2),
-                "filter_type": filter_type,
-                "slope_db_per_octave": slope,
-                "channel": _channel_payload(topology, group_id, lower_role),
-            },
-            {
-                "role": upper_role,
-                "filter": "highpass",
-                "frequency_hz": round(proposed_frequency, 2),
-                "filter_type": filter_type,
-                "slope_db_per_octave": slope,
-                "channel": _channel_payload(topology, group_id, upper_role),
-            },
-        ]
-
     # The candidate's polarities describe ``candidate["between_roles"]`` in ITS order, which the frozenset lookup
     # above loses: realign to (lower_role, upper_role), or a reversed candidate would swap which driver gets inverted.
     lower_polarity: str | None = None
@@ -307,34 +273,17 @@ def _build_crossover(
         delay_ms = candidate.get("delay_ms")
         delay_target_role = candidate.get("delay_target_role")
 
-    out: dict[str, Any] = {
-        "id": f"{group_id}:{lower_role}-{upper_role}",
+    declared = {"lower_polarity": lower_polarity, "upper_polarity": upper_polarity, "delay_ms": delay_ms,
+                "delay_target_role": delay_target_role}
+    return {
         "between_roles": [lower_role, upper_role],
-        "status": (
-            "blocked"
-            if any(issue["severity"] == "blocker" for issue in issues)
-            else "ready_for_review"
-        ),
-        "source": str((candidate or {}).get("source") or "driver_research"),
-        "candidate": dict(candidate or {}),
-        "proposed_frequency_hz": (
-            round(proposed_frequency, 2) if proposed_frequency is not None else None
-        ),
+        "status": "blocked" if any(issue["severity"] == "blocker" for issue in issues) else "ready_for_review",
+        "proposed_frequency_hz": round(proposed_frequency, 2) if proposed_frequency is not None else None,
+        "filter_type": _filter_type(candidate or {}), "slope_db_per_octave": slope,
+        **{key: value for key, value in declared.items() if value is not None},
+        "declared_protection_floor_hz": round(protection_floor, 2) if protection_floor is not None else None,
+        "issues": issues,
     }
-    if lower_polarity is not None:
-        out["lower_polarity"] = lower_polarity
-    if upper_polarity is not None:
-        out["upper_polarity"] = upper_polarity
-    if delay_ms is not None:
-        out["delay_ms"] = delay_ms
-    if delay_target_role is not None:
-        out["delay_target_role"] = delay_target_role
-    out["declared_protection_floor_hz"] = (
-        round(protection_floor, 2) if protection_floor is not None else None
-    )
-    out["filters"] = filters
-    out["issues"] = issues
-    return out
 
 
 def build_crossover_preview(
@@ -436,7 +385,6 @@ def build_crossover_preview(
             crossovers = [
                 _build_crossover(
                     topology=topology,
-                    group_id=group.id,
                     lower_role=lower_role,
                     upper_role=upper_role,
                     drivers=group_drivers,
@@ -447,7 +395,6 @@ def build_crossover_preview(
             active_crossover_count += len(crossovers)
             groups.append({
                 "group_id": group.id,
-                "label": group.label,
                 "kind": group.kind,
                 "mode": group.mode,
                 "crossovers": crossovers,
@@ -469,54 +416,13 @@ def build_crossover_preview(
         for issue in crossover["issues"]
     ]
     all_issues = issues + crossover_issues
-    blocker_count = sum(1 for issue in all_issues if issue["severity"] == "blocker")
-    if blocker_count:
-        status = "blocked"
-    elif active_crossover_count == 0:
-        status = "not_applicable"
-    else:
-        status = "ready"
-
-    preview = {
-        "artifact_schema_version": SCHEMA_VERSION,
+    status = ("blocked" if any(issue["severity"] == "blocker" for issue in all_issues) else
+              "not_applicable" if active_crossover_count == 0 else "ready")
+    return {
         "kind": CROSSOVER_PREVIEW_KIND,
         "status": status,
-        "source": {
-            "design_draft_status": draft_status,
-            "topology_id": topology.topology_id if topology else None,
-            "design_draft_updated_at": design_draft.get("updated_at"),
-        },
+        "source": {"topology_id": topology.topology_id if topology else None},
         "drivers": {role: dict(driver) for role, driver in drivers.items()},
-        "summary": {
-            "speaker_group_count": len(groups),
-            "active_crossover_count": active_crossover_count,
-            "ready_crossover_count": sum(
-                1
-                for group in groups
-                for crossover in group["crossovers"]
-                if crossover["status"] == "ready_for_review"
-            ),
-            "blocker_count": blocker_count,
-            "warning_count": sum(
-                1 for issue in all_issues if issue["severity"] == "warning"
-            ),
-        },
         "groups": groups,
-        "safety": {
-            "no_audio": True,
-            "loads_camilla": False,
-            "applies_filters": False,
-            "emits_camilla_yaml": False,
-            "requires_human_review": True,
-            "requires_measurement_before_final": True,
-        },
         "issues": all_issues,
-        "next_step": (
-            "Resolve design-draft and driver-research blockers before saving."
-            if status == "blocked"
-            else "This topology does not need an active crossover preview."
-            if status == "not_applicable"
-            else "Review the crossover preview, then press Save to speaker."
-        ),
     }
-    return preview

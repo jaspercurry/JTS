@@ -204,9 +204,8 @@ def _preview_with_filter(
     preview = _crossover_preview(topology, frequency_hz=2500, way_count=2)
     for group in preview["groups"]:
         for crossover in group["crossovers"]:
-            for entry in crossover["filters"]:
-                entry["filter_type"] = filter_type
-                entry["slope_db_per_octave"] = slope
+            crossover["filter_type"] = filter_type
+            crossover["slope_db_per_octave"] = slope
     return preview
 
 

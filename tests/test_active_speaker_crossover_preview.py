@@ -71,7 +71,7 @@ def _draft(
     )
 
 
-def test_crossover_preview_builds_no_audio_filter_intent() -> None:
+def test_crossover_preview_names_the_proposed_crossover() -> None:
     payload = build_crossover_preview(
         _draft(),
     )
@@ -79,13 +79,9 @@ def test_crossover_preview_builds_no_audio_filter_intent() -> None:
 
     assert payload["kind"] == CROSSOVER_PREVIEW_KIND
     assert payload["status"] == "ready"
-    assert payload["safety"]["no_audio"] is True
-    assert payload["safety"]["loads_camilla"] is False
-    assert payload["safety"]["applies_filters"] is False
     assert payload["drivers"]["tweeter"]["model"] == "F110M-8"
     assert crossover["proposed_frequency_hz"] == 2500
-    assert [item["filter"] for item in crossover["filters"]] == ["lowpass", "highpass"]
-    assert crossover["filters"][1]["channel"]["startup_muted"] is True
+    assert (crossover["filter_type"], crossover["slope_db_per_octave"]) == ("Linkwitz-Riley", 24)
 
 
 def test_crossover_preview_does_not_require_optional_subwoofer_research() -> None:
@@ -187,34 +183,6 @@ def test_crossover_preview_omits_polarity_and_delay_when_candidate_lacks_them() 
     assert "delay_target_role" not in crossover
 
 
-def test_crossover_preview_no_audio_invariant_holds_with_polarity_and_delay() -> None:
-    payload = build_crossover_preview(
-        research_design_draft(
-            _topology(),
-            _research(),
-            manual_settings={
-                "drivers": [],
-                "crossover_candidates": [{
-                    "between_roles": ["woofer", "tweeter"],
-                    "frequency_hz": 2200,
-                    "filter_type": "Linkwitz-Riley",
-                    "slope_db_per_octave": 24,
-                    "confidence": "medium",
-                    "lower_polarity": "inverted",
-                    "delay_ms": 0.4,
-                    "delay_target_role": "woofer",
-                }],
-            },
-            created_at="2026-06-10T12:00:00Z",
-        ),
-    )
-
-    assert payload["safety"]["no_audio"] is True
-    assert payload["safety"]["loads_camilla"] is False
-    assert payload["safety"]["applies_filters"] is False
-    assert payload["safety"]["emits_camilla_yaml"] is False
-
-
 def test_crossover_preview_prefers_manual_settings_over_imported_research() -> None:
     payload = build_crossover_preview(
         research_design_draft(
@@ -246,7 +214,6 @@ def test_crossover_preview_prefers_manual_settings_over_imported_research() -> N
 
     assert payload["status"] == "ready"
     assert payload["drivers"]["tweeter"]["model"] == "Manual tweeter"
-    assert crossover["source"] == "manual_settings"
     assert crossover["proposed_frequency_hz"] == 3200
 
 
@@ -302,7 +269,7 @@ def test_crossover_preview_blocks_incomplete_active_three_way() -> None:
     )
 
     assert payload["status"] == "blocked"
-    assert payload["summary"]["active_crossover_count"] == 2
+    assert len(payload["groups"][0]["crossovers"]) == 2
     assert "crossover_candidate_missing" in {issue["code"] for issue in payload["issues"]}
 
 
@@ -318,7 +285,7 @@ def test_crossover_preview_is_not_applicable_to_passive_full_range() -> None:
     )
 
     assert payload["status"] == "not_applicable"
-    assert payload["summary"]["active_crossover_count"] == 0
+    assert payload["groups"] == []
 
 
 # --- Compression-driver protection-floor gate (do-not-test vs recommended_highpass) ---
@@ -371,7 +338,7 @@ def _crossover(payload: dict) -> dict:
     return payload["groups"][0]["crossovers"][0]
 
 
-def test_crossover_above_the_declared_low_limit_is_kept_and_emits_filters() -> None:
+def test_crossover_above_the_declared_low_limit_is_kept() -> None:
     # 1800 Hz sits above the DE250's published 1600 Hz minimum, so it is simply
     # legal. Under the old split it ALSO drew a
     # `crossover_below_recommended_driver_floor` warning, because a second
@@ -390,8 +357,6 @@ def test_crossover_above_the_declared_low_limit_is_kept_and_emits_filters() -> N
     assert crossover["declared_protection_floor_hz"] == 1600
     codes = {issue["code"] for issue in crossover["issues"]}
     assert "crossover_below_declared_protection_floor" not in codes
-    assert [item["filter"] for item in crossover["filters"]] == ["lowpass", "highpass"]
-    assert all(item["frequency_hz"] == 1800 for item in crossover["filters"])
 
 
 def test_a_corner_exactly_at_the_declared_low_limit_is_legal() -> None:
@@ -512,7 +477,6 @@ def test_crossover_persisted_low_value_blocks_instead_of_overriding() -> None:
     # phantom 2000, so it is legal, and the manual value is carried through
     # instead of being dropped.
     assert crossover["proposed_frequency_hz"] == 1600
-    assert all(item["frequency_hz"] == 1600 for item in crossover["filters"])
     assert "crossover_below_declared_protection_floor" not in {
         issue["code"] for issue in crossover["issues"]
     }
@@ -525,7 +489,6 @@ def test_crossover_above_lower_driver_range_is_a_warning() -> None:
     preview = build_crossover_preview(draft)
 
     assert preview["status"] == "ready"
-    assert preview["summary"]["blocker_count"] == 0
     assert next(issue["severity"] for issue in preview["issues"]
                 if issue["code"] == "crossover_frequency_above_lower_driver_range") == "warning"
 

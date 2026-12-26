@@ -253,16 +253,10 @@ def compile_preset_from_crossover_preview(
             if key is None:
                 continue
             frequency = crossover.get("proposed_frequency_hz")
-            filters = [
-                item for item in crossover.get("filters", [])
-                if isinstance(item, dict)
-            ]
-            filter_type = filters[0].get("filter_type") if filters else None
-            slope = filters[0].get("slope_db_per_octave") if filters else None
             current = {
                 "frequency_hz": frequency,
-                "filter_type": filter_type,
-                "slope_db_per_octave": slope,
+                "filter_type": crossover.get("filter_type"),
+                "slope_db_per_octave": crossover.get("slope_db_per_octave"),
                 # A per-side mismatch in these trips the stereo-consistency blocker below, as a frequency or slope
                 # mismatch does.
                 "lower_polarity": crossover.get("lower_polarity"),
