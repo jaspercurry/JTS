@@ -446,6 +446,13 @@ class SystemRoutes(ControlHandlerMixin):
             raise Refused(str(e)) from e
         except (OSError, subprocess.SubprocessError) as e:
             raise Refused(f"debug toggle failed: {e}", 502) from e
+        log_event(
+            logger,
+            "debug.toggle",
+            subsystem=subsystem,
+            enabled=enabled,
+            client=self.address_string(),
+        )
         if restart_result is not None and not restart_result.get("ok"):
             # debug.env is already written: the flag IS on, only its restart is
             # missing. Without this the card would show the toggle back off.
@@ -454,13 +461,6 @@ class SystemRoutes(ControlHandlerMixin):
                 "restart could not be scheduled.",
                 502, "debug_restart_failed", intent_saved=True,
             )
-        log_event(
-            logger,
-            "debug.toggle",
-            subsystem=subsystem,
-            enabled=enabled,
-            client=self.address_string(),
-        )
         return debug_control.snapshot(), 202
 
     def _post_system_usb_latency(self) -> JsonAnswer:

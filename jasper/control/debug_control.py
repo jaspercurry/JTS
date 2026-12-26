@@ -11,20 +11,15 @@ every reader resolves an expired file as off.
 """
 from __future__ import annotations
 
-import logging
 import threading
 import time
 from typing import Any
-
-from jasper.platform.log_event import log_event
 
 from jasper.platform import debug_mode
 from jasper.platform.atomic_io import locked_update_env_file
 from jasper.platform.debug_mode import SUBSYSTEMS
 from jasper.platform.env_file import read_env_file
 from jasper.platform import restart_broker
-
-logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 
@@ -51,8 +46,6 @@ def _restart_unit(unit: str) -> dict[str, Any]:
     )
 
 
-
-
 def set_debug(
     subsystem: str, enabled: bool, *, now: float | None = None,
 ) -> tuple[debug_mode.DebugState, dict[str, Any] | None]:
@@ -74,14 +67,6 @@ def set_debug(
         debug_mode.apply_for("control", now=now)
     else:
         restart_result = _restart_unit(sub.unit)
-    log_event(
-        logger,
-        "debug.toggle",
-        subsystem=subsystem,
-        enabled=enabled,
-        remaining_sec=f"{state.remaining_sec:.0f}",
-        client="control",
-    )
     return state, restart_result
 
 
