@@ -9,7 +9,6 @@ from __future__ import annotations
 import errno
 import logging
 import os
-import uuid
 from pathlib import Path
 
 import pytest
@@ -98,19 +97,6 @@ def test_open_bundle_info_json_is_a_manifest_artifact(tmp_path: Path) -> None:
     assert entry["byte_size"] == (bundle_dir / "info.json").stat().st_size
 
 
-def test_an_older_build_can_open_a_new_bundle(tmp_path: Path, monkeypatch) -> None:
-    """A rolled-back speaker reads a round only when this file has these exact bytes."""
-    monkeypatch.setattr(bundles.uuid, "uuid4", lambda: uuid.UUID("0123456789ab4def8123456789abcdef"))
-    info = _open(tmp_path)
-
-    assert (Path(info["bundle_dir"]) / "admission_authority.json").read_bytes() == (
-        b'{"admission_artifact_contract_version":1,"bundle_id":"0123456789ab",'
-        b'"bundle_kind":"jts_active_speaker_commissioning_bundle",'
-        b'"fingerprint":"4e0f2c31410bdc6875426143e56fa042abdae2cdee0432576eb02b7ee1d44e20",'
-        b'"kind":"jts_excitation_admission_authority","schema_version":1}'
-    )
-
-
 @pytest.mark.parametrize("before, after", [(0o2750, 0o2750), (0o700, 0o750)])
 def test_directory_mode_keeps_an_inherited_setgid_bit(tmp_path: Path, before: int, after: int) -> None:
     directory = tmp_path / "session"
@@ -193,7 +179,7 @@ def test_open_bundle_returns_none_and_warns_on_write_failure(
         sessions_root.chmod(0o700)
 
 
-@pytest.mark.parametrize("unwritable", ["admission_authority.json", "info.json", "artifact_manifest.json"])
+@pytest.mark.parametrize("unwritable", ["info.json", "artifact_manifest.json"])
 def test_a_failed_open_leaves_no_directory(tmp_path: Path, monkeypatch, unwritable: str) -> None:
     """Retention counts a partial directory, so one left behind costs a finished round."""
     replace = os.replace

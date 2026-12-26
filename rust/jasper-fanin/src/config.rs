@@ -228,12 +228,16 @@ fn parse_capture_geometry() -> Result<(u32, u32, u32)> {
 
     let min_buffer_frames = period_frames * crate::mixer::CATCHUP_HIGH_WATER_PERIODS as u32;
     if input_buffer_frames < min_buffer_frames {
-        anyhow::bail!(
-            "JASPER_FANIN_INPUT_BUFFER_FRAMES={input_buffer_frames} must be >= \
-             {min_buffer_frames}, the catch-up high-water of a lane",
+        log::warn!(
+            "event=fanin.config.input_buffer_raised configured={input_buffer_frames} \
+             used={min_buffer_frames}",
         );
     }
-    Ok((sample_rate, period_frames, input_buffer_frames))
+    Ok((
+        sample_rate,
+        period_frames,
+        input_buffer_frames.max(min_buffer_frames),
+    ))
 }
 
 fn parse_ring() -> Result<(String, u32)> {
@@ -883,10 +887,19 @@ mod tests {
     }
 
     #[test]
+    fn an_input_buffer_too_small_for_a_stall_is_raised() {
+        for (configured, used) in [("512", 3584), ("3584", 3584), ("8192", 8192)] {
+            with_env(
+                &[("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some(configured))],
+                || assert_eq!(Config::from_env().unwrap().input_buffer_frames, used),
+            );
+        }
+    }
+
+    #[test]
     fn every_config_rejection_parks_the_unit() {
         for vars in [
             vec![("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("not-a-number"))],
-            vec![("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("3583"))],
             vec![("JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES", Some("1025"))],
             vec![("JASPER_DUCK_DB", Some("3.0"))],
             vec![("JASPER_FANIN_RING_SLOTS", Some("1"))],

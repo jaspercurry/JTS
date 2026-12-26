@@ -29,9 +29,9 @@ from jasper.audio_measurement.bundles import (
     record_artifact,
     write_json_artifact,
 )
-from jasper.platform.atomic_io import atomic_write_bytes, fsync_directory
+from jasper.platform.atomic_io import fsync_directory
 from jasper.platform.env_file import read_env_file
-from jasper.platform.json_fields import canonical_json_bytes, json_fingerprint, sha256_file
+from jasper.platform.json_fields import sha256_file
 from jasper.platform.log_event import log_event
 from jasper.output.topology import OutputTopology, canonical_fingerprint
 from jasper.platform.paths import resolve_state_path
@@ -327,15 +327,6 @@ def open_bundle(
     except (AttributeError, TypeError, KeyError) as exc:
         raise BundleError(f"malformed output topology: {exc}") from exc
 
-    # Nothing here reads this file. An older build opens a bundle only when it is there, so a speaker that is rolled
-    # back keeps its rounds. Delete it when no build that reads it can come back.
-    marker = {
-        "schema_version": 1,
-        "kind": "jts_excitation_admission_authority",
-        "admission_artifact_contract_version": 1,
-        "bundle_kind": BUNDLE_KIND,
-        "bundle_id": session_id,
-    }
     info = {
         "bundle_schema_version": BUNDLE_SCHEMA_VERSION,
         "kind": BUNDLE_KIND,
@@ -357,11 +348,6 @@ def open_bundle(
     try:
         ensure_directory_mode(bundle_dir)
         fsync_directory(root)
-        atomic_write_bytes(
-            bundle_dir / "admission_authority.json",
-            canonical_json_bytes({**marker, "fingerprint": json_fingerprint(marker)}),
-            mode=BUNDLE_FILE_MODE,
-        )
         _write_info(bundle_dir, info)
     except (OSError, BundleError):
         # Retention counts a partial directory, so one left here would cost a finished round.

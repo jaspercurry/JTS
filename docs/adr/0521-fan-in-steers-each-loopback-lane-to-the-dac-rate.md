@@ -62,8 +62,8 @@ Read in `sound/drivers/aloop.c`, `rpi-6.12.y`:
 - The default buffer bounds the value to 99931 to 100187. The value changes only how fast the lane takes
   frames from its writer. Fan-in still reads each frame once and in order, so the lane itself changes no
   pitch. shairport-sync follows the lane rate with its own correction.
-- Fan-in refuses `JASPER_FANIN_INPUT_BUFFER_FRAMES` below the catch-up high-water, 3584 frames (the
-  default is 4096). A smaller buffer does not hold the target and a stall. Below about 1400 frames the
+- Fan-in raises `JASPER_FANIN_INPUT_BUFFER_FRAMES` to the catch-up high-water, 3584 frames, when it is
+  lower, and logs that (the default is 4096). A smaller buffer does not hold the target and a stall. Below about 1400 frames the
   rule never reaches its target, and the lane overruns more often than without the rule.
 - The delay of a lane is now constant, about 23 ms. Before, it moved between 5 and 75 ms. The AirPlay
   offset ([ADR-0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md)) still has no term for
