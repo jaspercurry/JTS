@@ -174,9 +174,6 @@ def _make_host(pages: Mapping[str, type[WizardHandler]]) -> type[WizardHandler]:
 def _start(
     _args: argparse.Namespace, tracker: systemd.IdleShutdownTracker,
 ) -> dict[str, Any]:
-    # `/sound/eq/` and `/sound/` apply generated DSP configs from this process, so
-    # their graph swaps need a canonical target to release the swap duck to.
-    volume_process.install_env_canonical_target_provider()
     role = _active_install_role()
     pages = _handlers_for(role, tracker)
     log_event(logger, "jasper_web.profile", role=role, pages=",".join(pages))
@@ -195,6 +192,9 @@ def _start(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # `/sound/eq/` and `/sound/` apply generated DSP configs from this process, so
+    # their graph swaps need a canonical target to release the swap duck to.
+    volume_process.install_env_canonical_target_provider()
     return run_wizard_cli(
         "jasper-web", "JTS settings pages", PORT, argv,
         make_server=systemd.make_http_server, start=_start,

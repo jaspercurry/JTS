@@ -12,6 +12,7 @@ import socket
 import subprocess
 import threading
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,13 +43,26 @@ def test_every_page_builds_its_handler_under_a_path_of_its_own():
     assert list(built) == paths
 
 
-def test_a_page_with_background_work_gets_the_trackers_hold():
+def test_a_page_with_background_work_gets_the_trackers_hold(monkeypatch):
     takes_hold = {
         page.paths for page in web_main.PAGES
         if "idle_hold" in inspect.signature(page.make_handler).parameters
     }
+    given: dict[tuple[str, ...], dict] = {}
+
+    def _record(page: web_main.Page) -> web_main.Page:
+        return replace(
+            page, make_handler=lambda **kw: given.update({page.paths: kw}) or WizardHandler,
+        )
+
+    monkeypatch.setattr(web_main, "PAGES", tuple(map(_record, web_main.PAGES)))
+    tracker = systemd.IdleShutdownTracker()
+    web_main._handlers_for("full", tracker)
+
     assert takes_hold
-    assert {page.paths for page in web_main.PAGES if page.idle_hold} == takes_hold
+    assert {paths: kw for paths, kw in given.items() if kw} == dict.fromkeys(
+        takes_hold, {"idle_hold": tracker.hold},
+    )
 
 
 # Which capability each page's availability follows. Named as literals so
