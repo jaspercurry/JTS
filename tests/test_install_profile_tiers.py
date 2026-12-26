@@ -241,13 +241,11 @@ _ON_EVERY_PROFILE = (
     "peering_template",
     "state_modes",
     "retired",
-    "control_polkit",
     "systemd_units",
     "wifi_guardian",
     "memory_resilience",
     "cgroup_memory",
     "journald",
-    "web_polkit",
     "web_writable_dirs",
     "control_env_modes",
     "build_manifest",
@@ -272,8 +270,6 @@ _REQUIRED_ORDER = (
     # another graph before it goes (ADR-0504).
     ("outputd_statefile", "retired"),
     ("crossover_statefile", "retired"),
-    # The unit install's coupling pass calls the broker; a polkit denial has no root fallback.
-    ("control_polkit", "systemd_units"),
     # Before service_users the compartment re-assert is a silent no-op; before the
     # python step there is no jasper.env to sweep a key out of; after the unit
     # install the daemons that read the compartments already run.

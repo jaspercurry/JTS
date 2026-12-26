@@ -999,6 +999,7 @@ def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fa
     helper = tmp_path / "usrlocalsbin/jasper-outputd-unpark"
     old_paths = [
         retired, stale, helper, systemd / "jasper-web.service",
+        tmp_path / "etc/polkit-1/rules.d/49-jasper-control.rules",
         tmp_path / "etc/NetworkManager/system-connections/jts-usb.nmconnection",
         tmp_path / "etc/jasper/usbnet-dnsmasq.conf",
         tmp_path / "var/lib/jasper-usb-network/plan.json",

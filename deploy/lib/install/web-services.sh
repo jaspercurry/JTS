@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Management web surface for deploy/install.sh: landing page, nginx, polkit rules, writable dirs.
+# Management web surface for deploy/install.sh: landing page, nginx, writable dirs.
 
 install_management_static_assets() {
     local index_src="$1"
@@ -123,28 +123,6 @@ install_nginx_site() {
     tune_nginx_worker_processes
     install_nginx_site_conf "${REPO_DIR}/deploy/${conf}" /etc/nginx
     echo "  nginx reloaded — http://<host>/{,sources/,sound/,assistant/,system/} are live"
-}
-
-install_jasper_control_polkit() {
-    # Without this grant each systemctl, reboot and poweroff of the non-root
-    # jasper-control is DENIED with "Interactive authentication required", and the
-    # recovery paths break without a sign. polkitd reloads its rules by itself.
-    install -d -m 0755 /etc/polkit-1/rules.d
-    install -m 0644 \
-        "${REPO_DIR}/deploy/polkit/49-jasper-control.rules" \
-        /etc/polkit-1/rules.d/49-jasper-control.rules
-    echo "  Installed polkit rule for jasper-control (manage-units allowlist + reboot/power-off)"
-}
-
-install_jasper_web_polkit() {
-    # NetworkManager's implicit defaults DENY a sessionless daemon to scan, connect,
-    # forget, switch the radio and read a PSK again. Without this grant /wifi/ cannot
-    # repair a headless speaker, which often has no Ethernet.
-    install -d -m 0755 /etc/polkit-1/rules.d
-    install -m 0644 \
-        "${REPO_DIR}/deploy/polkit/49-jasper-web.rules" \
-        /etc/polkit-1/rules.d/49-jasper-web.rules
-    echo "  Installed polkit rule for jasper-web (NetworkManager wifi management)"
 }
 
 widen_jasper_web_writable_dirs() {

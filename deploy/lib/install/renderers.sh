@@ -26,9 +26,6 @@ install_renderers() {
         systemctl disable --now raspotify.service 2>/dev/null || true
         echo "  Installed /usr/bin/librespot ($(librespot --version 2>&1 | head -1 || echo unknown))"
     fi
-    install -m 0755 \
-        "${REPO_DIR}/deploy/bin/jasper-librespot-event" \
-        /usr/local/bin/jasper-librespot-event
 
     if ! pinned_binary_current /usr/local/bin/nqptp "${NQPTP_SHA256}" \
             "${NQPTP_VERSION}" -V; then
@@ -84,10 +81,6 @@ install_renderers() {
     install -m 0755 \
         "${REPO_DIR}/deploy/bin/jasper-apply-airplay-mode" \
         /usr/local/sbin/jasper-apply-airplay-mode
-    # The template's volume hook (ADR-0206).
-    install -m 0755 \
-        "${REPO_DIR}/deploy/bin/jasper-airplay-volume" \
-        /usr/local/sbin/jasper-airplay-volume
     # Seed the first-start config with the repo script and its matching lib.
     bash "${REPO_DIR}/deploy/bin/jasper-apply-airplay-mode"
 

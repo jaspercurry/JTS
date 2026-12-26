@@ -193,13 +193,11 @@ INSTALL_STEPS=(
     # daemons that read /var/lib/jasper as group `jasper`.
     "state_modes|both|heal_shared_state_modes|heal the group modes on shared state files an upgrade left behind"
     "retired|both|retire_leftovers|retire the files earlier releases left behind"
-    "control_polkit|both|install_jasper_control_polkit|install the jasper-control polkit rules"
     "systemd_units|both|install_systemd_units|install, enable and start the systemd units of the profile"
     "wifi_guardian|both|migrate_wifi_guardian|seed the WiFi guardian recovery stash"
     "memory_resilience|both|migrate_memory_resilience|apply the sysctl, MGLRU and zram memory resilience"
     "cgroup_memory|both|migrate_cgroup_memory_enabled|add the memory cgroup/PSI kernel args"
     "journald|both|install_journald_persistent_storage|enable persistent journald storage"
-    "web_polkit|both|install_jasper_web_polkit|install the jasper-web NetworkManager polkit rules"
     "web_writable_dirs|both|widen_jasper_web_writable_dirs|widen /etc/bluetooth and the camilladsp configs for jasper-web"
     "control_env_modes|both|widen_control_secret_env_modes|widen the config/state files jasper-control reads"
     # The LAST mutation: when it runs, every row above succeeded under `set -e`. See
