@@ -23,15 +23,16 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use jasper_daemon::uds::UdsCommandServer;
 use jasper_daemon::{config_class_exit_code, Heartbeat, NotifyState};
 use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::loudness::MixStage;
 use jasper_tts_protocol::mixer::{TtsConfig, TtsMixer};
 use log::{error, info, warn};
 
-use crate::config::{Config, INPUT_LANES, PERIOD_FRAMES, TTS_SOCKET_PATH};
+use crate::config::{Config, INPUT_LANES, PERIOD_FRAMES, STATE_SOCKET_PATH, TTS_SOCKET_PATH};
 use crate::mixer::Mixer;
-use crate::state::StateServer;
+use crate::state::{StateServer, COMMAND_LIMITS};
 
 pub(crate) const EVENT_PREFIX: &str = "fanin";
 
@@ -155,11 +156,14 @@ fn run() -> Result<()> {
         Arc::clone(&shutdown),
     )
     .context("spawning output clock watcher")?;
+    let state_socket =
+        UdsCommandServer::bind(STATE_SOCKET_PATH.into(), EVENT_PREFIX, COMMAND_LIMITS)
+            .with_context(|| format!("binding UDS socket at {STATE_SOCKET_PATH}"))?;
     let state_server_shutdown = Arc::clone(&shutdown);
     let state_thread = jasper_daemon::spawn_helper("fanin-state-server".into(), move || {
-        if let Err(e) = state_server.run(&state_server_shutdown) {
-            error!("event=fanin.state_server.failed detail={:#}", e);
-        }
+        state_socket.serve(&state_server_shutdown, |command| {
+            state_server.response_for_command(command)
+        });
     })
     .context("spawning state-server thread")?;
 

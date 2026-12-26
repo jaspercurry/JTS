@@ -327,10 +327,10 @@ impl Drop for TtsClientSlot {
     }
 }
 
-/// Bind `path` and serve TTS clients on it, returning once it is listening. Each
-/// admitted connection runs `handle` on its own thread, which holds that connection's
-/// slot until it returns. `daemon` (`fanin` / `outputd`) names the owner in thread
-/// names, error contexts and `event=` lines.
+/// Bind `path` and serve TTS clients on it, returning once it is listening. The caller
+/// owns the parent folder. Each admitted connection runs `handle` on its own thread,
+/// which holds that connection's slot until it returns. `daemon` (`fanin` / `outputd`)
+/// names the owner in thread names, error contexts and `event=` lines.
 pub fn serve<H>(
     daemon: &'static str,
     path: &Path,
@@ -341,14 +341,6 @@ where
     H: Fn(UnixStream) + Clone + Send + 'static,
 {
     let context = |e: &io::Error, what: String| io::Error::new(e.kind(), format!("{what}: {e}"));
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| {
-            context(
-                &e,
-                format!("creating {daemon} TTS socket parent {}", parent.display()),
-            )
-        })?;
-    }
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path).map_err(|e| {
         context(
@@ -939,6 +931,7 @@ mod tests {
     fn serve_admits_up_to_the_ceiling_and_readmits_a_released_slot() {
         let dir = std::env::temp_dir().join(format!("jts-tts-serve-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
         let path = dir.join("tts.sock");
         let slots = TtsClientSlots::new(1);
         let (seen_tx, seen_rx) = std::sync::mpsc::channel();
