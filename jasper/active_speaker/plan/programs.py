@@ -477,14 +477,6 @@ class Preset:
     def purpose(self) -> str:
         return self.purposes[0]
 
-    @property
-    def mic_move_count(self) -> int:
-        return mic_moves(self.poses)
-
-    @property
-    def capture_count(self) -> int:
-        return sum(p.repeats for p in self.poses)
-
 
 @dataclass(frozen=True)
 class Layout:
