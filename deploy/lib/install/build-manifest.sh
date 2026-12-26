@@ -6,12 +6,9 @@
 
 # The build SHA and the verified-install build manifest for deploy/install.sh.
 
-# Resolve the short build SHA for THIS install run, with the same
-# precedence write_build_manifest uses: deploy env var (the normal
-# laptop-driven path) → git in the rsynced checkout (Pi-local installs) →
-# the prior manifest → "unknown". Factored out so the landing page's
-# app.css cache-bust and the build manifest agree by construction even
-# though the manifest is now written LAST (see write_build_manifest).
+# The short SHA of THIS install run: the deploy environment (the normal path), then git in
+# the checkout, then the previous manifest, then "unknown". The app.css cache key and the
+# manifest use the same value.
 resolve_build_sha_short() {
     local sha="${JASPER_DEPLOY_SHA:-}"
     if [[ -z "${sha}" ]] && command -v git >/dev/null 2>&1 && \
@@ -25,20 +22,12 @@ resolve_build_sha_short() {
 }
 
 write_build_manifest() {
-    # Build manifest = the VERIFIED-INSTALL success marker, NOT a "we
-    # started installing X" note. It is written ONCE, as the final
-    # mutation in main(), so `set -euo pipefail` guarantees every
-    # build/install/migration step above ran to completion before this
-    # line is reached. A mid-install abort therefore leaves the PRIOR good
-    # manifest untouched — so the deploy direction-guard and the /system
-    # "Software" card never advertise a SHA the box is not cleanly running.
-    # See ADR-0172.
+    # The VERIFIED-INSTALL marker: the final mutation of main(), so under `set -e` every
+    # step above completed. An aborted install leaves the PREVIOUS manifest, so the deploy
+    # direction guard and /system/ never name a SHA that the box does not run. See ADR-0172.
     #
-    # JASPER_INSTALL_STATUS=ok records exactly that honest claim: the
-    # install process for this SHA completed. (Runtime subsystem health —
-    # is voice up? is the mic present? — is a separate layer the deploy
-    # verifier surfaces post-restart; the install can't attest to it
-    # because it doesn't restart the hardware-gated daemons.)
+    # JASPER_INSTALL_STATUS=ok says only that the install completed. The deploy verifier
+    # checks the health of the daemons after the restart.
     local git_sha git_full git_branch
     git_sha="$(resolve_build_sha_short)"
     git_full="${JASPER_DEPLOY_SHA_FULL:-}"
@@ -55,11 +44,8 @@ write_build_manifest() {
     git_full="${git_full:-unknown}"
     git_branch="${git_branch:-unknown}"
 
-    # Atomic write: this is the success marker, so a torn write (power loss
-    # mid-cat) must never leave a half-line the direction-guard misreads.
-    # Mirrors persist_install_profile's tempfile+rename. STATE_DIR already
-    # exists by the end of main(); we don't re-`install -d` it so we can't
-    # clobber the group-writable widening done earlier in the run.
+    # Atomic: a power cut must never leave half a line for the direction guard. No
+    # `install -d` for STATE_DIR: it would reset the group-writable mode.
     local tmp="${STATE_DIR}/build.txt.tmp.$$"
     cat > "${tmp}" <<EOF
 JASPER_GIT_SHA=${git_sha}

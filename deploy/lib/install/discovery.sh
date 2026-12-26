@@ -7,42 +7,21 @@
 # mDNS discovery for deploy/install.sh: the jasper-control advert, the peering template and peer_id.
 
 install_avahi_jasper_control() {
-    # Advertise jasper-control over mDNS as the always-on discovery surface
-    # used by the /rooms speaker directory and identity-aware automation.
-    # The advertised file carries a name= TXT record with the
-    # speaker's friendly display name (the /speaker identity), so the
-    # /rooms directory shows friendly names. Because the name is a
-    # per-runtime value, the file is RENDERED from a TEMPLATE rather
-    # than copied statically: install the template OUT of
-    # /etc/avahi/services/ (Avahi must not parse its __SPEAKER_NAME__
-    # placeholder as XML — same reasoning as install_peering_template),
-    # then let jasper.identity.control_advert.render_control_advert substitute
-    # the (XML-escaped) name and atomic-write the live file — Avahi picks
-    # up the change via inotify. The /speaker save path re-renders on a
-    # name change.
+    # The advert carries the speaker name for /rooms, so the live file is RENDERED. The
+    # template stays OUT of /etc/avahi/services/: Avahi would parse it. A rename on
+    # /speaker/ renders it again.
     install -d -m 0755 /etc/jasper/avahi-templates
     install -m 0644 \
         "${REPO_DIR}/deploy/avahi/jasper-control.service.template" \
         /etc/jasper/avahi-templates/jasper-control.service
 
-    # A non-root jasper-control renders the peering advert
-    # (jasper-peer.service) into this dir when /sound/pair/ peering is enabled
-    # (off by default). os.replace needs WRITE on the parent dir, which
-    # ReadWritePaths= does NOT grant (it only lifts ProtectSystem=strict;
-    # POSIX dir perms still apply). So make the dir group-jasper writable +
-    # setgid (new files inherit group jasper). The static control advert below
-    # is still written by install.sh as root; a future avahi apt-upgrade could
-    # reset this dir to root:root 0755, but every deploy re-applies it.
+    # The non-root jasper-control writes jasper-peer.service here, and os.replace needs
+    # WRITE on the directory; ReadWritePaths= does not give that. setgid: new files inherit
+    # group jasper. An avahi upgrade can reset the directory to root:root 0755, and the
+    # next deploy repairs it.
     install -d -m 2775 -g jasper /etc/avahi/services
-    # Render the live service from the template via the Python module (it
-    # does the XML-escape and atomic write; Avahi picks up the change via
-    # inotify). The package is already pip-installed by install_jasper
-    # above, so the import resolves here. render_control_advert is
-    # fail-soft (returns False, never raises); we still guard the whole
-    # call with `|| true` plus a static-file fallback so a render failure
-    # can never leave _jasper-control._tcp un-advertised — /rooms and
-    # jasper-doctor's "avahi: _jasper-control._tcp" check depend on it
-    # always existing.
+    # _jasper-control._tcp must always be advertised: /rooms and the doctor need it. A
+    # failed render falls back to the static file below.
     local rendered=0
     if [[ -x "${INSTALL_DIR}/.venv/bin/python" ]] \
        && "${INSTALL_DIR}/.venv/bin/python" - <<'PY'
@@ -62,18 +41,14 @@ PY
     fi
 
     if [[ "${rendered}" != "1" ]]; then
-        # Fallback: the render didn't run (no venv yet) or failed. Drop
-        # the static, name-less service file so the speaker still
-        # advertises and the doctor check stays green. The friendly
-        # name TXT is lost until the next successful render (e.g. the
-        # next /speaker save or deploy), but discovery itself is intact.
+        # No venv yet, or the render failed. The static file has no name TXT until the next
+        # good render.
         echo "  WARNING: control-advert render unavailable; installing static jasper-control.service (no name= TXT)"
         install -m 0644 \
             "${REPO_DIR}/deploy/avahi/jasper-control.service" \
             /etc/avahi/services/jasper-control.service
-        # Reload — avahi-daemon picks up new service files via inotify
-        # but a SIGHUP is more deterministic on first install. Best
-        # effort: avahi-daemon may not be running yet on a fresh image.
+        # Avahi also sees new files through inotify, but a reload is more certain on a first
+        # install. The daemon may not run yet on a fresh image.
         systemctl reload avahi-daemon 2>/dev/null \
             || systemctl restart avahi-daemon 2>/dev/null \
             || true
@@ -82,12 +57,10 @@ PY
 }
 
 ensure_peer_id() {
-    # The identity peers key on across reboots. Regenerate only when there is
-    # nothing usable: jasper/peering/config.py and scripts/_lib.sh's
-    # verify_or_record_peer_id both accept any non-empty id, so replacing an
-    # odd-looking one is what would abort the next deploy blaming a re-image.
-    # The strip is that reader's twin, so a trailing CR is not "empty" here
-    # and a recorded id there.
+    # Peers know this speaker by it across reboots. Replace it only when nothing usable is
+    # there: jasper/peering/config.py and verify_or_record_peer_id in scripts/_lib.sh accept
+    # any non-empty id, and a new one makes the next deploy abort as after a re-image. The
+    # strip equals theirs, so that a trailing CR means the same in all three places.
     local file="${STATE_DIR}/peer_id" pid tmp
     if [[ -f "${file}" ]] \
         && [[ -n "$(tr -d '[:space:]' 2>/dev/null < "${file}")" ]]; then
@@ -106,17 +79,9 @@ ensure_peer_id() {
 }
 
 install_peering_template() {
-    # Multi-device peering. The TEMPLATE goes under /etc/jasper/ so
-    # Avahi doesn't try to parse it as a service file (the
-    # placeholders __PEER_ID__ / __ROOM__ / __PRIMARY__ aren't valid
-    # XML attribute values).
-    #
-    # jasper-control's peering daemon renders this template into
-    # /etc/avahi/services/jasper-peer.service when JASPER_PEERING=on
-    # is set in /var/lib/jasper/peering.env (via the /sound/pair/ Speakers
-    # page). When peering is off (the default), no
-    # rendered file exists and this Pi is invisible to siblings —
-    # the goal property of "zero cost when alone".
+    # OUT of /etc/avahi/services/: Avahi would parse its placeholders. jasper-control's
+    # peering daemon renders it there while JASPER_PEERING=on in peering.env (the
+    # /sound/pair/ page). With peering off, this speaker is invisible to the others.
     install -d -m 0755 /etc/jasper/avahi-templates
     install -m 0644 \
         "${REPO_DIR}/deploy/avahi/jasper-peer.service.template" \
