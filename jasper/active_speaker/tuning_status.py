@@ -242,7 +242,7 @@ def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[Banke
         # An applied tune that does not load is left by ``apply --reset all`` when the declared tune can be made, else
         # on the page.
         stranded = exc.code == REASON_SAVED_TUNE_UNAVAILABLE
-        base = {"source": "declared" if profile is None else "applied",
+        base = {"source": "applied" if stranded or profile is not None else "declared",
                 "reason": exc.code if stranded else getattr(exc.__cause__, "code", None) or exc.code,
                 **({} if stranded and declared_layer_fingerprints()
                    else {"person_saves_tune_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)})}

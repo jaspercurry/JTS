@@ -14,6 +14,7 @@ pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 
 import jasper.active_speaker.baseline_profile as baseline_mod
 import jasper.active_speaker.setup_status as setup_mod
+from jasper.cli.doctor import active_speaker as doctor
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import save_output_topology
 from tests.active_speaker_fixtures import (
@@ -92,6 +93,19 @@ def test_unreadable_topology_fails_closed(
     assert "output_topology_unreadable" in {
         issue["code"] for issue in status["issues"]
     }
+
+
+@pytest.mark.parametrize("record", [b"\xff\xfe\x80", b"{cut off"])
+def test_an_unreadable_applied_record_fails_closed_and_is_named(monkeypatch, tmp_path, record):
+    _save_topology(monkeypatch, tmp_path, _active_topology())
+    (tmp_path / "applied.json").write_bytes(record)
+    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(tmp_path / "applied.json"))
+
+    status = setup_mod.read_active_speaker_setup_status(active_config_path="/applied.yml")
+
+    assert (status["reason"], status["volume_allowed"], status["grouping_allowed"]) == (
+        "active_baseline_profile_unreadable", False, False)
+    assert doctor.check_active_speaker_applied_graph().reason == doctor.REASON_SPEAKER_SETUP_UNREADABLE
 
 
 def test_setup_binding_uses_the_banked_candidate_and_live_declaration(tmp_path, monkeypatch):

@@ -187,6 +187,12 @@ def load_applied_baseline_profile_state(
     return _frozen_applied_profile(load_baseline_profile_state(path))
 
 
+def applied_record_unreadable() -> bool:
+    """The record's file is there and holds no record. The loaders answer ``None`` for it, as for no record, so that a
+    new apply can replace it; ask here before the declared tune takes the place of the applied one."""
+    return baseline_profile_state_path().exists() and load_baseline_profile_state() is None
+
+
 #: An undo found no ``previous`` in the applied record: nothing was applied before this tune.
 REASON_NO_PREVIOUS_TUNE = "no_previous_tune"
 

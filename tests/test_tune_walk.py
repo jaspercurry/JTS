@@ -390,6 +390,22 @@ def test_an_applied_tune_that_no_longer_loads_is_left_by_the_first_next_call(fir
     assert [shlex.split(one["call"])[2:] for one in undo["next"]] == [["status"]]
 
 
+def test_a_damaged_applied_record_is_no_base_and_the_reset_replaces_it(tmp_path, monkeypatch, capsys):
+    """The tune that plays is unknown, so no run or document builds on the declared tune in its place."""
+    walk, _ = _stranded(tmp_path, monkeypatch, capsys)
+    (tmp_path / "applied.json").write_bytes(b"\xff\xfe\x80")
+
+    status = walk.call(["status"])
+    assert (status["base"]["source"], status["base"]["reason"]) == ("applied", REASON_SAVED_TUNE_UNAVAILABLE)
+    assert _refused(["apply", "--reset", "room"], capsys)["code"] == REASON_SAVED_TUNE_UNAVAILABLE
+
+    reset = walk.next("apply")
+    healthy = walk.call(["status"])
+
+    assert reset["applied"]["tune"] == healthy["tune"]["id"] == walk.answers[0]["base"]["id"]
+    assert healthy["base"]["source"] == "applied" and "reason" not in healthy["base"]
+
+
 def test_an_applied_tune_that_no_longer_loads_with_no_declared_tune_leads_to_the_page(tmp_path, monkeypatch, capsys):
     """``apply --reset all`` cannot help when the declared tune cannot be made either: status keeps the page."""
     _stranded(tmp_path, monkeypatch, capsys)
