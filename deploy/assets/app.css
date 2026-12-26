@@ -616,12 +616,10 @@ svg { display: block; }
   background: color-mix(in oklab, var(--status-ok) 24%, transparent);
   color: var(--text);
 }
-.wizard-step.current,
 .wizard-step.active {
   color: var(--text);
   font-weight: 600;
 }
-.wizard-step.current .wizard-step__dot,
 .wizard-step.active .wizard-step__dot {
   border-color: transparent;
   background: var(--tone, var(--primary));

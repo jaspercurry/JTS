@@ -196,8 +196,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog=PROG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Read or change the speaker's settings the way its /assistant/ wizard "
-            "pages do: one verb per page, calling the page's own owner function, "
+            "Read or change the settings of the /assistant/voice/ and "
+            "/assistant/wake/ pages. Each verb calls the page's own owner function, "
             "so a change is validated and applied exactly as from the page. Its "
             "event= line (event=voice.save or event=wake.model, via=cli) prints on "
             "your stderr; the journal records sudo's command line. With no flags a "

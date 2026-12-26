@@ -190,7 +190,7 @@ def test_voice_tts_socket_resolves_fanin_solo_and_outputd_when_bonded(monkeypatc
 
     solo = _resolve_systemd_unit_env(unit, {})
     solo_cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", **solo)
-    assert solo_cfg.tts_outputd_socket == FANIN_TTS_SOCKET
+    assert solo_cfg.tts_socket == FANIN_TTS_SOCKET
 
     bonded = _resolve_systemd_unit_env(
         unit,
@@ -202,7 +202,7 @@ def test_voice_tts_socket_resolves_fanin_solo_and_outputd_when_bonded(monkeypatc
         },
     )
     bonded_cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", **bonded)
-    assert bonded_cfg.tts_outputd_socket == OUTPUTD_TTS_SOCKET
+    assert bonded_cfg.tts_socket == OUTPUTD_TTS_SOCKET
     assert bonded["JASPER_GROUPING_VOICE_PARK"] == "1"
 
 

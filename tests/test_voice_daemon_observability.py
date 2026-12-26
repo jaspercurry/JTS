@@ -15,7 +15,7 @@ from jasper.voice.daemon_main import _serve_while_connecting
 
 
 def test_tts_ready_detail_reports_outputd_socket() -> None:
-    cfg = SimpleNamespace(tts_outputd_socket=FANIN_TTS_SOCKET)
+    cfg = SimpleNamespace(tts_socket=FANIN_TTS_SOCKET)
 
     detail = _tts_ready_detail(cfg)
 

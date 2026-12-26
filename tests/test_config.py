@@ -65,7 +65,7 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     assert cfg.mic_capture_rate == 16000
     assert cfg.mic_capture_channels == 1
     assert cfg.aec_chip_aec_enabled is False
-    assert cfg.tts_outputd_socket == FANIN_TTS_SOCKET
+    assert cfg.tts_socket == FANIN_TTS_SOCKET
     assert cfg.assistant_loudness_profile_path == (
         "/var/lib/jasper/assistant_loudness_profiles.json"
     )
@@ -289,11 +289,11 @@ def test_invalid_env_values_raise(monkeypatch, name, value, expected):
         Config.from_env()
 
 
-def test_tts_outputd_socket_env(monkeypatch):
+def test_tts_socket_env(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     monkeypatch.setenv(VOICE_TTS_SOCKET_ENV, "/tmp/jasper-outputd.sock")
     cfg = Config.from_env()
-    assert cfg.tts_outputd_socket == "/tmp/jasper-outputd.sock"
+    assert cfg.tts_socket == "/tmp/jasper-outputd.sock"
 
 
 def test_spend_cap_safety_multiplier_below_one_raises(monkeypatch):

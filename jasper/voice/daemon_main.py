@@ -181,7 +181,7 @@ def _wake_ready_detail(cfg: Config, planned_wake_legs: list) -> str:
 def _tts_ready_detail(cfg: Config) -> str:
     """The startup line's ``tts_socket=`` field: where assistant audio
     enters (fan-in solo, outputd when a bonded member overrides it)."""
-    return f"tts_socket={cfg.tts_outputd_socket}"
+    return f"tts_socket={cfg.tts_socket}"
 
 
 def _make_connection(
@@ -776,7 +776,7 @@ async def _open_assistant_output(
     startup_tasks: set[asyncio.Task],
 ) -> tuple[TtsPlayout, FanInDucker, ContentActivityTracker]:
     tts = await _aenter(stack, "tts", TtsPlayout(
-        socket_path=cfg.tts_outputd_socket,
+        socket_path=cfg.tts_socket,
         drain_tail_sec=cfg.tts_drain_tail_sec,
         provider=cfg.voice_provider,
         model=cfg.active_voice_model,
