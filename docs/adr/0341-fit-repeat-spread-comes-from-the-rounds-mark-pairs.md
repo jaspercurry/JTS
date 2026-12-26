@@ -7,7 +7,7 @@
 
 The fit verdict reads an installed repeat floor that current rounds cannot
 produce: its writer needs retired cloud groups. The current
-[plans](../../jasper/active_speaker/measurement_plans.json) already measure
+[plans](../../jasper/active_speaker/plan/measurement_plans.json) already measure
 four mark takes for a baseline and two for `speaker/mark`. The fit envelope's
 `paired_repeats` describes sweep repeats inside one capture, not these takes.
 The owner chose to keep useful tools and remove the verdict's floor dependency.
