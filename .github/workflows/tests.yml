@@ -180,7 +180,7 @@ jobs:
       # One run reports the failures of every shard.
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     # Default provider for tests that load jasper.voice.config (the config
     # loader hard-fails without this set). Individual tests can override.
     env:
