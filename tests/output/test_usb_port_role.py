@@ -15,7 +15,6 @@ from jasper.output.i2s_hat import (
     write_i2s_hat_intent,
 )
 from jasper.output.usb_port_role import (
-    UsbPortRoleState,
     reconcile_boot_config,
     resolve_usb_port_role,
 )
@@ -28,24 +27,6 @@ from tests._log_events import stderr_event, stderr_events
 ZERO = "Raspberry Pi Zero 2 W Rev 1.0"
 I2S = "[all]\ndtoverlay=hifiberry-dac8x\n"
 HOST = "[all]\ndtoverlay=dwc2,dr_mode=host\n"
-
-
-def _serialized_role(**overrides) -> dict[str, object]:
-    raw: dict[str, object] = {
-        "board_model": PI5,
-        "board_topology": "separate_host_ports",
-        "desired_role": "peripheral",
-        "configured_role": "peripheral",
-        "active_role": "peripheral",
-        "gadget_available": True,
-        "reboot_required": False,
-        "reason": "available",
-        "decision_reason": "dedicated_host_ports_leave_otg_available",
-        "management_transport_available": True,
-        "configured_i2s_overlays": [],
-    }
-    raw.update(overrides)
-    return raw
 
 
 @pytest.mark.parametrize(
@@ -67,7 +48,7 @@ def _serialized_role(**overrides) -> dict[str, object]:
          False, "unsupported_board"),
     ],
 )
-def test_usb_role_availability_and_saved_state(
+def test_usb_role_availability(
     model, config, active, observed, desired, available, management, reboot, reason,
 ) -> None:
     state = resolve_usb_port_role(
@@ -80,12 +61,6 @@ def test_usb_role_availability_and_saved_state(
     assert state.management_transport_available is management
     assert state.reboot_required is reboot
     assert state.reason == reason
-    raw = state.to_dict()
-    assert UsbPortRoleState.from_mapping(raw) == state
-    for field in ("gadget_available", "management_transport_available", "reboot_required"):
-        for invalid in (not raw[field], int(raw[field]), None):
-            assert UsbPortRoleState.from_mapping({**raw, field: invalid}) is None
-    assert UsbPortRoleState.from_mapping({**raw, "reason": "invalid"}) is None
 
 
 def test_unknown_role_never_requests_boot_config_mutation() -> None:
@@ -382,55 +357,6 @@ def test_absent_intent_file_leaves_an_existing_managed_block_alone(
     assert explicit_desired is None
     assert explicit_hat_changed is True
     assert I2S_HAT_BLOCK_BEGIN not in config.read_text(encoding="utf-8")
-
-
-def test_serialized_role_rejects_board_topology_mismatch() -> None:
-    raw = _serialized_role(board_model=ZERO)
-
-    assert UsbPortRoleState.from_mapping(raw) is None
-
-
-def test_serialized_shared_peripheral_requires_registered_i2s_overlay() -> None:
-    raw = _serialized_role(
-        board_model=ZERO,
-        board_topology="shared_otg_port",
-        decision_reason="registered_i2s_leaves_otg_available",
-    )
-
-    assert UsbPortRoleState.from_mapping(raw) is None
-    raw["configured_i2s_overlays"] = ["unregistered-overlay"]
-    assert UsbPortRoleState.from_mapping(raw) is None
-
-
-def test_serialized_i2s_overlays_are_normalized_after_validation() -> None:
-    raw = _serialized_role(
-        board_model=ZERO,
-        board_topology="shared_otg_port",
-        decision_reason="registered_i2s_leaves_otg_available",
-        configured_i2s_overlays=[" HiFiBerry-DAC8x "],
-    )
-
-    state = UsbPortRoleState.from_mapping(raw)
-
-    assert state is not None
-    assert state.configured_i2s_overlays == ("hifiberry-dac8x",)
-
-
-def test_serialized_shared_host_rejects_i2s_evidence() -> None:
-    raw = _serialized_role(
-        board_model=ZERO,
-        board_topology="shared_otg_port",
-        desired_role="host",
-        configured_role="host",
-        active_role="host",
-        gadget_available=False,
-        reason="shared_otg_defaults_host_without_i2s",
-        decision_reason="shared_otg_defaults_host_without_i2s",
-        management_transport_available=False,
-        configured_i2s_overlays=["hifiberry-dac8x"],
-    )
-
-    assert UsbPortRoleState.from_mapping(raw) is None
 
 
 def test_reconcile_boot_config_preserves_unrelated_conditional_role(

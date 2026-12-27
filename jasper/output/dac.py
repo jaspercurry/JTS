@@ -415,10 +415,6 @@ def by_id(profile_id: str) -> DacProfile | None:
     return _BY_ID.get(profile_id)
 
 
-def is_known_profile_id(profile_id: str) -> bool:
-    return profile_id in _BY_ID
-
-
 def output_identity_id(profile_id: str) -> str:
     """The id state stored against this DAC names: its family row's, else its own.
 

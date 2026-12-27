@@ -65,7 +65,6 @@ def observed_output(
     record_changed: bool = False,
 ) -> ObservedOutput:
     """The classifier's verdict as the one typed observation both readers share."""
-    usb = state.usb_data_role
     return ObservedOutput(
         profile_id=state.profile_id,
         status=state.status,
@@ -78,7 +77,7 @@ def observed_output(
             if issue.get("severity") == "blocker"
         ),
         record_changed=record_changed,
-        management_transport_available=(
-            usb.management_transport_available if usb else None
+        management_transport_available=(state.usb_data_role or {}).get(
+            "management_transport_available"
         ),
     )

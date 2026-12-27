@@ -21,7 +21,7 @@ def test_asset_path_constants_match_p1_ship_locations():
     )
 
 
-def test_all_present_when_every_asset_exists(tmp_path):
+def test_nothing_is_missing_when_every_asset_exists(tmp_path):
     plugin_dir = tmp_path / "alsa-lib"
     plugin_dir.mkdir()
     (plugin_dir / ring_assets.RING_IOPLUG_SO).write_bytes(b"\x7fELF")
@@ -33,7 +33,6 @@ def test_all_present_when_every_asset_exists(tmp_path):
     presence = ring_assets.ring_asset_presence(
         plugin_dir=str(plugin_dir), conf_d=str(conf), shm_dir=str(shm)
     )
-    assert presence.all_present is True
     assert presence.missing() == ()
 
 
@@ -44,7 +43,6 @@ def test_missing_lists_each_absent_asset(tmp_path):
         conf_d=str(tmp_path / "nope.conf"),
         shm_dir=str(tmp_path / "noshm"),
     )
-    assert presence.all_present is False
     missing = presence.missing()
     assert len(missing) == 3
     assert any("ioplug .so absent" in m for m in missing)
@@ -65,7 +63,6 @@ def test_partial_presence_reports_only_the_missing(tmp_path):
     assert presence.so_present is True
     assert presence.conf_present is False
     assert presence.shm_dir_present is False
-    assert presence.all_present is False
     assert len(presence.missing()) == 2
 
 

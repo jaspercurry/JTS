@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring assets, provenance, and header/config agreement."""
+"""Ring assets, the plugin's build record, and header/config agreement."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 from jasper.fanin import ring_conf
 from jasper.fanin import ring_header
 from jasper.output.dac import latency_floor_for
-from jasper.fanin.coupling import RingWire
 from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
+from jasper.platform.env_file import read_env_file_text, read_value
 from jasper.platform.json_fields import sha256_file
 
 # lazy: import cost — keep ring asset readers import-cheap.
@@ -72,10 +72,6 @@ class RingAssetPresence:
     conf_present: bool
     shm_dir_present: bool
 
-    @property
-    def all_present(self) -> bool:
-        return self.so_present and self.conf_present and self.shm_dir_present
-
     def missing(self) -> tuple[str, ...]:
         out: list[str] = []
         if not self.so_present:
@@ -100,80 +96,17 @@ def ring_asset_presence(
     )
 
 
-# ioplug PROVENANCE — what the .so that is INSTALLED can actually parse.
-#
-# Presence is not capability. The ioplug build is deliberately DEGRADE-TO-WARN
-# (``deploy/lib/install/ring-platform.sh``): when the compile fails the install
-# continues and the PREVIOUS ``.so`` stays in place beside freshly-installed Rust
-# daemons. A conf.d rendered with a ``format`` / ``channels`` key that ``.so``
-# does not know is refused at ``open()`` with ``-EINVAL``, so CamillaDSP cannot
-# start against the ring.
-#
-# The installer records what it installed and readers COMPARE records; they never
-# open a PCM to find out, because an open-probe against a live ring hits the
-# ioplug's SPSC guard.
+# The sha256 of the plugin that the last good build installed (ring-platform.sh). A failed
+# build deletes the record and leaves the old plugin in place, so a missing or different
+# value means that an old plugin stands beside new daemons.
 RING_IOPLUG_PROVENANCE = "/var/lib/jasper/ring-ioplug.provenance"
-
-# One token per conf.d field the ioplug must parse for a wire that declares it to
-# be openable.
-RING_CAP_WIRE_FORMAT = "wire_format"
-RING_CAP_WIRE_CHANNELS = "wire_channels"
-#: ``pace_nominal`` — the grouping ring's playback rate limiter. No ``RingWire``
-#: implies it (the grouping ring is its own conf.d), so
-#: :func:`ring_wire_capabilities` never asks for it.
-RING_CAP_PACE_NOMINAL = "pace_nominal"
-RING_IOPLUG_CAPS = (RING_CAP_WIRE_FORMAT, RING_CAP_WIRE_CHANNELS, RING_CAP_PACE_NOMINAL)
-
-# Keys of the plain ``KEY=value`` file ``record_ring_ioplug_provenance``
-# (ring-platform.sh) writes.
 RING_PROVENANCE_SHA_KEY = "JTS_RING_IOPLUG_SHA256"
-RING_PROVENANCE_CAPS_KEY = "JTS_RING_IOPLUG_CAPS"
 
 
-@dataclass(frozen=True)
-class RingIoplugProvenance:
-    """What the installer recorded about the ioplug ``.so`` it installed.
-
-    ``recorded`` is False when the file is absent or carries no usable sha.
-    """
-
-    recorded: bool
-    sha256: str = ""
-    caps: frozenset[str] = frozenset()
-
-
-def read_ring_ioplug_provenance(
-    path: str | None = None,
-) -> RingIoplugProvenance:
-    """Read the installer's ioplug provenance record. Never raises.
-
-    A sha-less record answers ``recorded=False`` rather than a partial one: it
-    cannot vouch for WHICH ``.so`` is on disk.
-    """
-    path = RING_IOPLUG_PROVENANCE if path is None else path
-    try:
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-    except (OSError, UnicodeDecodeError):
-        # UnicodeDecodeError is a ValueError, not an OSError: a truncated or
-        # non-text file must answer "no record", not raise.
-        return RingIoplugProvenance(recorded=False)
-    values: dict[str, str] = {}
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, _, value = stripped.partition("=")
-        values[key.strip()] = value.strip().strip('"')
-    sha = values.get(RING_PROVENANCE_SHA_KEY, "")
-    if not sha:
-        return RingIoplugProvenance(recorded=False)
-    caps = frozenset(
-        stripped
-        for token in values.get(RING_PROVENANCE_CAPS_KEY, "").split(",")
-        if (stripped := token.strip())
-    )
-    return RingIoplugProvenance(recorded=True, sha256=sha, caps=caps)
+def recorded_ring_ioplug_sha256() -> str | None:
+    """None when no usable record exists."""
+    text, _err = read_env_file_text(RING_IOPLUG_PROVENANCE)
+    return read_value(text or "", RING_PROVENANCE_SHA_KEY) or None
 
 
 def ring_ioplug_so_sha256(*, plugin_dir: str | None = None) -> str | None:
@@ -183,133 +116,8 @@ def ring_ioplug_so_sha256(*, plugin_dir: str | None = None) -> str | None:
         return None
 
 
-def ring_wire_capabilities(wire: RingWire) -> frozenset[str]:
-    """The ioplug capabilities this wire needs beyond its compiled-in defaults.
-
-    The ACTIVE channel count is compared separately: a roleful box can keep A/B
-    stereo while driving four or more channels through its ACTIVE block.
-
-    This predicate weighs the requested wire, not declarations on disk.
-    """
-    needed: set[str] = set()
-    if wire.sample_format != ring_conf.RING_CONF_DEFAULT_FORMAT:
-        needed.add(RING_CAP_WIRE_FORMAT)
-    if (
-        wire.ring_a_channels != ring_conf.RING_CONF_DEFAULT_CHANNELS
-        or wire.ring_b_channels != ring_conf.RING_CONF_DEFAULT_CHANNELS
-        or (wire.ring_active_channels or ring_conf.RING_CONF_DEFAULT_CHANNELS)
-        != ring_conf.RING_CONF_DEFAULT_CHANNELS
-    ):
-        needed.add(RING_CAP_WIRE_CHANNELS)
-    return frozenset(needed)
-
-
-@dataclass(frozen=True)
-class RingIoplugWireSupport:
-    """Whether the INSTALLED ioplug can open a conf.d declaring a given wire."""
-
-    ok: bool
-    needed: frozenset[str]
-    detail: str = ""
-
-
-def ring_ioplug_wire_supported(
-    wire: RingWire,
-    *,
-    plugin_dir: str | None = None,
-    provenance_path: str | None = None,
-) -> RingIoplugWireSupport:
-    """Can the installed ioplug ``.so`` parse the conf.d this wire renders?
-
-    A RECORD COMPARE, never a probe: hash the installed ``.so`` and check the
-    installer's record both describes THAT file and claims the capabilities the
-    wire needs. Three fail-closed shapes, each with its own remediation: no
-    record, a stale record (it vouches for a different binary), and a missing
-    capability. A wire that needs nothing reads no file.
-    """
-    provenance_path = (
-        RING_IOPLUG_PROVENANCE if provenance_path is None else provenance_path
-    )
-    needed = ring_wire_capabilities(wire)
-    if not needed:
-        return RingIoplugWireSupport(
-            ok=True,
-            needed=needed,
-            detail=(
-                f"wire {wire.sample_format}/{wire.ring_a_channels}ch:"
-                f"{wire.ring_b_channels}ch forces no conf.d field beyond the "
-                "ioplug's own defaults, so this predicate has nothing to weigh "
-                "(it answers for the WIRE, not for the conf.d on disk, which "
-                "since the wide-wire flip spells `format` on every box — #2597)"
-            ),
-        )
-    wanted = ", ".join(sorted(needed))
-    record = read_ring_ioplug_provenance(provenance_path)
-    if not record.recorded:
-        return RingIoplugWireSupport(
-            ok=False,
-            needed=needed,
-            detail=(
-                f"wire {wire.sample_format}/{wire.ring_b_channels}ch needs ioplug "
-                f"capability [{wanted}], but no provenance record describes the "
-                f"installed {ring_ioplug_so_path(plugin_dir=plugin_dir)} "
-                f"({provenance_path} absent or unusable). Redeploy so the "
-                "installer records what it built; a conf.d carrying a field the "
-                "installed ioplug cannot parse is refused at open() with -EINVAL "
-                "and CamillaDSP cannot start against the ring"
-            ),
-        )
-    installed = ring_ioplug_so_sha256(plugin_dir=plugin_dir)
-    if installed is None:
-        return RingIoplugWireSupport(
-            ok=False,
-            needed=needed,
-            detail=(
-                f"wire {wire.sample_format}/{wire.ring_b_channels}ch needs ioplug "
-                f"capability [{wanted}], but "
-                f"{ring_ioplug_so_path(plugin_dir=plugin_dir)} could not be read "
-                "to confirm the provenance record describes it"
-            ),
-        )
-    if installed != record.sha256:
-        return RingIoplugWireSupport(
-            ok=False,
-            needed=needed,
-            detail=(
-                f"STALE ioplug: {ring_ioplug_so_path(plugin_dir=plugin_dir)} "
-                f"hashes {installed[:12]}… but the provenance record describes "
-                f"{record.sha256[:12]}…, so the installed plugin is NOT the one "
-                f"the installer recorded (the ioplug build degrades to a WARN and "
-                f"leaves the previous .so in place). The wire needs [{wanted}]; "
-                "redeploy and check the transcript for a jts_ring ioplug build "
-                "failure"
-            ),
-        )
-    missing = needed - record.caps
-    if missing:
-        return RingIoplugWireSupport(
-            ok=False,
-            needed=needed,
-            detail=(
-                f"the installed ioplug cannot parse [{', '.join(sorted(missing))}]: "
-                f"wire {wire.sample_format}/{wire.ring_b_channels}ch renders a "
-                "conf.d field this plugin refuses at open() with -EINVAL. "
-                f"Recorded capabilities: [{', '.join(sorted(record.caps)) or 'none'}]. "
-                "Redeploy to rebuild the ioplug from current source"
-            ),
-        )
-    return RingIoplugWireSupport(
-        ok=True,
-        needed=needed,
-        detail=(
-            f"the installed ioplug records capability [{wanted}] for sha "
-            f"{record.sha256[:12]}…, which matches the plugin on disk"
-        ),
-    )
-
-
 def _load_topology_for_ring_wire(path: str | None) -> tuple[OutputTopology | None, str]:
-    """Unreadable topology keeps the shipped stereo wire; arm preflights reject it."""
+    """Unreadable topology keeps the shipped stereo wire."""
     from jasper.output.topology import OutputTopologyError  # lazy: test boundary (tests/route/test_audio_runtime_plan.py)
     from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
 

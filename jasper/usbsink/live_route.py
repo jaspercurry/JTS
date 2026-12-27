@@ -2,14 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Compares what fan-in is actually running against the identity the low-latency route
-declares: a live comparison, never a stored verdict (ADR-0185)."""
+"""Compares what fan-in is actually running against the capture and the resampler that the
+low-latency route declares: a live comparison, never a stored verdict (ADR-0185)."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Mapping
 
 from jasper.fanin.status import DIRECT_HEALTH_CAPTURING, DIRECT_HEALTH_IDLE, fanin_inputs_by_label
-from jasper.platform.json_fields import as_mapping
 
 if TYPE_CHECKING:
     from jasper.platform.status_types import FaninStatus
@@ -25,11 +24,12 @@ def _int_or_none(value: Any) -> int | None:
 
 
 def route_live_state_issues(
-    expected_identity: Mapping[str, Any],
+    direct_expected: Mapping[str, Any],
+    resampler_expected: Mapping[str, Any],
     *,
     fanin_status: FaninStatus | None = None,
 ) -> tuple[str, ...]:
-    """Return the ways live fan-in departs from the route's declared identity.
+    """Return the ways live fan-in departs from what the route declares.
 
     An idle direct lane (fan-in's own ``direct.health == "idle"``) relaxes only the
     activity-dependent legs, health and resampler lock, because an idle USB host is not a
@@ -38,9 +38,6 @@ def route_live_state_issues(
 
     issues: list[str] = []
 
-    direct_expected = as_mapping(
-        expected_identity.get("fanin_direct_config"),
-    )
     if direct_expected:
         lane = str(direct_expected.get("lane") or "usbsink")
         lane_status = fanin_inputs_by_label(fanin_status).get(lane)
@@ -79,17 +76,6 @@ def route_live_state_issues(
                     direct_expected.get("min_buffer_frames")
                 )
                 observed_buffer = _int_or_none(direct.get("buffer_frames"))
-                expected_buffer = _int_or_none(
-                    direct_expected.get("negotiated_buffer_frames")
-                )
-                if (
-                    expected_buffer is not None
-                    and observed_buffer != expected_buffer
-                ):
-                    issues.append(
-                        "live_fanin_direct_mismatch:"
-                        f"{lane}:negotiated_buffer_frames"
-                    )
                 if (
                     minimum_buffer is not None
                     and (
@@ -111,9 +97,6 @@ def route_live_state_issues(
                         f"live_fanin_direct_mismatch:{lane}:buffer_alignment"
                     )
 
-    resampler_expected = as_mapping(
-        expected_identity.get("fanin_resampler_config"),
-    )
     if resampler_expected.get("enabled") is True:
         lane = str(resampler_expected.get("lane") or "usbsink")
         lane_status = fanin_inputs_by_label(fanin_status).get(lane)

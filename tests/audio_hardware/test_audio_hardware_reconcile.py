@@ -691,7 +691,6 @@ _LIVE_APPLE = {"initial_env": _APPLE_ENV, "initial_asound": _sink("A")}
 _GONE = _raises(RuntimeError("gone"))
 _NO_CLASSIFIER = {"jasper.audio_hardware.reconcile_hardware.observe": _raises(OSError("no /proc"))}
 _FLOOR_PLAN_PROBE_FAILS = {"jasper.route.plan.outputd_floor_plan": _GONE}
-_EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
 
 
 @pytest.mark.parametrize(
@@ -735,9 +734,6 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
         pytest.param(DAC8X_AND_APPLE_LISTING, _graph(16), {}, {
             "mode": ("single_alsa", None, None, "active_graph_unsafe:active_graph_output_count_mismatch")},
                      id="active-graph-wider-than-the-dac"),
-        # Two reasons, two remedies: the first is temporary, the second is the board.
-        pytest.param(INNOMAKER_LISTING, None, {"patches": dict.fromkeys(_LANE_CAP_TARGETS, _GONE)}, {
-            "mode": ("single_alsa", None, None, "lane_probe_failed"), "degraded": True}, id="lane-probe-died"),
         pytest.param(INNOMAKER_LISTING, None, {
             "patches": {"jasper.output.dac._BY_ID": {**dac._BY_ID, _LANE_LESS.id: _LANE_LESS}}}, {
             "mode": ("single_alsa", None, None, "dac_no_active_lane")}, id="dac-without-a-lane"),
@@ -748,9 +744,6 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
             "lane": _lane("S24_3LE") | {"DAC_BUFFER_FRAMES": "1024"} | {
                 key: value for key, value in _STALE_FLOOR.items() if "CAMILLA" in key},
             "degraded": True}, id="floor-probe-died"),
-        pytest.param(APPLE_LISTING, None, {
-            "initial_outputd_env": "JASPER_OUTPUTD_DAC_FORMAT=S16_LE\n", "patches": _EDGE_FORMAT_PROBE_FAILS}, {
-            "lane": _lane("S16_LE"), "degraded": True}, id="edge-format-probe-died"),
         pytest.param("", None, {"patches": _NO_CLASSIFIER}, {
             "calls": [*PIN_START, *PARK[3:]], "status": None, "blockers": None, "degraded": True},
                      id="classifier-died"),

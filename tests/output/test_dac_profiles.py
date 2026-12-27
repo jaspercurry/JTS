@@ -64,7 +64,6 @@ def test_a_board_declares_what_was_measured_on_it(profile_id) -> None:
     profile, board = dac.by_id(profile_id), BOARDS[profile_id]
     assert {name: getattr(profile, name) for name in board} == board
     assert profile.coherent_clock_domain is True
-    assert dac.is_known_profile_id(profile_id)
     assert dac.is_boot_managed_i2s_profile(profile) is (board["connection"] == "i2s")
     assert profile.supports_active_outputd_lane is (board["active_outputd_lane_channels"] is not None)
     # The reconciler asks by id; it writes the format as it is, and outputd parks on one it cannot parse.
@@ -79,7 +78,6 @@ def test_a_board_declares_what_was_measured_on_it(profile_id) -> None:
 
 def test_an_unknown_board_has_no_facts() -> None:
     assert dac.by_id(UNKNOWN) is None
-    assert dac.is_known_profile_id(UNKNOWN) is False
     for ask in (dac.label_for, dac.physical_output_count_for, dac.latency_floor_for, dac.final_edge_format_for,
                 dac.active_outputd_lane_channels_for, dac.clock_domain_label_for):
         assert ask(UNKNOWN) is None

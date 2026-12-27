@@ -16,7 +16,7 @@ from jasper.active_speaker.graph.emit.parked import emit_active_speaker_parked_c
 from jasper.camilla.client import CamillaUnavailable
 from jasper.cli import fanin_coupling_reconcile
 from jasper.fanin import ring_header
-from jasper.fanin.coupling import COUPLING_SHM_RING, RING_WIRE_FORMAT_WIDE
+from jasper.fanin.coupling import COUPLING_SHM_RING
 from jasper.output.topology_store import save_output_topology
 from jasper.platform import atomic_io, restart_broker
 from jasper.platform import source_intent_units as units
@@ -24,10 +24,8 @@ from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.env_load import FANIN_ENV_PATH, OUTPUTD_ENV_PATH
 from jasper.platform.log_event import log_event
 from jasper.route import coupling, ring_assets
-from jasper.active_speaker.graph import ring_wire
 from jasper.route.coupling import CAMILLA_PARKED_DETAIL, SPEAKER_PARKED_REFUSAL, reconcile_coupling
 from jasper.route.fanin_env_actions import _write_env_actions
-from jasper.route.ring_readiness import ring_edge_width_ready
 from jasper.route.settings import RuntimeEnvAction
 from jasper.active_speaker.tune.apply import preference_eq
 from jasper.sound.profile import SoundProfile, save_profile
@@ -40,16 +38,12 @@ from tests.fanin.test_ring_header import _write_ring_header
 
 REPO = Path(__file__).resolve().parents[2]
 # The conf.d this repo actually installs: the honest "box on the shipped wire"
-# fixture for the gates that read both PCM blocks.
+# fixture for the checks that read both PCM blocks.
 SHIPPED_RING_CONF_D = REPO / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
 
 
 @pytest.fixture(autouse=True)
 def _isolate_base_jasper_env(tmp_path, monkeypatch):
-    isolate_base_jasper_env(tmp_path, monkeypatch)
-
-
-def isolate_base_jasper_env(tmp_path, monkeypatch):
     """Keep effective-env tests independent of the host's /etc, /var/lib and
     /run state, on a commissioned passive stereo speaker: an empty layout means
     "unconfigured and silent", so it is no neutral default here."""
@@ -315,15 +309,18 @@ def test_a_pass_bounces_the_daemons_only_for_a_stale_ring(
     assert (program.exists(), content.exists()) == (program_slots == 4, True)
 
 
-@pytest.mark.parametrize(("emitted", "ok"), [(None, True), ("S16_LE", False)])
-def test_ring_edge_width_ready_holds_the_emitted_stanza_to_the_program_wire(monkeypatch, emitted, ok):
-    if emitted:
-        real = ring_wire.capture_kwargs_for_coupling
-        monkeypatch.setattr(ring_wire, "capture_kwargs_for_coupling", lambda: {**real(), "playback_format": emitted})
-    ready, detail = ring_edge_width_ready()
-    assert ready is ok
-    assert RING_WIRE_FORMAT_WIDE in detail
-    assert ok or emitted in detail
+def test_a_ring_with_another_sample_format_is_stale(tmp_path, monkeypatch):
+    """Slots and period match the shipped conf.d; only the format differs."""
+    program, content = tmp_path / "program.ring", tmp_path / "content.ring"
+    _write_ring_header(program, n_slots=4, sample_format=ring_header.RING_SAMPLE_FORMAT_S16LE)
+    _write_ring_header(content, n_slots=2, sample_format=ring_header.RING_SAMPLE_FORMAT_S32LE)
+    monkeypatch.setattr(ring_assets, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
+    monkeypatch.setattr(ring_assets, "RING_A_PROGRAM_FILE", str(program))
+    monkeypatch.setattr(ring_assets, "RING_B_CONTENT_FILE", str(content))
+
+    coupling._delete_stale_ring_files("t")
+
+    assert (program.exists(), content.exists()) == (False, True)
 
 
 # --- daemon ops through the restart broker ----------------------------------
@@ -344,19 +341,13 @@ def test_a_deliberate_restart_clears_only_a_crash_budget_daemon(monkeypatch):
     calls = _units(monkeypatch)
 
     assert coupling._restart_outputd(reason="t") == (True, "")
-    assert coupling.start_audio_hardware_reconcile(reason="t") == (True, "")
 
     assert [call[:2] for call in calls] == [
-        (coupling.OUTPUTD_UNIT, "reset-failed"), (coupling.OUTPUTD_UNIT, "restart"),
-        (coupling.AUDIO_HARDWARE_RECONCILE_UNIT, "start")]
-    # The oneshot blocks: the caller returns with the env actions re-emitted.
-    assert calls[-1][2:] == (False, 15.0)
+        (coupling.OUTPUTD_UNIT, "reset-failed"), (coupling.OUTPUTD_UNIT, "restart")]
     # The broker permits each of these verbs, or the defence degrades to a
-    # warning for every restart. It denies the oneshot a reset.
+    # warning for every restart.
     assert "reset-failed" in restart_broker.ALLOWED_VERBS
     assert all(restart_broker._unit_allowed_for_verb(unit, "reset-failed") for unit in coupling._CRASH_BUDGET_UNITS)
-    assert [restart_broker._unit_allowed_for_verb(coupling.AUDIO_HARDWARE_RECONCILE_UNIT, verb)
-            for verb in ("start", "reset-failed")] == [True, False]
 
 
 def test_repeated_config_applies_never_reach_fanin_start_limit_reboot(monkeypatch):

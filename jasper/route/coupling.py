@@ -28,14 +28,9 @@ from jasper.fanin import (coupling as fanin_coupling, )
 from jasper.route import (
     ring_assets, )
 from jasper.fanin import (ring_conf, )
-from jasper.platform import source_intent_units
 
 from jasper.platform.env_load import FANIN_ENV_PATH
-from jasper.platform.service_units import (
-    AUDIO_HARDWARE_RECONCILE_UNIT,
-    FANIN_SERVICE,
-    OUTPUTD_SERVICE,
-)
+from jasper.platform.service_units import FANIN_SERVICE, OUTPUTD_SERVICE
 
 logger = logging.getLogger(__name__)
 
@@ -101,13 +96,6 @@ def _restart_fanin(reason: str) -> tuple[bool, str]:
 
 def _restart_outputd(reason: str) -> tuple[bool, str]:
     return _restart_unit(OUTPUTD_UNIT, reason=reason, timeout=8.0)
-
-
-def start_audio_hardware_reconcile(reason: str) -> tuple[bool, str]:
-    return _restart_unit(
-        AUDIO_HARDWARE_RECONCILE_UNIT, verb="start", reason=reason,
-        timeout=source_intent_units._HARDWARE_RECONCILE_TIMEOUT_SEC,
-    )
 
 
 def _reconcile_camilla(

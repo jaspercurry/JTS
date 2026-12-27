@@ -36,6 +36,8 @@ from jasper.route.observe import output_endpoint_evidence_from_statefiles, valid
 from jasper.route.plan import (
     build_audio_runtime_plan,
     build_audio_runtime_plan_from_system,
+    fanin_direct_config_for_route,
+    fanin_resampler_config_for_route,
     outputd_latency_floor,
     resolve_audio_route_profile,
     route_owned_env_actions,
@@ -135,27 +137,14 @@ def test_the_route_profile_claims_low_latency_only_with_direct_capture(env, rout
     assert plan.route_policy_errors == ()
 
 
-def test_the_route_identity_and_its_hash_carry_every_latency_input(tmp_path):
-    config = tmp_path / "camilla.yml"
-    config.write_text("filters: {}\n", encoding="utf-8")
+def test_the_low_latency_route_declares_its_capture_and_its_resampler():
+    def declared(**inputs):
+        plan = build_audio_runtime_plan(base_env=LOW_LATENCY, profile_id=APPLE_USB_C_DONGLE_ID, route_mode="solo", **inputs)
+        return (fanin_direct_config_for_route(plan.route_profile, plan.settings),
+                fanin_resampler_config_for_route(plan.route_profile))
 
-    def plan(**inputs):
-        return build_audio_runtime_plan(base_env=LOW_LATENCY, profile_id=APPLE_USB_C_DONGLE_ID, route_mode="solo",
-                                        correction_config_path=str(config), **inputs)
-
-    first = plan()
-    identity = first.route_latency_identity()
-    assert identity["dac_profile_id"] == APPLE_USB_C_DONGLE_ID
-    assert identity["route_config_hash"] == first.route_config_hash
-    assert identity["fanin_resampler_config"] == {
-        "enabled": True,
-        "lane": "usbsink",
-        "target_frames": 512,
-        "max_adjust_ppm": 500,
-        "warmup_cushion_frames": 1536,
-        "ring_frames": 4096,
-    }
-    assert identity["fanin_direct_config"] == {
+    direct, resampler = declared()
+    assert direct == {
         "lane": "usbsink",
         "source": "direct",
         "device": "hw:UAC2Gadget",
@@ -163,15 +152,11 @@ def test_the_route_identity_and_its_hash_carry_every_latency_input(tmp_path):
         "min_buffer_frames": 768,
         "buffer_period_aligned": True,
     }
-    assert identity["outputd_config"][OUTPUTD_DAC_BUFFER_KEY] == 256
-    assert identity["uac2_gadget_attrs"]["c_sync"] == "async"
+    assert resampler == {
+        "enabled": True, "lane": "usbsink", "target_frames": 512, "warmup_cushion_frames": 1536}
 
-    shorter = plan(fanin_env={FANIN_USB_DIRECT_PERIOD_KEY: "128"})
-    assert shorter.route_latency_identity()["fanin_direct_config"]["period_frames"] == 128
-    config.write_text("filters:\n  peq:\n    type: Biquad\n", encoding="utf-8")
-    retuned = plan()
-    assert retuned.camilla_config_hash != first.camilla_config_hash
-    assert len({first.route_config_hash, shorter.route_config_hash, retuned.route_config_hash}) == 3
+    shorter, _ = declared(fanin_env={FANIN_USB_DIRECT_PERIOD_KEY: "128"})
+    assert shorter["period_frames"] == 128
 
 
 @pytest.fixture
@@ -418,6 +403,12 @@ def test_coherence_names_the_one_end_that_disagrees(outputd_env, camilla, named)
         "capture_device": RING_CAPTURE_DEVICE, "playback_device": RING_PLAYBACK_DEVICE, **camilla})
     assert len(errors) == int(bool(named))
     assert all(text in errors[0] for text in named)
+
+
+def test_topology_read_fails_soft_when_its_module_will_not_import(monkeypatch):
+    monkeypatch.setitem(sys.modules, "jasper.output.topology", None)
+
+    assert ring_readiness.load_topology_for_wire() is None
 
 
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
