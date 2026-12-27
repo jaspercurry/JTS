@@ -187,9 +187,11 @@ async def _speaker_taken(wl, by: str):
 async def test_due_timers_wait_for_the_speaker_then_sound_in_turn(
     monkeypatch, by: str,
 ) -> None:
-    """However long the wait, and with a muted microphone."""
+    """However long the wait, and with a muted microphone. A synthesis is paid,
+    so none starts before the speaker is free."""
     _skip_sleeps(monkeypatch)
     cues = SpyCues()
+    cues.prerender_text = AsyncMock(return_value=True)
     wl = wake_loop_for_tests(cues=cues)
     wl._mic_muted = True
 
@@ -200,6 +202,7 @@ async def test_due_timers_wait_for_the_speaker_then_sound_in_turn(
         ]
         await settle(200)
         assert cues.spoken == []
+        cues.prerender_text.assert_not_awaited()
 
     await asyncio.gather(*announcing)
     assert cues.spoken == ["Your pasta timer is up.", "Your eggs timer is up."]
