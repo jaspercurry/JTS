@@ -17,6 +17,7 @@ from jasper.active_speaker.crossover.timing_status import timing_status_lines
 from jasper.active_speaker.run import arm_walk, plan_choices, runner
 from jasper.active_speaker.rounds import setup_steps as coordinator
 from jasper.active_speaker.refusals import (
+    REASON_GRAPH_RESTORE_FAILED,
     REASON_MEASUREMENT_CANDIDATE_REQUIRED,
     REASON_MEASUREMENT_PROGRAM_NOT_OFFERED,
     REASON_MEASUREMENT_TARGETS_MISSING,
@@ -24,7 +25,7 @@ from jasper.active_speaker.refusals import (
     CrossoverV2Refused,
     refusal_copy_for,
 )
-from jasper.web import correction_crossover_flow as flow
+from jasper.web import measurement_page
 from tests.measurement_session_fixtures import _roles
 
 
@@ -97,12 +98,10 @@ def test_a_branches_row_discloses_its_refusal_beside_a_startable_row(monkeypatch
     monkeypatch.setattr("jasper.active_speaker.plan.speaker_inputs.resolve_conductor_context",
                         lambda *a, **kw: context)
     monkeypatch.setattr(coordinator, "load_commissioning_view", lambda **_: _VIEW)
-    monkeypatch.setattr(flow, "handle_status", lambda **kw: ({"active": True,
-        "setup": {"active": True, "status": "ready"}, "capture": None}, 200))
+    answer = {"active": True, "setup": {"active": True, "status": "ready"}, "capture": None}
     picked = {}
     for row in ("front_rear/express", "branches/express", "speaker/mark"):
-        envelope, code = flow.handle_envelope(selected_program=row)
-        assert code == 200
+        envelope = measurement_page.envelope(answer, row)
         picked[row] = next(c for c in envelope["round_choices"] if c["id"] == row)
     for row in ("front_rear/express", "branches/express"):
         assert picked[row]["code"] == REASON_MEASUREMENT_CANDIDATE_REQUIRED
@@ -143,12 +142,10 @@ def test_a_conductor_context_refusal_discloses_on_its_row_instead_of_500(monkeyp
         "jasper.active_speaker.plan.speaker_inputs.resolve_conductor_context", _refuse,
     )
     monkeypatch.setattr(coordinator, "load_commissioning_view", lambda **_: _VIEW)
-    monkeypatch.setattr(flow, "handle_status", lambda **kw: ({"active": True,
-        "setup": {"active": True, "status": "ready"}, "capture": None}, 200))
+    answer = {"active": True, "setup": {"active": True, "status": "ready"}, "capture": None}
 
-    envelope, code = flow.handle_envelope(selected_program="speaker/mark")
+    envelope = measurement_page.envelope(answer, "speaker/mark")
 
-    assert code == 200
     choices = {c["id"]: c for c in envelope["round_choices"]}
     assert len(choices) == sum(len(run_preset(preset_id).layouts) for preset_id in available_presets())
     selected = choices["speaker/mark"]
@@ -159,11 +156,9 @@ def test_a_conductor_context_refusal_discloses_on_its_row_instead_of_500(monkeyp
 
 def test_pre_round_choice_survives_a_stopped_run(monkeypatch):
     choices = [{"id": "tournament/full", "lines": [], "action": {"id": "run_program"}}]
-    monkeypatch.setattr(flow, "handle_status", lambda **kw: ({"active": True,
-        "setup": {"active": True, "status": "ready"}, "capture": {"status": "stopped"}}, 200))
+    answer = {"active": True, "setup": {"active": True, "status": "ready"}, "capture": {"status": "stopped"}}
     monkeypatch.setattr(plan_choices, "round_choices", lambda status, selected: choices)
-    envelope, code = flow.handle_envelope()
-    assert code == 200
+    envelope = measurement_page.envelope(answer, "")
     assert envelope["round_choices"] is choices
 
 
@@ -173,10 +168,10 @@ def test_every_pose_hold_reaches_the_page_with_its_placement_words(monkeypatch):
             "prompt": {"progress": "", "title": "Move the microphone 12 in (30 cm) FORWARD.", "body": ""},
             "actions": [{"id": "position_ready", "label": "Microphone is at the seat", "endpoint": "/placed", "body": {}}]}
     facts = {"pose": 2, "poses": 3, "mover": "human", "pose_details": [{"kind": "seat"}] * 3}
-    monkeypatch.setattr(flow, "handle_status", lambda **kw: ({"active": True, "setup": {"active": True, "status": "ready"},
+    answer = {"active": True, "setup": {"active": True, "status": "ready"},
         "crossover_v2": {"phase": "measure"},
-        "capture": {"status": "awaiting_capture", "run": facts, "position_pending": hold}}, 200))
-    envelope, _ = flow.handle_envelope()
+        "capture": {"status": "awaiting_capture", "run": facts, "position_pending": hold}}
+    envelope = measurement_page.envelope(answer, "")
     pending = envelope["pending"]
     assert (pending["prompt"], pending["mover"], pending["degrees"]) == (hold["prompt"], "human", 0)
     assert pending["actions"][0] == hold["actions"][0]
@@ -230,11 +225,9 @@ def test_page_figures_are_rounded_for_reading():
 def test_a_graph_restore_failure_is_the_daemons_and_leads_once_no_run_is_live(active, monkeypatch):
     """Tagged by the status that injects it; with an ended round in the slot it still leads, with its own
     action and no round nudge."""
-    from jasper.web import correction_crossover_backend, correction_runtime
-
-    monkeypatch.setattr(correction_runtime, "graph_restore_failed", True)
-    monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {
+    monkeypatch.setattr(measurement_page, "speaker_status", lambda: {
         "active": active, "setup": {"active": True, "status": "ready"}, "crossover_v2": {}})
-    env, _ = flow.handle_envelope(capture={"status": "complete", "run": {"status": "complete"}})
+    ended = {"status": "complete", "run": {"status": "complete"}}
+    env = measurement_page.envelope(measurement_page.status(ended, REASON_GRAPH_RESTORE_FAILED), "")
     assert (env["next_action"] or {}).get("id") == "restart_session"
     assert env["nudges"] == []

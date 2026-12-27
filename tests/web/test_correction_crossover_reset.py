@@ -1,61 +1,31 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""Reset the measurement journey while preserving the speaker setup."""
+"""Start over: forget the run and keep the speaker setup."""
 
 from __future__ import annotations
 
-from jasper.active_speaker.run import state as run_state
-
 import pytest
 
-from jasper.web import correction_crossover_flow as flow
-from tests.slot_fixtures import slot as slot
+from jasper.active_speaker.run import state as run_state
+from jasper.web import measurement_page
+from tests.slot_fixtures import post, slot as slot
 
 
-def _reset_scaffold(monkeypatch):
-    monkeypatch.setattr(flow, "handle_status", lambda *, capture=None: ({}, 200))
-    monkeypatch.setattr(
-        "jasper.web.correction_crossover_flow._build_envelope_logged",
-        lambda status: {"screen": "start", "active": True, "steps": [], "nudges": []},
-    )
-
-
-def test_handle_reset_clears_stale_v2_state_under_v2_flow(monkeypatch, tmp_path):
-    """W6.10 fold-in: Start-over must clear the durable v2 conductor state so the
-    next envelope serves the clean start screen."""
-
+@pytest.mark.parametrize("record", [
+    None, {"kind": "crossover_v2:session", "status": "complete"}, {"kind": "crossover_v2:session", "status": "stopped"},
+    {"kind": "crossover_v2:session", "status": "failed"},
+])
+def test_start_over_forgets_the_run_and_its_ended_capture(monkeypatch, tmp_path, slot, record):
     monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
-    run_state.save({
-        "session_id": "cap_x",
-        "candidate": {"fingerprint": "fp"},
-        "failure": {"code": "position_hold_expired"},
-    })
-    assert run_state.load() is not None
-    _reset_scaffold(monkeypatch)
+    monkeypatch.setattr(slot, "_record", record)
+    monkeypatch.setattr(measurement_page, "speaker_status", lambda: {
+        "active": True, "setup": {"active": True, "status": "ready"},
+        "crossover_v2": {"failure": (run_state.load() or {}).get("failure"), "needs_recovery": False}})
+    run_state.save({"session_id": "cap_x", "failure": {"code": "position_hold_expired"}})
 
-    payload, status = flow.handle_reset()
+    envelope, status = post("/crossover/reset")
 
-    assert status == 200
-    assert payload["screen"] == "start"
-    # The durable v2 state is gone — a fresh journey starts at the
-    # microphone check, not the stale failure screen.
+    assert (status, envelope["screen"]) == (200, "awaiting_plan")
     assert run_state.load() is None
-
-
-@pytest.mark.parametrize("terminal", ["complete", "stopped", "failed"])
-def test_reset_clears_the_terminal_capture_from_the_page(monkeypatch, slot, terminal):
-    from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
-    from jasper.web import correction_handlers
-
-    _reset_scaffold(monkeypatch)
-    monkeypatch.setattr(run_state, "reset", lambda: None)
-    monkeypatch.setattr(slot, "_record", {"kind": "crossover_v2:session", "status": terminal})
-    monkeypatch.setattr(flow, "_build_envelope_logged", build_crossover_envelope_v2)
-    monkeypatch.setattr(flow, "handle_status", lambda *, capture=None: ({
-        "active": True, "setup": {"active": True, "status": "ready"}, "capture": capture,
-    }, 200))
-    envelope, status = correction_handlers._handle_crossover_reset()
-    assert status == 200
-    assert envelope["screen"] == "awaiting_plan"
     assert slot.snapshot() is None

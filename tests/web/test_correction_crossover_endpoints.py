@@ -47,7 +47,7 @@ from jasper.active_speaker.run import capture_analysis, mover_screens as v2proje
 from jasper.active_speaker.tune import applied as tune_applied
 
 from jasper.active_speaker.run import host
-from jasper.web import background_loop, correction_crossover_backend, correction_runtime, correction_setup
+from jasper.web import background_loop, measurement_page, measurement_setup
 from jasper.active_speaker.tune.apply import candidate as candidate_apply
 from jasper.active_speaker.plan.speaker_inputs import ensure_crossover_preview_ready
 from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
@@ -827,7 +827,7 @@ def test_the_status_block_is_the_stored_failure_and_the_recovery_flag(monkeypatc
 
     monkeypatch.setattr(session_volume, "_process_plan", _NeedsRecovery())
     run_state.save({"session_id": "cap_x", "failure": {"code": "clipped"}})
-    assert correction_crossover_backend.crossover_v2_status_block() == {"failure": {"code": "clipped"}, "needs_recovery": True}
+    assert measurement_page.speaker_status()["crossover_v2"] == {"failure": {"code": "clipped"}, "needs_recovery": True}
 
 
 def test_enforce_ceiling_drains_a_stale_active_and_is_cheap_otherwise(monkeypatch):
@@ -1482,7 +1482,6 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
     monkeypatch, tmp_path,
 ):
     from jasper.active_speaker.declaration.preset_binding import compile_preset_from_crossover_preview
-    from jasper.web import correction_crossover_flow as reset_flow
 
     topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
 
@@ -1496,15 +1495,8 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
     )
     assert payload["status"] == "applied", payload.get("issues")
 
-    monkeypatch.setattr(reset_flow, "handle_status", lambda *, capture=None: ({}, 200))
-    monkeypatch.setattr(
-        "jasper.web.correction_crossover_flow._build_envelope_logged",
-        lambda status: {"screen": "start", "active": True, "steps": [], "nudges": []},
-    )
-
-    _reset_payload, reset_status = reset_flow.handle_reset()
-
-    assert reset_status == 200
+    _screen, status = post("/crossover/reset")
+    assert status == 200
     reensured = ensure_crossover_preview_ready()
     assert reensured["status"] == "ready"
 
@@ -1571,8 +1563,6 @@ def _apply_prior_then_v2_candidate(monkeypatch, tmp_path):
 @pytest.mark.parametrize("record", ["absent", "applied", "legacy", "pruned"])
 @pytest.mark.parametrize("campaigns_exist", [False, True])
 def test_status_never_discovers_candidates_on_a_cold_or_empty_box(monkeypatch, tmp_path, record, campaigns_exist):
-    from jasper.web.correction_crossover_flow import handle_status
-
     if record != "absent":
         _apply_prior_then_v2_candidate(monkeypatch, tmp_path)
         path = tmp_path / "baseline_profile.json"
@@ -1593,8 +1583,7 @@ def test_status_never_discovers_candidates_on_a_cold_or_empty_box(monkeypatch, t
 
     monkeypatch.setattr("jasper.active_speaker.tune.bank.find_banked_candidate", bank_walk)
     monkeypatch.setattr("jasper.active_speaker.tune.bank._iter_candidate_paths", bank_walk)
-    payload, code = handle_status()
-    assert code == 200
+    payload = measurement_page.speaker_status()
     assert payload["setup"]["protected_profile"]["available"] is (record != "absent")
 
 
@@ -1622,28 +1611,15 @@ def test_the_ceiling_defers_under_a_live_claim_and_offers_no_recovery(monkeypatc
     monkeypatch.setattr(session_volume, "_process_plan", None)
 
 
-@pytest.mark.parametrize("route,handler_name", [
-    ("session", "capture"), ("apply", "apply"),
-    ("position-ready", "position_ready"), ("complete", "complete"),
-    ("retake", "retake"),
-])
-def test_graph_refusal_reaches_the_http_client_with_its_code_and_action(
-    monkeypatch, route, handler_name,
-):
+@pytest.mark.parametrize("route", ["session", "apply", "position-ready", "complete", "retake"])
+def test_graph_refusal_reaches_the_http_client_with_its_code_and_action(monkeypatch, route):
     from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
-    from jasper.web import correction_setup, correction_handlers
 
-    def refuse(*args, **kwargs):
+    def refuse(_handler):
         raise MeasurementGraphRefused("measurement_candidate_required", "candidate-1")
 
-    monkeypatch.setattr(correction_handlers, "_handle_crossover_v2_" + handler_name, refuse)
-    handler_cls = correction_setup._make_handler_class(idle_hold=contextlib.nullcontext)
-    handler = handler_cls.__new__(handler_cls)
-    handler.path = "/crossover/v2/" + route
-    responses = []
-    handler._send_json = lambda payload, status=200: responses.append((int(status), payload))
-    correction_setup._dispatch_crossover(handler)
-    status, body = responses.pop()
+    monkeypatch.setitem(measurement_setup._POST_ROUTES, "/crossover/v2/" + route, refuse)
+    body, status = post("/crossover/v2/" + route)
     assert 400 <= status < 500
     assert set(body) == {"ok", "code", "next_action", "error"}
     assert body["ok"] is False
@@ -1660,13 +1636,8 @@ def _inline_body():
 def test_a_session_request_its_door_refuses_answers_its_code(monkeypatch, body, code):
     monkeypatch.setattr(host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
-    monkeypatch.setattr(correction_runtime, "read_json_body", lambda _: body)
-    monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {})
-    replies = []
-    handler = SimpleNamespace(path="/crossover/v2/session", idle_hold=contextlib.nullcontext,
-                              _send_json=lambda payload, status=200: replies.append((int(status), payload)))
-    correction_setup._dispatch_crossover(handler)
-    status, reply = replies.pop()
+    monkeypatch.setattr("jasper.active_speaker.tune.apply.status.conductor_status", dict)
+    reply, status = post("/crossover/v2/session", body)
     assert status == 400 and reply["ok"] is False
     assert set(reply) == {"ok", "code", "next_action", "error"}
     assert reply["code"] == code

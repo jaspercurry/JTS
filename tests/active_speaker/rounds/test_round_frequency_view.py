@@ -50,7 +50,7 @@ from tests.banked_round import bank_executor_take, bank_round_beside
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.cli import tune
 from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
-from jasper.web import correction_measurements
+from jasper.web import saved_measurements
 
 
 def _run(run_id: str, *, offset: float = 0.0) -> FrequencyRun:
@@ -211,7 +211,7 @@ def test_frequency_view_adds_optional_run_b_without_changing_run_a():
 
 
 def test_measurement_page_uses_the_canonical_shell_and_static_module():
-    page = correction_measurements.render_page("csrf-token").decode()
+    page = saved_measurements.render_page("csrf-token").decode()
 
     assert page.startswith("<!doctype html>")
     assert "/assets/correction/measurements.css?v=" in page
@@ -227,15 +227,15 @@ def test_web_data_uses_the_same_frequency_view_contract(tmp_path, monkeypatch):
         for run_id, started_at in (("aaa", 1.0), ("bbb", 2.0))
     )
     monkeypatch.setattr(
-        correction_measurements, "list_measurements", lambda _root: entries,
+        saved_measurements, "list_measurements", lambda _root: entries,
     )
     monkeypatch.setattr(
-        correction_measurements,
+        saved_measurements,
         "load_measurement",
         lambda entry: _run(entry.id),
     )
 
-    data = correction_measurements.build_data(
+    data = saved_measurements.build_data(
         sessions_dir=tmp_path,
         campaign_root=tmp_path / "campaigns",
         run_a_id="aaa",
@@ -260,11 +260,11 @@ def test_the_first_measurement_shown_is_the_newest_one_with_curves(tmp_path, mon
             raise loads[entry.id]
         return loads[entry.id]
 
-    monkeypatch.setattr(correction_measurements, "list_measurements", lambda _root: tuple(
+    monkeypatch.setattr(saved_measurements, "list_measurements", lambda _root: tuple(
         ArchivedMeasurement(run_id, tmp_path / run_id, -age) for age, run_id in enumerate(loads)))
-    monkeypatch.setattr(correction_measurements, "load_measurement", load)
+    monkeypatch.setattr(saved_measurements, "load_measurement", load)
 
-    data = correction_measurements.build_data(sessions_dir=tmp_path, campaign_root=tmp_path / "campaigns")
+    data = saved_measurements.build_data(sessions_dir=tmp_path, campaign_root=tmp_path / "campaigns")
 
     assert (data["catalog"][0]["id"], data["selected"]["a"]) == ("newest", "drawn")
     assert [run["id"] for run in data["view"]["runs"]] == ["drawn"]
@@ -320,7 +320,7 @@ def _bank_one_round(root: Path, session_id: str, sets: dict | None = None, banke
 def test_web_data_offers_a_banked_round_and_graphs_its_curves(tmp_path):
     campaign_root = _bank_one_round(tmp_path, "sess-1")
 
-    data = correction_measurements.build_data(
+    data = saved_measurements.build_data(
         sessions_dir=tmp_path / "no-sessions", campaign_root=campaign_root,
     )
 
@@ -337,7 +337,7 @@ def test_web_data_lists_a_banked_rounds_live_bundle_once(tmp_path):
     campaign_root = _bank_one_round(tmp_path, "unbanked")
     shutil.rmtree(campaign_root / "unbanked")
 
-    data = correction_measurements.build_data(sessions_dir=tmp_path / "sessions", campaign_root=campaign_root)
+    data = saved_measurements.build_data(sessions_dir=tmp_path / "sessions", campaign_root=campaign_root)
 
     assert sorted((entry["origin"], entry["name"]) for entry in data["catalog"]) == [
         ("banked", "banked"), ("live", "unbanked")]
@@ -358,7 +358,7 @@ _EARLIER_COMPARANDS = {"o": {"base": [("o0", 0)]}, "e": {"base": [("e30", 30)]},
     pytest.param({"r": {"base": [("r0", 0)]}, "later": {"base": [("l0", 0)]}}, None, (None, None),
                  id="no-earlier-round"),
     pytest.param(_EARLIER_COMPARANDS, "round:o", ("round:o", None), id="chosen-run"),
-    pytest.param(_EARLIER_COMPARANDS, correction_measurements.NO_RUN_B, (None, None), id="chosen-none"),
+    pytest.param(_EARLIER_COMPARANDS, saved_measurements.NO_RUN_B, (None, None), id="chosen-none"),
 ])
 def test_run_b_defaults_to_the_round_holding_run_a_comparands(tmp_path, rounds, run_b_id, expected):
     """#5737 P6, the owner's answer A on #5925: with no run B chosen, B is the
@@ -367,7 +367,7 @@ def test_run_b_defaults_to_the_round_holding_run_a_comparands(tmp_path, rounds, 
     for index, (name, sets) in enumerate(rounds.items()):
         campaign_root = _bank_one_round(tmp_path, name, sets, banked_at=f"2026-09-{20 + index:02d}T12:00:00Z")
 
-    data = correction_measurements.build_data(
+    data = saved_measurements.build_data(
         sessions_dir=tmp_path / "no-sessions", campaign_root=campaign_root, run_a_id="round:r", run_b_id=run_b_id,
     )
 
@@ -377,8 +377,8 @@ def test_run_b_defaults_to_the_round_holding_run_a_comparands(tmp_path, rounds, 
 
 
 def test_web_data_returns_an_empty_view_when_no_runs_exist(tmp_path, monkeypatch):
-    monkeypatch.setattr(correction_measurements, "list_measurements", lambda _root: ())
-    empty = correction_measurements.build_data(
+    monkeypatch.setattr(saved_measurements, "list_measurements", lambda _root: ())
+    empty = saved_measurements.build_data(
         sessions_dir=tmp_path, campaign_root=tmp_path / "campaigns",
         run_a_id="missing",
     )
@@ -387,16 +387,16 @@ def test_web_data_returns_an_empty_view_when_no_runs_exist(tmp_path, monkeypatch
 
 def test_web_data_rejects_a_run_outside_the_catalog(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        correction_measurements,
+        saved_measurements,
         "list_measurements",
         lambda _root: (ArchivedMeasurement("known", tmp_path / "known"),),
     )
 
     with pytest.raises(
-        correction_measurements.MeasurementViewRequestError,
+        saved_measurements.MeasurementViewRequestError,
         match="measurement not found",
     ):
-        correction_measurements.build_data(
+        saved_measurements.build_data(
             sessions_dir=tmp_path, campaign_root=tmp_path / "campaigns",
             run_a_id="../outside",
         )

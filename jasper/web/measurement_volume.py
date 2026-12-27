@@ -33,7 +33,7 @@ def _drain_door() -> OwnerVolumeDoor:
     """
     owner = volume_owner()
     if owner is None:
-        # ``correction_setup.main`` installs the owner before it serves: this is a
+        # ``measurement_setup.main`` installs the owner before it serves: this is a
         # registration defect, and there is no second authority to fall back to.
         from jasper.active_speaker.refusals import (  # lazy: test boundary (tests/active_speaker/test_refusal_copy.py)
             REASON_INTERNAL_ERROR, REASON_REGISTRY,

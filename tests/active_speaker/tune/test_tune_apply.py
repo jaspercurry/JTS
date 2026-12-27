@@ -39,7 +39,8 @@ from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from jasper.active_speaker.tune.apply import candidate as candidate_apply
-from jasper.web import correction_crossover_backend, correction_handlers, correction_runtime
+from jasper.web import measurement_page, measurement_setup
+from tests.slot_fixtures import post
 from jasper.active_speaker.run.capture_source import refusal_envelope
 from tests.active_speaker_fixtures import (
     _candidate, isolated_candidate_bank as isolated_candidate_bank, _rear_document, _rear_pair,
@@ -332,12 +333,12 @@ def test_the_measurement_page_puts_back_the_tune_its_undo_names(two_tunes, monke
     cam = _FakeApplyCam()
     _apply(cam, a)
     _apply(cam, b)
-    monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: cam)
+    monkeypatch.setattr(measurement_setup, "primary_controller", lambda: cam)
     for comes_back in (a, b):
-        [undo] = build_crossover_envelope_v2(correction_crossover_backend.status_payload())["alternate_actions"]
+        [undo] = build_crossover_envelope_v2(measurement_page.speaker_status())["alternate_actions"]
         assert comes_back[:12] in undo["label"]
-        monkeypatch.setattr(correction_runtime, "read_json_body", lambda handler: undo["body"])
-        assert correction_handlers._handle_crossover_v2_apply(None)["status"] == "applied"
+        answer, status = post("/crossover/v2/apply", undo["body"])
+        assert (status, answer["status"]) == (200, "applied")
         assert tune_applied.load_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == comes_back
 
 

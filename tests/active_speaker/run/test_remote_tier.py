@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,7 +41,7 @@ from tests.measurement_session_fixtures import (
     _isolated_v2_state as _isolated_v2_state,
     _production_host_seams as _production_host_seams,
 )
-from jasper.web import correction_setup, measurement_volume
+from jasper.web import measurement_page, measurement_setup, measurement_volume
 from tests.slot_fixtures import post, prepared_run, slot as slot
 
 
@@ -292,7 +293,8 @@ def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires(slot,
     """The wiring behind the cumulative bound (#2506)."""
     gate, drained = live.position_gate, iter([False, True, True])
     monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: next(drained))
-    poll = correction_setup._enforce_volume_ceiling
+    monkeypatch.setattr(measurement_page, "status", lambda *a: {})
+    poll = lambda: measurement_setup._get_status(SimpleNamespace(path="/crossover/status"))
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(7, 7, _entry(-22))
     poll()
@@ -326,7 +328,7 @@ def test_an_abandoned_hold_stops_being_the_advertised_position():
 
 @contextmanager
 def _serving():
-    server = correction_setup.make_server(("127.0.0.1", 0))
+    server = measurement_setup.make_server(("127.0.0.1", 0))
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -406,4 +408,4 @@ def test_the_release_route_admits_the_pending_capture_and_answers_409_on_a_stale
 
 def test_the_release_route_is_the_minted_action():
     assert POSITION_READY_ENDPOINT.endswith(POSITION_READY_ROUTE)
-    assert POSITION_READY_ROUTE in correction_setup._POST_ROUTES
+    assert POSITION_READY_ROUTE in measurement_setup._POST_ROUTES

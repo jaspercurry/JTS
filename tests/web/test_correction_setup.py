@@ -22,9 +22,8 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from jasper.web import (
-    correction_crossover_backend,
-    correction_runtime,
-    correction_setup,
+    measurement_page,
+    measurement_setup,
 )
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.run.capture_analysis import resolve_setup_calibration
@@ -33,6 +32,7 @@ from jasper.active_speaker.refusals import (
 )
 from jasper.active_speaker.run.capture_source import refusal_envelope
 from jasper.active_speaker.run import host
+from jasper.active_speaker.tune.apply import status as apply_status
 from jasper.platform import systemd
 from jasper.platform.systemd import no_hold
 
@@ -160,7 +160,7 @@ def test_the_first_placement_starts_the_run_under_the_servers_own_idle_hold(monk
 
     built: dict[str, object] = {}
     monkeypatch.setattr(systemd, "make_http_server", lambda _target, handler_cls: built.setdefault("cls", handler_cls))
-    correction_setup.make_server(("127.0.0.1", 0), idle_hold=idle_hold)
+    measurement_setup.make_server(("127.0.0.1", 0), idle_hold=idle_hold)
     assert built["cls"].idle_hold is idle_hold
 
 @pytest.mark.parametrize("recovery", ["exact_restored", "failed", measurement_volume.RECOVERY_DEFERRED])
@@ -180,7 +180,7 @@ def test_a_session_recovers_a_stranded_volume_before_it_is_prepared(monkeypatch,
 
     monkeypatch.setattr(session_volume, "_process_plan", plan)
     monkeypatch.setattr(measurement_volume, "recover", recover)
-    monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
+    monkeypatch.setattr(apply_status, "conductor_status", dict)
     monkeypatch.setattr(host, "prepare", prepare)
 
     answer, status = post("/crossover/v2/session", {"request": {}})
@@ -196,9 +196,7 @@ def test_a_session_recovers_a_stranded_volume_before_it_is_prepared(monkeypatch,
 def test_a_status_poll_names_the_applied_tune_and_its_round_and_compiles_no_graph(monkeypatch, tmp_path):
     """The open page asks every 5 s (#6674)."""
     from jasper.active_speaker.tune import compile as tune_compile
-    from jasper.active_speaker.tune.apply import status as apply_status
     from jasper.active_speaker.declaration.draft import load_design_draft
-    from jasper.web import correction_crossover_backend as backend, correction_crossover_flow as flow
     from tests.apply_fixtures import prepare_candidate
     from tests.web.test_correction_crossover_endpoints import _run6_measured_candidate, _seed_baseline_apply_environment
 
@@ -210,10 +208,10 @@ def test_a_status_poll_names_the_applied_tune_and_its_round_and_compiles_no_grap
     monkeypatch.setattr(apply_status, "active_config_path_from_statefile", lambda: str(tmp_path / "applied.yml"))
     compiled = []
     monkeypatch.setattr(tune_compile, "compile_tuning_graph", lambda *_args, **_kwargs: compiled.append(1) or "")
-    monkeypatch.setattr(backend, "latest_banked_rounds",
+    monkeypatch.setattr(measurement_page, "latest_banked_rounds",
                         lambda *_args, **_kwargs: {"speaker": {"next_action": {"id": "reset_timing"}}})
 
-    envelope, _ = flow.handle_envelope()
+    envelope = measurement_page.envelope(measurement_page.status(None), "")
 
     assert (envelope["applied"]["state"], envelope["next_action"]["id"], compiled) == ("automatic", "reset_timing", [])
 
@@ -409,19 +407,17 @@ def test_run_async_drain_alarm_keeps_owner_fail_closed(monkeypatch):
     worker.join(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
 
 def test_read_json_body_rejects_invalid_content_length():
-    class Handler:
-        headers = {"Content-Length": "not-a-number"}
-        rfile = io.BytesIO()
-
-    with pytest.raises(correction_runtime.BadRequest, match="Content-Length"):
-        correction_runtime.read_json_body(Handler())
+    handler = measurement_setup._Handler.__new__(measurement_setup._Handler)
+    handler.headers, handler.rfile = {"Content-Length": "not-a-number"}, io.BytesIO()
+    with pytest.raises(measurement_setup.BadRequest, match="Content-Length"):
+        handler._read_json()
 
 def _post_with_csrf(base: str, path: str, data: bytes, **kwargs):
     kwargs.setdefault("session", make_csrf_session(base, page_path="/crossover"))
     return request_with_csrf(base, path, data, **kwargs)
 
 def _start_server() -> tuple[ThreadingHTTPServer, str]:
-    server = correction_setup.make_server(("127.0.0.1", 0))
+    server = measurement_setup.make_server(("127.0.0.1", 0))
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{port}"

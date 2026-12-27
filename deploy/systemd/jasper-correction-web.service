@@ -9,10 +9,10 @@ StartLimitBurst=20
 [Service]
 Type=notify
 EnvironmentFile=/etc/jasper/jasper.env
-# Room correction pulls in NumPy/SciPy for sweep design,
-# deconvolution, PEQ generation, and calibration-curve handling.
+# A measurement run pulls in NumPy/SciPy for sweep design,
+# deconvolution and calibration-curve handling.
 # Heavy deps are why this is its own service rather than colocated
-# with jasper-web (which serves the Spotify / voice settings pages
+# with jasper-web (which serves the other management pages
 # and shouldn't pay the import cost).
 # Socket activation pushes those imports off the always-on path
 # entirely — they only load when someone opens a measurement page.
@@ -46,7 +46,7 @@ OOMScoreAdjust=200
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
 # ProtectSystem stays `full` (NOT strict): the tuning program's write surface
-# spans jasper.{correction,active_speaker,audio_measurement,bass_extension}
+# spans jasper.{active_speaker,audio_measurement,bass_extension}
 # and is not enumerable with confidence off-hardware. The user drop is what
 # bounds writes now — every shared tree it needs is group-`jasper` writable
 # (/var/lib/jasper 0770, correction/* and camilladsp/configs setgid 2775).

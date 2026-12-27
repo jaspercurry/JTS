@@ -49,8 +49,8 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, LOCAL_STATE_PATHS
 from jasper.output.speaker_layout import measurement_target_id
-from jasper.web import correction_handlers
-from jasper.web import correction_crossover_backend
+from jasper.active_speaker.tune.apply import status as apply_status
+from jasper.web import measurement_setup
 from jasper.active_speaker.run import host
 from jasper.active_speaker.capture import session_volume
 from jasper.active_speaker.run.capture_source import refusal_envelope
@@ -223,7 +223,7 @@ def door(monkeypatch):
          lambda plan, *, context=None, **kw: tune_run.read_preflight_facts(plan, **kw)),
         (session_volume, "_process_plan", SimpleNamespace(needs_recovery=False)),
         (host, "create_evidence_store", lambda _topology: store),
-        (correction_crossover_backend, "status_payload", dict),
+        (apply_status, "conductor_status", dict),
     ):
         monkeypatch.setattr(target, name, value)
 
@@ -234,7 +234,7 @@ def door(monkeypatch):
             if request.data is None or not request.full_url.endswith(wc.SESSION_PATH):
                 return answer(request, timeout)
             opener.requests.append(request)
-            monkeypatch.setattr(correction_handlers.SLOT, "_pending", None)
+            monkeypatch.setattr(measurement_setup.SLOT, "_pending", None)
             staged, status = post("/crossover/v2/session", json.loads(request.data))
             if status != 200:
                 raise urllib.error.HTTPError(request.full_url, status, "Bad Request", {},

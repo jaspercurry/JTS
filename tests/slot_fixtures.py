@@ -3,8 +3,6 @@
 """Runs that a test puts in the measurement slot."""
 from __future__ import annotations
 
-import io
-import json
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 
@@ -16,15 +14,14 @@ from jasper.active_speaker.run.position_gate import PositionGate
 from jasper.active_speaker.run.runner import RunSignals
 from jasper.active_speaker.run.walk import place_captures
 from jasper.platform.systemd import no_hold
-from jasper.web import correction_crossover_flow, correction_handlers, correction_setup
+from jasper.web import measurement_setup
 from jasper.web.measurement_slot import RunSlot
 
 
 @pytest.fixture
 def slot(monkeypatch):
     fresh = RunSlot()
-    for module in (correction_crossover_flow, correction_handlers, correction_setup):
-        monkeypatch.setattr(module, "SLOT", fresh)
+    monkeypatch.setattr(measurement_setup, "SLOT", fresh)
     return fresh
 
 
@@ -49,14 +46,7 @@ def start(slot: RunSlot, run: PreparedRun, idle_hold: Any = no_hold) -> dict[str
 
 def post(path: str, body: dict[str, Any] | None = None, *, idle_hold: Any = no_hold) -> tuple[dict[str, Any], int]:
     """One POST body behind the daemon's own guard: the payload and the status it answers."""
-    raw, answers = json.dumps(body or {}).encode(), []
-
-    def send(payload, status=200):
-        answers.append((payload, int(status)))
-
-    handler = SimpleNamespace(
-        path=path, idle_hold=idle_hold, headers={"Content-Length": str(len(raw))}, rfile=io.BytesIO(raw), _send_json=send,
-        _send_client_error=lambda exc, status=400: send(correction_setup.refusal_envelope(exc), status))
-    correction_setup._run_post_route(handler, correction_setup._POST_ROUTES[path], path)
-    (answer,) = answers
-    return answer
+    handler = SimpleNamespace(path=path, idle_hold=idle_hold, _read_json=lambda: body or {})
+    answer = measurement_setup._run_post_route(handler, measurement_setup._POST_ROUTES[path], path)
+    payload, status = answer if isinstance(answer, tuple) else (answer, 200)
+    return payload, int(status)
