@@ -30,14 +30,6 @@ class _TracingExecutor:
     executor: ToolExecutor
     records: Callable[[], list[ToolCallRecord]] | None = None
 
-    @property
-    def fn(self) -> Callable[..., Any]:
-        """Expose Python-callable compatibility when the wrapped executor has it."""
-        fn = getattr(self.executor, "fn", None)
-        if fn is None:
-            raise AttributeError("tool executor has no Python function")
-        return fn
-
     async def execute(self, args: dict[str, Any]) -> Any:
         started = time.monotonic()
         trace = active()
@@ -52,7 +44,7 @@ class _TracingExecutor:
         emit("tool_call", {"name": self.name, "args": dict(args)})
         try:
             result = await self.executor.execute(args)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             record.error = repr(e)
             record.elapsed_ms = int((time.monotonic() - started) * 1000)
             emit("tool_return", {

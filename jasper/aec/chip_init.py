@@ -100,7 +100,6 @@ REFERENCE_WRITER_COUNTER_NAMES = (
     "write_underrun_count",
     "write_xrun_count",
     "write_error_count",
-    "write_recovery_count",
     "dropped_periods_due_to_full_queue",
     "dropped_periods_due_to_disconnected_writer",
     "dropped_periods_while_unavailable",
@@ -613,7 +612,7 @@ def _chip_text(dev, name: str) -> str:
 def xvf_factory_serial(dev) -> str:
     try:
         serial = dev.factory_serial()
-    except Exception as exc:  # noqa: BLE001 - normalize the host-wrapper failure
+    except Exception as exc:  # normalize the host-wrapper failure
         raise ChipInitError(f"XVF factory identity is unavailable: {exc}") from exc
     if not isinstance(serial, str) or not serial.strip():
         raise ChipInitError("XVF factory identity is unavailable")
@@ -714,7 +713,7 @@ def write_required(dev, name: str, values: list[int | float]) -> None:
     try:
         dev.write(name, values)
         actual = dev.read(name)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise ChipProfileError(f"{name}={values} failed: {exc}") from exc
     if not _matches(values, actual):
         raise ChipProfileError(f"{name} readback mismatch: {actual!r}")

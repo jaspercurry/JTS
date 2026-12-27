@@ -10,9 +10,8 @@ The kernel's analysis and ``active_speaker`` share it. The kernel never imports
 
 from __future__ import annotations
 
-#: The design axis, in ``PositionGeometry``'s own spelling: a capture with no
-#: prompted move of its own is a design-axis capture at ``0``. ``None`` is a
-#: different fact — "no side was declared" — never a synonym for this.
+#: A capture with no prompted move of its own is a design-axis capture at ``0``.
+#: ``None`` is a different fact — "no bearing was stated" — never a synonym for this.
 DESIGN_AXIS_DEG = 0
 
 

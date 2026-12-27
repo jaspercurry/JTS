@@ -569,8 +569,8 @@ def test_aec_commission_409_while_a_run_is_active(
 
     monkeypatch.setattr(aec_routes, "_aec_commission_running", lambda: True)
     monkeypatch.setattr(
-        aec_routes.subprocess,
-        "run",
+        aec_routes.restart_broker,
+        "manage_units",
         lambda *_a, **_k: pytest.fail("an active run must not be started again"),
     )
 
@@ -652,8 +652,9 @@ def test_aec_commission_concurrent_second_click_starts_nothing(
     assert sorted(status for status, _body in results) == [202, 409]
 
 
-def test_aec_firmware_update_starts_when_required(
-    monkeypatch, server_with_coordinator,
+@pytest.mark.parametrize(("broker_ok", "expected"), [(True, 202), (False, 502)])
+def test_aec_firmware_update_answers_what_the_broker_did(
+    monkeypatch, server_with_coordinator, broker_ok, expected,
 ):
     base, _ = server_with_coordinator
 
@@ -668,14 +669,18 @@ def test_aec_firmware_update_starts_when_required(
     }
     monkeypatch.setattr(aec_endpoints, "aec_full_status", lambda: status_payload)
     monkeypatch.setattr(
-        aec_routes, "_start_xvf_firmware_update", lambda: starts.append("start"),
+        aec_routes.restart_broker, "manage_units",
+        lambda unit, **kwargs: starts.append((unit, kwargs["verb"])) or {"ok": broker_ok},
     )
 
     status, body = _post(f"{base}/aec/firmware/update", {})
 
-    assert status == 202
-    assert body == {"ok": True, "status": "accepted", **status_payload}
-    assert starts == ["start"]
+    assert status == expected
+    if broker_ok:
+        assert body == {"ok": True, "status": "accepted", **status_payload}
+    else:
+        assert body["code"] == "firmware_update_start_failed"
+    assert starts == [(aec_endpoints.XVF_FIRMWARE_UPDATE_SERVICE, "start")]
 
 
 def test_aec_firmware_update_refuses_when_not_available(

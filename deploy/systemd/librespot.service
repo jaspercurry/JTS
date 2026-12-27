@@ -20,7 +20,6 @@ Group=audio
 # The display name that Spotify Connect, AirPlay, Bluetooth and USB Audio share. The
 # /speaker/ page writes speaker_name.env; the default covers a start before that file.
 Environment="JASPER_SPEAKER_NAME=JTS"
-Environment="JASPER_LIBRESPOT_DEVICE=librespot_substream"
 EnvironmentFile=-/etc/jasper/jasper.env
 EnvironmentFile=-/var/lib/jasper/speaker_name.env
 # The --onevent hook writes /run/librespot/state.env here at each player event, 0644:
@@ -43,7 +42,7 @@ ExecStart=/usr/bin/librespot \
     --device-type speaker \
     --bitrate 320 \
     --backend alsa \
-    --device ${JASPER_LIBRESPOT_DEVICE} \
+    --device librespot_substream \
     --format S24_3 \
     --dither tpdf \
     --mixer softvol \

@@ -28,7 +28,7 @@ def test_ring_stereo_program_channels_agrees_with_the_ring_a_declaration():
 def test_the_one_flat_graph_is_seeded(tmp_path: Path):
     """ADR-0100: the flat startup graph IS the ring graph."""
     flat = tmp_path / "outputd-cutover.yml"
-    emit_flat_outputd_cutover_config(out_path=flat)
+    flat.write_text(emit_flat_outputd_cutover_config())
 
     decision = safe_graph_for_current_topology(
         _full_range_stereo(),
@@ -39,11 +39,11 @@ def test_the_one_flat_graph_is_seeded(tmp_path: Path):
 
 
 def _render_names(tmp_path: Path, topology) -> set[str]:
-    from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
+    from jasper.active_speaker.graph.emit.flat import render_flat_cutover_config
 
     out = tmp_path / "camilladsp"
     out.mkdir(parents=True)
-    render_flat_cutover_configs(config_dir=out, topology=topology)
+    render_flat_cutover_config(config_dir=out, topology=topology)
     return {p.name for p in out.iterdir()}
 
 

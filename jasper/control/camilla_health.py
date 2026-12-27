@@ -114,7 +114,7 @@ class CamillaHealth:
             return
         try:
             current = self._probe()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("camilla state probe failed", exc_info=True)
             current = None
         self._current = current if isinstance(current, dict) else None

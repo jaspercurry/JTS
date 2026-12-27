@@ -43,6 +43,7 @@ from jasper.platform.atomic_io import (
     advisory_file_lock_async,
     atomic_write_text,
 )
+from jasper.platform.json_fields import utc_iso, utc_now_iso
 from jasper.volume.volume_curve import db_to_percent, percent_to_db
 from jasper.camilla.volume_floor import VOLUME_CEILING_DB, VOLUME_FLOOR_MIN_DB
 
@@ -162,10 +163,7 @@ class VolumePersistence:
             data = json.loads(path.read_text(encoding="utf-8"))
             db = float(data["main_volume_db"])
             ts = data.get("updated_at")
-            updated_at = (
-                datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                if ts else datetime.now(timezone.utc)
-            )
+            updated_at = datetime.fromisoformat(ts) if ts else datetime.now(timezone.utc)
         except FileNotFoundError:
             return None
         except (OSError, KeyError, TypeError, ValueError) as e:
@@ -197,10 +195,8 @@ class VolumePersistence:
         try:
             raw_last_used = data.get("last_used_at")
             if raw_last_used is not None:
-                last_used_at = datetime.fromisoformat(
-                    raw_last_used.replace("Z", "+00:00")
-                )
-        except (TypeError, ValueError, AttributeError):
+                last_used_at = datetime.fromisoformat(raw_last_used)
+        except (TypeError, ValueError):
             last_used_at = None
         pre_mute_level: int | None = None
         try:
@@ -304,22 +300,17 @@ class VolumePersistence:
                 "volume persistence: skipping write (no main_volume in memory)",
             )
             return
-        now_iso = datetime.now(timezone.utc).isoformat(
-            timespec="seconds",
-        ).replace("+00:00", "Z")
         self._current_revision += 1
         payload: dict[str, Any] = {
             "version": 2,
             "revision": self._current_revision,
             "main_volume_db": round(self._current_main_volume_db, 2),
-            "updated_at": now_iso,
+            "updated_at": utc_now_iso(),
         }
         if self._current_listening_level is not None:
             payload["listening_level"] = int(self._current_listening_level)
         if self._current_last_used_at is not None:
-            payload["last_used_at"] = self._current_last_used_at.isoformat(
-                timespec="seconds",
-            ).replace("+00:00", "Z")
+            payload["last_used_at"] = utc_iso(self._current_last_used_at.timestamp())
         if self._current_pre_mute_level is not None:
             payload["pre_mute_level"] = int(self._current_pre_mute_level)
             if self._current_mute_token is not None:

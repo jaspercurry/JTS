@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from jasper.local_sources.registry import local_source_lifecycle
 from jasper.local_sources.music_sources import Source
 from jasper.bluetooth.rfkill import BluetoothRfkillState, read_bluetooth_rfkill_state
+from jasper.platform.source_intent_units import BLUETOOTH_SERVICE
 
 BLUETOOTH_ADAPTER_PATH = "/sys/class/bluetooth/hci0"
-BLUETOOTH_CONTROL_PLANE_UNIT = "bluetooth.service"
 
 
 @dataclass(frozen=True)
@@ -25,23 +25,6 @@ class BluetoothAvailability:
     all_soft_blocked: bool | None
     hard_blocked: bool | None
     error: str = ""
-    missing_units: tuple[str, ...] = ()
-
-
-def bluetooth_unavailable_reason(availability: BluetoothAvailability) -> str:
-    if not availability.radio_present:
-        return "No Bluetooth adapter was detected on this device."
-    if availability.hard_blocked:
-        return "Bluetooth is disabled by the device's hardware radio switch."
-    if availability.missing_units:
-        return (
-            "Required Bluetooth services are not installed: "
-            + ", ".join(availability.missing_units)
-            + "."
-        )
-    if availability.error:
-        return f"Bluetooth availability could not be verified: {availability.error}"
-    return "Bluetooth adapter not available on this device."
 
 
 def probe_bluetooth_availability(
@@ -70,12 +53,12 @@ def probe_bluetooth_availability(
         errors.append(f"adapter path probe failed: {exc}")
     radio_present = bool((rfkill and rfkill.present) or sysfs_present)
     lifecycle = local_source_lifecycle(Source.BLUETOOTH)
-    missing: list[str] = []
+    installed = True
     # Stronger than steady-state audio health: turning the source On needs the
     # shared BlueZ control plane and must support new pairing, so it and every unit
     # the reconciler runs (including bt-agent) must be installed. The control plane
     # is not source-owned, so it stays out of park_units.
-    activation_units = (BLUETOOTH_CONTROL_PLANE_UNIT, *lifecycle.runtime_units)
+    activation_units = (BLUETOOTH_SERVICE, *lifecycle.runtime_units)
     for unit in activation_units:
         try:
             loaded = unit_available(unit)
@@ -83,13 +66,12 @@ def probe_bluetooth_availability(
             loaded = False
             errors.append(f"unit probe failed for {unit}: {exc}")
         if not loaded:
-            missing.append(unit)
-    missing_units = tuple(missing)
+            installed = False
     hard_blocked = (
         rfkill.hard_blocked if rfkill is not None and rfkill.present else None
     )
     return BluetoothAvailability(
-        available=radio_present and not missing_units and hard_blocked is not True,
+        available=radio_present and installed and hard_blocked is not True,
         radio_present=radio_present,
         any_soft_blocked=(
             rfkill.soft_blocked if rfkill is not None and rfkill.present else None
@@ -101,13 +83,10 @@ def probe_bluetooth_availability(
         ),
         hard_blocked=hard_blocked,
         error="; ".join(errors),
-        missing_units=missing_units,
     )
 
 
 __all__ = [
-    "BLUETOOTH_CONTROL_PLANE_UNIT",
     "BluetoothAvailability",
-    "bluetooth_unavailable_reason",
     "probe_bluetooth_availability",
 ]

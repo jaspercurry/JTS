@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The HTTP seam that the settings pages and jasper-control share: one strict JSON
-body reader, one refusal, one JSON answer, and a 500 for a route that raises."""
+body reader, one refusal, one JSON answer, one access-log rule, and a 500 for a route
+that raises."""
 from __future__ import annotations
 
 import contextlib
@@ -133,6 +134,17 @@ _REQUEST_FAILED = (
     b"Content-Length: 0\r\n"
     b"Connection: close\r\n\r\n"
 )
+
+
+class QuietReads(BaseHTTPRequestHandler):
+    def log_request(
+        self, code: int | str = "-", size: int | str = "-",
+    ) -> None:
+        # Every open page polls GETs, some of them each 500 ms, so log only a
+        # refused read and every POST.
+        if code == 200 and self.command == "GET":
+            return
+        super().log_request(code, size)
 
 
 class RequestFailureAnswer:

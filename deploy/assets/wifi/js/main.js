@@ -48,7 +48,7 @@ async function fetchState() {
     document.getElementById('current').replaceChildren(
       h("div.current-card.disconnected", null,
         h("div.ssid", null, "Status unavailable"),
-        h("div.meta", null, e.status ? e.message : "Could not reach the Wi-Fi backend.")));
+        h("div.meta", null, failureText(e))));
   }
 }
 
@@ -203,7 +203,8 @@ function availRow(n) {
           n.inUse ? h("span.badge.badge--ok", null, "Connected") : null),
         h("span.meta", null, n.security, ` · ch ${n.channel}`)),
       h("span.signal", null, signalBars(n.signal))),
-    h(`div#av-panel-${idsafe}`));
+    // The panel moves into the new row: it can hold a running join or a typed password.
+    document.getElementById(`av-panel-${idsafe}`) || h(`div#av-panel-${idsafe}`));
 }
 
 function setOpenSsid(ssid) {
@@ -227,18 +228,21 @@ async function rescan() {
   appendChildren(btn, [h("span.spinner.spinner--button"), "Scanning"]);
   btn.disabled = true;
   renderAvail();
+  let found = [];
   try {
     const data = await postJSON('./scan');
-    scanResults = data.networks || [];
+    found = data.networks || [];
     scanHealth = data.scan || null;
   } catch (e) {
-    scanResults = [];
     scanHealth = {
       degraded: true,
       reason: 'request_failed',
       debug: {},
     };
   } finally {
+    // The radio can miss a network while it joins one: a row with an open panel stays.
+    scanResults = found.concat(scanResults.filter(n => !found.some(f => f.ssid === n.ssid)
+      && document.getElementById('av-panel-' + cssIdSafe(n.ssid)).children.length));
     hasScanned = true;
     scanning = false;
     btn.classList.remove('scanning');
@@ -257,23 +261,27 @@ function connectRiskWarningEl() {
   }
   if (state.current) {
     return h("div.banner.banner--warn", null,
-      `Switching from ${state.current.ssid}. Connection will drop briefly — page will reload.`);
+      `Switching from ${state.current.ssid}. Connection will drop briefly.`);
   }
   return null;
 }
 
-function errorPanel(message, action, dataAttr, dataValue) {
-  return h("div.panel", null,
-    h("div.banner.banner--danger", null, message),
-    h("div.btns", null,
-      h("button.btn.btn--ghost", { "data-action": action, [dataAttr]: dataValue },
-        "Dismiss")));
+// A 502 or 504 with no JSON comes from the proxy: it had no answer from the Wi-Fi page's server.
+function noAnswer(err) {
+  return !err.status || (!err.body && (err.status === 502 || err.status === 504));
 }
 
 // A refusal carries its reason in `message`, not in `error`.
 function failureText(err) {
-  if (!err.status) return 'Network error talking to the Wi-Fi backend.';
+  if (noAnswer(err)) return 'The speaker did not answer.';
   return (err.body && err.body.message) || err.message;
+}
+
+// A join moves the speaker to another network, so its answer can get lost.
+function joinFailure(err, ssid) {
+  if (!noAnswer(err)) return h("div.banner.banner--danger", null, failureText(err));
+  return h("div.banner.banner--info", null,
+    `The speaker did not answer. It may now be on ${ssid}. Open this page again from that network.`);
 }
 
 function connectingSpinner(ssid) {
@@ -300,12 +308,11 @@ function openConnect(ssid, keepOpen) {
   }
   setOpenSsid(ssid);
   const slot = document.getElementById('av-panel-' + cssIdSafe(ssid));
-  if (!slot) return;
-  // Mid-flight: the panel shows a spinner or a result.
-  if (slot.dataset.locked === '1') return;
+  // A form, or a running join, that a scan or another row left open.
+  if (!slot || slot.children.length) return;
 
   const net = scanResults.find(n => n.ssid === ssid);
-  if (!net) { slot.replaceChildren(); return; }
+  if (!net) return;
 
   const idsafe = cssIdSafe(ssid);
 
@@ -361,6 +368,7 @@ async function submitConnect(ssid, secured) {
       return;
     }
   }
+  const form = document.getElementById('panel-' + cssIdSafe(ssid));
   slot.dataset.locked = '1';
   slot.replaceChildren(h("div.panel", null, connectingSpinner(ssid)));
   try {
@@ -372,15 +380,10 @@ async function submitConnect(ssid, secured) {
       rescan();
     }, 3000);
   } catch (e) {
-    slot.replaceChildren(errorPanel(failureText(e), 'dismiss-connect', 'data-ssid', ssid));
+    slot.dataset.locked = '';
+    slot.replaceChildren(joinFailure(e, ssid), form);
   }
   setTimeout(fetchState, 500);
-}
-
-function dismissPanel(ssid) {
-  const slot = document.getElementById('av-panel-' + cssIdSafe(ssid));
-  if (slot) slot.dataset.locked = '';
-  closeConnect(ssid);
 }
 
 async function submitManualConnect() {
@@ -411,7 +414,7 @@ async function submitManualConnect() {
     result.replaceChildren(h("div.banner.banner--ok", null, `✓ ${data.message}`));
     rescan();
   } catch (e) {
-    result.replaceChildren(h("div.banner.banner--danger", null, failureText(e)));
+    result.replaceChildren(joinFailure(e, ssid));
   }
   setTimeout(fetchState, 500);
   if (btn) btn.disabled = false;
@@ -470,7 +473,11 @@ async function submitForget(name) {
       fetchState();
     }, 800);
   } catch (e) {
-    slot.replaceChildren(errorPanel(failureText(e), 'dismiss-forget', 'data-name', name));
+    slot.replaceChildren(h("div.panel", null,
+      h("div.banner.banner--danger", null, failureText(e)),
+      h("div.btns", null,
+        h("button.btn.btn--ghost", { "data-action": "dismiss-forget", "data-name": name },
+          "Dismiss"))));
   }
 }
 
@@ -547,7 +554,6 @@ document.addEventListener('click', function(e) {
     submitConnect(el.dataset.ssid || '', el.dataset.secured === 'true');
   }
   if (action === 'close-connect') closeConnect(el.dataset.ssid || '');
-  if (action === 'dismiss-connect') dismissPanel(el.dataset.ssid || '');
   if (action === 'open-forget') openForget(el.dataset.name || '');
   if (action === 'submit-forget') submitForget(el.dataset.name || '');
   if (action === 'close-forget') closeForget(el.dataset.name || '');

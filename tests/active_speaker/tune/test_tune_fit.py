@@ -22,7 +22,6 @@ from jasper.active_speaker.bass.fit import BASS_BRIEF
 from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.tune.bank import find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.tune.base import program_charge_db
-from jasper.active_speaker.refusals import CABINET_SET
 from jasper.active_speaker.room.analysis import room_analysis_bounds
 from jasper.active_speaker.takes.index import measurement_documents
 from jasper.active_speaker.drivers.brief import HELP_VOCABULARY, brief_defaults, driver_brief
@@ -58,7 +57,7 @@ from tests.active_speaker_fixtures import (
     _full_range_stereo, _one_sided_stereo_cardioid, _rear_pair, research_design_draft,
     standard_design_draft,
 )
-from tests.banked_round import SEAT_GRID_HZ, bank_round_beside, bank_seat_round
+from tests.banked_round import SEAT_GRID_HZ, bank_measure_round, bank_round_beside, bank_seat_round
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
 from tests.active_speaker.room.test_room_prescription import _room_median
@@ -83,7 +82,7 @@ def _bank_room_round(tmp_path: Path, curve: np.ndarray) -> Path:
     inputs = round_inputs(source)
     rows = [(row.path, record) for row, record in measurement_documents(inputs.session_dir)]
     write_manifest(source, program="room", groups=[{**manifest_set(rows, cleared_layers=IN_ROOM_CLEARED), "base": True}])
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     return bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping).path
 
 
@@ -221,7 +220,7 @@ def test_an_empty_brief_holds_the_defaults_the_help_prints():
     assert fixed and {field: room[field] for field in fixed} == fixed and set(room) == set(BRIEF_FIELDS)
     whole, briefs = driver_brief({}, {"woofer": HELP_VOCABULARY})
     assert {**whole, **briefs["woofer"]} == brief_defaults() and whole == {"trims": "keep"}
-    assert _alignment_brief({}) == {name: default for name, _, default in ALIGNMENT_BRIEF}
+    assert _alignment_brief({}) == {name: default for name, (_, default) in ALIGNMENT_BRIEF.items()}
 
 
 def test_a_band_outside_the_coverage_fits_nothing_and_says_so(capsys, tmp_path):
@@ -230,11 +229,12 @@ def test_a_band_outside_the_coverage_fits_nothing_and_says_so(capsys, tmp_path):
     assert answer["cost"]["filters"] == {"mono": 0} and any("coverage" in note for note in answer["notes"])
 
 
-def test_no_room_median_is_refused_with_the_call_schema_names(capsys, monkeypatch):
+def test_no_room_median_is_refused_with_the_call_schema_names(capsys, tmp_path, monkeypatch):
     base_is(monkeypatch, _candidate())
-    code, answer = _run(capsys, "fit", "room")
+    bank = bank_measure_round(tmp_path)
+    code, answer = _run(capsys, "fit", "room", "--round", str(bank))
     assert code == 1
-    _, schema = _run(capsys, "schema", "room")
+    _, schema = _run(capsys, "schema", "room", "--round", str(bank))
     assert (answer["code"], answer["next"]) == (schema["reason"], schema["next"])
     words = shlex.split(answer["next"][0]["call"])
     assert words[0] == "sudo" and words[1].startswith(f"{BIN}/")
@@ -486,4 +486,4 @@ def test_fit_rear_refuses_by_code(capsys, tmp_path, monkeypatch, geometry, topol
     if expected[1] == REAR_RECIPE_GEOMETRY_UNDECLARED:
         # set keeps every stored field, so the call asks for the missing one alone.
         assert shlex.split(refused["next"][0]["call"])[-3:] == ["set", "--cabinet-width-mm", "<mm>"]
-        assert refused["next"][0]["person"] == CABINET_SET.person
+        assert refused["next"][0]["person"]

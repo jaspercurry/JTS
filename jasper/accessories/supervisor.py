@@ -128,7 +128,7 @@ async def supervise(
         for task in tasks:
             task.cancel()
         # Awaited, not just cancelled: the bridges release real resources in their
-        # own finally blocks (GATT StopNotify, D-Bus and UDP sockets, the udev
-        # observer thread, evdev fds), and gather may propagate one bridge's failure
-        # while its siblings still unwind.
+        # own finally blocks (D-Bus and UDP sockets, the udev observer thread, evdev
+        # fds), and gather may propagate one bridge's failure while its siblings
+        # still unwind.
         await asyncio.gather(*tasks, return_exceptions=True)

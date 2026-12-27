@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from jasper.voice.wake_detect import LegRuntime, configured_wake_legs
+from jasper.voice.wake_detect import LegRuntime, wake_leg_configured
 from tests._wake_loop import wake_loop_for_tests
 
 
@@ -33,10 +33,9 @@ def _detector(score: float) -> MagicMock:
 
 
 def _wake_loop(device: str, score: float):
-    [(spec, planned)] = configured_wake_legs(_cfg(mic_device=device))
-    assert (spec.token, planned) == ("on", device)
+    assert wake_leg_configured(_cfg(mic_device=device))
     wl = wake_loop_for_tests(
-        legs=[LegRuntime(spec, MagicMock(), _detector(score), deque(maxlen=8))],
+        leg=LegRuntime(MagicMock(), _detector(score), deque(maxlen=8)),
     )
 
     async def _noop(**_kwargs):
@@ -91,10 +90,9 @@ async def test_a_wake_fire_records_the_on_leg_and_its_audio(monkeypatch):
         return None
 
     store = _Store()
-    [(spec, _)] = configured_wake_legs(_cfg())
     ring: deque = deque(maxlen=8)
     wl = wake_loop_for_tests(
-        legs=[LegRuntime(spec, MagicMock(), _detector(0.9), ring)],
+        leg=LegRuntime(MagicMock(), _detector(0.9), ring),
         wake_event_store=store,
     )
     frame = np.full(1280, 1000, dtype=np.int16)
@@ -149,47 +147,42 @@ def test_no_local_mic_plus_accessory_plans_zero_wake_legs():
     """The published no-local-mic verdict + a published accessory source is
     the one shape that drops the wake leg.
     """
-    legs = configured_wake_legs(_cfg(
+    assert not wake_leg_configured(_cfg(
         mic_device="Array",
         local_mic_present=False,
         manual_mic_sources={"wiim_remote_2": "udp:9892"},
     ))
-    assert legs == []
 
 
 def test_leg_planner_never_infers_push_to_talk_from_an_empty_mic_device():
     """An empty or odd `JASPER_MIC_DEVICE` must NOT be read as "this is a
     push-to-talk speaker".
     """
-    legs = configured_wake_legs(_cfg(
+    assert wake_leg_configured(_cfg(
         mic_device="",
         manual_mic_sources={"wiim_remote_2": "udp:9892"},
     ))
-    assert [(s.token, dev) for s, dev in legs] == [("on", "")]
 
 
 def test_unresolved_local_mic_still_plans_the_wake_leg():
     """`unknown` (custom device, or no reconcile has run) is NOT `absent`."""
-    legs = configured_wake_legs(_cfg(
+    assert wake_leg_configured(_cfg(
         mic_device="UMIK-2",
         local_mic_present=None,
         manual_mic_sources={"wiim_remote_2": "udp:9892"},
     ))
-    assert [(s.token, dev) for s, dev in legs] == [("on", "UMIK-2")]
 
 
 def test_no_local_mic_without_an_accessory_still_plans_the_wake_leg():
     """No local mic AND no accessory is a BROKEN speaker, not a PTT one."""
-    legs = configured_wake_legs(_cfg(mic_device="Array", local_mic_present=False))
-    assert [(s.token, dev) for s, dev in legs] == [("on", "Array")]
+    assert wake_leg_configured(_cfg(mic_device="Array", local_mic_present=False))
 
 
 def test_accessory_alongside_a_real_mic_keeps_the_wake_leg():
     """A push-to-talk remote on a speaker that DOES have a mic is additive:
     it adds a manual source without disabling wake detection."""
-    legs = configured_wake_legs(_cfg(
+    assert wake_leg_configured(_cfg(
         mic_device="udp:9876",
         local_mic_present=True,
         manual_mic_sources={"wiim_remote_2": "udp:9892"},
     ))
-    assert [(s.token, dev) for s, dev in legs] == [("on", "udp:9876")]

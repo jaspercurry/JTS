@@ -38,7 +38,7 @@ before you write that stage's section.
   where each stage stands and what to call next. Keep nothing in your head
   that must last: the speaker holds it.
 - A `setup` call with `person` needs the person's data first: the
-  microphone's model and serial or calibration file, two heights, a distance.
+  microphone's model and serial or calibration file, each length it names.
 - Write a `note` at each decision and at the end of a session, so that the
   next session starts from `status`.
 - Measuring is temporary playback. Banking a round adopts nothing. Saving a

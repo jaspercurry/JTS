@@ -12,6 +12,7 @@ import time
 from functools import partial
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 
@@ -19,13 +20,14 @@ from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.run import wizard_client as wc
 from jasper.active_speaker.tune.review import compile_commissioning_profile
 from jasper.active_speaker.takes.bundle import mark_state, open_bundle
+from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.plan.programs import first_plan, preset
 from jasper.active_speaker.capture.session_volume import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.output.topology_store import save_output_topology
-from jasper.cli import tune, tune_apply
+from jasper.cli import tune, tune_apply, tune_fit
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, speaker_url
 from jasper.web import correction_crossover_v2 as v2host, correction_crossover_v2_state as v2state
 from tests.active_speaker_fixtures import _full_range_stereo, mono_output_topology, standard_design_draft
@@ -34,7 +36,7 @@ from tests.active_speaker.tune.test_tune_apply import _apply, _refusing
 from tests.active_speaker.tune.test_tune_fit import _FEATURED, _bank_room_round
 from tests.active_speaker.drivers.test_tune_fit_driver import SHAPES, _driver_round
 from tests.cli.test_tune_run import _opener
-from tests.active_speaker.rounds.test_tune_status import _declare_setup
+from tests.active_speaker.rounds.test_tune_status import _declare_setup, _rear_topology
 
 #: The placeholder a ``next`` call leaves for the file the agent names.
 DOCUMENT = "<document.json>"
@@ -42,7 +44,8 @@ DOCUMENT = "<document.json>"
 
 def _speaker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, topology: Any) -> None:
     """A speaker with nothing applied and nothing saved, its setup done, and its stores under ``tmp_path``."""
-    save_output_topology(topology, tmp_path / "output_topology.json")
+    if topology is not None:
+        save_output_topology(topology, tmp_path / "output_topology.json")
     for name, path in (("JASPER_OUTPUT_TOPOLOGY_PATH", "output_topology.json"), (SESSIONS_DIR_ENV, "sessions"),
                        ("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", "applied.json"),
                        ("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", "draft.json")):
@@ -77,10 +80,90 @@ class _Walk:
         return self.call([*words[2:], *(("--brief", brief) if brief else ())])
 
 
-def _first_speaker_round(tmp_path: Path) -> None:
-    """A speaker round of two kept takes at the mark, as a run's repeat writes it."""
+@pytest.mark.parametrize(("program", "stage", "topology", "first_round"), [
+    ("speaker", "driver", mono_output_topology, lambda tmp_path: _first_speaker_round(tmp_path)),
+    ("room", "room", _full_range_stereo, lambda tmp_path: _bank_room_round(tmp_path, _FEATURED)),
+])
+def test_a_call_that_leaves_out_its_round_is_led_to_the_same_call_on_the_current_round(
+        program, stage, topology, first_round, tmp_path, monkeypatch, capsys):
+    """Neither the document nor the speaker's setup is at fault: no person has anything to do."""
+    _speaker(tmp_path, monkeypatch, topology())
+    document = tmp_path / "tune.json"
+    fit = ["fit", stage, "--out", str(document)]
+    assert [shlex.split(one["call"])[2:] for one in _refused(fit, capsys)["next"]] == [["plan", "--program", first_plan(program).preset]]
+    first_round(tmp_path)
+    walk = _Walk(capsys, document)
+    for words in (fit, ["check", str(document)], ["save", str(document)]):
+        refused = _refused(words, capsys)
+        assert refused["code"] == "round_required" and "person" not in refused["next"][0]
+        walk.call(shlex.split(refused["next"][0]["call"])[2:])
+    assert walk.verbs == ["fit", "check", "save"]
+
+
+@pytest.mark.parametrize(("stage", "first"), [
+    ("bass", ["plan", "--program", first_plan("bass").preset]),
+    *((stage, ["schema"]) for stage in ("driver", "alignment", "topology")),
+])
+def test_a_normal_speaker_is_led_to_a_run_that_it_can_make(stage, first, tmp_path, monkeypatch, capsys):
+    _speaker(tmp_path, monkeypatch, _full_range_stereo())
+    assert shlex.split(_refused(["fit", stage], capsys)["next"][0]["call"])[2:] == first
+
+
+def _first_speaker_round(tmp_path: Path, *, trial: bool = False) -> None:
+    """A speaker round of two kept takes at the mark, as a run's repeat writes it; with ``trial``, of two tunes."""
     (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
-    _driver_round(tmp_path, [SHAPES, {role: 1.1 * db for role, db in SHAPES.items()}])
+    round_dir, _, base = _driver_round(tmp_path, [SHAPES, {role: 1.1 * db for role, db in SHAPES.items()}], trial=trial)
+    if trial:
+        packet = json.loads((round_dir / PACKET_FILENAME).read_text())
+        packet["sets"][0]["candidate_id"] = base
+        (round_dir / PACKET_FILENAME).write_text(json.dumps(packet))
+
+
+def _corner_round(tmp_path: Path) -> None:
+    from tests.active_speaker.crossover.test_tune_fit_topology import _with_corner_evidence  # lazy: that module imports this one
+    _first_speaker_round(tmp_path)
+    _with_corner_evidence(tmp_path)
+
+
+def _led(argv: list[str], document: Path, capsys: pytest.CaptureFixture[str]) -> list[str]:
+    """The first ``next`` call of the answer to ``argv``; empty at a step that is not the tool's own: the person's,
+    a document or a number the agent gives, a run, or a tune that plays."""
+    tune.main(argv)
+    first = next(iter(json.loads(capsys.readouterr().out)["next"]), {"person": True})
+    words = shlex.split(first.get("call", "").replace(f"--out {DOCUMENT}", f"--out {document}"))[2:]
+    return [] if "person" in first or words[0] in ("measure", "apply") or any("<" in word for word in words) else words
+
+
+@pytest.mark.parametrize("mic", [True, False], ids=["mic", "no_mic"])
+@pytest.mark.parametrize(("topology", "banked"), [
+    pytest.param(None, None, id="no_output"),
+    pytest.param(mono_output_topology, None, id="active_no_design"),
+    pytest.param(mono_output_topology, _first_speaker_round, id="active"),
+    pytest.param(mono_output_topology, _corner_round, id="active_corner"),
+    pytest.param(mono_output_topology, partial(_first_speaker_round, trial=True), id="active_trial"),
+    pytest.param(partial(mono_output_topology, mode="active_3_way"), None, id="three_way"),
+    pytest.param(_rear_topology, None, id="rear"),
+    pytest.param(_full_range_stereo, None, id="normal"),
+    pytest.param(_full_range_stereo, lambda tmp_path: _bank_room_round(tmp_path, _FEATURED), id="normal_room"),
+])
+def test_a_walk_by_the_first_next_call_never_meets_a_call_two_times(topology, banked, mic, tmp_path, monkeypatch, capsys):
+    """A person step ends a walk; without one each call leads on, whatever the call that starts it."""
+    _speaker(tmp_path, monkeypatch, topology and topology())
+    _declare_setup(tmp_path, monkeypatch, mic=mic, geometry=mic)
+    if banked:
+        banked(tmp_path)
+    stages = [["fit", stage] for stage in tune_fit.STAGES]
+    starts = [["status"], ["plan"], ["schema"], *stages,
+              *(["plan", "--program", name] for name in ("speaker", "room", "bass", "nearfield/each", "rear/pair"))]
+    for packet in tmp_path.rglob("packet.json"):
+        on = ["--round", packet.parent.name]
+        starts += [["facts", *on], ["status", *on], *([*fit, *on] for fit in stages)]
+    for call in starts:
+        walked: list[list[str]] = []
+        while call:
+            assert call not in walked, [*walked, call]
+            walked.append(call)
+            call = _led(call, tmp_path / "work.json", capsys)
 
 
 def _daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -88,8 +171,7 @@ def _daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda status: object())
     for name, file in (("JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH", "baseline.yml"),
-                       ("JASPER_DSP_APPLY_STATE_PATH", "dsp_apply_state.json"),
-                       ("JASPER_ACTIVE_SPEAKER_MEASUREMENTS_STATE", "measurements.json")):
+                       ("JASPER_DSP_APPLY_STATE_PATH", "dsp_apply_state.json")):
         monkeypatch.setenv(name, str(tmp_path / file))
     opener, cam = _opener(), _FakeApplyCam()
     served = opener.open
@@ -124,11 +206,14 @@ def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_
     walk.next("fit", having=DOCUMENT, brief='{"max_filters": 4}')
     walk.next("check", having=str(walk.document))
     saved = walk.next("save")
+    later = walk.call(["status"])
+    assert [one for one in later["next"] if "apply" in one["call"]] == [{**saved["next"][0], "why": ANY}]
     assert walk.next("apply")["base"] == {"source": "declared"}
     status_after = walk.call(["status"])
     assert (status_after["base"]["source"], status_after["stages"][stage]["applied"]) == ("applied", True)
+    assert not any("apply" in one["call"] for one in status_after["next"])
 
-    assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", "apply", "status"]
+    assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", "status", "apply", "status"]
     assert (status["base"]["source"], status["stages"][stage]["stale"]) == ("declared", False)
     assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["apply", "measure"]
     if stage == "speaker":
@@ -440,7 +525,7 @@ def test_a_run_a_restart_cut_leads_status_to_wait(age_s, tmp_path, monkeypatch, 
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
     before = _status(capsys)
-    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions",
+    info = open_bundle(mono_output_topology(), sessions_dir=tmp_path / "sessions",
                        now=time.time() - age_s)
     assert info is not None
 

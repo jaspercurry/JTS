@@ -430,7 +430,7 @@ def _ptt_only_wake_loop():
     from tests._manual_mics import remote_mic
 
     wl = wake_loop_for_tests(
-        legs=[], manual_mics=[remote_mic()], cues=_SpyCues(),
+        leg=None, manual_mics=[remote_mic()], cues=_SpyCues(),
         connection=types.SimpleNamespace(
             is_paused=lambda: False, last_failure_detail=lambda: None,
         ),

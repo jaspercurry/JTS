@@ -117,11 +117,6 @@ class GeminiLiveTurn(BaseLiveTurn):
         except Exception as e:  # noqa: BLE001
             self._on_send_failed(e, operation="audio")
 
-    async def send_text_context(self, text: str) -> None:
-        if self._released or self._turn_lost:
-            return
-        await self._conn._send_text_context(self, text)
-
     async def end_input(self) -> None:
         """Idempotent."""
         if self._activity_end_sent or self._released or self._turn_lost:
@@ -132,16 +127,6 @@ class GeminiLiveTurn(BaseLiveTurn):
             await self._conn._send_realtime_input(self, activity_end=types.ActivityEnd())
         except Exception as e:  # noqa: BLE001
             self._on_send_failed(e, operation="end_input")
-
-    async def release(self) -> None:
-        if self._released:
-            return
-        self._released = True
-        self._cancel_tools()
-        self.drop_pending_audio()
-        self._audio_q.put_nowait(None)
-        self._log_release()
-        await self._conn._on_turn_released(self)
 
     def capture(self) -> TurnCapture | None:
         user = self.user_transcript().strip() or None
@@ -333,7 +318,7 @@ class GeminiLiveConnection(BaseLiveConnection):
             sent = await self._send_realtime_input(turn, activity_start=types.ActivityStart())
             if not sent or not self._owns_turn(turn):
                 raise RuntimeError("Gemini session changed during turn acquisition")
-        except BaseException:  # noqa: BLE001
+        except BaseException:
             # Roll the slot back, or every later acquire_turn() gets "a turn is
             # already active".
             if self._active_turn is turn:
@@ -343,9 +328,7 @@ class GeminiLiveConnection(BaseLiveConnection):
 
     async def _send_realtime_input(self, turn: GeminiLiveTurn, **kwargs) -> bool:
         async with self._send_lock:
-            if not self._owns_turn(turn) or (
-                ("audio" in kwargs or "text" in kwargs) and turn._activity_end_sent
-            ):
+            if not self._owns_turn(turn):
                 return False
             assert turn._session is not None
             if "audio" in kwargs and not self._input_transcript_ambiguous:
@@ -369,9 +352,6 @@ class GeminiLiveConnection(BaseLiveConnection):
         # https://ai.google.dev/api/live#bidigeneratecontentservercontent
         if getattr(transcription, "finished", False):
             self._input_transcript_turn = None
-
-    async def _send_text_context(self, turn: GeminiLiveTurn, text: str) -> None:
-        await self._send_realtime_input(turn, text=text)
 
     async def _on_turn_released(self, turn: GeminiLiveTurn) -> None:
         async with self._send_lock:
@@ -458,7 +438,7 @@ class GeminiLiveConnection(BaseLiveConnection):
             if session.setup_complete is None:
                 await self._close_with_timeout(session)
                 raise RuntimeError("Gemini session has no setup acknowledgement")
-        except BaseException:  # noqa: BLE001
+        except BaseException:
             await self._close_cm_with_timeout(cm)
             raise
         self._session_cm = cm

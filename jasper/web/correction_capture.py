@@ -269,7 +269,7 @@ class CaptureKind:
 
 def _pending_payload(kind: CaptureKind) -> dict[str, Any]:
     return {"status": "awaiting_join", "kind": kind.label, "session_id": kind.session_id,
-            "url": "/sound/speaker/crossover/", "first_prompt": dict(kind.join_entry.screen),
+            "url": "/sound/speaker/crossover/", "first_prompt": kind.join_entry.prompt,
             "join": kind.position_gate.invitation(kind.join_entry) if kind.position_gate else None,
             "run": kind.position_gate.published().get("run") if kind.position_gate else None,
             "index": 1, "attempt": 1}
@@ -318,7 +318,7 @@ def _join_capture_locked(index: int, attempt: int, run_id: str | None) -> dict[s
     kind, idle_hold = pending
     try:
         return _run_capture(kind, idle_hold=idle_hold, claimed=claimed)
-    except Exception as exc:  # noqa: BLE001 - publish admission faults, then propagate
+    except Exception as exc:  # publish admission faults, then propagate
         if kind.position_gate is not None:
             envelope = refusal_envelope(exc)
             if not envelope["code"]:

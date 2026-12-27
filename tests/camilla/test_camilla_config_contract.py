@@ -171,11 +171,7 @@ def test_fresh_flat_outputd_cutover_takes_the_ring_geometry(monkeypatch, tmp_pat
 
     from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
-    out = tmp_path / "outputd-cutover.yml"
-    parsed = parse_camilla_devices_config(
-        emit_flat_outputd_cutover_config(out_path=out)
-    )
-    assert out.exists()
+    parsed = parse_camilla_devices_config(emit_flat_outputd_cutover_config())
     assert parsed["chunksize"] == RING_CAMILLA_CHUNKSIZE
     assert parsed["target_level"] == RING_CAMILLA_TARGET_LEVEL
     assert parsed["playback_device"] == RING_PLAYBACK_DEVICE

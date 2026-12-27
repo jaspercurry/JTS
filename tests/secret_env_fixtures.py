@@ -17,7 +17,6 @@ SECRET_ENV_NAMES = (
     "JASPER_HA_TOKEN",
     "JASPER_MTA_BUSTIME_KEY",
     "JASPER_WIFI_PSK",
-    "JASPER_CAPTURE_RELAY_REGISTRATION_TOKEN",
 )
 
 # Public identifiers that ride the same env files and must survive both.

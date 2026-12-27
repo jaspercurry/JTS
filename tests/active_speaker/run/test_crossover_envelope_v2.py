@@ -129,17 +129,6 @@ def test_the_stepper_reads_the_setup_and_the_live_run(status, screen, steps):
     assert (env["applied"]["state"] != "none") is (status.get("setup") is APPLIED_TUNE)
 
 
-def test_legacy_env_still_serves_v2_envelope(monkeypatch):
-    """W5b retired the ``JASPER_CROSSOVER_FLOW`` selector and the legacy flow —
-    v2 is the only flow now."""
-    from jasper.web.correction_crossover_flow import _build_envelope_logged
-
-    monkeypatch.setenv("JASPER_CROSSOVER_FLOW", "legacy")
-    env = _build_envelope_logged(_status())
-    assert env["schema_version"] == CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION == 20
-    assert env["flow"] == "v2"
-
-
 @pytest.mark.parametrize("capture, verdict", [
     (None, NOT_APPLICABLE_IDLE), ({"status": "complete"}, RUN_ENDED), ({"status": "stopped"}, NOT_APPLICABLE_IDLE),
     ({"status": "awaiting_join"}, NOT_APPLICABLE_LIVE), (LIVE, NOT_APPLICABLE_LIVE)])
@@ -408,15 +397,6 @@ def test_volume_recovery_keys_on_needs_recovery_not_unresolved():
     assert env["next_action"]["endpoint"] == "/sound/speaker/crossover/recover-volume"
     env = build_crossover_envelope_v2(_status(needs_recovery=False))
     assert env["screen"] == "awaiting_plan"
-
-
-def test_a_failure_renders_its_no_evidence_copy_over_an_old_evidence_record():
-    """A state file from an older build may still carry the retired evidence keys."""
-    env = build_crossover_envelope_v2(_status(
-        failure={"code": REASON_LOCATE_FAILED, "pilot_heard": True},
-    ))
-
-    assert env["verdict_text"] == REASON_REGISTRY[REASON_LOCATE_FAILED].message
 
 
 def test_no_registry_sentence_names_undo():

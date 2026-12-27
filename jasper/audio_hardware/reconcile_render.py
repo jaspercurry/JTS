@@ -117,11 +117,10 @@ def render_ring_conf_if_needed(run: Pass) -> None:
     try:
         report = ring_conf_wire_report(
             profile_id=run.output_dac_id,
-            conf_d=run.ring_conf_d,
-            output_topology=run.output_topology_path,
             topology=run.saved_topology(),
+            conf_d=run.ring_conf_d,
         )
-    # noqa reason: the conf.d render is best-effort — a failure leaves the
+    # the conf.d render is best-effort — a failure leaves the
     # shipped wire in place and must not abort a hardware reconcile.
     except Exception as exc:  # noqa: BLE001
         run.log(
@@ -155,11 +154,11 @@ def render_flat_cutover_if_needed(run: Pass) -> None:
     Write-on-change; a failed render leaves the previous bytes.
     """
     from jasper.active_speaker.graph.emit.flat import (  # lazy: import cost, --print-env skips it (ADR-0226)
-        render_flat_cutover_configs,
+        render_flat_cutover_config,
     )
 
     try:
-        result = render_flat_cutover_configs(
+        result = render_flat_cutover_config(
             config_dir=run.camilla_conf_dir, topology=run.saved_topology()
         )
     except (OutputTopologyError, OSError, ValueError) as exc:
@@ -199,6 +198,7 @@ def converge_runtime_graph(run: Pass) -> bool:
     Never mutates live CamillaDSP: web save/reset owns the immediate locked
     convergence, and coupling reconciliation the live route transitions.
     """
+    from jasper.active_speaker.graph.emit.flat import BASE_CONFIG_PATH  # lazy: import cost (ADR-0226)
     from jasper.active_speaker.tune.apply.converge import (  # lazy: import cost, --print-env skips it (ADR-0226)
         converge_boot_statefile,
     )
@@ -208,12 +208,10 @@ def converge_runtime_graph(run: Pass) -> bool:
             topology_path=run.output_topology_path,
             topology=run.saved_topology(),
             statefile_path=run.camilla_statefile,
-            flat_config_path=os.path.join(
-                run.camilla_conf_dir, "outputd-cutover.yml"
-            ),
+            flat_config_path=os.path.join(run.camilla_conf_dir, BASE_CONFIG_PATH.name),
             write_statefile=True,
         )
-    # noqa reason: a convergence that cannot decide fails the pass through its
+    # a convergence that cannot decide fails the pass through its
     # own return, and the unproved stamp blocks CamillaDSP at boot.
     except Exception as exc:  # noqa: BLE001
         run.mark_degraded()

@@ -60,9 +60,9 @@ def _spend_cap_section_html(state: dict[str, str], csrf_token: str, selected: st
     if status["errors"]:
         notes.extend(status["errors"])
     if status["usage_error"]:
-        notes.append(f'Could not read usage ledger: {status["usage_error"]}')
+        notes.append(f'The spending record could not be read: {status["usage_error"]}')
     elif not status["usage_available"]:
-        notes.append("No usage ledger exists yet; the first voice turn creates one.")
+        notes.append("Nothing is recorded yet. The numbers come with the first question.")
     note_html = "".join(
         f'<p class="form-hint">{html.escape(note)}</p>' for note in notes
     )

@@ -12,9 +12,6 @@ export function escapeHtml(s) {
   })[c]);
 }
 
-// Reads correctly at an attribute call site.
-export { escapeHtml as escapeAttr };
-
 // A token safe in a DOM id or class fragment, e.g. `av-panel-${cssIdSafe(ssid)}`. Two different
 // strings never give the same token.
 export function cssIdSafe(s) {

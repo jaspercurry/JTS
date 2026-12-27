@@ -32,6 +32,7 @@ from ..identity.speaker_name import (
     write_state,
 )
 from jasper.bluetooth import adapter as bluetooth_adapter
+from jasper.control.service_restart import RestartOutcome, restart_voice_daemon
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH
 from ..identity.reader import resolve_hostname
@@ -53,7 +54,6 @@ from ._common import (
 from .chrome import canonical_page
 from jasper.platform.service_units import (
     FANIN_SERVICE,
-    JASPER_VOICE_SERVICE,
     LIBRESPOT_SERVICE,
     SHAIRPORT_SYNC_SERVICE,
     USBGADGET_SERVICE,
@@ -81,11 +81,7 @@ def _unit_active(unit: str) -> bool:
 
 BLUEZ_MAIN_CONF = "/etc/bluetooth/main.conf"
 
-RESTART_UNITS = [
-    JASPER_VOICE_SERVICE,
-    "jasper-control.service",
-    "jasper-mux.service",
-]
+RESTART_UNITS = ["jasper-control.service", "jasper-mux.service"]
 
 # Optional household sources. A plain `restart` starts an inactive unit even when it
 # is disabled, so these get the active-only `try-restart`.
@@ -280,8 +276,6 @@ def _refresh_advert(name: str) -> None:
 
 
 def _apply_name(name: str) -> bool:
-    units = list(RESTART_UNITS)
-
     _write_bluez_main_conf_name(name)
     bluetooth_alias_applied = False
     try:
@@ -302,7 +296,7 @@ def _apply_name(name: str) -> bool:
     log_event(
         logger,
         "speaker_name.restart",
-        units=",".join(units),
+        units=",".join(RESTART_UNITS),
         try_restart_units=",".join(SOURCE_TRY_RESTART_UNITS),
     )
     # A successful D-Bus alias update needs no bluetoothd restart. If it failed,
@@ -340,10 +334,16 @@ def _apply_name(name: str) -> bool:
 
     gadget_ok = _refresh_gadget_consumers_after_rebuild()
 
-    # Apart from the sources: the broker handles jasper-control's own restart only for
-    # the plain non-blocking verb.
-    _restart_units(units)
-    return bool(source_result.get("ok")) and gadget_ok
+    voice = restart_voice_daemon().outcome
+    # Last, and apart from the sources: jasper-control holds the restart broker, which
+    # handles its own restart only for the plain non-blocking verb.
+    core_ok = _restart_units(RESTART_UNITS)
+    return (
+        bool(source_result.get("ok"))
+        and gadget_ok
+        and core_ok
+        and voice is not RestartOutcome.REFUSED
+    )
 
 
 def _index_html(
@@ -435,7 +435,10 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
             raise Refused(str(e), render=page) from e
 
         if requested == current and requested_room == state.room:
-            return Flash("Name unchanged.", "info")
+            return Flash(
+                "Nothing to save. If a device still shows an old name, open the "
+                "Status page and press Reboot speaker.", "info",
+            )
 
         # Two speakers can be in one room, so a room has no conflict check. No
         # renderer shows it, so nothing restarts below.
@@ -473,8 +476,8 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
             return Flash("Saved the room.")
         if not _apply_name(saved):
             return Flash(
-                f'Saved the name "{saved}", but some audio sources could '
-                "not restart. Try again or check System status.",
+                f'Saved the name "{saved}", but some services could '
+                "not restart. Open the Status page and press Reboot speaker.",
                 "danger",
             )
         return Flash(f'Saved. Speaker renamed to "{saved}". Services restarting.')

@@ -153,7 +153,9 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
   skills/             Agent Skills (jts-tuning)
   data/               Model pricing table, transit station list
 rust/              jasper-fanin (mixer), jasper-outputd (final output owner),
-                     jasper-ring, jasper-pcm (format), jasper-resampler and crates
+                     and the shared crates: jasper-ring, jasper-pcm (format),
+                     jasper-resampler, jasper-tts-protocol (the assistant mixer),
+                     jasper-daemon, jasper-env
 c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
                      ALSA templates, web assets (app.css)

@@ -25,7 +25,7 @@ from jasper.active_speaker import tuning_calls
 from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
-from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
+from jasper.active_speaker.drivers.fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
 from jasper.active_speaker.tune.bank import BankedCandidate
 from jasper.active_speaker.rounds.prescription.compose import compose_candidate
 from jasper.active_speaker.rounds.prescription import judge as pd, contract as pc
@@ -124,8 +124,8 @@ def test_shipped_rows(preset: str, layout: str, poses: int, moves: int, captures
 
     assert (row.preset, row.layout) == (preset, layout)
     assert len(row.poses) == poses
-    assert row.mic_move_count == moves
-    assert row.capture_count == captures
+    assert mp.mic_moves(row.poses) == moves
+    assert sum(pose.repeats for pose in row.poses) == captures
 
 
 @pytest.mark.parametrize("preset_id", mp.available_presets())
@@ -325,34 +325,21 @@ def _seat(right_m: float, forward_m: float, up_m: float, repeats: int = 1):
 
 
 @pytest.mark.parametrize(
-    ("poses", "moves", "captures"),
+    ("poses", "moves"),
     [
-        (
-            (mp.Pose(0, 0, 1), mp.Pose(0, 0, 1), mp.Pose(10, 0, 1)),
-            2,
-            3,
-        ),
-        (
-            (mp.Pose(0, 0, 4), mp.Pose(0, 0, 1), mp.Pose(10, 0, 2)),
-            2,
-            7,
-        ),
+        # Repeats and a second pose at one place do not move the microphone.
+        ((mp.Pose(0, 0, 4), mp.Pose(0, 0, 1), mp.Pose(10, 0, 2)), 2),
         # Two seat poses share the (0, 0) bearing and are two different places.
-        ((_seat(0.0, 0.0, 0.0), _seat(0.30, 0.0, 0.0, 2)), 2, 3),
+        ((_seat(0.0, 0.0, 0.0), _seat(0.30, 0.0, 0.0, 2)), 2),
         # A close pose is stated from its driver's cone, so each driver is its own place.
         ((mp.Pose(0, 0, kind=mp.POSE_KIND_CLOSE, distance_m=0.3, driver="woofer"),
-          mp.Pose(0, 0, kind=mp.POSE_KIND_CLOSE, distance_m=0.3, driver="woofer:rear")), 2, 2),
+          mp.Pose(0, 0, kind=mp.POSE_KIND_CLOSE, distance_m=0.3, driver="woofer:rear")), 2),
         # Going back to a spot moves the microphone again.
-        ((mp.Pose(0, 0), mp.Pose(10, 0), mp.Pose(0, 0)), 3, 3),
+        ((mp.Pose(0, 0), mp.Pose(10, 0), mp.Pose(0, 0)), 3),
     ],
 )
-def test_counts_split_moves_from_captures(
-    poses: tuple[object, ...], moves: int, captures: int
-) -> None:
-    row = mp.Preset(preset="t/t", poses=poses, purposes=(mp.PURPOSE_SPEAKER,))
-
-    assert row.mic_move_count == moves
-    assert row.capture_count == captures
+def test_the_microphone_moves_once_for_each_change_of_place(poses: tuple[mp.Pose, ...], moves: int) -> None:
+    assert mp.mic_moves(poses) == moves
 
 
 def test_the_seat_cube_is_the_head_and_six_face_centres() -> None:
@@ -386,17 +373,6 @@ def test_seat_cloud_walks_three_rows_then_above_and_below_the_head() -> None:
         (-0.30, -0.30, 0.0), (0.0, -0.30, 0.0), (0.30, -0.30, 0.0),
         (0.0, 0.0, 0.30), (0.0, 0.0, -0.30),
     ]
-
-
-@pytest.mark.parametrize("retired", [
-    "baseline/full", "seat/cube", "rear/pair_mark", "rear/custom", "bass/nearfield", "nearfield/woofer",
-    "speaker/express"])
-def test_a_retired_preset_id_refuses_as_an_unknown_preset(retired: str) -> None:
-    """No retired id is kept for a new run or a banked round (ADR-0377)."""
-    for resolve in (mp.run_preset, mp.run_purpose):
-        with pytest.raises(mp.UnknownPresetError) as excinfo:
-            resolve(retired)
-        assert excinfo.value.preset == retired
 
 
 def test_a_program_name_resolves_to_its_first_preset() -> None:

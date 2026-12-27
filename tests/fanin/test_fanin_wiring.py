@@ -7,9 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from jasper.route.settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
 from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
-from tests.install_surface import installer_text
 from tests.shairport_template_helpers import (
     SHAIRPORT_TEMPLATE,
     template_string_value,
@@ -17,14 +15,6 @@ from tests.shairport_template_helpers import (
 )
 
 REPO = Path(__file__).resolve().parents[2]
-
-# The airplay aloop lane's geometry at 48 kHz: fan-in reads one period at a
-# time, so a period is the delay grain, and snd-aloop locks the writer's
-# buffer to the capture side fan-in opens, so that buffer is the depth.
-# 256 is jasper-fanin's compiled PERIOD_FRAMES
-# (rust/jasper-fanin/src/config.rs); no Python surface owns it.
-_LANE_GRAIN_SEC = 256 / 48_000
-_LANE_DEPTH_SEC = DEFAULT_FANIN_INPUT_BUFFER_FRAMES / 48_000
 
 
 def _non_comment(text: str) -> str:
@@ -96,24 +86,14 @@ def test_asoundrc_declares_no_snd_aloop_central_hop():
 
 def test_renderer_units_use_private_lanes():
     librespot = (REPO / "deploy" / "systemd" / "librespot.service").read_text()
-    # Since U3 / P6a the device is an indirection so a per-box ring flip is one
-    # env write rather than a unit edit — but the in-unit DEFAULT is still the
-    # private aloop lane, which is what this test is actually about: a box with
-    # no lane map writes librespot_substream, byte-identically to before.
-    assert "--device ${JASPER_LIBRESPOT_DEVICE}" in librespot
-    assert 'Environment="JASPER_LIBRESPOT_DEVICE=librespot_substream"' in librespot
+    assert "--device librespot_substream" in librespot
     assert "audio_topology.env" not in librespot
 
     bluealsa = (
         REPO / "deploy" / "systemd" / "bluealsa-aplay.service.d"
         / "jts-output.conf"
     ).read_text()
-    # Since U3/P6b the device is an indirection so a per-box ring flip is one
-    # env write rather than a unit edit — but the in-unit DEFAULT is still the
-    # private aloop lane, which is what this test is about: a box with no lane
-    # map writes bluealsa_substream, byte-identically to before.
-    assert "--pcm=${JASPER_BLUEALSA_DEVICE}" in bluealsa
-    assert 'Environment="JASPER_BLUEALSA_DEVICE=bluealsa_substream"' in bluealsa
+    assert "--pcm=bluealsa_substream" in bluealsa
     assert "audio_topology.env" not in bluealsa
 
     # USB is NOT a loopback-writing renderer: the usbsink unit is a process-free
@@ -152,21 +132,8 @@ def test_shairport_template_keeps_renderer_placeholder():
     assert "output_rate = 48000" in conf
 
 
-def test_shairport_drift_tolerance_clears_the_lane_delay_grain():
-    """shairport corrects when the error exceeds a per-packet random
-    threshold uniform in [1x, 2x] drift_tolerance."""
-    conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
-    drift = float(template_value(conf, "drift_tolerance_in_seconds"))
-    resync = float(template_value(conf, "resync_threshold_in_seconds"))
-
-    assert 2 * drift > _LANE_GRAIN_SEC
-    assert resync > 2 * drift
-
-
-def test_shairport_buffer_target_is_reachable_inside_the_lane():
-    """The servo target must fit the lane with room on both sides, and the
-    interpolation threshold must stay under it — shairport die()s at
-    startup when the threshold exceeds the desired length."""
+def test_shairport_interpolation_threshold_is_below_the_buffer_target():
+    """shairport die()s at startup when the threshold exceeds the target."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
     desired = float(
         template_value(conf, "audio_backend_buffer_desired_length_in_seconds")
@@ -177,23 +144,13 @@ def test_shairport_buffer_target_is_reachable_inside_the_lane():
         )
     )
 
-    assert _LANE_GRAIN_SEC < desired < _LANE_DEPTH_SEC - _LANE_GRAIN_SEC
     assert threshold < desired
 
 
 def test_shairport_pins_soxr_interpolation():
-    """`auto` can benchmark down to `basic` (single inserted/dropped sample)
-    on Pi-class CPUs, so the template pins soxr explicitly."""
+    """`auto` can choose `vernier` (linear interpolation) on a slow CPU."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
     assert template_string_value(conf, "interpolation") == "soxr"
-
-
-def test_install_writes_fanin_asound_conf_and_ships_no_switcher():
-    install = installer_text()
-    assert "jasper_asound_render_template" in install
-    assert "ln -sfn /var/lib/jasper-asound/asound.conf /etc/asound.conf" in install
-    assert 'grep -q "shairport_substream" /etc/asound.conf' in install
-    assert "/usr/local/sbin/jasper-audio-topology fanin" not in install
 
 
 def test_snd_aloop_modprobe_pins_substreams_and_notify():

@@ -194,7 +194,6 @@ def test_explicit_install_profile_resolution(
     marker = tmp_path / "install_profile"
     marker.write_text(f"{persisted}\n")
     result = _run_install_helper(
-        "unset JASPER_ACCEPT_INSTALL_PROFILE_CHANGE; "
         f"JASPER_INSTALL_PROFILE={shlex.quote(requested)} "
         f"resolve_install_profile {shlex.quote(str(marker))}"
     )
@@ -237,8 +236,8 @@ _ON_EVERY_PROFILE = (
     "fanin",
     "outputd",
     "ring_platform",
-    "avahi_control",
     "peering_template",
+    "avahi_control",
     "state_modes",
     "retired",
     "systemd_units",
@@ -246,7 +245,6 @@ _ON_EVERY_PROFILE = (
     "cgroup_memory",
     "journald",
     "web_writable_dirs",
-    "control_env_modes",
     "build_manifest",
     "doctor",
 )
@@ -256,7 +254,7 @@ _FULL_ONLY_STEPS = ("audio_cues",)
 _REQUIRED_ORDER = (
     ("support_files", "renderers"),
     ("support_files", "systemd_units"),
-    # The heal resolves the `jasper` gid and is a silent no-op without the group.
+    # The heal resolves the `jasper` gid.
     ("service_users", "state_modes"),
     # Directories are created with `install -g jasper`, so the group must exist.
     ("service_users", "alsa"),
@@ -272,9 +270,9 @@ _REQUIRED_ORDER = (
     # The step drops outputd.env lines that an older outputd exits 78 without, so the
     # new binary must be in place first (ADR-0529).
     ("outputd", "retired"),
-    # Before service_users the compartment re-assert is a silent no-op; before the
-    # python step there is no jasper.env to sweep a key out of; after the unit
-    # install the daemons that read the compartments already run.
+    # The compartment re-assert needs its group; before the python step there is no
+    # jasper.env to sweep a key out of; after the unit install the daemons that read
+    # the compartments already run.
     ("service_users", "secrets_perms"),
     ("jasper", "secrets_perms"),
     ("secrets_perms", "systemd_units"),
@@ -293,9 +291,12 @@ _REQUIRED_ORDER = (
     ("nginx_site", "systemd_units"),
     # The daemons that the unit install restarts open /etc/asound.conf.
     ("alsa", "systemd_units"),
-    # jasper-control reads its advert template and peer_id at startup.
-    ("avahi_control", "systemd_units"),
+    # The advert that this step renders carries the peer_id.
+    ("peering_template", "avahi_control"),
+    # At startup jasper-control reads the peer_id and the peering template, and writes
+    # into the Avahi folder that this step opens to it.
     ("peering_template", "systemd_units"),
+    ("avahi_control", "systemd_units"),
     # Fresh-flat startup needs output_hardware.json before the base graph.
     ("jasper", "output_hw_state"),
     ("output_hw_state", "outputd_config"),

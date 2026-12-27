@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from functools import partial
+from itertools import product
 import json
 import shutil
 import sys
@@ -58,7 +59,7 @@ def _run(run_id: str, *, offset: float = 0.0) -> FrequencyRun:
         series_id="take", label="Take", kind="measurement", freqs_hz=[100.0, 1000.0, 10000.0],
         magnitude_db=[-25.0 + offset, -25.0 + offset, -27.0 + offset], reference_db=-25.0 + offset,
     )
-    return FrequencyRun(run_id, "speaker_response", (series,), started_at=1000.0 + offset, state="applied")
+    return FrequencyRun(run_id, "speaker_response", (series,), started_at=1000.0 + offset, state="closed")
 
 
 @pytest.mark.parametrize("reference", [-24, None])
@@ -210,7 +211,7 @@ def test_frequency_view_adds_optional_run_b_without_changing_run_a():
 
 
 def test_measurement_page_uses_the_canonical_shell_and_static_module():
-    page = correction_measurements.render_page("jts.local", "csrf-token").decode()
+    page = correction_measurements.render_page("csrf-token").decode()
 
     assert page.startswith("<!doctype html>")
     assert "/assets/correction/measurements.css?v=" in page
@@ -222,7 +223,7 @@ def test_measurement_page_uses_the_canonical_shell_and_static_module():
 
 def test_web_data_uses_the_same_frequency_view_contract(tmp_path, monkeypatch):
     entries = tuple(
-        ArchivedMeasurement(run_id, tmp_path / run_id, started_at, "applied")
+        ArchivedMeasurement(run_id, tmp_path / run_id, started_at, "closed")
         for run_id, started_at in (("aaa", 1.0), ("bbb", 2.0))
     )
     monkeypatch.setattr(
@@ -245,6 +246,28 @@ def test_web_data_uses_the_same_frequency_view_contract(tmp_path, monkeypatch):
     assert [entry["id"] for entry in data["catalog"]] == ["bbb", "aaa"]
     assert data["selected"] == {"a": "aaa", "b": "bbb", "b_source": None}
     assert [run["id"] for run in data["view"]["runs"]] == ["aaa", "bbb"]
+
+
+@pytest.mark.parametrize("newest", [
+    FrequencyRun("newest", "speaker_response", ()),
+    EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {"field": "pose_kind"}),
+], ids=["no-curves", "refused"])
+def test_the_first_measurement_shown_is_the_newest_one_with_curves(tmp_path, monkeypatch, newest):
+    loads = {"newest": newest, "drawn": _run("drawn"), "older": AssertionError("read past the first run with curves")}
+
+    def load(entry):
+        if isinstance(loads[entry.id], Exception):
+            raise loads[entry.id]
+        return loads[entry.id]
+
+    monkeypatch.setattr(correction_measurements, "list_measurements", lambda _root: tuple(
+        ArchivedMeasurement(run_id, tmp_path / run_id, -age) for age, run_id in enumerate(loads)))
+    monkeypatch.setattr(correction_measurements, "load_measurement", load)
+
+    data = correction_measurements.build_data(sessions_dir=tmp_path, campaign_root=tmp_path / "campaigns")
+
+    assert (data["catalog"][0]["id"], data["selected"]["a"]) == ("newest", "drawn")
+    assert [run["id"] for run in data["view"]["runs"]] == ["drawn"]
 
 
 def _bank_one_round(root: Path, session_id: str, sets: dict | None = None, banked_at: str | None = None) -> Path:
@@ -282,7 +305,7 @@ def _bank_one_round(root: Path, session_id: str, sets: dict | None = None, banke
             records.append((str(path.relative_to(bundle)), record))
         groups.append({**manifest_set(records, set_id=set_id), "base": set_id.startswith("base")})
     (bundle / "info.json").write_text(json.dumps({
-        "session_id": session_id, "started_at": 1000.0, "state": "applied",
+        "session_id": session_id, "started_at": 1000.0, "state": "closed",
     }))
     if sets:
         write_bundle_manifest(bundle, groups=groups)
@@ -403,6 +426,29 @@ def test_neutral_adapter_reads_measurement_and_analysis_documents():
     assert [series.kind for series in run.series] == ["measurement", "analysis"]
     assert [series.visible_by_default for series in run.series] == [True, False]
     assert run.metadata["angles_deg"] == [0]
+
+
+def _take(index: int, *roles: str, **fields) -> dict:
+    return {"take_id": f"take-{index}", "position_deg": 0, "phase": "lateral", "level_db": -20.0, "candidate_id": "a" * 64,
+            **fields, "curves": [{"role": role, "window": window, "freqs_hz": [300.0, 1000.0], "magnitude_db": [-20.0, -20.0]}
+                                 for role in roles for window in ("gated", "ungated")]}
+
+
+@pytest.mark.parametrize(("takes", "named"), [
+    ([_take(0, "summed")], {0: "Gated"}),
+    ([_take(index, "summed", seat_offset_m=offset, level_db=level) for index, (offset, level) in enumerate(
+        product([[0.0, 0.0, 0.0], [0.3, 0.0, 0.0], [-0.3, 0.0, 0.0], [0.0, -0.3, 0.1]], [-23.1, -28.1]))],
+     {0: "Head centre · -23.1 dB · Gated", 6: "30 cm right · -28.1 dB · Gated", 10: "30 cm left · -28.1 dB · Gated",
+      15: "30 cm back, 10 cm up · -28.1 dB · Ungated"}),
+    ([_take(index, "summed", position_deg=angle, vertical_deg=height, candidate_id=candidate * 64) for index, (
+        angle, height, candidate) in enumerate(product([-20, 0, 20], [0, 10], "ab"))], {6: "-20° · 10° up · candidate bbbbbbbb · Gated"}),
+    ([_take(0, "summed", phase="timing"), *(_take(index, "woofer", "woofer:rear", "tweeter") for index in (1, 2, 3))],
+     {0: "Whole speaker · Gated", 17: "Rear woofer · Ungated · take 3"}),
+], ids=["one-take", "seats-and-levels", "angles-and-candidates", "repeated-drivers"])
+def test_each_curve_of_a_run_has_its_own_name(takes, named):
+    labels = [series.label for series in frequency_run_from_documents(run_id="r", documents=takes).series]
+    assert all(labels) and len(set(labels)) == sum(len(take["curves"]) for take in takes)
+    assert {index: labels[index] for index in named} == named
 
 
 def test_neutral_adapter_uses_one_reference_for_the_whole_direct_run():
@@ -589,7 +635,7 @@ def test_legacy_capture_prediction_exposes_no_invented_response_curves():
 @pytest.mark.parametrize("banked, listed", [("positions/take_a01.json", True), ("cloud_verify.json", False)])
 def test_the_archive_lists_a_bundle_only_when_it_banked_a_take(tmp_path, banked, listed):
     sessions = tmp_path / "sessions"
-    info = open_bundle(mono_output_topology(mode="active_2_way"), calibration_id="", sessions_dir=sessions)
+    info = open_bundle(mono_output_topology(mode="active_2_way"), sessions_dir=sessions)
     path = Path(info["bundle_dir"]) / EVIDENCE_ROOT / "artifacts/crossover_v2/cap1" / banked
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"kind": POSITION_EVIDENCE_KIND, "take_id": "take_a01", "phase": "lateral"}))
@@ -614,11 +660,10 @@ def _applied(calibration_id: str, *, applied: bool = True) -> dict:
     ([None], None),
 ])
 def test_an_archive_run_names_the_mic_calibration_its_takes_applied(tmp_path, monkeypatch, calibrations, expected):
-    (tmp_path / "info.json").write_text(json.dumps({"fingerprints": {"mic": {"calibration_id": "opened-with"}}}))
     _archive_serves(monkeypatch, *({"take_id": f"take_{index}", **({"capture_calibration": calibration} if calibration else {})}
                                    for index, calibration in enumerate(calibrations)))
 
-    run = measurement_archive.load_measurement(ArchivedMeasurement("saved", tmp_path, 1.0, "applied"))
+    run = measurement_archive.load_measurement(ArchivedMeasurement("saved", tmp_path, 1.0, "closed"))
 
     assert run.metadata["mic_calibration_id"] == expected
 
@@ -649,7 +694,7 @@ def test_mixed_candidate_archive_keeps_exact_takes_and_played_graphs(tmp_path, m
 @pytest.fixture
 def summed_capture_bundle(tmp_path, request):
     info = open_bundle(
-        mono_output_topology(mode="active_2_way"), calibration_id="",
+        mono_output_topology(mode="active_2_way"),
         sessions_dir=tmp_path / "sessions",
     )
     bundle = Path(info["bundle_dir"])
@@ -962,9 +1007,3 @@ def test_bass_view_selects_accepted_takes_and_keeps_levels_when_harmonics_fail(
         assert broken["bands"]
         assert all(np.isfinite(band["signal_plus_noise_dbfs"]) for band in broken["bands"])
         assert broken["freqs_hz"] and broken["fundamental_db"]
-
-
-def test_bass_fit_verb_is_retired():
-    with pytest.raises(SystemExit) as caught:
-        tune.build_parser().parse_args(["view", 'bass-fit', 'request.json'])
-    assert caught.value.code == 2

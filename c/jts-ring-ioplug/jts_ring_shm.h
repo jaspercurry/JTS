@@ -272,21 +272,8 @@ int jts_ring_reader_open(const char *path, const jts_ring_geometry_t *expected,
 // mid-overwriting.
 jts_ring_slot_read_t jts_ring_reader_consume(jts_ring_reader_t *r, void *out);
 
-// Self-heal an out-of-range occupancy (a reader that wedged past the liveness
-// window while the writer free-ran drop-oldest): fast-forward read_seq to the
-// tip and publish it (Release). Returns 1 iff a resync happened. It fires only
-// once the writer has lapped the reader, so it never discards readable data.
-// The capture ioplug's per-wake service tick must run it too: at avail 0
-// alsa-lib never calls transfer, so without that an out-of-range occupancy
-// wedges the reader in permanent silence against a LIVE writer.
-int jts_ring_reader_resync_if_overrun(jts_ring_reader_t *r);
-
 // Slots readable right now (W - R).
 uint64_t jts_ring_reader_occupancy_slots(const jts_ring_reader_t *r);
-
-// True (1) iff the WRITER is live: writer_pid != 0 AND its heartbeat is younger
-// than JTS_RING_WRITER_LIVENESS_TIMEOUT_NS.
-int jts_ring_reader_writer_is_live(const jts_ring_reader_t *r);
 
 // Clears reader_pid only if ours: a later reader that stamped its own pid must
 // keep its presence. Safe on a zeroed struct.
@@ -360,8 +347,8 @@ static inline uint64_t jts_ring_tick_ns(uint32_t period_frames, uint32_t rate) {
 
 // The timerfd interval. A governed PLAYBACK PCM polls at the period: it waits on
 // the bucket, which releases in period grains. CAPTURE is excluded even when the
-// field is set — its wake also drives capture_service_tick's wall-clock silence
-// gate, and one period critically-samples that gate.
+// field is set — its wake also drives jts_ring_capture_service's wall-clock
+// silence gate, and one period critically-samples that gate.
 static inline uint64_t jts_ring_timer_cadence_ns(int pace_nominal, int stream_is_playback,
                                                  uint32_t period_frames, uint32_t rate) {
     if (pace_nominal && stream_is_playback) return jts_ring_period_ns(period_frames, rate);
@@ -626,5 +613,31 @@ jts_ring_capture_pointer_report(jts_ring_pointer_state_t *st,
 
     return jts_ring_pointer_clamp(st, honest, in->buffer_size, in->period_frames);
 }
+
+// --- ioplug CAPTURE silence and transfer core (Ring A) ---
+
+typedef struct {
+    // One slot copied out of the ring, drained across reads. The caller owns
+    // these jts_ring_reader_t.slot_bytes bytes.
+    uint8_t *stage;
+    size_t stage_frames; // still UNREAD: the next read starts at period - this
+    // Writer-dead silence armed but not yet read, one period at most. Without
+    // it a COLD-START dead-writer ring (an `arecord` open probe with no fanin)
+    // never advances hw and never ends.
+    uint64_t pending_silence_frames;
+    uint64_t silence_periods; // served
+    uint64_t last_silence_ns; // when last armed; 0 = not since the last real data
+} jts_ring_capture_t;
+
+// The per-wake step: resync an overrun reader, then arm one period of silence
+// if the writer is dead and nothing real is left to read. `now_ns` is from
+// jts_ring_monotonic_ns(), the clock of the heartbeats.
+void jts_ring_capture_service(jts_ring_capture_t *c, jts_ring_reader_t *r, uint64_t now_ns);
+
+// Copy up to `frames` frames into `dst`, across slots. Returns the frames
+// delivered; 0 = the caller must block (writer alive, ring empty, nothing
+// armed). NEVER blocks.
+size_t jts_ring_capture_read(jts_ring_capture_t *c, jts_ring_reader_t *r, void *dst,
+                             size_t frames);
 
 #endif // JTS_RING_SHM_H

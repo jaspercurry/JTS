@@ -190,7 +190,8 @@ def recent_round_sessions(session_dir: Path | None = None, *, limit: int = 32) -
 @lru_cache(maxsize=32)
 def read_banked_round(directory: Path, modified_at: float) -> tuple[dict[str, Any], float] | None:
     """A banked round's packet and when it was banked; ``None`` for any other directory. Callers share the
-    packet: never change it.
+    packet: never change it. Its ``bass`` only says whether the round carries a bass view, most of a packet's
+    size; :func:`banked_packet` reads the whole packet.
 
     ``modified_at``, the directory's own, moves with each rewrite, which is a rename into it. It dates only a
     round whose provenance and packet name no time.
@@ -200,7 +201,7 @@ def read_banked_round(directory: Path, modified_at: float) -> tuple[dict[str, An
     packet = _read_json_mapping(directory / PACKET_FILENAME) or {}
     provenance = _read_json_mapping(directory / "provenance.json") or {}
     # Packet/view rewrites change directory mtime; the bank owns this timestamp.
-    return packet, next((value for value in (
+    return {**packet, "bass": bool(packet.get("bass"))}, next((value for value in (
         parse_utc_iso(str(provenance.get("banked_at_utc") or "")),
         finite_float(packet.get("finalized_at")), finite_float(packet.get("started_at")),
         finite_float((packet.get("session") or {}).get("started_at")),

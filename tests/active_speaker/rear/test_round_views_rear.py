@@ -672,7 +672,7 @@ def test_rear_views_banked_non_bearing_trial(summed_capture_bundle, covered_band
         groups.append(group)
     write_manifest(bundle, program="rear/seat" if pose_kind == "seat" else "rear/express", groups=groups)
     _round_environment(bundle, applied=_SECTIONS[BASE_CANDIDATE])
-    mark_state(bundle, "applied")
+    mark_state(bundle, "closed")
     banked = bank_round_beside(bundle, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping,
                         applied_profile_path=bundle / "applied-profile.json",
                         declared_geometry_path=bundle / "declared-geometry.json")

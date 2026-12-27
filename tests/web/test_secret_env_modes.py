@@ -5,13 +5,13 @@
 from __future__ import annotations
 
 import os
-import re
 import stat
-import subprocess
 from pathlib import Path
 
 from jasper.platform.atomic_io import write_env_file
 from jasper.web import _common
+from tests.install_surface import JASPER_GROUP_STUBS
+from tests.shell_runner import run_bash
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -26,7 +26,7 @@ def test_secret_env_mode_is_group_readable_0640():
 def test_write_env_file_secret_mode_is_group_readable(tmp_path):
     """Behavioural: a file written with SECRET_ENV_MODE is group-readable."""
     p = tmp_path / "secret.env"
-    write_env_file(str(p), {"K": "v"}, mode=_common.SECRET_ENV_MODE)
+    write_env_file(str(p), {"K": "v"}, mode=_common.SECRET_ENV_MODE, owner="a test")
     mode = stat.S_IMODE(os.stat(p).st_mode)
     assert mode == 0o640, f"expected 0640, got {oct(mode)}"
     assert mode & stat.S_IRGRP, "group must be able to read the secret env file"
@@ -58,169 +58,39 @@ def test_secret_wizards_use_secret_env_mode():
 
 
 def test_install_widens_secret_env_on_upgrade():
-    """The upgrade path: install must still group-widen the broad files
-    jasper-control reads directly. Secret compartment files are handled by
-    their migration helpers instead."""
-    full = (ROOT / "deploy/lib/install/state-and-secrets.sh").read_text(encoding="utf-8")
-    assert "widen_control_secret_env_modes() {" in full, (
-        "state-and-secrets.sh must define widen_control_secret_env_modes"
-    )
-    # Scope the checks to the widen function's body (it's the last function in
-    # the file), so an unrelated reference doesn't false-match.
-    mig = full.split("widen_control_secret_env_modes() {", 1)[1]
-    loop_match = re.search(r"for entry in (?P<items>.*?); do", mig, flags=re.S)
-    assert loop_match is not None, "widening must iterate an explicit file list"
-    # ONE loop over `name:mode` pairs: the env files jasper-control reads and
-    # the env-file locks a second unit acquires need different modes.
-    healed = dict(
-        item.split(":", 1)
-        for item in loop_match.group("items").replace("\\", " ").split()
-    )
-    widened_files = set(healed)
-    for fname in (
-        "voice_provider.env",
-        # google_credentials.env is NOT in this list anymore — it lives in the
-        # group-`jasper-secrets` compartment (voice+web only), so it is deliberately NOT
-        # widened to the broad `jasper` group. Its relocation/perms are pinned by
-        # test_systemd_hardening::test_secrets_compartment_phase4a and
-        # test_google_creds::test_install_creates_google_dir_setgid. Likewise
-        # spotify_credentials.env + home_assistant.env live in the group-`jasper-intsecrets`
-        # compartment (voice/control/mux/web only), pinned by test_secrets_compartment_phase4b.
-        "household_secret",
-        # Non-secret state jasper-control also reads off disk for /state:
-        "sound_profile.json",
-        "sound_settings.json",
-        # Wizard location state read off disk by non-root group-`jasper`
-        # daemons: transit.env (carries the BusTime API key; jasper-control
-        # reads it) and weather.env (coords + units; jasper-web reads it).
-        "transit.env",
-        "weather.env",
-    ):
-        assert healed.get(fname) == "0640", (
-            f"widening loop must heal {fname} group-readable (0640)"
-        )
-    for fname in (
-        "google_credentials.env",
-        "google_routes.env",
-        "spotify_credentials.env",
-        "home_assistant.env",
-    ):
-        assert fname not in widened_files, (
-            f"{fname} moved to a secret compartment and must not be "
-            "re-widened to the broad jasper group"
-        )
-    assert "jasper_env" in mig and "chgrp jasper" in mig, (
-        "widening must still chgrp /etc/jasper/jasper.env"
-    )
-    assert "chgrp jasper" in mig and 'chmod "${m}"' in mig, (
-        "widening must chgrp jasper + chmod each entry to its own mode"
-    )
-    assert '[[ -L "${path}" ]]' in mig, (
-        "widening must refuse symlinks in the group-writable state directory"
-    )
-    # The mode that jasper.platform.atomic_io asserts on a shared lock.
-    assert healed.get(".wake_model.env.lock") == "0660", (
-        "lock heal must make .wake_model.env.lock group-writable"
-    )
-    assert "rm -f" not in mig, (
-        "locks are chmodded, never removed — the daemons are already restarted, "
-        "so a live holder may hold the flock and a new opener would take a "
-        "different inode"
-    )
-    # The WiFi PSK stash is DELIBERATELY excluded — jasper-control needs only the
-    # SSID (not the PSK value), so the PSK stays owner-only 0600 (least privilege).
-    assert "wifi_guardian.env" not in mig, (
-        "wifi_guardian.env (PSK) must NOT be group-widened — jasper-control "
-        "derives the SSID without the PSK"
-    )
-    # That it RUNS on both profiles is pinned by _ON_EVERY_PROFILE in
-    # test_install_profile_tiers.
-
-
-def test_widen_control_secret_env_modes_skips_symlinks(tmp_path: Path):
-    """Behavioural guard for the root migration in a group-writable state dir."""
-    env_dir = tmp_path / "etc"
-    state_dir = tmp_path / "state"
-    env_dir.mkdir()
-    state_dir.mkdir()
-    regular = state_dir / "voice_provider.env"
-    regular.write_text("JASPER_VOICE_PROVIDER=gemini\n")
-    outside = tmp_path / "outside_secret"
-    outside.write_text("do-not-touch\n")
-    link = state_dir / "household_secret"
-    link.symlink_to(outside)
-    ops_log = tmp_path / "ops.log"
-
-    lib = ROOT / "deploy/lib/install/state-and-secrets.sh"
-    helper = subprocess.run(
-        ["bash", "-c", rf"sed -n '/^widen_control_secret_env_modes()/,/^}}/p' '{lib}'"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    assert "widen_control_secret_env_modes()" in helper
-    stubs = r"""
-getent() { return 0; }
-chgrp() { printf 'chgrp:%s\n' "${@: -1}" >> "${OPS_LOG}"; }
-chmod() { printf 'chmod:%s\n' "${@: -1}" >> "${OPS_LOG}"; }
-"""
-    proc = subprocess.run(
-        ["/bin/bash", "-c", f"{stubs}\n{helper}\nwiden_control_secret_env_modes"],
-        env={
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-            "ENV_DIR": str(env_dir),
-            "STATE_DIR": str(state_dir),
-            "OPS_LOG": str(ops_log),
-        },
-        capture_output=True,
-        text=True,
-    )
+    """Secrets (ADR-0351): the one step that opens files to group `jasper` names what
+    jasper-control reads from disk, and no file of a secret compartment."""
+    proc = run_bash(["-c", f"""
+set -euo pipefail
+{JASPER_GROUP_STUBS}
+/usr/bin/python3() {{ shift 2; printf '%s\\n' "$@"; }}
+source {ROOT}/deploy/lib/install/state-and-secrets.sh
+STATE_DIR=/var/lib/jasper ENV_DIR=/etc/jasper CAMILLA_CONFIGS_DIR=/nonexistent
+SECRETS_DIR=/var/lib/jasper-secrets INTSECRETS_DIR=/var/lib/jasper-intsecrets
+heal_shared_state_modes
+"""], timeout=30)
     assert proc.returncode == 0, proc.stderr
-    ops = ops_log.read_text()
-    assert str(regular) in ops
-    assert str(link) not in ops
-    assert str(outside) not in ops
-    assert f"skipping symlink {link}" in proc.stdout
-
-
-def test_widen_control_secret_env_modes_fails_if_jasper_env_chgrp_fails(
-    tmp_path: Path,
-):
-    """The installer must not claim jasper.env is readable when chgrp failed."""
-    env_dir = tmp_path / "etc"
-    state_dir = tmp_path / "state"
-    env_dir.mkdir()
-    state_dir.mkdir()
-    jasper_env = env_dir / "jasper.env"
-    jasper_env.write_text("JASPER_AUDIO_ROUTE_PROFILE=usb_low_latency_48k\n")
-
-    lib = ROOT / "deploy/lib/install/state-and-secrets.sh"
-    helper = subprocess.run(
-        ["bash", "-c", rf"sed -n '/^widen_control_secret_env_modes()/,/^}}/p' '{lib}'"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    stubs = r"""
-getent() { return 0; }
-chgrp() {
-  if [[ "${@: -1}" == "${ENV_DIR}/jasper.env" ]]; then
-    return 1
-  fi
-  return 0
-}
-chmod() { return 0; }
-"""
-    proc = subprocess.run(
-        ["/bin/bash", "-c", f"{stubs}\n{helper}\nwiden_control_secret_env_modes"],
-        env={
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-            "ENV_DIR": str(env_dir),
-            "STATE_DIR": str(state_dir),
-        },
-        capture_output=True,
-        text=True,
-    )
-
-    assert proc.returncode != 0
-    assert f"failed to chgrp {jasper_env} to jasper" in proc.stderr
+    modes = {
+        path: mode
+        for _kind, mode, path in (row.split(":", 2) for row in proc.stdout.splitlines())
+    }
+    for path in (
+        "/etc/jasper/jasper.env",
+        "/var/lib/jasper/voice_provider.env",
+        "/var/lib/jasper/household_secret",
+        "/var/lib/jasper/sound_profile.json",
+        "/var/lib/jasper/sound_settings.json",
+        "/var/lib/jasper/transit.env",
+        "/var/lib/jasper/weather.env",
+    ):
+        assert modes.get(path) == "0640", path
+    assert modes.get("/var/lib/jasper/.wake_model.env.lock") == "0660"
+    # jasper-control derives the SSID without the Wi-Fi password.
+    assert not {Path(path).name for path in modes} & {
+        "wifi_guardian.env", "google_credentials.env", "google_routes.env",
+        "spotify_credentials.env", "home_assistant.env",
+    }
+    assert not [
+        path for path in modes
+        if path.startswith(("/var/lib/jasper-secrets", "/var/lib/jasper-intsecrets"))
+    ]

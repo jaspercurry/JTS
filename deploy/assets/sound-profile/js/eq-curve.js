@@ -9,7 +9,7 @@ import {
 import { clamp } from "/assets/sound-profile/js/format.js";
 import { ACTIVE_GAIN_EPSILON_DB } from "/assets/sound-profile/js/state.js";
 
-function bandType(s) { return s.type || s.biquad_type || 'Peaking'; }
+function bandType(s) { return s.type || 'Peaking'; }
 function isGainless(s) { return GAINLESS_TYPES.indexOf(bandType(s)) >= 0; }
 
 // Mirrors FilterSpec.active() in Python.
@@ -19,7 +19,7 @@ function specActive(s) {
 function responseDb(spec, freq) {
   return magnitudeDb(
     bandType(spec),
-    Number(spec.freq_hz || spec.freq || 1000),
+    Number(spec.freq_hz || 1000),
     Number(spec.gain_db || 0),
     Number(spec.q || 1),
     Number(freq) || 0
@@ -30,17 +30,16 @@ function advancedSpecs(profile) {
   return (profile.parametric_bands || []).filter(function(b) { return b && b.enabled !== false; })
     .map(function(b) { return {type: b.type, freq_hz: b.freq_hz, gain_db: b.gain_db, q: b.q}; });
 }
-function pointsFor(specs, freqs, emptyWhenFlat) {
-  specs = specs || [];
-  if (emptyWhenFlat && !specs.some(specActive)) return [];
+function pointsFor(specs, freqs) {
   return freqs.map(function(f) {
     var db = specs.reduce(function(sum, s) { return specActive(s) ? sum + responseDb(s, f) : sum; }, 0);
     return {freq_hz: f, db: db};
   });
 }
 
-var W = 620, H = 200, padL = 38, padR = 12, padT = 12, padB = 26;
+var W, H = 200, padL = 38, padR = 12, padT = 12, padB = 26;
 var MINDB = -12, MAXDB = 12, MINF = Math.log10(20), MAXF = Math.log10(20000);
+function setWidth(px) { W = px; }
 function gx(f) { return padL + (Math.log10(f) - MINF) / (MAXF - MINF) * (W - padL - padR); }
 function gy(db) { return padT + (MAXDB - db) / (MAXDB - MINDB) * (H - padT - padB); }
 function pathD(points) {
@@ -90,6 +89,7 @@ export {
   padR,
   padT,
   pointsFor,
+  setWidth,
   specActive,
   summedDbAt,
 };

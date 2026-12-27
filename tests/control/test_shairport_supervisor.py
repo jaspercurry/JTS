@@ -509,7 +509,7 @@ async def test_wedge_restart_uses_the_broker_without_a_reset(monkeypatch):
 
 async def test_broker_refusal_does_not_count_as_restart(caplog, monkeypatch):
     """A refusal still uses up the attempt rate limit."""
-    def fake_manage_units(*units, **kwargs):  # noqa: ARG001
+    def fake_manage_units(*units, **kwargs):
         return {"ok": False, "rc": 1, "stderr": "denied"}
 
     monkeypatch.setattr(

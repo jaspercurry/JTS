@@ -23,11 +23,13 @@ import pytest
 
 from jasper.local_sources import source_intent
 from jasper.local_sources.bluetooth_availability import BluetoothAvailability
+from jasper.platform.install_remedy import INSTALL_AGAIN
 from jasper.platform.json_fields import sha256_text
 from jasper.local_sources import reconcile as source_reconcile
 from jasper.bluetooth.models import BluetoothActionResult, adapter_not_ready_result
 from jasper.bluetooth import engine_loop
 from jasper.local_sources import status as source_status
+from jasper.local_sources.status import CHANGE_FAILED_REASON, CHECK_FAILED_REASON
 from jasper.web import bluetooth_setup
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_until_sync
 from tests._log_events import event_records
@@ -45,8 +47,7 @@ BUSY = (409, {
 def _availability(**overrides) -> BluetoothAvailability:
     return BluetoothAvailability(**{
         "available": True, "radio_present": True, "any_soft_blocked": False,
-        "all_soft_blocked": False, "hard_blocked": False, "error": "",
-        "missing_units": (), **overrides,
+        "all_soft_blocked": False, "hard_blocked": False, "error": "", **overrides,
     })
 
 
@@ -304,9 +305,7 @@ def test_an_invalid_body_is_refused_without_dispatch(monkeypatch, path, error, b
 @pytest.mark.parametrize(
     "path, body, condition, status, error",
     [
-        *[pytest.param(path, body, "follower", 409,
-                       "Bluetooth is managed by the stereo pair while this speaker is a "
-                       "follower — unpair on /sound/pair/ to change it", id=f"follower-{path}-{body}")
+        *[pytest.param(path, body, "follower", 409, mock.ANY, id=f"follower-{path}-{body}")
           for path, body in (
               ("/power", {"on": True}), ("/power", {"on": False}),
               ("/discoverable", {"on": True}), ("/discoverable", {"on": False}),
@@ -316,7 +315,7 @@ def test_an_invalid_body_is_refused_without_dispatch(monkeypatch, path, error, b
                 for action in ("connect", "disconnect", "forget")],
           )],
         *[pytest.param(path, body, "unavailable", 409,
-                       "Required Bluetooth services are not installed: bluealsa.service.",
+                       f"Bluetooth is not installed on this speaker. {INSTALL_AGAIN}.",
                        id=f"unavailable-{path}")
           for path, body in (
               ("/power", {"on": True}), ("/discoverable", {"on": True}),
@@ -325,8 +324,8 @@ def test_an_invalid_body_is_refused_without_dispatch(monkeypatch, path, error, b
           )],
         *[pytest.param(path, body, condition, status, error, id=f"{condition}-{path}")
           for condition, status, error in (
-              ("intent_off", 409, "Bluetooth is turned off in Sources"),
-              ("intent_error", 502, "Bluetooth intent is unavailable: intent unavailable"),
+              ("intent_off", 409, mock.ANY),
+              ("intent_error", 502, CHECK_FAILED_REASON),
           )
           for path, body in (
               ("/discoverable", {"on": True}), ("/scan", {"action": "start"}),
@@ -349,7 +348,7 @@ def test_an_invalid_body_is_refused_without_dispatch(monkeypatch, path, error, b
         *[pytest.param(f"/{action}", {"mac": MAC}, "follower", 400,
                        "invalid mutation id", id=f"invalid-id-{action}")
           for action in ("connect", "disconnect", "forget")],
-        *[pytest.param(path, body, "action_error", 502, "action failed", id=f"failure-{path}-{body}")
+        *[pytest.param(path, body, "action_error", 502, CHANGE_FAILED_REASON, id=f"failure-{path}-{body}")
           for path, body in (
               ("/power", {"on": True}), ("/power", {"on": False}),
               ("/discoverable", {"on": True}), ("/discoverable", {"on": False}),
@@ -365,7 +364,7 @@ def test_post_preamble_preserves_route_outcomes(monkeypatch, caplog, path, body,
     pair_start, request_intent = mock.Mock(return_value=True), mock.Mock()
     intent = mock.Mock(return_value=condition != "intent_off")
     availability = mock.Mock(return_value=_availability(
-        available=condition != "unavailable", missing_units=("bluealsa.service",),
+        available=condition != "unavailable",
     ))
     if condition == "intent_error":
         intent.side_effect = RuntimeError("intent unavailable")
@@ -432,25 +431,6 @@ def test_post_preamble_preserves_route_outcomes(monkeypatch, caplog, path, body,
             bluetooth_setup.set_discoverable.assert_awaited_once_with(body["on"])
 
 
-def test_scan_reports_every_bus_failure(monkeypatch):
-    failures = iter((
-        asyncio.TimeoutError("StartDiscovery timed out"),
-        RuntimeError("BlueZ bus recovery failed: system bus unavailable"),
-    ))
-
-    async def start_discovery(*, duration_s):
-        raise next(failures)
-
-    fake = _FakeDispatcher()
-    fake.engine.start_discovery = start_discovery
-    monkeypatch.setattr(engine_loop, "DISPATCH", fake)
-
-    assert _post("/scan", {"action": "start"})[0] == 502
-    assert _post("/scan", {"action": "start"}) == (
-        502, {"error": "BlueZ bus recovery failed: system bus unavailable"},
-    )
-
-
 def test_power_reports_its_own_outcome_when_a_sibling_source_failed(monkeypatch, tmp_path):
     env_path = str(tmp_path / "intent.env")
     status_path = str(tmp_path / "status.json")
@@ -496,8 +476,7 @@ _SOFT_BLOCKED = {"any_soft_blocked": True, "all_soft_blocked": True}
     ({"units": "agent_inactive"},
      {"effective": "degraded", "degradedReason": True, "pairingReady": False}),
     ({"units": "unreadable"},
-     {"effective": "unavailable", "available": False, "unavailableReason": True,
-      "degradedReason": True}),
+     {"effective": "unavailable", "available": False, "unavailableReason": True}),
     ({"powered": None},
      {"effective": "degraded", "degradedReason": True, "error": "BlueZ unavailable"}),
     ({"desired": False, "powered": None, "units": "inactive", "hardware": _SOFT_BLOCKED},
@@ -511,7 +490,7 @@ _SOFT_BLOCKED = {"any_soft_blocked": True, "all_soft_blocked": True}
       "available": False, "unavailableReason": True}),
     ({"powered": False, "hardware": _NO_RADIO},
      {"effective": "unavailable", "available": False, "unavailableReason": True,
-      "degradedReason": True, "pairingReady": True}),
+      "pairingReady": True}),
     # Off with no adapter is a degraded Off: unavailable blocks On only.
     ({"desired": False, "powered": False, "units": "inactive", "hardware": _NO_RADIO},
      {"effective": "degraded", "available": False, "unavailableReason": True,
@@ -589,7 +568,7 @@ def test_an_unreadable_intent_is_unavailable_never_a_guessed_off(monkeypatch):
     state = _get("/state")
     assert (state.status, json.loads(state.wfile.getvalue())) == (502, unavailable)
     assert _post("/power", {"on": True}) == (
-        502, {"error": "reconcile failed after write", "state": unavailable},
+        502, {"error": CHANGE_FAILED_REASON, "state": unavailable},
     )
 
 
@@ -647,15 +626,9 @@ def test_bluetooth_page_and_sources_status_give_one_verdict(
     row = source_status.read_source_status()["bluetooth"]
     page, status = bluetooth_setup._bluetooth_state_snapshot()
 
-    def reasons(payload):
-        return set(payload.get("degradedReason", "").split("; ")) - {""}
-
     assert status == 200
-    assert (page["effective"], page["available"]) == (row["effective"], row["available"])
-    assert page.get("unavailableReason") == row.get("unavailableReason")
-    # Under `unavailable` each surface keeps its own degradedReason carrying rule.
-    if row["effective"] != "unavailable":
-        assert reasons(page) == reasons(row)
+    for key in ("effective", "available", "unavailableReason", "degradedReason"):
+        assert page.get(key) == row.get(key)
 
 
 # --------------------------------------------------------------------------

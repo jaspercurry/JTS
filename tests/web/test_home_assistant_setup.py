@@ -227,7 +227,7 @@ def wizard_server(tmp_path, monkeypatch):
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def http_error_303(self, req, fp, code, msg, headers):  # noqa: ARG002
+    def http_error_303(self, req, fp, code, msg, headers):
         raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
     http_error_301 = http_error_302 = http_error_307 = http_error_308 = http_error_303
 
@@ -330,8 +330,6 @@ def test_save_full_round_trip_writes_env_and_restarts(wizard_server):
     })
     assert status == 303
     assert "Connected to Home" in urllib.parse.unquote(loc)
-    # The connected page shows "Configuring…" while the daemon restarts.
-    assert "restarting=1" in loc
     saved = _read_env(state_path)
     assert saved[ha_setup.ENV_URL] == "http://homeassistant.local:8123"
     assert saved[ha_setup.ENV_TOKEN] == "eyJ0eXAi.test-token"
@@ -592,34 +590,6 @@ def test_verify_endpoint_lists_conversation_agents(wizard_server, monkeypatch):
         {"entity_id": "conversation.no_name", "name": "no_name"},
     ]
     assert unexpected == []
-
-
-def test_ready_endpoint_returns_yes_when_ha_reachable(wizard_server, monkeypatch):
-    """The connected page polls /ready during the restart after a save."""
-    monkeypatch.setattr(
-        ha_setup, "ready_sync",
-        lambda url, token, *, verify_ssl=True: {"ok": True},
-    )
-    base_url, _, _ = wizard_server
-    _post(f"{base_url}/save", {
-        "url": "homeassistant.local",
-        "token": "good-token",
-        "agent_id": "",
-    })
-    body = urllib.parse.urlencode({}).encode()
-    req = urllib.request.Request(f"{base_url}/ready", data=body, method="POST")
-    with urllib.request.urlopen(req) as r:
-        data = json.loads(r.read())
-    assert data == {"ok": True}
-
-
-def test_ready_endpoint_returns_no_when_unconfigured(wizard_server):
-    base_url, _, _ = wizard_server
-    body = urllib.parse.urlencode({}).encode()
-    req = urllib.request.Request(f"{base_url}/ready", data=body, method="POST")
-    with urllib.request.urlopen(req) as r:
-        data = json.loads(r.read())
-    assert data == {"ok": False}
 
 
 def test_state_connected_html_masks_token(wizard_server):

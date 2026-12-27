@@ -462,7 +462,6 @@ fn write_playback_period(
                     if errno == libc::EPIPE {
                         report.underruns += 1;
                     }
-                    report.recoveries += 1;
                     pcm.try_recover(e, true)
                         .context("recovering outputd chip-ref xrun")?;
                     recoveries += 1;

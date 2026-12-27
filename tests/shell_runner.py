@@ -26,7 +26,7 @@ def run_bash(
     ) as proc:
         try:
             out, err = proc.communicate(timeout=timeout)
-        except BaseException:  # noqa: BLE001 — interruptions must also reap children
+        except BaseException:  # interruptions must also reap children
             # The parent may already have exited while a child holds the pipes.
             try:
                 os.killpg(proc.pid, signal.SIGKILL)

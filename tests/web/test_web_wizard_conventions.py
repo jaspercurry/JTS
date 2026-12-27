@@ -171,7 +171,7 @@ class _WizardRequest:
         h.log_message = lambda *a, **k: None
         self._handler = h
 
-    def _record_status(self, status, *args, **kwargs):  # noqa: ANN001
+    def _record_status(self, status, *args, **kwargs):
         if self.status is not None:
             raise AssertionError(
                 f"handler responded twice: {self.status} then {int(status)} "
@@ -368,9 +368,7 @@ _CSRF_HEADERS = {
 _TABLED_WIZARD_FACTORIES = {
     "bluetooth_setup": lambda: bluetooth_setup._make_handler(),
     "chat_setup": chat_setup._make_handler,
-    "correction_setup": lambda: correction_setup._make_handler_class(
-        hostname="jts.local", idle_hold=nullcontext,
-    ),
+    "correction_setup": lambda: correction_setup._make_handler_class(idle_hold=nullcontext),
     "google_setup": _google_handler_cls,
     "home_assistant_setup": lambda: home_assistant_setup._make_handler(
         {"state_path": str(_SCRATCH / "ha.env")},
@@ -482,7 +480,6 @@ TABLED_GET_ROUTES = [
 # Read-only probes: the read guard protects them, not CSRF.
 _READ_GUARDED_POST_ROUTES = frozenset({
     ("home_assistant_setup", "/discover"),
-    ("home_assistant_setup", "/ready"),
     ("home_assistant_setup", "/verify"),
 })
 TABLED_POST_ROUTES = [
@@ -634,6 +631,19 @@ def test_page_access_log_drops_the_query_under_the_page_logger(make_handler, cap
     assert record.name.startswith("jasper.web.") and "_common" not in record.name
     assert "SECRET123" not in record.getMessage()
     assert "/callback" in record.getMessage()
+
+
+@pytest.mark.parametrize(("command", "code", "lines"), [
+    ("GET", 200, 0), ("GET", 404, 1), ("POST", 200, 1),
+])
+def test_page_access_log_skips_only_a_read_that_worked(command, code, lines, caplog):
+    handler_cls = web_main._make_host({})
+    h = handler_cls.__new__(handler_cls)
+    h.address_string = lambda: "127.0.0.1"
+    h.command, h.requestline = command, f"{command} /state HTTP/1.1"
+    with caplog.at_level(logging.INFO):
+        h.log_request(code)
+    assert len(caplog.records) == lines
 
 
 # Source-level tripwires for the wizards that have no route table.
@@ -923,8 +933,8 @@ _LOCAL_HTTP_HELPER_DEF_RE = re.compile(
         pytest.param(
             _SHARED_ESCAPE_MODULE,
             _LOCAL_ESCAPER_DEF_RE,
-            "the shared HTML escaper — import escapeHtml (or escapeAttr / the "
-            "escapeText alias) from /assets/shared/js/escape.js instead",
+            "the shared HTML escaper — import escapeHtml from "
+            "/assets/shared/js/escape.js instead",
             id="html_escaper",
         ),
         pytest.param(

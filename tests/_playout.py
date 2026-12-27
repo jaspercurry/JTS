@@ -18,7 +18,6 @@ from jasper.voice.tts_playout import TtsPlayout
 _DEFAULT_FLUSH_ACK = {
     "ok": True,
     "requests": 1,
-    "pending_frames": 2400,
     "events": [{"segment": 1, "kind": "assistant", "provider_item_id": None,
                 "queued_frames": 8400, "written_frames": 6000,
                 "drained_frames": 6000, "flushed_frames": 2400}],

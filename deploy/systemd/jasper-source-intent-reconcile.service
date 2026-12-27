@@ -23,8 +23,8 @@ ExecStart=/opt/jasper/.venv/bin/jasper-source-intent-reconcile --reason systemd
 RuntimeDirectory=jasper-source-intent
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
-# Above the worst case of all four sources. The broker waits 1118 s for the result.
-TimeoutStartSec=1108
+# Above the worst case of all four sources. The broker waits 1064 s for the result.
+TimeoutStartSec=1054
 # No Restart=: malformed intent or a hardware failure must park after one visible
 # pass. Boot, a deploy, a role change or the next household action tries again.
 

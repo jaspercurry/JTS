@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import math
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
@@ -38,6 +38,16 @@ class BriefRefused(ValueError):
     def __init__(self, field: str, detail: str, failed: Mapping[str, Any] | None = None) -> None:
         super().__init__(detail)
         self.field, self.detail, self.failed = field, detail, dict(failed or {})
+
+
+def brief_fields(raw: Any, valid: Iterable[str]) -> Mapping[str, Any]:
+    """A brief as typed, none read as an empty one: an object that holds ``valid`` fields only."""
+    raw, valid = {} if raw is None else raw, list(valid)
+    if not isinstance(raw, Mapping):
+        raise BriefRefused("brief", "a brief must be a JSON object", {"valid": valid})
+    if unknown := sorted(set(map(str, raw)) - set(valid)):
+        raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(unknown)}", {"valid": valid})
+    return raw
 
 
 class BlendPrescriptionRefused(ValueError):

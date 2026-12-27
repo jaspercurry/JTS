@@ -34,7 +34,6 @@ from jasper.voice.assistant_loudness import (
 )
 from ..identity.speaker_name import runtime_name as _speaker_runtime_name
 from jasper.tools.google_creds import registry_path as google_registry_path
-from jasper.tools.google_oauth import resolved_google_redirect_uri
 from ..identity.reader import resolve_hostname
 from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
@@ -295,7 +294,6 @@ def _parse_google_env() -> dict[str, Any]:
         # One OAuth client serves all household members; tokens stay per account.
         google_client_id=_env("GOOGLE_CLIENT_ID"),
         google_client_secret=_env("GOOGLE_CLIENT_SECRET"),
-        google_redirect_uri=resolved_google_redirect_uri(),
         google_accounts_path=google_registry_path(),
     )
 
@@ -431,7 +429,6 @@ class Config:
 
     google_client_id: str
     google_client_secret: str = field(repr=False)
-    google_redirect_uri: str
     google_accounts_path: str
 
     sounds_dir: str

@@ -16,9 +16,9 @@ Type=oneshot
 StateDirectory=jasper-grouping
 StateDirectoryMode=0755
 # Room for the longest pass: two starts of the source reconciler (drain a prior
-# activation, then converge the new role, 1113 s each), the first Snapcast
+# activation, then converge the new role, 1059 s each), the first Snapcast
 # install (420 s of apt), and the bounded unit actions between them.
-TimeoutStartSec=3296
+TimeoutStartSec=3188
 EnvironmentFile=-/etc/jasper/jasper.env
 # grouping.env is not an EnvironmentFile= here: a value that the management pages can
 # write would reach this root interpreter before it parses the file itself.

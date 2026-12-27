@@ -96,7 +96,7 @@ function renderDiagnostics(out, body) {
 
 export async function runDiagnostics(btn, out) {
   btn.disabled = true;
-  out.style.display = "block";
+  out.hidden = false;
   out.replaceChildren(h("span.muted", null, "Loading diagnostics snapshot…"));
   try {
     for (let attempt = 0; attempt < 12; attempt += 1) {

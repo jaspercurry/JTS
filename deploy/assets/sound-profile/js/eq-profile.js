@@ -31,9 +31,9 @@ function normalizeProfile(raw) {
     parametric_bands: (raw.parametric_bands || []).map(function(b) {
       return {
         enabled: b.enabled !== false,
-        type: b.type || b.biquad_type || 'Peaking',
-        freq_hz: Number(b.freq_hz || b.freq || 1000),
-        gain_db: Number(b.gain_db || b.gain || 0),
+        type: b.type || 'Peaking',
+        freq_hz: Number(b.freq_hz || 1000),
+        gain_db: Number(b.gain_db || 0),
         q: Number(b.q || 1)
       };
     }),
@@ -115,7 +115,7 @@ function responsePoints(profile) {
   profile = normalizeProfile(profile);
   if (!profile.enabled) return [];
   var all = curveSpecs(profile).concat(simpleSpecs(profile), advancedSpecs(profile));
-  return pointsFor(all, previewFreqs(), false);
+  return pointsFor(all, previewFreqs());
 }
 
 // The Simple gains of a PEQ profile: the nearest band by log-frequency.

@@ -27,7 +27,7 @@ from jasper.active_speaker.rear.audition import (
     AuditionRefused, REFUSE_LOAD, REFUSE_RESTORE, set_compare_state, start_web_audition_holder,
 )
 from jasper.platform.systemd import no_hold
-from jasper.platform.http_json import JsonAnswer, read_json_object
+from jasper.platform.http_json import JsonAnswer
 from jasper.platform.log_event import log_event
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.sound.profile import (
@@ -70,6 +70,7 @@ from .sound_profile_apply import (
     _apply_settings,
     _camilla,
     _carrier_refusal,
+    _failure_words,
     _live_draft_profile,
     _state_payload,
 )
@@ -115,8 +116,7 @@ _NOW_PLAYING = """  <section class="now-playing" id="now-playing" hidden>
       <span class="now-playing__label" id="live-label"></span>
     </div>
     <div class="graph-card">
-      <svg class="eq-graph" id="plot" viewBox="0 0 620 200" preserveAspectRatio="none"
-           role="img" aria-label="EQ response preview"></svg>
+      <svg class="eq-graph" id="plot" role="img" aria-label="EQ response preview"></svg>
     </div>
     <div class="sr-only" id="plot-summary" aria-live="polite"></div>
   </section>"""
@@ -170,14 +170,11 @@ def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
 
 
 def _page_mode(handler: WizardHandler) -> str:
-    """Which split page a request is for. `/sound/` itself answers as EQ."""
-    return next(
-        (mode for mode, path in _PAGE_PATHS.items() if path == handler.mount), "eq",
-    )
+    return next(mode for mode, path in _PAGE_PATHS.items() if path == handler.mount)
 
 
 def _error_body(exc: BaseException) -> dict[str, Any]:
-    body: dict[str, Any] = {"error": str(exc)}
+    body: dict[str, Any] = {"error": _failure_words(exc)}
     if (code := getattr(exc, "code", None)) is not None:
         body["code"] = code
     return body
@@ -251,7 +248,7 @@ def _run_post_route(handler: Any, route: RouteFn, path: str) -> JsonAnswer:
 def _write_profile(path: str, write: Coroutine[Any, Any, dict[str, Any]]) -> JsonAnswer:
     try:
         return asyncio.run(write)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         refusal = _carrier_refusal(e)
         if refusal is None:
             logger.exception("sound profile apply failed")
@@ -484,8 +481,6 @@ def _make_handler(
         get_routes = _GET_ROUTES
         post_routes = _POST_ROUTES
         post_run = _run_post_route
-
-        def _read_json(self) -> dict[str, Any]:
-            return read_json_object(self, max_bytes=MAX_JSON_BYTES)
+        max_json_bytes = MAX_JSON_BYTES
 
     return Handler

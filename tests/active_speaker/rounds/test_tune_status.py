@@ -384,6 +384,49 @@ def test_status_lists_the_banked_tunes_a_document_can_name(tmp_path, bank):
     assert listed[flipped.fingerprint]["alignment"] == {"polarity": POLARITY_INVERT, "delay_us": 250.0, "delay_role": "tweeter"}
 
 
+@pytest.mark.parametrize("trial", [False, True])
+def test_status_names_the_last_saved_tune_or_the_trial_banked_after_it(tmp_path, monkeypatch, bank, trial):
+    """The trial ranks below the older pair round, which alone the rear is designed on; no round bundle on disk
+    hides it."""
+    topology = _rear_topology()
+    monkeypatch.setattr(rounds_status, "load_output_topology", lambda: topology)
+    _save_starting_tune(monkeypatch, topology)
+    identity = {"layer_fingerprints": tune_base.declared_layer_fingerprints()}
+    tune_ = replace(_candidate(), analysis={"evidence": {"prescriptions": {}}})
+    _bank_packet(tmp_path / "campaigns" / "pair", identity, "rear/pair",
+                 sets=[{"takes": [{"selected": True, "cleared_layers": ["rear_calibration"]}]}])
+    if trial:
+        _bank_packet(tmp_path / "campaigns" / "trial", identity, "rear/express",
+                     sets=[{"candidate_id": name, "takes": [{"selected": True}]} for name in ("a", "b")])
+        os.utime(tmp_path / "campaigns" / "trial", (3, 3))
+    os.utime(tmp_path / "campaigns" / "pair", (1, 1))
+    os.utime(_publish(bank, tune_), (2, 2))
+
+    answer = rounds_status.speaker_status()
+
+    assert answer["stages"]["rear"]["round"] == "pair"
+    calls = [_local(one["call"]) for one in answer["next"]]
+    applies, measure = [["apply", tune_.fingerprint]], ["plan", "--program", "speaker"]
+    assert calls == [["facts", "--round", "pair"], *([] if trial else applies), measure,
+                     *([["view", "candidates", "--round", "trial"]] if trial else [])]
+
+
+@pytest.mark.parametrize("layers,after_apply_s,named", [((), 10, 1), (("speaker",), 10, 1), (("speaker",), -10, 0)],
+                         ids=["waits-with-no-base", "decided-layer", "older-than-the-apply"])
+def test_status_names_a_trial_once_until_an_apply(tmp_path, monkeypatch, layers, after_apply_s, named):
+    profile = _applied_anchor(layers=layers)
+    _write_profile(tmp_path, monkeypatch, profile)
+    directory = tmp_path / "campaigns" / "trial"
+    _bank_packet(directory, applied_identity(profile), "speaker/mark",
+                 sets=[{"candidate_id": name, "takes": [{"selected": True}]} for name in ("a", "b")])
+    banked_at = parse_utc_iso(profile["applied_at"]) + after_apply_s
+    os.utime(directory, (banked_at, banked_at))
+
+    calls = [_local(one["call"]) for one in rounds_status.speaker_status()["next"]]
+
+    assert calls.count(["view", "candidates", "--round", "trial"]) == named
+
+
 @pytest.mark.parametrize("hostname", ["jts.local", "jts3.local", "kitchen.local"])
 def test_every_printed_url_follows_the_configured_hostname(monkeypatch, hostname):
     """A hard-coded name sends its reader to another box."""
@@ -654,20 +697,27 @@ def test_rounds_lists_one_short_row_per_banked_round(tmp_path, monkeypatch, caps
 
 
 def _setup_words(entry: dict[str, Any]) -> list[str]:
-    """A setup call's words, after it runs through ``jts-tune``'s parser (a ``--help`` call exits 0) with a number
-    for each one the person measures."""
+    """A setup call's words, after it runs through ``jts-tune``'s parser with a number for each one the person
+    measures."""
     words = ["1" if word in ("<m>", "<mm>", "<degrees>") else word for word in _local(entry["call"])]
-    try:
-        tune.build_parser().parse_args(words)
-    except SystemExit as exc:
-        assert exc.code == 0 and words[-1] == "--help"
+    tune.build_parser().parse_args(words)
     return words[:3]
+
+
+def _flags(entry: dict[str, Any]) -> set[str]:
+    return {word for word in _local(entry["call"]) if word.startswith("--")}
+
+
+#: The surfaces an echo comes from: a gate counts only the declared ones.
+_SURFACE_FLAGS = {"--ceiling-height-m", "--side-wall-m", "--cabinet-back-wall-mm"}
+_PLACEMENT_FLAGS = {"--speaker-height-m", "--mic-height-m", "--distance-m"}
 
 
 @pytest.mark.parametrize("cabinet", [None, DeclaredGeometry(cabinet_depth_m=0.22)])
 def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_person_gives(
         tmp_path, monkeypatch, capsys, cabinet):
-    """The page declares the cabinet alone: a run still needs the heights and the distance."""
+    """The page declares the cabinet alone: a run still needs the heights and the distance, and the band is too good
+    without the walls."""
     _save_starting_tune(monkeypatch, mono_output_topology())
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
     if cabinet:
@@ -678,6 +728,8 @@ def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_pe
     assert answer["setup"] == {"mic": None, "geometry": "none"}
     assert [_setup_words(one) for one in answer["next"][:2]] == [["setup", "mic", "models"], ["setup", "geometry", "set"]]
     assert all(one["person"] for one in answer["next"][:2])
+    assert _flags(answer["next"][1]) == {*_PLACEMENT_FLAGS, *_SURFACE_FLAGS, "--toe-in-degrees",
+                                         *(() if cabinet else ("--cabinet-depth-mm",))}
     assert _local(answer["next"][2]["call"]) == STARTS["speaker"]
 
 
@@ -696,13 +748,23 @@ def test_only_a_speaker_known_to_be_active_is_asked_for_the_geometry(tmp_path, m
     assert [_local(one["call"])[:2] for one in answer["next"]] == [STARTS[program][:2], ["setup", "mic"]]
 
 
+def test_a_three_way_speaker_is_sent_to_no_setup_and_no_run(tmp_path, monkeypatch, capsys):
+    """No program can measure it yet."""
+    monkeypatch.setattr(rounds_status, "load_output_topology", lambda: mono_output_topology(mode="active_3_way"))
+    _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
+
+    _, answer = _tune([], capsys)
+
+    assert [_local(one["call"]) for one in answer["next"]] == [["status", "--rounds"]]
+
+
 _CABINET_FLAGS = {"--cabinet-width-mm", "--cabinet-height-mm", "--cabinet-depth-mm", "--toe-in-degrees"}
 
 
 @pytest.mark.parametrize("geometry, asked", [
     (_PLACED, set()),
-    (DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0), _CABINET_FLAGS),
-    (None, {"--speaker-height-m", "--mic-height-m", "--distance-m", *_CABINET_FLAGS}),
+    (DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0), {*_SURFACE_FLAGS, *_CABINET_FLAGS}),
+    (None, {*_PLACEMENT_FLAGS, *_SURFACE_FLAGS, *_CABINET_FLAGS}),
 ], ids=["all", "placement", "none"])
 def test_an_empty_rear_stage_asks_for_the_cabinet_before_its_recipe_and_the_mic_after(
         tmp_path, monkeypatch, capsys, geometry, asked):
@@ -719,7 +781,7 @@ def test_an_empty_rear_stage_asks_for_the_cabinet_before_its_recipe_and_the_mic_
 
     assert [_setup_words(one) for one in answer["next"]] == [
         *([["setup", "geometry", "set"]] if asked else []), ["fit", "rear", "--out"], ["setup", "mic", "models"]]
-    assert {word for word in _local(answer["next"][0]["call"]) if asked and word.startswith("--")} == asked
+    assert not asked or _flags(answer["next"][0]) == asked
 
 
 def test_with_both_declared_the_setup_key_is_small_and_next_is_the_run(capsys):
@@ -785,7 +847,7 @@ def test_status_quotes_the_last_three_notes_and_detail_the_last_twenty(tmp_path,
 def test_an_open_bundle_is_a_run_only_while_its_start_reads_as_recent(age_s, open_run, tmp_path, monkeypatch):
     """A start stamp that cannot be read is no open run, as a missing one is: status answers, it never raises."""
     monkeypatch.setenv(SESSIONS_DIR_ENV, str(tmp_path / "sessions"))
-    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions")
+    info = open_bundle(mono_output_topology(), sessions_dir=tmp_path / "sessions")
     assert info is not None
     path = Path(info["bundle_dir"]) / "info.json"
     stored = {key: value for key, value in json.loads(path.read_text()).items() if key != "started_at"}
@@ -796,17 +858,25 @@ def test_an_open_bundle_is_a_run_only_while_its_start_reads_as_recent(age_s, ope
     assert ("run" in rounds_status.speaker_status()) is open_run
 
 
-@pytest.mark.parametrize("bass_round, bass_applied, names_bass", [
-    ("r3", False, True), ("r2", False, False), (None, False, False), ("r3", True, False),
+@pytest.mark.parametrize("bass_round, bass_applied, trial, names_bass", [
+    ("r3", False, False, True), ("r2", False, False, False), (None, False, False, False), ("r3", True, False, False),
+    (None, False, True, False),
 ])
-def test_the_room_row_names_the_bass_stage_designed_on_its_round(bass_round, bass_applied, names_bass):
+def test_the_room_row_names_the_bass_stage_designed_on_its_round(tmp_path, bass_round, bass_applied, trial, names_bass):
+    """A trial is compared before anything is designed on it."""
     speaker = object.__new__(rounds_status._Speaker)
-    row = {"set_id": "s", "stale": False}
-    speaker.programs = ("speaker", "bass", "room")
+    row = {"set_id": "s", "stale": False, "banked_at": 0, "round_dir": str(tmp_path / "r3")}
+    speaker.programs, speaker.untuned = ("speaker", "bass", "room"), False
     speaker.rounds = {"room": {**row, "round_id": "r3"}, **({"bass": {**row, "round_id": bass_round}} if bass_round else {})}
     speaker.layers = {"speaker": True, "bass": bass_applied}
     speaker.action, speaker.base = {"program": "room", "reason_code": "layer_not_applied"}, {}
+    speaker.profile, speaker.tunes = None, []
+    (tmp_path / "r3").mkdir()
+    (tmp_path / "r3" / "packet.json").write_text(json.dumps({"sets": [
+        {"candidate_id": tune_id, "takes": [{"selected": True}]} for tune_id in ("a", "b" if trial else "a")]}))
 
-    facts = [call for call in speaker.next([], []) if "facts --round r3" in call["call"]]
+    first = [call for call in speaker.next([], []) if "--round r3" in call["call"]]
 
-    assert len(facts) == 1 and ("bass" in facts[0]["why"]) is names_bass
+    assert [_local(call["call"]) for call in first] == [
+        [*(["view", "candidates"] if trial else ["facts"]), "--round", "r3"]]
+    assert ("bass" in first[0]["why"]) is names_bass

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from jasper.voice.audio_buffer import AudioBuffer, InputFrame
-from jasper.aec.dsp_numpy import resample_poly
+from jasper.aec.dsp_numpy import StreamResampler
 from jasper.voice.mic_presence import read_mic_presence
 from jasper.aec import wake_ports
 
@@ -180,14 +180,15 @@ class MicCapture:
         self._device = device
         self._capture_rate = capture_rate
         self._capture_channels = capture_channels
-        self._decimation = capture_rate // self.OUTPUT_RATE
-        self._capture_block = self.OUTPUT_FRAME_SAMPLES * self._decimation
+        decimation = capture_rate // self.OUTPUT_RATE
+        self._resampler = StreamResampler(1, decimation) if decimation > 1 else None
+        self._capture_block = self.OUTPUT_FRAME_SAMPLES * decimation
         # _CaptureQueue binds a running loop; construction must stay callable
         # from sync code.
         self._queue: _CaptureQueue | None = None
         self._stream: sd.InputStream | None = None
 
-    def _callback(self, indata, frames, time_info, status):  # noqa: ARG002
+    def _callback(self, indata, frames, time_info, status):
         if status:
             logger.debug("mic status: %s", status)
         if self._queue is None:
@@ -196,13 +197,12 @@ class MicCapture:
         # Take channel 0 (mono). UMIK-2 et al. expose stereo, but the L
         # capsule is what we want for voice; R is silent or duplicate.
         ch0 = indata[:, 0]
-        if self._decimation == 1:
+        if self._resampler is None:
             chunk = ch0.astype(np.int16, copy=True)
         else:
             # Polyphase, not stride decimation, which would alias voice content
             # above 8 kHz back into the audible band.
-            resampled = resample_poly(ch0, up=1, down=self._decimation)
-            chunk = np.clip(resampled, -32768, 32767).astype(np.int16)
+            chunk = np.clip(self._resampler(ch0), -32768, 32767).astype(np.int16)
         self._queue.put_nowait(chunk, captured_at, discontinuity=bool(status))
 
     @property
@@ -227,7 +227,7 @@ class MicCapture:
                 callback=self._callback,
             )
             self._stream.start()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if self._stream is not None:
                 with suppress(Exception):
                     self._stream.close()
@@ -241,7 +241,7 @@ class MicCapture:
         if stream is not None:
             try:
                 stream.stop()
-            except BaseException:  # noqa: BLE001
+            except BaseException:
                 with suppress(Exception):
                     stream.close()
                 raise
@@ -287,7 +287,7 @@ class UdpMicCapture:
                 lambda: _UdpMicProtocol(queue),
                 local_addr=(self._host, self._port),
             )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.error(
                 "UdpMicCapture bind failed: host=%s port=%d exc=%s: %s",
                 self._host, self._port, type(e).__name__, e,

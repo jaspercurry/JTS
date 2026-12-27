@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping
 
+from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES
 from jasper.active_speaker.declaration.driver_protection import (
     driver_low_limit_plausibility_band_hz, driver_protection_profile,
 )
@@ -113,7 +114,7 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
     # Fenced because a chat UI's copy button copies the code block's contents, not the prose around it.
     target_count = len(request.get("targets", []))
     entries = "entry" if target_count == 1 else "entries"
-    # The example's numbers are legal for THIS request's drivers and mutually nested.
+    # The example's numbers are legal for THIS request's drivers.
     hp = int(_prompt_example_highpass_hz(request))
     hard_low = hp - 500
     sweep_durations = ", ".join(f"{role} {seconds:g} s" for role, seconds in DRIVER_SWEEP_DURATIONS_S.items())
@@ -156,8 +157,7 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             "required_protection_filters: send this ONLY for a mid, which needs a low-pass. A high-pass requirement is DERIVED from recommended_highpass_hz and must not be sent. cutoff_hz and minimum_slope_db_per_octave are both numbers, never null.",
             'A mid therefore adds exactly one entry, in this shape: "required_protection_filters": [{"kind":"lowpass","cutoff_hz":3000,"minimum_slope_db_per_octave":24,"family_or_equivalent":"equivalent_or_steeper"}]. No other role sends this key.',
             "hard_excitation_band_hz: the published usable range when there is one, otherwise the range typical for that type, tightened at both ends. Its LOWER edge is derived from recommended_highpass_hz, so what matters here is the upper edge.",
-            "measurement_band_hz is the driver's published frequency-response range — for example a compression driver rated 1.0-18.0 kHz sends [1000, 18000]. Send the published range even when it extends below the minimum crossover; this build clamps the analysis window up into the allowed band itself.",
-            "Nest the bands: the measurement band sits inside the hard excitation band. A reply that does not nest is refused.",
+            "measurement_band_hz is the driver's published frequency-response range — for example a compression driver rated 1.0-18.0 kHz sends [1000, 18000]. Send the published range even when it reaches outside hard_excitation_band_hz; this build clamps the analysis window into the allowed band itself.",
             f"level_duration_limits: measurement-protocol discipline, not datasheet facts. Send max_sweep_duration_s at the role's protocol ceiling ({sweep_durations}; other roles {DEFAULT_DRIVER_SWEEP_DURATION_S:g} s) unless a datasheet says stricter.",
             "max_effective_peak_dbfs is the one key in that object that IS a datasheet fact, so send it ONLY when the manufacturer publishes a level limit for this driver — a maximum input level, or a power rating stated as a limit you can convert. Omit the key entirely when they publish none; that is the ordinary answer and it is not a gap to record in notes. Never estimate it, and never send a protocol default in its place: this build chooses the measurement level from the driver's declared sensitivity against its low-frequency sibling's own limit, and a made-up number here would override that with a guess.",
             "",
@@ -179,7 +179,7 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             f'    "hard_excitation_band_hz": [{hard_low}, 20000],',
             f'    "measurement_band_hz": [{hp - 1000}, 18000],',
             f'    "level_duration_limits": {{"max_sweep_duration_s":{example_duration:g}}},',
-            '    "driver_class": "compression_horn|soft_dome|metal_dome|beryllium_diamond_dome|ribbon_amt|unknown",',
+            f'    "driver_class": "{"|".join(DRIVER_CLASSES)}",',
             '    "radiating_diameter_mm": 25,',
             '    "notes": "estimated keys, missing facts, source conflicts",',
             '    "sources": ["https://..."]',

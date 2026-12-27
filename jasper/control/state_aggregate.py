@@ -271,7 +271,7 @@ def ha_status(snapshot: Callable[[], dict[str, Any]]) -> dict:
     so a save shows without restarting jasper-control."""
     try:
         return snapshot()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("home assistant state snapshot failed")
         return ha_status_cache.failed_status()
 

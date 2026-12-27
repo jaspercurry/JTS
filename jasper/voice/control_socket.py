@@ -76,7 +76,7 @@ async def serve(
                 result = {"result": "UNKNOWN", "command": cmd}
             writer.write((json.dumps(result) + "\n").encode("utf-8"))
             await writer.drain()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.exception("voice control socket handler failed: %s", e)
             try:
                 writer.write(b'{"result":"ERROR"}\n')

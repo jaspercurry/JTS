@@ -63,12 +63,6 @@ pub const DEFAULT_DAC_CONTENT_RING_PATH: &str = "/dev/shm/jts-ring/dac-content.r
 /// Depth of that ring: the slot ceiling, 16 x 128 frames = 43 ms at 48 kHz.
 pub const DAC_CONTENT_RING_SLOTS: u32 = 16;
 
-/// Learned assistant loudness for the bonded-member mix. A separate file from fan-in's,
-/// so a box that flips between solo and bonded never mixes the offsets learned before
-/// and after the DSP.
-pub const ASSISTANT_REFERENCE_PATH: &str =
-    "/var/lib/jasper/outputd_assistant_volume_reference.json";
-
 /// The wire of the central content ring, which CamillaDSP writes and outputd
 /// reads. The same `S32_LE` as `jasper.fanin.coupling.RING_WIRE_FORMAT_WIDE`; the
 /// ring's attach refuses a writer at any other width. See ADR-0518.

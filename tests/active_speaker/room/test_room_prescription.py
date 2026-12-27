@@ -378,7 +378,7 @@ def _bank_room_round(tmp_path: Path, *, split: int | None = None) -> Path:
     write_manifest(source, program="room", groups=[
         manifest_set(members, set_id=None if split is None else f"set-{number}", cleared_layers=IN_ROOM_CLEARED)
         for number, members in enumerate([rows] if split is None else [rows[:split], rows[split:]])])
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     return bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping).path
 
 

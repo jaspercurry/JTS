@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TypedDict, cast
 
@@ -25,15 +25,12 @@ from jasper.active_speaker.graph.emit.flat import (
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
 from jasper.active_speaker.tune.bank import CandidateBankRefusal
 from jasper.fanin.coupling import capture_half
-from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.sound.profile import build_sound_filter_slots
 
 if TYPE_CHECKING:
     from jasper.active_speaker.tune.review import AppliedTune
 
 logger = logging.getLogger(__name__)
-
-_SOUND_SOURCE_LINE = "# Source: jasper.sound.camilla_yaml.emit_sound_config"
 
 
 class EmitSoundConfigKwargs(TypedDict, total=False):
@@ -81,8 +78,7 @@ class CarrierCannotHostEq(RuntimeError):
 
 @dataclass(frozen=True)
 class ReemitResult:
-    """``yaml`` is the emitted config text (the durable path also writes it to
-    ``out_path``); ``room_peq_count`` is how many room PEQs it carries."""
+    """``yaml`` is the emitted config text; ``room_peq_count`` is how many room PEQs it carries."""
 
     yaml: str
     room_peq_count: int
@@ -192,11 +188,9 @@ class _StereoHostCarrier:
         self,
         profile,
         *,
-        out_path: str | Path | None = None,
         profile_id: str | None = None,
         output_trim_db: float = 0.0,
         member_kwargs: dict | None = None,
-        room_peqs: list | None = None,
         fanin_coupling_capture_kwargs: dict | None = None,
     ) -> ReemitResult:
         member_kwargs = self.prepare_eq(member_kwargs=member_kwargs)
@@ -209,12 +203,11 @@ class _StereoHostCarrier:
             fanin_coupling_capture_kwargs,
             member_kwargs=member_kwargs,
         )
-        room_peqs = self._compute_room_peqs() if room_peqs is None else list(room_peqs)
+        room_peqs = self._compute_room_peqs()
         plan = self._channel_plan_for(emit_kwargs)
         yaml = emit_sound_config(
             profile,
             room_peqs=room_peqs,
-            out_path=out_path,
             profile_id=profile_id,
             output_trim_db=output_trim_db,
             muted_outputs=plan.muted_outputs,
@@ -273,34 +266,19 @@ class _ProgramBakeCarrier(_SoundOrCorrectionCarrier):
             "reconciled or ungrouped.",
         )
 
-    def reemit(
-        self,
-        profile,
-        *,
-        out_path: str | Path | None = None,
-        profile_id: str | None = None,
-        output_trim_db: float = 0.0,
-        member_kwargs: dict | None = None,
-        room_peqs: list | None = None,
-        fanin_coupling_capture_kwargs: dict | None = None,
-    ) -> ReemitResult:
-        result = super().reemit(
-            profile,
-            room_peqs=room_peqs,
-            profile_id=profile_id,
-            output_trim_db=output_trim_db,
-            member_kwargs=member_kwargs,
-            fanin_coupling_capture_kwargs=fanin_coupling_capture_kwargs,
-        )
-        yaml = _restamp_program_bake_source(result.yaml)
-        if out_path is not None:
-            out_path = Path(out_path)
-            if not out_path.parent.exists():
-                raise FileNotFoundError(
-                    f"parent directory does not exist: {out_path.parent}"
-                )
-            atomic_write_text(out_path, yaml, mode=CONFIG_FILE_MODE)
-        return ReemitResult(yaml=yaml, room_peq_count=result.room_peq_count)
+    def reemit(self, profile, **kwargs) -> ReemitResult:
+        from jasper.active_speaker.graph.emit.program_bake import mark_program_bake  # lazy: import cost
+
+        result = super().reemit(profile, **kwargs)
+        try:
+            return replace(result, yaml=mark_program_bake(result.yaml))
+        except ValueError as exc:
+            raise CarrierCannotHostEq(
+                "program_bake_source_marker_missing",
+                "JTS rebuilt the active-leader program bake, but could not preserve "
+                "its source marker. The graph was not loaded; your driver protection "
+                "is unchanged.",
+            ) from exc
 
 
 class _ActiveGraphCarrier:
@@ -339,21 +317,15 @@ class _ActiveGraphCarrier:
         self,
         profile,
         *,
-        out_path: str | Path | None = None,
         profile_id: str | None = None,
         output_trim_db: float = 0.0,
         member_kwargs: dict | None = None,
-        room_peqs: list | None = None,
         fanin_coupling_capture_kwargs: dict | None = None,
         tune: AppliedTune | None = None,
     ) -> ReemitResult:
         tune = self.prepare_eq(member_kwargs=member_kwargs, tune=tune)
-        del fanin_coupling_capture_kwargs, room_peqs
-        result = _compile_active_baseline_with_eq(profile, output_trim_db=output_trim_db, tune=tune)
-        if out_path is not None:
-            target = self.destination(result, Path(out_path).parent)
-            atomic_write_text(target, result.yaml, mode=CONFIG_FILE_MODE)
-        return result
+        del fanin_coupling_capture_kwargs
+        return _compile_active_baseline_with_eq(profile, output_trim_db=output_trim_db, tune=tune)
 
     def destination(self, result: ReemitResult, config_dir: str | Path) -> Path:
         return baseline_candidate_config_path(
@@ -447,22 +419,6 @@ def _classify_loaded_config(current_path: str | Path) -> dict | None:
     except OSError:
         return None
     return classify_camilla_config_text(text)
-
-
-def _restamp_program_bake_source(yaml: str) -> str:
-    from jasper.active_speaker.graph.emit.program_bake import ACTIVE_PROGRAM_BAKE_SOURCE  # lazy: import cost
-
-    program_source_line = f"# Source: {ACTIVE_PROGRAM_BAKE_SOURCE}"
-    if program_source_line in yaml:
-        return yaml
-    if _SOUND_SOURCE_LINE not in yaml:
-        raise CarrierCannotHostEq(
-            "program_bake_source_marker_missing",
-            "JTS rebuilt the active-leader program bake, but could not preserve "
-            "its source marker. The graph was not loaded; your driver protection "
-            "is unchanged.",
-        )
-    return yaml.replace(_SOUND_SOURCE_LINE, program_source_line, 1)
 
 
 def carrier_for_loaded_config(current_path, *, config_dir):

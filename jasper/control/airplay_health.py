@@ -371,7 +371,7 @@ class AirPlayHealthSampler:
         """Wireless link rates; an all-None block on any probe error."""
         try:
             counters = self._link_probe()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("link probe failed", exc_info=True)
             counters = None
         if not isinstance(counters, dict):
@@ -452,7 +452,7 @@ class AirPlayHealthSampler:
         and return those events."""
         try:
             entries = self._journal_reader((unit,), since, now)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("journal scan failed", exc_info=True)
             entries = []
         events = []

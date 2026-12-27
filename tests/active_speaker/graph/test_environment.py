@@ -12,6 +12,7 @@ import pytest
 from jasper.active_speaker.graph.emit.program import emit_active_speaker_program_config
 from jasper.active_speaker.declaration.crossover_section import sections_by_role
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.active_speaker.graph.output_contract import ACTIVE_BASELINE_SOURCE
 from jasper.active_speaker.graph.proof.loaded_graph import (
     classify_camilla_config_text,
     parse_aplay_playback_devices,
@@ -103,6 +104,7 @@ def test_classify_camilla_config_text_distinguishes_active_outputd_and_custom() 
     active = classify_camilla_config_text(_active_config_text())
     outputd = classify_camilla_config_text(_outputd_config_text())
     assert active["classification"] == "active_startup_candidate"
+    assert active["source"] == ACTIVE_BASELINE_SOURCE
     assert active["active_split"]["mixer_output_channels"] == 4
     assert outputd["classification"] == "jts_outputd_stereo"
     for device in ("hw:SomeDAC,0", RETIRED_ALOOP_PLAYBACK_DEVICE):

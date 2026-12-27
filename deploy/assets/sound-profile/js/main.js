@@ -290,6 +290,7 @@ function bindPage() {
   ['off', 'saved', 'draft'].forEach(function(v) {
     el('tab-' + v).addEventListener('click', function() { if (eqEditor.view !== v) setView(v); });
   });
+  window.addEventListener('resize', renderLiveGraph);
   window.addEventListener('pagehide', function() {
     // A Draft is live in CamillaDSP but persisted nowhere, so leaving the page would keep it
     // audible with no surface that shows it. Never gated on the page really going away:

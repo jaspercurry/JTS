@@ -4,9 +4,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# State directory, secret compartments and the voice-provider manifest, for
-# deploy/install.sh. Only the installer sources this. The functions need ENV_DIR,
-# STATE_DIR and INSTALL_DIR, and `set -euo pipefail`, from the sourcing shell.
+# State directory and secret compartments, for deploy/install.sh. Only the installer
+# sources this. The functions need its path variables and `set -euo pipefail` from the
+# sourcing shell.
 
 ensure_state_dir() {
     # `install -d -m` re-chmods an EXISTING directory: a 0770 dir would go to 0750
@@ -29,22 +29,24 @@ ensure_state_dir() {
 # An ALLOWLIST, not a recursive chmod: that would also open the single-writer files in
 # STATE_DIR to the group.
 heal_shared_state_modes() {
-    local group_line jasper_gid base sidecar
-    group_line="$(getent group jasper 2>/dev/null || true)"
-    [[ -n "${group_line}" ]] || return 0
-    jasper_gid="$(printf '%s\n' "${group_line}" | awk -F: 'NR == 1 { print $3 }')"
+    local jasper_gid base sidecar
+    jasper_gid="$(getent group jasper | cut -d: -f3 || true)"
     if [[ ! "${jasper_gid}" =~ ^[0-9]+$ ]]; then
         echo "  ERROR: could not resolve numeric jasper group id for shared-state heal" >&2
         return 1
     fi
 
-    # These paths are below a group-writable directory, so a root deploy must not use a
-    # chgrp or chmod that follows a path: a group member could put a symlink there
+    # Most of these paths are below a group-writable directory, so a root deploy must not
+    # use a chgrp or chmod that follows a path: a group member could put a symlink there
     # between the check and the change. O_NOFOLLOW + fstat pins the inode first; an
     # unexpected type aborts the install.
     #
     # Spec kinds: `f` regular file, `d` directory.
     local -a heal_specs=()
+    # The graphs of CamillaDSP: jasper-web and jasper-control read them.
+    for base in "${CAMILLA_CONFIGS_DIR}"/*.yml; do
+        heal_specs+=("f:0640:${base}")
+    done
     for base in \
         "${STATE_DIR}/usage.db" \
         "${STATE_DIR}/timers.db" \
@@ -65,8 +67,17 @@ heal_shared_state_modes() {
         "f:0660:${STATE_DIR}/.source_intent.env.lock"
         "f:0660:${STATE_DIR}/source_intent.env.request.lock"
         "f:0660:${STATE_DIR}/source_intent.env.reconcile.lock"
+        "f:0660:${STATE_DIR}/.wake_model.env.lock"
         "d:0770:${STATE_DIR}/wake-events"
-        # jasper-control reads it as group `jasper` for /state.
+        # jasper-control reads these from disk as group `jasper`: it is not restarted when
+        # a page saves, so systemd's EnvironmentFile= gives it old values.
+        "f:0640:${ENV_DIR}/jasper.env"
+        "f:0640:${STATE_DIR}/voice_provider.env"
+        "f:0640:${STATE_DIR}/household_secret"
+        "f:0640:${STATE_DIR}/sound_profile.json"
+        "f:0640:${STATE_DIR}/sound_settings.json"
+        "f:0640:${STATE_DIR}/transit.env"
+        "f:0640:${STATE_DIR}/weather.env"
         "f:0640:${STATE_DIR}/active_speaker_baseline_profile.json"
         # Shared by the measurement daemon and the /sound/ commissioning pages.
         # install_camilladsp() creates them; this repairs a box where a UMask=0077
@@ -74,9 +85,6 @@ heal_shared_state_modes() {
         "d:2770:${STATE_DIR}/active_speaker"
         "d:2770:${STATE_DIR}/active_speaker/campaigns"
         "d:2770:${STATE_DIR}/active_speaker/sessions"
-        "d:2770:${STATE_DIR}/active_speaker_captures"
-        "d:2770:${STATE_DIR}/active_speaker_sweeps"
-        "d:2770:${STATE_DIR}/active_speaker_stimuli"
     )
     /usr/bin/python3 - "${jasper_gid}" "${heal_specs[@]}" <<'PY'
 import os
@@ -125,11 +133,7 @@ PY
 # and jasper-web only. A SIBLING of STATE_DIR: that is jasper-voice's StateDirectory, and
 # its recursive chown would give these files to group `jasper`, so to each daemon.
 ensure_secrets_dir() {
-    getent group jasper-secrets >/dev/null 2>&1 || return 0
-    if [[ -f "${REPO_DIR}/deploy/tmpfiles/jts-secrets.conf" ]]; then
-        install -m 0644 "${REPO_DIR}/deploy/tmpfiles/jts-secrets.conf" \
-            /etc/tmpfiles.d/ 2>/dev/null || true
-    fi
+    install -m 0644 "${REPO_DIR}/deploy/tmpfiles/jts-secrets.conf" /etc/tmpfiles.d/
     # setgid: new files inherit group jasper-secrets.
     install -d -m 2770 -g jasper-secrets "${SECRETS_DIR}"
 }
@@ -137,99 +141,26 @@ ensure_secrets_dir() {
 # The Home Assistant token and the Spotify credentials and token cache, for jasper-voice,
 # jasper-control, jasper-mux and jasper-web. A sibling of STATE_DIR for the reason above.
 ensure_intsecrets_dir() {
-    getent group jasper-intsecrets >/dev/null 2>&1 || return 0
-    if [[ -f "${REPO_DIR}/deploy/tmpfiles/jts-intsecrets.conf" ]]; then
-        install -m 0644 "${REPO_DIR}/deploy/tmpfiles/jts-intsecrets.conf" \
-            /etc/tmpfiles.d/ 2>/dev/null || true
-    fi
+    install -m 0644 "${REPO_DIR}/deploy/tmpfiles/jts-intsecrets.conf" /etc/tmpfiles.d/
     # setgid: a refreshed OAuth token file inherits group jasper-intsecrets.
     install -d -m 2770 -g jasper-intsecrets "${INTSECRETS_DIR}"
 }
 
 # Repairs drift: a manual `chmod o+r` or a restored backup would otherwise stay open. The
-# doctor's check_jasper_secrets_compartment fails on such a file.
+# tmpfiles spec holds the mode of each file: a group member can put a symlink into these
+# folders, and systemd-tmpfiles follows none. `chown -R` changes the link, not its target.
 reassert_secrets_compartment_perms() {
-    getent group jasper-secrets >/dev/null 2>&1 || return 0
     ensure_secrets_dir
-
-    local new_google="${SECRETS_DIR}/google"
-    local new_creds="${SECRETS_DIR}/google_credentials.env"
-    local stash="${SECRETS_DIR}/wifi_guardian.env"
-
-    # setgid works on NEW files only, so the chown repairs what is already there.
-    install -d -m 2770 -g jasper-secrets "${new_google}" "${new_google}/tokens"
     chown -R root:jasper-secrets "${SECRETS_DIR}" 2>/dev/null || true
-    chmod 0640 "${new_creds}" 2>/dev/null || true
-    chmod 0640 "${new_google}/accounts.json" 2>/dev/null || true
-    find "${new_google}/tokens" -type f -name '*.json' \
-        -exec chmod 0640 {} + 2>/dev/null || true
-    # Holds the Wi-Fi password: 0600 and owned by its writer, the /wifi/ page (jasper-web),
-    # so that jasper-voice, the other group member, cannot read it.
-    if [[ -f "${stash}" && ! -L "${stash}" ]]; then
-        chmod 0600 "${stash}" 2>/dev/null || true
-        chown -h jasper-web "${stash}" 2>/dev/null || true
-    fi
-
+    systemd-tmpfiles --create /etc/tmpfiles.d/jts-secrets.conf
     migrate_voice_keys_split
     migrate_google_routes_key
-
-    # migrate_voice_keys_split sets the mode only when it WRITES the file.
-    if [[ -f "${SECRETS_DIR}/voice_keys.env" ]]; then
-        chmod 0640 "${SECRETS_DIR}/voice_keys.env" 2>/dev/null || true
-    fi
-    if [[ -f "${SECRETS_DIR}/google_routes.env" ]]; then
-        chmod 0640 "${SECRETS_DIR}/google_routes.env" 2>/dev/null || true
-    fi
-
-    # Also shows a syntax error in the tmpfiles spec early.
-    systemd-tmpfiles --create --prefix="${SECRETS_DIR}" 2>/dev/null || true
 }
 
-# Drift repair, as above. The Spotify caches are read-write for all four users: each can
-# refresh and save a token.
 reassert_intsecrets_compartment_perms() {
-    getent group jasper-intsecrets >/dev/null 2>&1 || return 0
     ensure_intsecrets_dir
-
-    local new_ha="${INTSECRETS_DIR}/home_assistant.env"
-    local new_spotify_creds="${INTSECRETS_DIR}/spotify_credentials.env"
-    local new_spotify="${INTSECRETS_DIR}/spotify"
-
-    # setgid works on NEW files only, so the chown repairs what is already there.
-    install -d -m 2770 -g jasper-intsecrets \
-        "${new_spotify}" "${new_spotify}/caches"
     chown -R root:jasper-intsecrets "${INTSECRETS_DIR}" 2>/dev/null || true
-    chmod 0640 "${new_ha}" 2>/dev/null || true
-    chmod 0640 "${new_spotify_creds}" 2>/dev/null || true
-    chmod 0640 "${new_spotify}/accounts.json" 2>/dev/null || true
-    find "${new_spotify}/caches" -type f -name '*.json' \
-        -exec chmod 0640 {} + 2>/dev/null || true
-
-    # Also shows a syntax error in the tmpfiles spec early.
-    systemd-tmpfiles --create --prefix="${INTSECRETS_DIR}" 2>/dev/null || true
-}
-
-render_voice_provider_ids_manifest() {
-    local provider_ids_file="${STATE_DIR}/voice_provider_ids"
-    local python_bin="${JASPER_INSTALL_PYTHON:-${INSTALL_DIR}/.venv/bin/python}"
-    local tmp
-
-    ensure_state_dir
-    tmp="$(mktemp "${STATE_DIR}/.voice_provider_ids.XXXXXX")"
-    if ! "${python_bin}" - <<'PY' > "${tmp}"
-from jasper.voice.catalog import provider_ids_manifest_text
-
-print(provider_ids_manifest_text(), end="")
-PY
-    then
-        rm -f "${tmp}" "${provider_ids_file}"
-        echo "  warning: could not generate ${provider_ids_file}"
-        echo "  jasper-voice will remain parked until a successful install regenerates it"
-        return 0
-    fi
-    chmod 0644 "${tmp}"
-    mv "${tmp}" "${provider_ids_file}"
-    echo "  voice provider id manifest: ${provider_ids_file}"
+    systemd-tmpfiles --create /etc/tmpfiles.d/jts-intsecrets.conf
 }
 
 # An operator can still put a key into jasper.env; the setup pages own the compartments.
@@ -239,7 +170,6 @@ PY
 _migrate_secret_keys() {
     local keys_env="$1" jasper_env="${ENV_DIR}/jasper.env"
     shift
-    getent group jasper-secrets >/dev/null 2>&1 || return 0
     ensure_secrets_dir
     local key val moved=0
     for key in "$@"; do
@@ -268,63 +198,10 @@ migrate_voice_keys_split() {
 
 migrate_google_routes_key() {
     _migrate_secret_keys "${SECRETS_DIR}/google_routes.env" GOOGLE_ROUTES_API_KEY
-    if [[ -f "${SECRETS_DIR}/google_routes.env" ]]; then
-        chmod 0640 "${SECRETS_DIR}/google_routes.env"
-    fi
 }
 
 # Never fails the install: the speaker works without either result.
 adopt_active_wifi() {
     "${INSTALL_DIR}/.venv/bin/python" -m jasper.net.wifi \
         || echo "  WARN: could not harden or stash the active Wi-Fi profile" >&2
-}
-
-# So that jasper-control, which is not root, can read these from disk: it is not restarted
-# when a page saves, so systemd's EnvironmentFile= gives it old values. The pages write
-# 0640 themselves; this repairs a file from an old build or a backup. The owner stays:
-# readers use the GROUP.
-widen_control_secret_env_modes() {
-    getent group jasper >/dev/null 2>&1 || return 0
-
-    # The daemons must be able to pass through the directory; each file has its own mode.
-    local jasper_env="${ENV_DIR}/jasper.env"
-    if [[ -d "${ENV_DIR}" ]]; then
-        chmod 0755 "${ENV_DIR}" 2>/dev/null || true
-    fi
-    if [[ -f "${jasper_env}" ]]; then
-        if ! chgrp jasper "${jasper_env}" 2>/dev/null; then
-            echo "  ERROR: failed to chgrp ${jasper_env} to jasper" >&2
-            return 1
-        fi
-        if ! chmod 0640 "${jasper_env}" 2>/dev/null; then
-            echo "  ERROR: failed to chmod ${jasper_env} to 0640" >&2
-            return 1
-        fi
-    fi
-
-    # Under /var/lib/jasper the group is already right; only the read BIT is missing.
-    # transit.env holds a secret, the BusTime API key. household_secret is not
-    # overwritten when it exists, so only this repairs its mode.
-    #
-    # NOT here: the Wi-Fi stash. jasper-control does not need the Wi-Fi password, so the
-    # file stays 0600.
-    #
-    # Lock entries: chmod, never unlink, because a live holder may hold the flock.
-    local entry f m path
-    for entry in voice_provider.env:0640 \
-                 household_secret:0640 sound_profile.json:0640 \
-                 sound_settings.json:0640 transit.env:0640 weather.env:0640 \
-                 .wake_model.env.lock:0660; do
-        f="${entry%%:*}"
-        m="${entry##*:}"
-        path="${STATE_DIR}/${f}"
-        if [[ -L "${path}" ]]; then
-            echo "  widen_control_secret_env_modes: skipping symlink ${path}"
-            continue
-        fi
-        if [[ -f "${path}" ]]; then
-            chmod "${m}" "${path}" 2>/dev/null || true
-        fi
-    done
-    echo "  widen_control_secret_env_modes: config jasper-control reads has its mode (0640, locks 0660)"
 }

@@ -573,7 +573,7 @@ def run_commissioning(
             f"lags={evidence['lags']}, suppression={evidence['beam_suppression_db']} dB"
         )
         return artifact
-    except BaseException as exc:  # noqa: BLE001
+    except BaseException as exc:
         primary = exc
         log_event(
             logger, "chip_aec_commission.failed", reason=str(exc), level=logging.ERROR
@@ -584,7 +584,7 @@ def run_commissioning(
         marker_path.unlink(missing_ok=True)
         try:
             runtime.reconcile()
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             if primary is not None:
                 primary.add_note(f"reconcile cleanup also failed: {exc}")
             else:
@@ -644,7 +644,7 @@ class SystemIO:
         original = read_main_volume_db()
         try:
             self.set_volume(MEASUREMENT_VOLUME_DB)
-        except BaseException:  # noqa: BLE001 - restore household volume on interrupt
+        except BaseException:  # restore household volume on interrupt
             declare_main_volume_db(original)
             raise
         return original
@@ -700,7 +700,7 @@ class SystemIO:
                 raise CommissioningError("XVF identity changed across reset")
             chip_init.write_required(dev, "SHF_BYPASS", [1])
             chip_init.set_uac_unity(hardware.card)
-        except BaseException:  # noqa: BLE001 - never leak a rejected USB handle
+        except BaseException:  # never leak a rejected USB handle
             dev.close()
             raise
         return dev

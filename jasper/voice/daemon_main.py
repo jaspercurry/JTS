@@ -97,7 +97,7 @@ from .wake_loop import (
 from ._tasks import cancel_tracked_tasks, track_task
 from .content_activity import ContentActivityTracker
 from .push_to_talk import ManualMicRuntime
-from .wake_detect import CAPTURE_RING_FRAMES, LegRuntime, configured_wake_legs
+from .wake_detect import CAPTURE_RING_FRAMES, LegRuntime, wake_leg_configured
 from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -133,7 +133,7 @@ def _active_voice(cfg: Config) -> str:
 
 
 def _require_usable_input(
-    legs: list[LegRuntime],
+    leg: LegRuntime | None,
     manual_mics: list[ManualMicRuntime],
     declared_manual_devices: Iterable[str],
 ) -> None:
@@ -144,7 +144,7 @@ def _require_usable_input(
     sources all failed to open: `_open_manual_mics` skips a bad source, so
     without this the daemon would log "ready", pat its watchdog and be deaf.
     """
-    if legs or manual_mics:
+    if leg is not None or manual_mics:
         return
     raise InputDeviceUnavailable(
         ",".join(declared_manual_devices) or "<none>",
@@ -171,14 +171,14 @@ def _wake_detection_supported() -> bool:
     return install_profile_supports_wake_detection(profile)
 
 
-def _wake_ready_detail(cfg: Config, planned_wake_legs: list) -> str:
+def _wake_ready_detail(cfg: Config, wake_leg_planned: bool) -> str:
     """The startup line's ``wake=`` field.
 
     Keyed on the RESOLVED leg plan, never on ``cfg.wake_model`` alone: naming
     the model on a speaker with no wake leg would tell an operator that wake
     detection is live on a box that will never wake.
     """
-    return cfg.wake_model if planned_wake_legs else "disabled(no wake leg)"
+    return cfg.wake_model if wake_leg_planned else "disabled(no wake leg)"
 
 
 def _tts_ready_detail(cfg: Config) -> str:
@@ -690,12 +690,8 @@ def _open_live_session(
     return connection, connect
 
 
-async def _open_wake_legs(
-    stack: contextlib.AsyncExitStack,
-    cfg: Config,
-    planned_wake_legs: list,
-) -> list[LegRuntime]:
-    """Open one mic + detector per planned wake leg.
+async def _open_wake_leg(stack: contextlib.AsyncExitStack, cfg: Config) -> LegRuntime:
+    """Open the wake leg's mic and detector.
 
     A mic-open failure is fatal-but-CLEAN: re-raised as
     `InputDeviceUnavailable` so `main()` parks the unit rather than crash-loop
@@ -703,29 +699,23 @@ async def _open_wake_legs(
     cannot pre-empt (custom mic, present-but-unopenable, first boot); recovery
     is udev -> jasper-aec-reconcile -> restart_voice.
     """
-    legs: list[LegRuntime] = []
-    for spec, device in planned_wake_legs:
-        try:
-            leg_mic = await _aenter(
-                stack,
-                f"wake_mic.{spec.token}",
-                make_mic_capture(
-                    device,
-                    capture_rate=cfg.mic_capture_rate,
-                    capture_channels=cfg.mic_capture_channels,
-                ),
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise InputDeviceUnavailable(str(device), exc) from exc
-        legs.append(LegRuntime(
-            spec,
-            leg_mic,
-            WakeWordDetector(
-                cfg.wake_model, threshold=cfg.wake_threshold,
+    try:
+        leg_mic = await _aenter(
+            stack,
+            "wake_mic.on",
+            make_mic_capture(
+                cfg.mic_device,
+                capture_rate=cfg.mic_capture_rate,
+                capture_channels=cfg.mic_capture_channels,
             ),
-            deque(maxlen=CAPTURE_RING_FRAMES),
-        ))
-    return legs
+        )
+    except Exception as exc:
+        raise InputDeviceUnavailable(str(cfg.mic_device), exc) from exc
+    return LegRuntime(
+        leg_mic,
+        WakeWordDetector(cfg.wake_model, threshold=cfg.wake_threshold),
+        deque(maxlen=CAPTURE_RING_FRAMES),
+    )
 
 
 async def _open_manual_mics(
@@ -918,14 +908,14 @@ async def run() -> None:
 
         # `wake=` must report what the daemon DOES rather than what the config
         # names (see `_wake_ready_detail`). See ADR-0217.
-        planned_wake_legs = configured_wake_legs(
+        wake_leg_planned = wake_leg_configured(
             cfg,
             wake_detection_supported=_wake_detection_supported(),
         )
         logger.info(
             "jasper-voice ready: provider=%s model=%s wake=%s mic=%s %s",
             cfg.voice_provider, cfg.active_voice_model,
-            _wake_ready_detail(cfg, planned_wake_legs),
+            _wake_ready_detail(cfg, wake_leg_planned),
             cfg.mic_device or "(none)", _tts_ready_detail(cfg),
         )
         connection, connect_live_session = _open_live_session(
@@ -937,10 +927,10 @@ async def run() -> None:
             integrations=integrations,
         )
 
-        legs = await _open_wake_legs(stack, cfg, planned_wake_legs)
+        leg = await _open_wake_leg(stack, cfg) if wake_leg_planned else None
         manual_mics = await _open_manual_mics(stack, cfg)
         _require_usable_input(
-            legs, manual_mics, cfg.manual_mic_sources.values(),
+            leg, manual_mics, cfg.manual_mic_sources.values(),
         )
         tts, ducker, content_activity = await _open_assistant_output(
             stack, cfg,
@@ -958,7 +948,7 @@ async def run() -> None:
             cfg, tts, connection, ducker,
             content_activity, usage_store, spend_cap, stop_event,
             volume_coordinator=volume_coordinator,
-            legs=legs,
+            leg=leg,
             cues=cues_manager,
             heartbeat=heartbeat,
             wake_event_store=wake_event_store,

@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from jasper.active_speaker.diagnosis.prediction_document import (
     CAPTURE_PREDICTION_KIND, frequency_run_from_capture_prediction,
@@ -16,28 +17,56 @@ from jasper.active_speaker.diagnosis.prediction_document import (
 from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.takes.captures import doc_pose_key
 from jasper.active_speaker.takes.index import played_graph_fingerprint, whole_degrees
+from jasper.active_speaker.takes.pose_label import position_label, seat_label
 from jasper.audio_measurement.charts.frequency_view import FrequencyRun, FrequencySeries, frequency_series
 from jasper.audio_measurement.charts.reference_level import band_limited_curve, share_run_reference
+from jasper.output.speaker_layout import measurement_target_name
 from jasper.platform.json_fields import finite_float
 
+_WHOLE_SPEAKER = "Whole speaker"
 
-def _label(record: Mapping[str, Any], curve: Mapping[str, Any], fallback: str) -> str:
-    degrees = whole_degrees(record.get("position_deg"))
-    vertical = whole_degrees(record.get("vertical_deg")) or 0
-    role = str(curve.get("role") or record.get("role") or "")
-    parts = []
-    if degrees is not None:
-        parts.append(f"{degrees:+d}°" if degrees else "0°")
-    if vertical:
-        parts.append(f"{abs(vertical)}° {'up' if vertical > 0 else 'down'}")
-    if role and role != "summed":
-        parts.append(role.replace("_", " ").title())
-    phase = str(record.get("phase") or "").replace("_", " ").strip()
-    if phase:
-        parts.append(phase.title())
-    if window := curve.get("window"):
-        parts.append(str(window).title())
-    return " · ".join(parts) or fallback
+
+class _CurveFacts(NamedTuple):
+    """What a curve's label can say, in its order; an unknown fact is empty."""
+
+    played: str
+    place: str
+    candidate: str
+    level: str
+    phase: str
+    window: str
+
+
+def _facts(record: Mapping[str, Any], curve: Mapping[str, Any], role: str, fallback: str) -> _CurveFacts:
+    played = _WHOLE_SPEAKER if role == "summed" else measurement_target_name(role).capitalize()
+    place = (seat_label(record["seat_offset_m"]) if record.get("seat_offset_m") else
+             position_label(record) if whole_degrees(record.get("position_deg")) is not None else "")
+    level = finite_float(record.get("level_db"))
+    return _CurveFacts(
+        played or fallback, place,
+        f"candidate {str(record['candidate_id'])[:8]}" if record.get("candidate_id") else "",
+        "" if level is None else f"{round(level, 1):g} dB",
+        str(record.get("phase") or "").replace("_", " ").title(),
+        str(curve.get("window") or "").title())
+
+
+def _labels(facts: Sequence[_CurveFacts]) -> list[str]:
+    """A different name for each curve of a run: the driver it plays, each next fact that tells more curves apart,
+    and a take number for the curves that are still equal."""
+    def groups(columns: tuple[int, ...]) -> int:
+        return len({tuple(row[i] for i in columns) for row in facts})
+
+    told = () if all(row.played == _WHOLE_SPEAKER for row in facts) else (0,)
+    for column in range(1, len(_CurveFacts._fields)):
+        if groups((*told, column)) > groups(told):
+            told = (*told, column)
+    names = [" · ".join(row[i] for i in told if row[i]) or row.played for row in facts]
+    counts, seen = Counter(names), Counter[str]()
+    for index, name in enumerate(names):
+        if counts[name] > 1:
+            seen[name] += 1
+            names[index] = f"{name} · take {seen[name]}"
+    return names
 
 
 def _stored_reference_db(curve: Mapping[str, Any]) -> float | None:
@@ -79,6 +108,7 @@ def frequency_run_from_documents(
         )
 
     series: list[FrequencySeries] = []
+    facts: list[_CurveFacts] = []
     seen_ids: set[str] = set()
     angles: set[int] = set()
     phases: set[str] = set()
@@ -127,7 +157,7 @@ def frequency_run_from_documents(
             freqs_hz, magnitude_db = band_limited_curve(curve)
             item = frequency_series(
                 series_id=series_id,
-                label=_label(document, curve, fallback_label),
+                label="",
                 kind=kind,
                 freqs_hz=freqs_hz,
                 magnitude_db=magnitude_db,
@@ -159,9 +189,10 @@ def frequency_run_from_documents(
             )
             if item is not None:
                 series.append(item)
+                facts.append(_facts(document, curve, role, fallback_label))
                 seen_ids.add(series_id)
 
-    normalized = share_run_reference(series)
+    normalized = share_run_reference([replace(item, label=label) for item, label in zip(series, _labels(facts))])
     if normalized:
         normalized = (replace(normalized[0], visible_by_default=True), *normalized[1:])
     return FrequencyRun(

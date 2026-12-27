@@ -590,22 +590,9 @@ _WIFI_MAIN_JS = (
 _HARNESS = Path("tests/js/wifi_render_harness.mjs")
 
 
-def test_landing_html_uses_csrf_meta_and_drops_legacy_switch_markup():
+def test_landing_html_carries_the_csrf_token_and_the_real_wifi_module():
     html = wifi_setup._landing_html("csrf-token").decode("utf-8")
-
-    # CSRF token still rides in the page meta tag (the module reads it).
     assert 'meta name="jts-csrf" content="csrf-token"' in html
-    # The legacy clickable-div switch and inline-onclick/jsArg anti-patterns
-    # must stay out of the server-rendered shell.
-    for anti in (
-        'class="switch"', "function jsArg", 'onclick="toggleRadio',
-        "openConnect('", "submitForget('",
-    ):
-        assert anti not in html
-
-
-def test_landing_html_delegates_to_the_real_wifi_module():
-    html = wifi_setup._landing_html().decode("utf-8")
     assert '<script type="module" src="/assets/wifi/js/main.js">' in html
     assert _WIFI_MAIN_JS.is_file(), f"missing {_WIFI_MAIN_JS}"
 

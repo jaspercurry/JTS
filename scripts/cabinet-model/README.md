@@ -49,7 +49,7 @@ The speaker needs nothing extra, and reads nothing this model writes.
 
    ```bash
    .venv/bin/python scripts/cabinet-model/bem-transfer.py --case "$CAD/build/workbench/boundary_lab_mac/<case>" \
-       --out $D/transfer.npz --measured-step front=-2.37 --measured-step rear=-2.27
+       --out $D/transfer.npz --measured-step front=<step_db> --measured-step rear=<step_db>
    ```
 
 4. **Predict.** Compare the live graph with any rear-calibration or prescription document:
@@ -78,23 +78,6 @@ The speaker needs nothing extra, and reads nothing this model writes.
    .venv/bin/python scripts/cabinet-model/predict.py --transfer $D/transfer.npz --nearfield $D/nearfield_view.json \
        --farfield $D/farfield_view.json
    ```
-
-## Last run: jts3, 2026-09-23
-
-Levels are predict.py's: per unit front drive, 0 dB = the front woofer alone, on axis, 400–600 Hz.
-
-- Data (on the owner's laptop, gitignored): `captures/jts3-nearfield-2026-09-23/`. Folders
-  `nf_front_run` (attempts 1–4 at 15 mm, 5 at 30 mm, fader −32 dB) and `nf_rear26_run` (1 at
-  15 mm, 2 at 30 mm, fader −26 dB); these runs mixed spacings, hence the attempt ranges
-  (`nf_front_run:1-4`). CAD case `system-24mm-compound`, run `full-q4` (its 40–1000 Hz points).
-- Results: front fc 84 Hz, Qtc 1.02; rear fc 89 Hz, Qtc 1.09, fitted over 25–300 Hz on the
-  FFT's linear grid, which puts most of its points at the top of the band. These captures bank no
-  per-band SNR, so `bass-alignment` (bins over the 20 dB SNR floor, ADR-0419) cannot read them. The rear woofer plays 6–7 dB below
-  the front at the same drive (cause not found yet). Gate 1 2.8e-4. Gate 2: model −2.29 / −2.42 dB,
-  measured −2.37 / −2.27 dB.
-- The old tune (candidate `0a03d90d…`, graph `3a5840073709`): front minus behind peaks +14.1 dB
-  at 200 Hz; seat −11.9 dB at 100 Hz and −7.0 dB at 500 Hz; seat roughness 5.1 dB.
-- Loudest level before 14.7 mm cone travel, 1 m, free field: 85 dB at 25 Hz, 88 dB at 30 Hz.
 
 ## Limits
 

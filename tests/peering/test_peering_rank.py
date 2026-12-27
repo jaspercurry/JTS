@@ -4,13 +4,11 @@
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
-from jasper.peering.rank import (
-    CONFIDENCE_TIE_EPS,
-    WakeReport,
-    rank,
-)
+from jasper.peering.rank import CONFIDENCE_STEP, WakeReport, rank
 
 
 def _r(
@@ -63,6 +61,24 @@ def test_rank_independent_of_input_order():
     assert w1 == w2 == w3 == "bob"
 
 
+@pytest.mark.parametrize(("field", "values"), (
+    ("score", (0.80, 0.76, 0.72)),
+    ("snr_db", (20.0, 18.0, 16.0)),
+))
+def test_the_best_report_wins_in_every_set_that_holds_it(field, values):
+    """ADR-0531: a lost or late report gives each peer another set. The best peer
+    must name itself in its own set, else nobody answers."""
+    reports = [
+        _r(name, **{field: value, "rms_dbfs": rms})
+        for name, value, rms in zip("abc", values, (-40.0, -30.0, -20.0), strict=True)
+    ]
+    best = rank(reports)
+    for size in (1, 2):
+        for heard in itertools.combinations(reports, size):
+            if best in {r.peer_id for r in heard}:
+                assert rank(list(heard)) == best
+
+
 def test_empty_input_raises():
     """A bug-catching guard — empty arbitration shouldn't silently
     pick a default."""
@@ -98,7 +114,7 @@ def test_empty_input_raises():
             "alice",
             id="confidence_breaks_clear_cases",
         ),
-        # 0.80 and 0.81 are within CONFIDENCE_TIE_EPS (0.05), so SNR wins.
+        # 0.80 and 0.81 are in one confidence step, so SNR wins.
         pytest.param(
             [
                 _r("alice", score=0.80, snr_db=20.0),
@@ -107,7 +123,7 @@ def test_empty_input_raises():
             "alice",
             id="snr_breaks_near_ties",
         ),
-        # A confidence gap above tie-eps means SNR is ignored entirely.
+        # A higher confidence step means SNR is ignored entirely.
         pytest.param(
             [
                 _r("alice", score=0.50, snr_db=30.0),
@@ -161,8 +177,7 @@ def test_empty_input_raises():
             id="oob_score_clamped_not_raising",
         ),
         # An out-of-range negative score must not let the bad actor win
-        # against a sane positive score; the 0.05 gap puts them outside the
-        # same confidence band.
+        # against a sane positive score.
         pytest.param(
             [_r("alice", score=-0.5), _r("bob", score=0.5)],
             "bob",
@@ -174,10 +189,7 @@ def test_rank_picks_the_expected_winner(reports, winner):
     assert rank(reports) == winner
 
 
-# ---------- tie-eps documentation ----------
-
-
-def test_confidence_tie_eps_constant_value():
-    """Document the eps so a careless change is loud. 0.05 was picked
+def test_confidence_step_constant_value():
+    """Document the step so a careless change is loud. 0.05 was picked
     to absorb openWakeWord's per-frame jitter on identical audio."""
-    assert CONFIDENCE_TIE_EPS == 0.05
+    assert CONFIDENCE_STEP == 0.05

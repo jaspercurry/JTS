@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from jasper.output import topology_store as output_topology_mod
 
-from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
 import sys
@@ -42,7 +41,6 @@ from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE
 from jasper.active_speaker.run.analysis_session import CrossoverV2Session
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.web import correction_run_host
-from jasper.web.correction_run_host import compose_plan_program
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.stimulus.program import RoleBand
@@ -352,7 +350,6 @@ def _conductor(
 ) -> CrossoverV2Session:
     source_preset = kwargs.pop("source_preset", _preset())
     kwargs.setdefault("measurement_protection_sections_by_role", empty_protection(source_preset))
-    supplied_prior = "timing_prior" in kwargs
     if index_phase_map is None:
         index_phase_map = {1: PHASE_CHECK, 2: PHASE_MEASURE, 3: journey.PHASE_VERIFY}
     conductor = CrossoverV2Session(
@@ -369,7 +366,7 @@ def _conductor(
     )
     if gain_plan_db:
         conductor._gain_plan_db = dict(gain_plan_db)
-    if not supplied_prior and journey.PHASE_TIMING not in index_phase_map.values():
+    if journey.PHASE_TIMING not in index_phase_map.values():
         conductor.set_timing_prior("fixture-timing-take")
     return conductor
 
@@ -409,12 +406,12 @@ def _phase_program(conductor, phase, spec=None):
         summed = phase not in (PHASE_CHECK, PHASE_MEASURE, journey.PHASE_LATERAL)
         spec = MeasureSpec(kind="baseline", scope_gains_db={},
                            **({"graph_scope": "timing", "candidate_id": "base"} if summed else {}))
-    return compose_plan_program(conductor, replace(spec, program_phase=phase), None)
+    return conductor.compose_program(replace(spec, program_phase=phase), None)
 
 
 def _run_phase(conductor, index, attempt, result=None):
     from jasper.active_speaker.takes.manifest import RunManifest
-    from jasper.web.correction_run_host import bind_plan_analysis
+    from jasper.active_speaker.run.take_binding import TakeBinding
 
     phase = conductor.phase_of_index(index)
     program = _phase_program(conductor, phase, conductor._measure_specs_by_index.get(index))
@@ -425,9 +422,7 @@ def _run_phase(conductor, index, attempt, result=None):
         pose_index=0,
     )
     records = SimpleNamespace()
-    analyze, assess = bind_plan_analysis(
-        conductor, records, manifest=manifest, evidence={}
-    )
+    takes = TakeBinding(conductor, records, manifest, {})
     record = {
         "take_id": f"take-{index}-{attempt}",
         "index": index,
@@ -436,7 +431,7 @@ def _run_phase(conductor, index, attempt, result=None):
         "program": program.to_dict(),
     }
     records.enrich(result if result is not None else _capture(), record)
-    verdict = assess(analyze(record), phase=program.phase, program=program)
+    verdict = takes.grade(record)
     records.after_bank(record, record["take_id"])
     return verdict
 
@@ -846,10 +841,7 @@ def _production_host_seams(monkeypatch, tmp_path):
         "effective_sweep_duration_limit_s",
         lambda safety_profile, fingerprint: 6.0,
     )
-    monkeypatch.setattr(
-        v2evidence, "open_v2_evidence_store",
-        lambda topology: (_AcceptingStore(tmp_path / "bundle"), "bundle-test"),
-    )
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda topology: _AcceptingStore(tmp_path / "bundle"))
     v2volume.set_volume_plan_for_tests(
         SessionVolumePlan(state_path=tmp_path / "session_volume.json")
     )
@@ -936,11 +928,11 @@ def _session_from_real_open(monkeypatch, fakes) -> Any:
     real_bind = v2host.bind_run_door
     monkeypatch.setattr(correction_run_host, "bind_engine_seams", lambda **kwargs: fakes.seams())
     def bind(**kwargs):
-        binding, analyze, assessor = real_bind(**kwargs)
+        binding, grade = real_bind(**kwargs)
         monitor = WiredSplMonitor(binding.sensitivity, binding.ceiling_db_spl, 0)
         door = OpenMeasurementDoor(fakes.graph, fakes.volume, SESSION_VOLUME_DB, monitor)
         captured["tuning"] = binding.build_session(door, kwargs["manifest"].allocate_take_id)
-        return binding, analyze, assessor
+        return binding, grade
     monkeypatch.setattr(v2host, "bind_run_door", bind)
     captured["conductor"], _state = _stage_1(monkeypatch)
     return captured

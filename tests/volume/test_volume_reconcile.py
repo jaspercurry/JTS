@@ -80,7 +80,7 @@ async def test_which_drift_the_reconciler_corrects(
         pytest.param({}, Source.IDLE, id="idle"),
         # `_tick` awaits `_read_spotify_percent()` between the resolve and the
         # reconcile.
-        pytest.param({"spotactive": True}, Source.SPOTIFY, id="spotify"),
+        pytest.param({"spotify": True}, Source.SPOTIFY, id="spotify"),
     ],
 )
 async def test_observer_tick_resolves_active_source_once(
@@ -193,7 +193,7 @@ async def _gate_none(coord, cam):
     [
         pytest.param({}, _gate_measurement, id="measurement_active"),
         pytest.param({}, _gate_camilla_offline, id="camilla_unreachable"),
-        pytest.param({"spotactive": True}, _gate_none, id="push_mode_source"),
+        pytest.param({"spotify": True}, _gate_none, id="push_mode_source"),
     ],
 )
 async def test_the_reconciler_stands_down_behind_each_gate(tmp_path, active, gate):

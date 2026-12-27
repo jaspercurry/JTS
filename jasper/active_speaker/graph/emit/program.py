@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 import re
-from pathlib import Path
 from typing import Any, Collection, Mapping, Sequence
 
 import yaml
@@ -16,8 +15,8 @@ from jasper.active_speaker.declaration.driver_protection import PROTECTION_SLOPE
 from jasper.active_speaker.declaration.preset import (
     ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles,
 )
-from jasper.active_speaker.graph.emit.devices import _finite_float, _playing_devices_block
-from jasper.active_speaker.graph.emit.document import _graph_document, _read_graph, _write_graph, logger
+from jasper.active_speaker.graph.emit.devices import ActiveEmitDevices, _playing_devices_block
+from jasper.active_speaker.graph.emit.document import _graph_document, _read_graph, logger
 from jasper.active_speaker.graph.emit.filters import STARTUP_LIMITER_CLIP_LIMIT_DB, _emit_program_filter_definitions
 from jasper.active_speaker.graph.emit.gates import (
     _assert_program_graph_proven, _assert_tweeter_outputs_protected, _validate_program_role_channels,
@@ -28,10 +27,9 @@ from jasper.active_speaker.graph.emit.pipeline import (
 from jasper.active_speaker.graph.emit.rear import _mute_unfitted_rear_outputs
 from jasper.active_speaker.graph.emit.topology import _output_count
 from jasper.active_speaker.graph.names import output_commission_mute_name, program_protection_name
+from jasper.active_speaker.graph.output_contract import ACTIVE_PROGRAM_SOURCE
 from jasper.active_speaker.graph.predicates import TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ
-from jasper.camilla.config_contract import DEFAULT_CAPTURE_DEVICE, DEFAULT_CAPTURE_FORMAT, DEFAULT_SAMPLE_RATE
 from jasper.camilla.graph_yaml import load_graph_yaml
-from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 from jasper.platform.log_event import log_event
 
 _PROGRAM_PROTECTION_RE = re.compile(r"^as_(woofer|tweeter)_program_protection_([0-9]+)$")
@@ -120,17 +118,8 @@ def emit_active_speaker_program_config(
     role_channels: dict[str, int],
     playback_device: str,
     protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]],
-    protective_hp_min_corner_hz: float = TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ,
-    capture_device: str = DEFAULT_CAPTURE_DEVICE,
-    capture_format: str = DEFAULT_CAPTURE_FORMAT,
-    playback_format: str = DEFAULT_PLAYBACK_FORMAT,
-    sample_rate: int = DEFAULT_SAMPLE_RATE,
-    chunksize: int | None = None,
-    target_level: int | None = None,
-    queuelimit: int | None = None,
-    enable_rate_adjust: bool | None = None,
+    devices: ActiveEmitDevices = ActiveEmitDevices(),
     parked_target_ids: Collection[str] = (),
-    out_path: str | Path | None = None,
     outputs: Collection[int] | None = None,
 ) -> str:
     """The static channel-routed graph for CHECK/MEASURE playback.
@@ -154,15 +143,8 @@ def emit_active_speaker_program_config(
         )
     role_channels = _validate_program_role_channels(preset, role_channels, parked_target_ids)
     program_channels = program_channel_count(role_channels)
-    output_count = _output_count(preset)
     devices_yaml = _playing_devices_block(
-        playback_device=playback_device, output_count=output_count, capture_channels=program_channels,
-        capture_device=capture_device, capture_format=capture_format, playback_format=playback_format,
-        sample_rate=sample_rate, chunksize=chunksize, target_level=target_level, queuelimit=queuelimit,
-        enable_rate_adjust=enable_rate_adjust,
-    )
-    protective_hp_min_corner_hz = _finite_float(
-        protective_hp_min_corner_hz, "protective_hp_min_corner_hz"
+        devices, playback_device=playback_device, output_count=_output_count(preset), capture_channels=program_channels,
     )
 
     tweeter_hp_name = None
@@ -179,7 +161,7 @@ def emit_active_speaker_program_config(
         if len(tweeter_hps) != 1:
             raise ActiveSpeakerConfigError("program graph requires one tweeter protection high-pass")
         hp_index, hp_section = tweeter_hps[0]
-        if hp_section.fc_hz < protective_hp_min_corner_hz:
+        if hp_section.fc_hz < TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ:
             log_event(
                 logger, "active_speaker.program_emit_gate", level=logging.ERROR,
                 result="blocked_tweeter_protection_below_floor",
@@ -198,7 +180,7 @@ def emit_active_speaker_program_config(
 
     yaml = _graph_document(
         f"""# Auto-generated active-speaker crossover-measurement program config.
-# Source: jasper.active_speaker.camilla_yaml.emit_active_speaker_program_config
+# Source: {ACTIVE_PROGRAM_SOURCE}
 # preset_id={preset.preset_id}
 # role_channels={dict(sorted(role_channels.items()))}
 # program_channels={program_channels}
@@ -222,19 +204,6 @@ def emit_active_speaker_program_config(
     graph = _read_graph(yaml)
     _assert_tweeter_outputs_protected(graph, preset)
     _assert_program_graph_proven(
-        graph, preset, min_corner_hz=protective_hp_min_corner_hz,
-        tweeter_hp_name=tweeter_hp_name,
+        graph, preset, min_corner_hz=TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ, tweeter_hp_name=tweeter_hp_name,
     )
-
-    if out_path is not None:
-        _write_graph(out_path, yaml)
-        logger.info(
-            "event=active_speaker_program_config_written "
-            "path=%s preset_id=%s way_count=%d outputs=%d channels=%d",
-            out_path,
-            preset.preset_id,
-            preset.way_count,
-            output_count,
-            program_channels,
-        )
     return yaml

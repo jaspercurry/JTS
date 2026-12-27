@@ -545,26 +545,28 @@ async def _run_subscription(config: MicAdapterConfig, link: MicLink) -> None:
 
         dev_props.on_properties_changed(on_device_properties)
 
+        # A bluetoothd crash leaves the bus open and sends only NameOwnerChanged,
+        # which dbus-next subscribes to for its proxies.
+        bluez_gone = asyncio.Event()
+
+        def on_message(msg: Any) -> None:
+            if msg.member == "NameOwnerChanged" and msg.body[0] == BLUEZ_BUS:
+                bluez_gone.set()
+
+        bus.add_message_handler(on_message)
         await char.call_start_notify()
         link.update(connected=True, subscribed=True)
-        try:
-            log_event(
-                logger,
-                "wiim_remote_mic.notify_started",
-                source=config.source_id,
-                udp=f"{config.udp_host}:{config.udp_port}",
-            )
-            await _request_ce_reservation()
-            # Also wake on the BUS dying (a bluetoothd restart): no property change
-            # can ever arrive on a dead bus, so `done` alone would hang this task
-            # forever.
-            await _first_of(done.wait(), bus.wait_for_disconnect())
-        finally:
-            try:
-                await char.call_stop_notify()
-            except (DBusError, OSError):
-                pass
-        # A dead bus says nothing about the remote itself.
+        log_event(
+            logger,
+            "wiim_remote_mic.notify_started",
+            source=config.source_id,
+            udp=f"{config.udp_host}:{config.udp_port}",
+        )
+        await _request_ce_reservation()
+        # No StopNotify: BlueZ drops a notify client when its bus connection closes,
+        # and a call on a dead bus never returns.
+        await _first_of(done.wait(), bluez_gone.wait(), bus.wait_for_disconnect())
+        # A dead bluetoothd or bus says nothing about the remote itself.
         link.update(connected=False if done.is_set() else None, subscribed=False)
         # A hold still in progress when the link drops never sees a gap, so its
         # rate would never be reported.

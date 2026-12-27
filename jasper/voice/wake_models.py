@@ -37,6 +37,7 @@ from jasper.platform.env_load import (
     merged_env_files,
     parse_env_file,
 )
+from jasper.platform.install_remedy import INSTALL_AGAIN, REDEPLOY
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
@@ -376,8 +377,8 @@ def select_wake_model(
     if not is_available(entry):
         raise WakeModelRefused(
             "not_downloaded",
-            f"{entry.label} isn't downloaded yet on this speaker. Re-run "
-            "`bash scripts/deploy-to-pi.sh` to fetch it, then try again.",
+            f"{entry.label} isn't downloaded yet on this speaker. "
+            f"{INSTALL_AGAIN} to fetch it, then try again.",
         )
     locked_update_env_file(
         WAKE_MODEL_FILE,
@@ -450,7 +451,7 @@ def seed_default_wake_model_env() -> None:
         # wake, so the install stops here and a re-run retries the fetch.
         raise SystemExit(
             f"default wake model {entry.key} missing ({entry.model}); "
-            "re-run install.sh once online"
+            f"{REDEPLOY} once the speaker is online"
         )
     atomic_write_text(WAKE_MODEL_FILE, f"JASPER_WAKE_MODEL={entry.model}\n")
     print(f"  seeded {WAKE_MODEL_FILE} -> {entry.key} ({entry.model})")

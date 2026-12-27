@@ -124,9 +124,6 @@ class FakeLiveTurn:
     def _on_connection_lost(self) -> None:
         return None
 
-    async def send_text_context(self, text: str) -> None:
-        return None
-
     async def audio_out_chunks(self) -> AsyncIterator[AudioOutChunk]:
         return
         yield  # pragma: no cover

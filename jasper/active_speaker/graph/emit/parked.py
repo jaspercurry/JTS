@@ -4,10 +4,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from jasper.active_speaker.graph.emit.devices import _camilla_latency, _positive_int, _yaml_string
-from jasper.active_speaker.graph.emit.document import _graph_document, _read_graph, _write_graph
+from jasper.active_speaker.graph.emit.document import _graph_document, _read_graph
 from jasper.active_speaker.graph.emit.gates import _assert_parked_outputs_muted
 from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
 from jasper.camilla.config_contract import (
@@ -40,12 +38,6 @@ def emit_active_speaker_parked_config(
     *,
     output_count: int,
     topology_id: str | None = None,
-    capture_device: str = DEFAULT_CAPTURE_DEVICE,
-    capture_format: str = DEFAULT_CAPTURE_FORMAT,
-    sample_rate: int = DEFAULT_SAMPLE_RATE,
-    chunksize: int | None = None,
-    target_level: int | None = None,
-    out_path: str | Path | None = None,
 ) -> str:
     """Build the PARKED (all-muted, DAC-less) graph: the boot graph of a box whose saved topology declares roleful
     outputs but has no approved active graph yet (ADR-0504). A flat full-range graph would put program into a
@@ -57,14 +49,9 @@ def emit_active_speaker_parked_config(
     mute is inaudible. ``proof.classify._parked_graph_allowed`` re-proves both before this graph may be selected.
     """
 
-    capture_device = _yaml_string(capture_device, "capture_device")
-    capture_format = _yaml_string(capture_format, "capture_format")
-    sample_rate = _positive_int(sample_rate, "sample_rate")
     output_count = _positive_int(output_count, "output_count")
     # playback_device=None: the File sink declares no ALSA buffer, so the CAPTURE end owns the geometry.
-    chunksize, target_level, queuelimit = _camilla_latency(
-        capture_device, None, chunksize, target_level, None
-    )
+    chunksize, target_level, queuelimit = _camilla_latency(DEFAULT_CAPTURE_DEVICE, None, None, None, None)
 
     filter_lines: list[str] = []
     pipeline_lines = [
@@ -104,9 +91,9 @@ def emit_active_speaker_parked_config(
 # running an illegal full-range graph. Save the driver values and press Save to
 # speaker, or press Reset speaker setup and pick Normal speaker.""",
         devices=emit_devices_block(
-            samplerate=sample_rate, chunksize=chunksize, queuelimit=queuelimit,
+            samplerate=DEFAULT_SAMPLE_RATE, chunksize=chunksize, queuelimit=queuelimit,
             target_level=target_level, enable_rate_adjust=False,
-            capture_channels=2, capture_device=capture_device, capture_format=capture_format,
+            capture_channels=2, capture_device=DEFAULT_CAPTURE_DEVICE, capture_format=DEFAULT_CAPTURE_FORMAT,
             playback_channels=output_count, playback_target=PARKED_SINK_PATH,
             playback_format=DEFAULT_PIPE_SINK_FORMAT, file_sink=True,
             rate_measure_interval_s=PARKED_RATE_MEASURE_INTERVAL_S,
@@ -114,7 +101,4 @@ def emit_active_speaker_parked_config(
         filters="\n".join(filter_lines), mixers=mixer_yaml, pipeline="\n".join(pipeline_lines),
     )
     _assert_parked_outputs_muted(_read_graph(yaml), output_count)
-
-    if out_path is not None:
-        _write_graph(out_path, yaml)
     return yaml

@@ -24,6 +24,7 @@ from jasper.active_speaker.graph.emit.gates import (
     _assert_parked_outputs_muted, _assert_pipeline_references_closed,
     _assert_tweeter_outputs_protected,
 )
+from jasper.active_speaker.graph.names import program_protection_name
 from jasper.active_speaker.graph.predicates import (
     TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ,
     output_highpass_protected,
@@ -411,6 +412,19 @@ def test_build_and_prove_refuses_program_graph_with_dropped_mixer(monkeypatch) -
             playback_device=ACTIVE_PCM,
             protection_sections_by_role=_program_protection(_preset("mono", 2)),
         )
+
+
+def test_the_program_emitter_refuses_a_tweeter_without_its_highpass(monkeypatch, caplog) -> None:
+    # The graph proof that runs next refuses this graph too, so the event names the gate that did.
+    original = emit_program._emit_program_pipeline
+    monkeypatch.setattr(emit_program, "_emit_program_pipeline", lambda *args, **kwargs: original(
+        *args, **kwargs).replace(f"{program_protection_name('tweeter', 0)}, ", ""))
+    preset = _preset("mono", 2)
+    with caplog.at_level("ERROR"), pytest.raises(ActiveSpeakerConfigError):
+        emit_active_speaker_program_config(
+            preset, role_channels={"woofer": 0, "tweeter": 1}, playback_device=ACTIVE_PCM,
+            protection_sections_by_role=_program_protection(preset))
+    assert event_fields(caplog, "active_speaker.emit_gate")["result"] == "blocked_unprotected_tweeter"
 
 
 def test_build_and_prove_refuses_baseline_graph_with_dropped_mixer(monkeypatch) -> None:

@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -341,38 +341,16 @@ def _summarize_steps(legs: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def _route_duration_seconds(route: Mapping[str, Any]) -> int | None:
-    seconds = _parse_duration_seconds(route.get("duration"))
-    if seconds is not None:
-        return seconds
-    total = 0
-    found = False
-    for leg in route.get("legs") or []:
-        if not isinstance(leg, Mapping):
-            continue
-        leg_seconds = _parse_duration_seconds(leg.get("duration"))
-        if leg_seconds is None:
-            continue
-        total += leg_seconds
-        found = True
-    return total if found else None
-
-
-def _route_distance_meters(route: Mapping[str, Any]) -> int | None:
-    distance = _distance_meters(route.get("distanceMeters"))
-    if distance is not None:
-        return distance
-    total = 0
-    found = False
-    for leg in route.get("legs") or []:
-        if not isinstance(leg, Mapping):
-            continue
-        leg_distance = _distance_meters(leg.get("distanceMeters"))
-        if leg_distance is None:
-            continue
-        total += leg_distance
-        found = True
-    return total if found else None
+def _route_total(
+    route: Mapping[str, Any], field: str, parse: Callable[[Any], int | None],
+) -> int | None:
+    """The route's own value, else the sum of its legs."""
+    total = parse(route.get(field))
+    if total is not None:
+        return total
+    legs = [parse(leg.get(field)) for leg in route.get("legs") or [] if isinstance(leg, Mapping)]
+    known = [value for value in legs if value is not None]
+    return sum(known) if known else None
 
 
 def _normalize_response(
@@ -398,13 +376,13 @@ def _normalize_response(
         if not isinstance(route, Mapping):
             continue
         legs = [leg for leg in route.get("legs") or [] if isinstance(leg, Mapping)]
-        duration_seconds = _route_duration_seconds(route)
+        duration_seconds = _route_total(route, "duration", _parse_duration_seconds)
         steps = _summarize_steps(legs)
         routes.append({
             "rank": i,
             "duration_minutes": _minutes(duration_seconds),
             "duration_seconds": duration_seconds,
-            "distance_meters": _route_distance_meters(route),
+            "distance_meters": _route_total(route, "distanceMeters", _distance_meters),
             "steps": steps,
         })
     if not routes:

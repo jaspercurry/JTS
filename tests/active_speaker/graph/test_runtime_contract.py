@@ -21,6 +21,7 @@ from pathlib import Path
 from jasper.active_speaker.tune.apply import select as apply_select
 from jasper.active_speaker.graph.proof import dynamic_bass
 from jasper.active_speaker.graph.proof.active import LINEARIZATION_HEADROOM_UNPROVEN_CODE
+from jasper.active_speaker.graph.emit import parked as emit_parked
 from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.graph.emit.program_bake import (
     ACTIVE_PROGRAM_BAKE_SOURCE,
@@ -37,7 +38,7 @@ from jasper.active_speaker.graph.proof.loaded_graph import (
 from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate
 from jasper.active_speaker.tune.compile import MeasurementGraphProfile, compile_tuning_graph
-from jasper.camilla.emit import MONO_SUM_GAIN_DB, mono_sum_sources
+from jasper.camilla.emit import MONO_SUM_GAIN_DB, emit_gain_filter, mono_sum_sources
 from jasper.active_speaker.graph.output_contract import (
     ACTIVE_PROGRAM_SOURCE,
     CONTRACT_ACTIVE_MONO_2WAY,
@@ -1064,7 +1065,7 @@ def test_rendered_mono_cutover_passes_the_statefile_guard_end_to_end(
 
     topology = _full_range_mono_on(0)
     flat = tmp_path / "outputd-cutover.yml"
-    emit_flat_outputd_cutover_config(out_path=flat, topology=topology)
+    flat.write_text(emit_flat_outputd_cutover_config(topology=topology))
 
     decision = safe_graph_for_current_topology(
         topology,
@@ -2314,7 +2315,6 @@ def test_driver_domain_not_persistable_as_solo_fallback(tmp_path: Path) -> None:
     decision = safe_graph_for_current_topology(
         _active_topology("mono", "active_2_way"),
         current_config_path=str(config),
-        preferred_config_path=str(config),
         parked_config_path=parked,
         **_write_authority(tmp_path, applied_config=config),
     )
@@ -2435,7 +2435,6 @@ def test_program_bake_not_selectable_as_solo_graph(tmp_path: Path) -> None:
     decision = safe_graph_for_current_topology(
         topology,
         current_config_path=str(config),
-        preferred_config_path=str(config),
         flat_config_path=str(tmp_path / "no-such-outputd.yml"),
         **_write_authority(tmp_path, applied_config=config),
     )
@@ -2597,14 +2596,11 @@ def test_parked_verifier_refuses_a_graph_narrower_than_the_topology() -> None:
     assert "parked_graph_width_too_narrow" in {i["code"] for i in mutated.issues}
 
 
-def test_parked_emitter_gate_refuses_before_the_graph_leaves_the_emitter() -> None:
-    from jasper.active_speaker.graph.emit.gates import _assert_parked_outputs_muted
-
-    text, _graph = build_parked_muted_graph(_active_topology("mono", "active_2_way"))
-    _assert_parked_outputs_muted(yaml.safe_load(text), 2)
-
-    with pytest.raises(ActiveSpeakerConfigError, match="left outputs unmuted"):
-        _assert_parked_outputs_muted(yaml.safe_load(text.replace("mute: true", "mute: false")), 2)
+def test_parked_emitter_gate_refuses_before_the_graph_leaves_the_emitter(monkeypatch) -> None:
+    monkeypatch.setattr(
+        emit_parked, "emit_gain_filter", lambda name, gain_db, *, mute: emit_gain_filter(name, gain_db, mute=False))
+    with pytest.raises(ActiveSpeakerConfigError):
+        emit_parked.emit_active_speaker_parked_config(output_count=2)
 
 
 def test_parked_statefile_write_reproves_and_survives_volume_and_restart(
@@ -2950,8 +2946,6 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jasper.active_speaker.graph.emit import parked as emit_parked
-
     real_emit = emit_parked.emit_active_speaker_parked_config
 
     def _too_narrow(*, output_count: int, topology_id: str) -> str:
@@ -3458,8 +3452,6 @@ def test_parked_config_format_stays_pinned_regardless_of_playback_format():
 def test_parked_config_format_stays_pinned_after_the_default_rebinds(
     monkeypatch,
 ):
-    from jasper.active_speaker.graph.emit import parked as emit_parked
-
     monkeypatch.setattr("jasper.fanin.coupling.DEFAULT_PLAYBACK_FORMAT", "S32_LE")
     yaml = emit_parked.emit_active_speaker_parked_config(output_count=2)
     playback_block = yaml.split("playback:", 1)[1]

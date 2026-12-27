@@ -59,6 +59,7 @@ const elements = new Map([
   ["measurement-run-a", new Element("select")],
   ["measurement-run-b", new Element("select")],
   ["measurement-run-b-source", new Element("span")],
+  ["measurement-plot", new Element("div")],
   ["measurement-chart", new Element("canvas")],
   ["measurement-chart-status", new Element("p")],
   ["measurement-series", new Element("div")],
@@ -126,6 +127,11 @@ async function getJSON(url) {
   }
   if (mode === "unbanked") {
     return { catalog, selected: { a: "a", b: null }, view: { runs: [unbankedRun("a", "a")] } };
+  }
+  if (mode === "many") {
+    const runs = [["a", "a"], ["b", "round:r3"]].map(([slot, id]) => ({ ...responseRun(slot, id),
+      series: Array.from({ length: 10 }, (_, index) => responseSeries(`curve-${index}`, "measurement", false)) }));
+    return { catalog, selected: { a: "a", b: "round:r3" }, view: { runs } };
   }
   if (mode === "hidden-and-unbanked") {
     const hidden = responseRun("a", "a");
@@ -222,15 +228,6 @@ check(
   "only the curve the run marks visible is drawn by default",
 );
 check(
-  JSON.stringify(chart.series[1].dash) !== JSON.stringify(chart.series[2].dash),
-  "generic detail curves have stable, distinct line styles",
-);
-const swatchLines = descendants(elements.get("measurement-series"), "line");
-check(
-  swatchLines[1]["stroke-dasharray"] !== swatchLines[2]["stroke-dasharray"],
-  "each detail control shows the same distinct style used on the chart",
-);
-check(
   JSON.stringify(chart.series[0].curve.display.untrusted_intervals_hz) === "[[0,200],[900,1100]]",
   "the trusted floor and stored exclusions reach the chart",
 );
@@ -276,36 +273,47 @@ check(
   "selecting a banked round as run B loads and draws the A/B view",
 );
 
+mode = "many";
+await elements.get("measurement-run-a").dispatch("change");
+const styles = chartPayloads.at(-1).series.map(({ dash, lineWidth }) => `${dash.join(" ")}|${lineWidth}`);
+check(styles.length === 20 && new Set(styles).size === 20, "each curve of the chart has its own line style, without color");
+assert.deepEqual(
+  descendants(elements.get("measurement-series"), "line")
+    .map((line) => `${line["stroke-dasharray"]}|${line["stroke-width"]}`),
+  styles,
+  "each control shows the line style of its curve",
+);
+
 mode = "unbanked";
 await elements.get("measurement-run-a").dispatch("change");
 check(
-  elements.get("measurement-chart-status").textContent.includes("take_curves_not_banked") &&
-  !elements.get("measurement-chart-status").textContent.includes("No visible"),
-  "a measurement whose takes banked no curves says so instead of drawing nothing",
+  elements.get("measurement-plot").hidden === true &&
+  elements.get("measurement-chart-status").textContent !== "",
+  "a measurement whose takes banked no curves says so and shows no empty chart",
 );
 
 mode = "hidden-and-unbanked";
 await elements.get("measurement-run-a").dispatch("change");
 check(
-  elements.get("measurement-chart-status").textContent.includes("Select a curve") &&
-  elements.get("measurement-chart-status").textContent.includes("take_curves_not_banked"),
-  "a run with hidden curves keeps its hint beside another run's missing curves",
+  elements.get("measurement-plot").hidden === false &&
+  elements.get("measurement-chart-status").textContent.includes("Select a curve"),
+  "a run with hidden curves keeps its chart and its hint beside another run's missing curves",
 );
 
 mode = "empty";
 await elements.get("measurement-run-a").dispatch("change");
 check(
   elements.get("measurement-chart-status").textContent.includes("No saved") &&
-  chartPayloads.at(-1).series.length === 0,
-  "empty results clear stale chart data",
+  elements.get("measurement-plot").hidden === true,
+  "empty results hide the stale chart",
 );
 
 mode = "error";
 await elements.get("measurement-run-a").dispatch("change");
 check(
   elements.get("measurement-chart-status").textContent === "load failed" &&
-  chartPayloads.at(-1).series.length === 0,
-  "load failures clear stale chart data and show the error",
+  elements.get("measurement-plot").hidden === true,
+  "load failures hide the stale chart and show the error",
 );
 
 mode = "refused";

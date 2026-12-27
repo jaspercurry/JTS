@@ -72,6 +72,7 @@ const elements = {
 };
 const document = { getElementById: (id) => elements[id] };
 const CSS = { escape: (s) => String(s) };
+globalThis.location = new URL("http://jts.local/assistant/tools/pack/spotify/");
 const catalog = {
   tools: Object.keys(rows).map((name) => ({ name, status: "active", description: "Original prompt" })),
   packs: [{ id: "spotify", title: "Spotify", status: "active", tool_names: Object.keys(rows) }],

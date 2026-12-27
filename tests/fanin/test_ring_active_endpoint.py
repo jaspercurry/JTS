@@ -26,7 +26,7 @@ from jasper.active_speaker.graph.emit import devices as emit_devices
 from jasper.active_speaker.graph.emit import baseline as emit_baseline
 from jasper.active_speaker.graph.emit import parked as emit_parked
 from jasper.active_speaker.graph.emit import program as emit_program
-from jasper.active_speaker.graph.emit.devices import active_emit_devices
+from jasper.active_speaker.graph.emit.devices import ActiveEmitDevices, active_emit_devices
 from jasper.active_speaker.graph.emit.devices import (
     FORBIDDEN_ACTIVE_PLAYBACK_TOKENS,
     _assert_ring_playback_width,
@@ -47,7 +47,6 @@ from jasper.camilla.config_contract import (
     parse_camilla_devices_config,
 )
 from jasper.cli.active_speaker import _baseline_reemit_endpoint, main
-from jasper.control.fanin_converge import _ring_gates
 from jasper.fanin import ring_conf, ring_header
 from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
@@ -69,8 +68,6 @@ from jasper.fanin.coupling import (
     ring_active_endpoint_armed,
 )
 from jasper.multiroom.active_profile import build_grouped_profile
-from jasper.output import topology_store
-from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import save_output_topology
 from jasper.platform import atomic_io
 from jasper.platform.env_file import read_env_file
@@ -83,12 +80,10 @@ from jasper.route.transport_coherence import transport_coherence_errors, transpo
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, flat_program_graph_block
 from jasper.web.correction_crossover_v2_apply import apply_candidate
 from tests.active_speaker_fixtures import (
-    _active_topology, bank_applied_fixture, compile_applied_fixture, declare_applied_fixture,
-    _full_range_stereo, mono_output_topology, _subwoofer_topology, _two_way_preset,
+    _active_topology, compile_applied_fixture, _full_range_stereo, mono_output_topology, _subwoofer_topology, _two_way_preset,
     valid_camilla_config,
 )
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
-from tests.active_speaker.rear.test_audition import _applied_profile
 from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
 from tests.transport_camilla_fixtures import (
@@ -292,71 +287,6 @@ def test_the_active_ring_is_a_recognized_output_endpoint(tmp_path):
     assert evidence.devices["playback_device"] == RING_ACTIVE_PLAYBACK_DEVICE
 
 
-def test_the_unattended_pass_asks_the_roleful_gate_first():
-    """It is the refusal that the operator of a crossover box must read."""
-    assert _ring_gates()[0][0] == "ring_roleful_unattended"
-
-
-def _corrupt_topology(*_args, **_kwargs):
-    raise OutputTopologyError("corrupt")
-
-
-@pytest.mark.parametrize(("applied", "ready", "reason"), [
-    (lambda topology: _applied(topology), True, ""),
-    (lambda _topology: None, False, "no applied active-speaker profile"),
-    (lambda topology: _applied(topology, topology_id="another-dac"), False, "ValueError"),
-    # A real DAC swap: the hardware moved under the applied record.
-    (lambda topology: _applied(topology, woofer="a-different-box"), False, "measurement_candidate_speaker_mismatch"),
-    (None, False, "no applied active-speaker profile"),
-], ids=["proven", "none-applied", "other-topology", "other-driver", "corrupt-record"])
-def test_the_unattended_arm_of_a_roleful_box_needs_a_baseline_for_these_drivers(
-    monkeypatch, tmp_path, applied, ready, reason
-):
-    """Whether the applied tune still matches the live graph is
-    ``applied_profile_displacement``'s question."""
-    topology = _active_topology("mono", "active_2_way")
-    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", str(tmp_path / "sessions"))
-    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "absent.yml"))
-    monkeypatch.setattr(topology_store, "load_output_topology_strict", lambda *a, **k: topology)
-    declare_applied_fixture(monkeypatch, topology, _applied(topology))
-    monkeypatch.setattr(tune_applied, "applied_profile_displacement", _never)
-    if applied is None:
-        _corrupt_record(monkeypatch, tmp_path)
-    else:
-        monkeypatch.setattr(tune_applied, "load_applied_baseline_profile_state", lambda *a, **k: applied(topology))
-
-    ok, detail = ring_readiness.ring_roleful_unattended_ready()
-
-    assert ok is ready, detail
-    assert reason in detail
-    assert ready or "jasper-fanin-coupling-reconcile shm_ring" in detail
-
-
-@pytest.mark.parametrize(("load", "ready"), [(lambda *a, **k: _full_range_stereo(), True), (_corrupt_topology, False)],
-                         ids=["passive-box", "unreadable-topology"])
-def test_the_roleful_gate_admits_a_passive_box_and_no_box_it_cannot_read(monkeypatch, load, ready):
-    monkeypatch.setattr(topology_store, "load_output_topology_strict", load)
-    assert ring_readiness.ring_roleful_unattended_ready()[0] is ready
-
-
-def _applied(topology, *, woofer: str | None = None, topology_id: str | None = None):
-    applied = _applied_profile(topology)
-    snapshot = applied["recomposition_snapshot"]
-    if woofer:
-        snapshot["preset"]["drivers"]["woofer"]["model"] = woofer
-    bank_applied_fixture(applied)
-    if topology_id:
-        snapshot["topology_id"] = topology_id
-    return applied
-
-
-def _corrupt_record(monkeypatch, tmp_path):
-    """Bytes that no UTF-8 reader accepts."""
-    record = tmp_path / "baseline_profile.json"
-    record.write_bytes(b'{"status": "applied", "x": "\xff\xfe not utf-8"}')
-    monkeypatch.setattr(tune_applied, "baseline_profile_state_path", lambda *a, **k: record)
-
-
 def test_the_stale_active_ring_file_is_deleted_like_the_other_two(tmp_path, monkeypatch):
     """The writer's create-or-attach would fail against a file of another width."""
     program, content, active = (tmp_path / name for name in ("program.ring", "content.ring", "active-content.ring"))
@@ -414,17 +344,24 @@ def test_the_emitters_default_to_the_aloop_queue_and_carry_the_rings_when_asked(
     emitters = _active_emitters(_mono_two_way_preset())
     modules = [import_module(module.name) for module in walk_packages(graph_emit.__path__, f"{graph_emit.__name__}.")]
     assert len(emitters) == sum(
-        "queuelimit" in inspect.signature(emit).parameters
+        "devices" in inspect.signature(emit).parameters
         for module in modules for name, emit in vars(module).items()
         if name.startswith("emit_active_speaker_") and emit.__module__ == module.__name__)
     for name, emit in emitters.items():
         default = emit(playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE)
         assert default == emit(
-            playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE, queuelimit=4, enable_rate_adjust=True), name
-        ring = emit(playback_device=RING_ACTIVE_PLAYBACK_DEVICE, queuelimit=1, enable_rate_adjust=False)
+            playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE, devices=ActiveEmitDevices(queuelimit=4, enable_rate_adjust=True)), name
+        ring = emit(playback_device=RING_ACTIVE_PLAYBACK_DEVICE, devices=ActiveEmitDevices(queuelimit=1, enable_rate_adjust=False))
         seen = [(devices["queuelimit"], devices["enable_rate_adjust"], devices["playback"]["device"])
                 for devices in (yaml.safe_load(graph)["devices"] for graph in (default, ring))]
         assert seen == [(4, True, ACTIVE_OUTPUTD_PLAYBACK_DEVICE), (1, False, RING_ACTIVE_PLAYBACK_DEVICE)], name
+        # No field equals its default, so a field that the emitter drops shows.
+        block = yaml.safe_load(emit(playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE, devices=ActiveEmitDevices(
+            "hw:Other", "S16_LE", "S24_3LE", chunksize=128, target_level=384, queuelimit=3, enable_rate_adjust=False,
+        )))["devices"]
+        assert [block[key] for key in ("chunksize", "target_level", "queuelimit", "enable_rate_adjust")] == [128, 384, 3, False], name
+        assert [(block[end]["device"], block[end]["format"]) for end in ("capture", "playback")] == [
+            ("hw:Other", "S16_LE"), (ACTIVE_OUTPUTD_PLAYBACK_DEVICE, "S24_3LE")], name
 
 
 def test_the_parked_emitter_takes_its_queue_from_its_governing_device():
@@ -478,7 +415,7 @@ def _emit_active_baseline(preset, device, *, topology=None):
     """The complete device contract for this fixture."""
     flat = {"gain_db": 0.0, "delay_ms": 0.0}
     return emit_baseline.emit_active_speaker_baseline_config(
-        preset, playback_device=device, **vars(active_emit_devices(device, topology=topology)),
+        preset, playback_device=device, devices=active_emit_devices(device, topology=topology),
         corrections={"woofer": flat, "tweeter": flat},
     )
 
@@ -572,8 +509,7 @@ def test_the_measurement_graph_names_both_ends_of_the_transport_it_rides():
 def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
     """See #2338: forwarding a device-contract subset can silently change the wire."""
     topology, cam = _ring_composer_box(monkeypatch, tmp_path)
-    expected = vars(active_emit_devices(RING_ACTIVE_PLAYBACK_DEVICE, topology=topology))
-    assert expected
+    expected = active_emit_devices(RING_ACTIVE_PLAYBACK_DEVICE, topology=topology)
     # In order: the applied-profile sites read what apply_candidate wrote.
     baseline = (tune_candidate, "emit_active_speaker_baseline_config")
     program = (emit_program, "emit_active_speaker_program_config")
@@ -590,7 +526,7 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
             records = _recorded_emit_kwargs(patch, call_site, *emitter)
         assert records, label
         for seen in records:
-            assert expected.items() <= seen.items(), label
+            assert seen["devices"] == expected, label
 
 
 def _derived_lane(graph_yaml, topology, *, cap=8):
@@ -621,17 +557,11 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkey
     ok, lines = _validate_outputd_env(tmp_path, graph_yaml=ring_graph, topology=topology)
     assert ok, lines
 
-    # Step 3, preflight: the width gate COUNTS the graph of step 1.
+    # Step 3: the park classifier finds that graph at the endpoint of its lane.
     monkeypatch.setattr(ring_readiness, "load_topology_for_wire", lambda: topology)
-    monkeypatch.setattr(ring_assets, "RING_CONF_D", str(RING_CONF))
-    ok, detail = ring_readiness.ring_edge_width_ready(
-        outputd_text="",
-        graph=ring_readiness.LoadedCamillaGraph(
-            path="step1-artifact.yml", devices=parse_camilla_devices_config(ring_graph)),
-    )
+    ok, detail = ring_readiness.graph_at_active_ring_endpoint(ring_readiness.LoadedCamillaGraph(
+        path="step1-artifact.yml", devices=parse_camilla_devices_config(ring_graph)))
     assert ok is True, detail
-    assert f"loaded CamillaDSP graph (playback {RING_ACTIVE_PLAYBACK_DEVICE})" in detail
-    assert "was NOT one of them" not in detail
 
 
 @pytest.mark.parametrize(("armed", "capture", "playback", "named"), [

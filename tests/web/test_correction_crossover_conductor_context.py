@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from jasper.output import topology_store as output_topology_mod
-from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
 
@@ -534,9 +533,8 @@ def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch
     monkeypatch.setattr(
         v2host, "_resolve_prepare_wired_mic", fake_measurement_mic,
     )
-    monkeypatch.setattr(
-        v2evidence, "open_v2_evidence_store", lambda topology: (SimpleNamespace(publish_json_artifact=lambda *a: None), "sess-fake")
-    )
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda topology: SimpleNamespace(
+        publish_json_artifact=lambda *a: None, session_id="sess-fake"))
 
     prepared = v2host.prepare_v2_session(
         _inline_body(), status=_status(), camilla_factory=None

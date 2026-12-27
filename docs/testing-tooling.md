@@ -42,7 +42,7 @@ Live Pi state without modifying anything:
 |---|---|
 | `sudo /opt/jasper/.venv/bin/jasper-doctor --probe` | Codified BRINGUP smoke tests — first command to run when something's broken. Also re-checks output-hardware observed-vs-active state and presence/hashes for staged runtime model files |
 | `curl -s http://jts.local/system/diagnostics.json \| jq` | Dashboard doctor snapshot: the last root-fidelity `jasper-doctor --probe --json` result, refreshed in the background so the page never blocks |
-| `curl -s http://jts.local:8780/state \| jq` | The control daemon's live view: voice, audio, active source, fan-in, outputd, source selection, supervisors, cues, measurement, debug (ADR-0270). A health fact lives in `/system/diagnostics.json` or a doctor row instead |
+| `curl -s http://jts.local:8780/state \| jq` | The control daemon's live view (ADR-0270). A health fact lives in `/system/diagnostics.json` or a doctor row instead |
 | [`scripts/fetch-pi-logs.sh`](../scripts/fetch-pi-logs.sh) | Journals + previous-boot OOM/watchdog/reboot forensics + boot timelines + configs + ALSA state into `./logs/`, redacting env-style secrets before write. Read the `*-latest.*` symlinks and `log-noise-summary-latest.txt` |
 | [`scripts/pi-run-diagnostic.sh`](../scripts/pi-run-diagnostic.sh) | Safe lane for ad-hoc Pi-side diagnostics: wraps a command in `systemd-run` with `MemoryHigh`/`MemoryMax`/`MemorySwapMax=0`/`RuntimeMaxSec` and a positive `OOMScoreAdjust`. Laptop-side — it SSHes to `$PI_HOST` |
 | [`scripts/tail-pi-logs.sh`](../scripts/tail-pi-logs.sh) | Live tail of all `jasper-*` and renderer units, or of the units you name |

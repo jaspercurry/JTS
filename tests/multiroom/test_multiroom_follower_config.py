@@ -7,6 +7,7 @@ from __future__ import annotations
 from jasper.output.topology import OutputTopologyError
 import asyncio
 import logging
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -707,13 +708,7 @@ def _follower_driver_domain_devices(playback_device: str) -> dict:
         preset,
         playback_device=playback_device,
         program_channel="left",
-        capture_device=GROUPING_RING_PCM,
-        capture_format=GROUPING_RING_FORMAT,
-        playback_format=devices.playback_format,
-        chunksize=devices.chunksize,
-        target_level=devices.target_level,
-        queuelimit=devices.queuelimit,
-        enable_rate_adjust=devices.enable_rate_adjust,
+        devices=replace(devices, capture_device=GROUPING_RING_PCM, capture_format=GROUPING_RING_FORMAT),
     )
     return yaml.safe_load(text)["devices"]
 

@@ -254,8 +254,7 @@ def test_program_baselines_play_every_applied_layer_their_purpose_keeps(tuning_p
     request = ac.AngleCaptureRequest(stops=(ac.AngleStop(mp.Pose(0, 0), ac.REGIME_SUMMED, purpose=purpose),
                                             ac.AngleStop(mp.Pose(0, 0), ac.REGIME_SUMMED, purpose=purpose, candidate_id="fp-trial")),
                                      candidates=(mp.BASE_CANDIDATE, "fp-trial"))
-    spec, trial = ac.stop_specs(request, baseline_id=candidate.fingerprint,
-                                prompts=[stop.prompt for stop in ac.resolve_request(request)])
+    spec, trial = ac.stop_specs(request, baseline_id=candidate.fingerprint)
     text = compile_tuning_graph(tuning_profile, candidate=candidate, cleared_layers=spec.cleared_layers)
     assert spec.candidate_id == candidate.fingerprint
     assert candidate.role_attenuations_db == {role: entry["gain_db"] for role, entry in snapshot["corrections"].items()}

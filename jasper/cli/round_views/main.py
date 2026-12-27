@@ -67,7 +67,7 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
             "  --set, --take, or --<side>-take where a view reads two (jts-tune\n"
             "  facts lists them).\n"
             "\n"
-            f"{exit_codes_help(tune=True)}"
+            f"{exit_codes_help()}"
         ),
     )
     add_list_arguments(parser)
@@ -84,7 +84,7 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
             choice.help = f"[{programs}] {choice.help}"
             writes = any(row.artifact for row in rows.values())
             help_from_rows(views.choices[choice.dest], rows,
-                           codes=(EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, *((EXIT_WRITE_FAILED,) if writes else ())), tune=True)
+                           codes=(EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, *((EXIT_WRITE_FAILED,) if writes else ())))
 
     for child in (parser, *views.choices.values()):
         child.allow_abbrev = False

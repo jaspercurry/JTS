@@ -79,9 +79,9 @@ HF_AGREEMENT_LIMIT_HIGH_DB: float = 2.0
 
 _HF_AGREEMENT_TIER_SPLIT_HZ: float = 10_000.0
 
-# Fewest sweeps (primary + repeats) the agreement gate needs. In step with
-# ``drivers.branch_fit.LINEARIZATION_MIN_PAIRED_OCCURRENCES``; that module imports this one.
-_HF_MIN_OCCURRENCES: int = 3
+# Fewest sweeps (primary + repeats) of each driver that a fit trusts, and that the agreement gate needs. A POLICY
+# floor, not the MEASURE program's own default repeat count.
+LINEARIZATION_MIN_PAIRED_OCCURRENCES: int = 3
 
 # Max error, dB, between the realized cuts and the wanted ones over [onset, ceiling]; above it the stage does not fire.
 # 1.5 also caught ordinary raggedness on real curves; the worst mis-shape found in review measured 2.23 dB and must
@@ -530,7 +530,7 @@ def _hf_repeat_spread_ok(
     The primary is in the spread: an outlier that the repeats do not reproduce would size a lift several dB too hot.
     """
     occurrences: tuple[DriverResponse, ...] = (primary, *primary.repeat_responses)
-    if len(occurrences) < _HF_MIN_OCCURRENCES:
+    if len(occurrences) < LINEARIZATION_MIN_PAIRED_OCCURRENCES:
         return False
     smoothed = np.stack([
         ladder_smooth(grid_hz, np.interp(grid_hz, o.freqs_hz, o.magnitude_db))
@@ -677,10 +677,6 @@ def _hf_continuation_stage(
 # 24 halvings take a 12 dB range well under a micro-dB.
 _BISECTION_STEPS: int = 24
 
-# Slack, dB, on the permitted-headroom test. Not float noise: at 1e-6 one far-field bin at -0.0034 dB headroom vetoed a
-# whole shrink (0.00 of a wanted 4.00 dB delivered).
-_CUT_REDUCTION_EPS_DB: float = ENVELOPE_NONZERO_EPS_DB
-
 
 def _largest_that_fits(fits: Callable[[float], bool], hi: float) -> float:
     """The largest value in 0..``hi`` that ``fits``, by bisection; 0.0 when none does."""
@@ -729,11 +725,8 @@ def reduce_cuts_for_lift(
             return response_db((replace(_f, gain=_f.gain + shrink_db),), grid) - _base
 
         def _fits(shrink_db: float) -> bool:
-            return bool(
-                np.all(
-                    _delivered(shrink_db) <= permitted + _CUT_REDUCTION_EPS_DB
-                )
-            )
+            # The slack is not float noise: at 1e-6 one far-field bin at -0.0034 dB headroom vetoed a whole shrink.
+            return bool(np.all(_delivered(shrink_db) <= permitted + ENVELOPE_NONZERO_EPS_DB))
 
         shrink = _largest_that_fits(_fits, -float(original.gain))
         if shrink < _MIN_FILTER_GAIN_DB:

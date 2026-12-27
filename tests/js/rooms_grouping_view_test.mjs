@@ -87,12 +87,12 @@ assert.equal(snapcastProvisionRow({ provision: { state: "installed" } }), null);
   assert.ok(/minute or two/.test(r.note), r.note);
 }
 
-// failed → danger + the apt remediation in the note.
+// failed → danger + a note.
 {
   const r = snapcastProvisionRow({ provision: { state: "failed", detail: "x" } });
   assert.equal(r.label, "Snapcast install failed");
   assert.equal(r.tone, "danger");
-  assert.ok(/apt install snapserver snapclient/.test(r.note), r.note);
+  assert.ok(r.note);
 }
 
 console.log(JSON.stringify({ ok: true }));

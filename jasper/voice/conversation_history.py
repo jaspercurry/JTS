@@ -8,15 +8,14 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-import time
 import urllib.parse
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import parse_bool_value, read_env_file_state, CONVERSATION_HISTORY_ENV_PATH
+from jasper.platform.json_fields import age_seconds, parse_utc_iso, utc_iso
 from jasper.platform.sqlite_store import open_or_replace
 
 logger = logging.getLogger(__name__)
@@ -273,7 +272,7 @@ class ConversationStore:
 
 def make_turn_id(ts_utc: str, seq: int) -> str:
     """Return a deterministic, sortable turn id from a caller-provided timestamp."""
-    return f"{_compact_utc(ts_utc)}-{seq:03d}"
+    return f"{''.join(ch for ch in ts_utc if ch.isalnum())}-{seq:03d}"
 
 
 def read_settings(
@@ -319,32 +318,17 @@ def health(*, warn_unavailable: bool = False) -> dict[str, Any]:
     )
     try:
         stats = store.stats()
+        last_write = stats.last_write_ts_utc if stats is not None else None
+        written_at = parse_utc_iso(last_write) if last_write else None
         return {
             "capture_enabled": True,
             "available": store.available,
             "turn_count": stats.turn_count if stats is not None else None,
-            "last_write_age_seconds": (
-                _last_write_age_seconds(stats.last_write_ts_utc)
-                if stats is not None else None
-            ),
+            "last_write_age_seconds": age_seconds(written_at) if written_at is not None else None,
             "retention": settings.retention,
         }
     finally:
         store.close()
-
-
-def _last_write_age_seconds(ts_utc: str | None) -> float | None:
-    if not ts_utc:
-        return None
-    raw = ts_utc.strip()
-    parse_value = f"{raw[:-1]}+00:00" if raw.endswith("Z") else raw
-    try:
-        ts = datetime.fromisoformat(parse_value)
-    except ValueError:
-        return None
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
-    return max(0.0, round(time.time() - ts.timestamp(), 1))
 
 
 def write_settings(
@@ -459,35 +443,18 @@ def _env_retention_int(
     return _env_optional_positive_int(merged.get(key))
 
 
-def _compact_utc(ts_utc: str) -> str:
-    raw = ts_utc.strip()
-    parse_value = f"{raw[:-1]}+00:00" if raw.endswith("Z") else raw
-    try:
-        dt = datetime.fromisoformat(parse_value)
-    except ValueError:
-        return "".join(ch for ch in raw if ch.isalnum())
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt.strftime("%Y%m%dT%H%M%SZ")
-
-
 def _retention_cutoff_ts(anchor_ts_utc: str, days: int | None) -> str | None:
     if days is None:
         return None
-    raw = anchor_ts_utc.strip()
-    parse_value = f"{raw[:-1]}+00:00" if raw.endswith("Z") else raw
-    try:
-        dt = datetime.fromisoformat(parse_value)
-    except ValueError:
+    anchor = parse_utc_iso(anchor_ts_utc)
+    if anchor is None:
         logger.warning(
             "conversation history retention skipped invalid timestamp: %s",
             anchor_ts_utc,
         )
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    cutoff = dt.astimezone(timezone.utc) - timedelta(days=days)
-    return cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Rows compare as text, and glibc gives a year below 1000 no leading zero.
+    return utc_iso(max(0, anchor - days * 86400))
 
 
 def _row_values(turn: ConversationTurn) -> tuple[Any, ...]:

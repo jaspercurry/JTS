@@ -488,8 +488,8 @@ def _post_apply(cfg: dict[str, Any], handler: Any) -> dict[str, Any]:
                                 "leaves the stereo pair."),
         }[skip_reason]
         return {"restarted": False, "reason": reason, "message": message}
-    now = time.time()
     with _STATE_LOCK:
+        now = time.time()
         last = max(_read_apply_ts(cfg["apply_ts_path"]), _LAST_APPLY[0])
         remaining = _APPLY_MIN_INTERVAL_SEC - (now - last)
         if remaining > 0:
@@ -497,24 +497,23 @@ def _post_apply(cfg: dict[str, Any], handler: Any) -> dict[str, Any]:
                 "restarted": False,
                 "reason": "throttled",
                 "retry_after": int(remaining) + 1,
-                "message": "The assistant is already restarting — "
-                "your changes are saved and will apply "
-                "shortly.",
+                "message": "Your changes are saved. The assistant restarted a "
+                f"moment ago; press Apply again in {int(remaining) + 1} seconds.",
             }
-        _LAST_APPLY[0] = now
-        _write_apply_ts(cfg["apply_ts_path"], now)
-    log_event(logger, "tools.apply", client=handler.address_string())
-    outcome = restart_voice_daemon().outcome
-    if outcome is not RestartOutcome.RAN:
-        return {
-            "restarted": False,
-            "reason": outcome.name.lower(),
-            "message": "Saved, but the assistant did not restart — "
-            "save again, or check System.",
-        }
+        log_event(logger, "tools.apply", client=handler.address_string())
+        outcome = restart_voice_daemon().outcome
+        if outcome is RestartOutcome.RAN:
+            _LAST_APPLY[0] = now
+            _write_apply_ts(cfg["apply_ts_path"], now)
+            return {
+                "restarted": True,
+                "message": "Restarting the assistant to apply your changes…",
+            }
     return {
-        "restarted": True,
-        "message": "Restarting the assistant to apply your changes…",
+        "restarted": False,
+        "reason": outcome.name.lower(),
+        "message": "Saved, but the assistant did not restart — "
+        "press Apply again, or open the Status page and press Reboot speaker.",
     }
 
 

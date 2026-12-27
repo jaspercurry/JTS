@@ -15,7 +15,6 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import accumulate, groupby
 from threading import Event, Lock
-from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from jasper.active_speaker.capture.door import IsolationHold, MeasurementDoorRefused, OpenMeasurementDoor, level_window
@@ -24,38 +23,36 @@ from jasper.active_speaker.capture.program_transaction import StimulusCaptureSto
 from jasper.active_speaker.capture.session import TuningSession
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.plan.phases import PHASE_CHECK
-from jasper.active_speaker.plan.programs import BASE_CANDIDATE
+from jasper.active_speaker.plan.programs import BASE_CANDIDATE, POSE_KIND_SEAT
 from jasper.active_speaker.plan.spec import MeasureSpec, branch_probes, solo_target
 from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
 from jasper.active_speaker.refusals import (
-    CAPTURE_QUALITY_REFUSAL_CODES, REASON_INTERNAL_ERROR, REASON_LEVEL_UNSOLVED, REASON_REGISTRY, REASON_RETRIES_SPENT,
-    REASON_USER_STOPPED, TakeVerdict, channel_map_failed_roles, exception_detail,
+    CAPTURE_QUALITY_REFUSAL_CODES, REASON_INTERNAL_ERROR, REASON_LEVEL_UNSOLVED, REASON_MEASURE_SPL_CALIBRATION_REQUIRED,
+    REASON_REGISTRY, REASON_RETRIES_SPENT, REASON_USER_STOPPED, REASON_WALK_COMMISSIONING_STOP_UNSET, TakeVerdict,
+    channel_map_failed_roles, exception_detail,
 )
 from jasper.active_speaker.run.capture_source import CaptureBeginDeferred, CaptureBeginRefused, CaptureStopped
 from jasper.active_speaker.run.position_gate import POSITION_HOLD_POLL_S, PositionGate
 from jasper.active_speaker.run.retakes import LEVEL_RETAKES as _LEVEL_RETAKES, SlotAttempts
 from jasper.active_speaker.run.schedule import PlanCapture, run_probe_index
-from jasper.active_speaker.run.stops import (
-    WALK_COMMISSIONING_STOP_UNSET, WALK_SPL_CALIBRATION_REQUIRED, AngleCaptureRequest, LateralWalkRefused, level_sets,
-    resolve_request, take_level,
-)
+from jasper.active_speaker.run.stops import AngleCaptureRequest, LateralWalkRefused, level_sets, take_level
 from jasper.active_speaker.run.take_levels import TakeLevels, Work
-from jasper.active_speaker.run.take_verdict import assess, level_drift_verdict
-from jasper.active_speaker.run.walk import announce_run, pose_batch_screens, position_geometry, position_screen_keys
+from jasper.active_speaker.run.take_verdict import level_drift_verdict
+from jasper.active_speaker.run.walk import Placement, announce_run, mark_distance_m, place_captures
 from jasper.active_speaker.run.words import PLACE_MICROPHONE, take_counts
 from jasper.active_speaker.takes.manifest import RunManifest, driver_level_mismatches
 from jasper.active_speaker.tune import base as tune_base
 from jasper.active_speaker.tune.apply.restore_wait import resilient_restore
 from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
 from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S, WiredSplMonitor
-from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
 from jasper.audio_measurement.stimulus.program import KIND_PILOT, KIND_SUMMED_SWEEP, ExcitationProgram, is_level_probe
 from jasper.measurement_window.window import MeasurementWindowError
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 _OWN_CODE = (CaptureBeginRefused, StimulusCaptureStopped)
-Analyze = Callable[[Mapping[str, Any]], ProgramAnalysis]
+#: The verdict of one take's record, before it banks (``take_binding.TakeBinding.grade``).
+Grade = Callable[..., TakeVerdict]
 #: What a take's assessment may raise and still answer with a stop; any other ends the run.
 _ASSESSMENT_FAILURES = (ValueError, KeyError, OSError)
 
@@ -85,7 +82,7 @@ def spl_watch(*, ceiling_db_spl: float, sensitivity: Any | None, device: Any) ->
     """Require a calibrated watch at the commissioning stop."""
     if sensitivity is None:
         raise LateralWalkRefused(
-            WALK_SPL_CALIBRATION_REQUIRED,
+            REASON_MEASURE_SPL_CALIBRATION_REQUIRED,
             "an SPL ceiling requires a resolvable microphone sensitivity",
         )
     channel = int(SUPPORTED_MODELS[device.model_key].get("capture_channel", 0))
@@ -195,54 +192,40 @@ async def publish_sweeps(progress: dict[str, Any], gate: PositionGate, before: i
 
 async def run_plan(
     request: AngleCaptureRequest, *, manifest: RunManifest, door: RunDoor,
-    analyze: Analyze, gate: PositionGate,
-    signals: RunSignals | None = None,
+    grade: Grade, gate: PositionGate, signals: RunSignals, captures: Sequence[PlanCapture],
+    admit: Callable[[int, int, Any, SlotAttempts], None],
     clock: Callable[[], float] = time.monotonic,
-    gain_ceiling_db: Mapping[str, float] | None = None,
-    captures: Sequence[PlanCapture],
-    admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
-    assessor: Callable[..., TakeVerdict] | None = None,
 ) -> RunManifest:
     manifest.preset, manifest.layout = request.program, request.layout
     manifest.planned = [_planned_row(index, stop) for index, stop in enumerate(request.stops, 1)]
     try:
-        resolve_request(request)
-        try:
-            baseline_id = (tune_base.baseline_candidate_id()
-                           if any(capture.spec.candidate_id == BASE_CANDIDATE for capture in captures) else "")
-        except MeasurementGraphRefused as exc:
-            raise LateralWalkRefused(exc.code, str(exc)) from exc
-    except LateralWalkRefused as exc:
-        manifest.reason, manifest.detail, manifest.finalized = exc.reason, exc.detail, True
+        baseline_id = (tune_base.baseline_candidate_id()
+                       if any(capture.spec.candidate_id == BASE_CANDIDATE for capture in captures) else "")
+    except MeasurementGraphRefused as exc:
+        manifest.reason, manifest.detail, manifest.finalized = exc.code, str(exc), True
         await manifest.persist()
         return manifest
 
     # Every take is a prepared capture, so each take that levels itself is marked to probe (ADR-0405).
     specs = tuple(replace(capture.spec, candidate_id=baseline_id)
                   if capture.spec.candidate_id == BASE_CANDIDATE else capture.spec for capture in captures)
-    stops = [capture.resolved(request) for capture in captures]
+    entries = place_captures([capture.stop.pose for capture in captures])
     level_starts = level_sets([capture.stop for capture in captures], [spec.graph_scope for spec in specs])
     manifest.level = {"run": {"level_db": request.level.level_db, "level_source": request.level_source}}
     manifest.planned = [{**_planned_row(index, capture.stop), "capture_index": index}
                         for index, capture in enumerate(captures, 1)]
-    for row, stop in zip(manifest.planned, stops):
-        row["pose"]["distance_m"] = position_geometry(stop.prompt).mark_distance_m
-    screens = pose_batch_screens(list(range(1, len(stops) + 1)), [stop.prompt for stop in stops],
-                                 [stop.candidate_id for stop in stops])
+    for row, entry in zip(manifest.planned, entries):
+        # A seat pose is stated from the head, so no mark distance is true of it.
+        row["pose"]["distance_m"] = None if entry.pose.kind == POSE_KIND_SEAT else mark_distance_m(entry.pose)
     work: list[Work] = []
     for pose_index, (_place, batch) in enumerate(groupby(enumerate(announce_run(specs)),
                                                          key=lambda row: captures[row[0]].stop.pose.place)):
         rows = list(batch)
         for config, (index, spec) in enumerate(rows, 1):
-            prompt = stops[index].prompt
-            entry = SimpleNamespace(screen={**stops[index].screen, "title": prompt.headline, "body": prompt.detail,
-                                            **position_screen_keys(prompt), **screens.get(index + 1, {})})
             rule = take_level(captures[index].stop, scope=spec.graph_scope) if spec.level_probe else None
-            work.append(Work(spec, manifest.planned[index], pose_index, config, len(rows), entry, rule, level_starts[index]))
-    return await _run(work, door=door, level=request.level.level_db, manifest=manifest, analyze=analyze, gate=gate,
-                      mover=request.mover, signals=signals or RunSignals(), clock=clock, gain_ceiling_db=gain_ceiling_db,
-                      admit=admit or (lambda _index, _attempt, _entry, ledger: ledger.admit()),
-                      assessor=assessor or assess)
+            work.append(Work(spec, manifest.planned[index], pose_index, config, len(rows), entries[index], rule, level_starts[index]))
+    return await _run(work, door=door, level=request.level.level_db, manifest=manifest, grade=grade, gate=gate,
+                      mover=request.mover, signals=signals, clock=clock, admit=admit)
 
 
 class _Control(Exception):
@@ -254,7 +237,7 @@ def _is_replay(attempt: int, ledger: SlotAttempts, spent: int) -> bool:
     return attempt > 1 and ledger.by_household + ledger.by_speaker == spent
 
 
-async def _grant(gate: PositionGate, index: int, attempt: int, entry: Any, signals: RunSignals,
+async def _grant(gate: PositionGate, index: int, attempt: int, entry: Placement, signals: RunSignals,
                  admit: Callable[[], None]) -> None:
     while True:
         if signals.stop.is_set():
@@ -278,9 +261,8 @@ def _failure_reason(exc: BaseException) -> str:
 class _TakeJudge:
     """Grades each take before the bank writes its record (ADR-0383)."""
 
-    def __init__(self, manifest: RunManifest, analyze: Analyze, assessor: Callable[..., TakeVerdict],
-                 gain_ceiling_db: Mapping[str, float] | None) -> None:
-        self._manifest, self._analyze, self._assessor, self._ceiling = manifest, analyze, assessor, gain_ceiling_db
+    def __init__(self, manifest: RunManifest, grade: Grade) -> None:
+        self._manifest, self._grade_record = manifest, grade
         self._run_task = asyncio.current_task()
         self._drift: dict[str, TakeVerdict] = {}
         self.failures: dict[str, Exception] = {}
@@ -297,15 +279,11 @@ class _TakeJudge:
 
     def _grade(self, item: Work, spec: MeasureSpec, record: Mapping[str, Any], drift: TakeVerdict) -> TakeVerdict:
         try:
-            analysis = self._analyze(record)
-            program = ExcitationProgram.from_dict(record["program"]) if record.get("program") else None
-            assessed = self._assessor(
-                analysis, phase=program.phase if program else spec.program_phase or "verify",
-                spl=(record.get("capture_integrity") or {}).get("spl"), program=program,
-                gain_ceiling_db=self._ceiling, level_verdict=drift, level_asked_dbfs=spec.level_dbfs,
+            assessed = self._grade_record(
+                record, level_verdict=drift, level_asked_dbfs=spec.level_dbfs,
                 # A branch take is levelled by its branches' probes, never by its own reading (ADR-0403 §3).
                 pose_level=None if spec.graph_scope == "candidate_branches" else item.pose_level)
-            if program is not None and is_level_probe(program):
+            if record.get("program") and is_level_probe(ExcitationProgram.from_dict(record["program"])):
                 log_event(logger, "active_speaker.level_probe", fields={
                     "pose": item.pose_index + 1, "driver": solo_target(spec) or None,
                     "distance_m": item.stop["pose"].get("distance_m"), "fault": assessed.fault,
@@ -391,16 +369,15 @@ async def _finish(manifest: RunManifest, gate: PositionGate, progress: Mapping[s
 
 
 async def _run(
-    work: Sequence[Work], *, manifest: RunManifest, analyze: Analyze,
+    work: Sequence[Work], *, manifest: RunManifest, grade: Grade,
     door: RunDoor, level: float | None, mover: str,
-    gate: PositionGate, signals: RunSignals,
-    clock: Callable[[], float], gain_ceiling_db: Mapping[str, float] | None,
-    admit: Callable[[int, int, Any, SlotAttempts], None], assessor: Callable[..., TakeVerdict],
+    gate: PositionGate, signals: RunSignals, clock: Callable[[], float],
+    admit: Callable[[int, int, Any, SlotAttempts], None],
 ) -> RunManifest:
     def attempt_record() -> tuple[Mapping[str, Any], str]:
         return manifest.pending or ({"take_id": manifest.allocate_take_id()}, "")
 
-    judge = _TakeJudge(manifest, analyze, assessor, gain_ceiling_db)
+    judge = _TakeJudge(manifest, grade)
     ledgers = {item.pose_index: SlotAttempts() for item in work}
     attempts = [0] * len(work)
     offset, grant_epoch = 0, 0
@@ -420,7 +397,7 @@ async def _run(
     try:
         await manifest.persist()
         if door.ceiling_db_spl is None:
-            raise LateralWalkRefused(WALK_COMMISSIONING_STOP_UNSET, "Preflight supplied no SPL ceiling")
+            raise LateralWalkRefused(REASON_WALK_COMMISSIONING_STOP_UNSET, "Preflight supplied no SPL ceiling")
         hold = door.isolation = await stack.enter_async_context(door.hold)
         await stack.enter_async_context(window)
         while offset < len(work):
@@ -483,8 +460,8 @@ async def _run(
                                       sweeps=sweep_offsets[offset + 1] - sweep_offsets[offset], retry=retry)
             placed = levels.placed(offset)
             entry = work[placed].entry
-            if retry and retry.next == "fix_and_retake" and retry.fault and entry:
-                entry = SimpleNamespace(screen={**entry.screen, "body": f"{REASON_REGISTRY[retry.fault].message} {PLACE_MICROPHONE}"})
+            if retry and retry.next == "fix_and_retake" and retry.fault:
+                entry = replace(entry, body=f"{REASON_REGISTRY[retry.fault].message} {PLACE_MICROPHONE}")
             take_started: float | None = None
             spent = ledger.by_household + ledger.by_speaker
             try:
@@ -552,7 +529,7 @@ async def _run(
                 continue
             except (MeasurementDoorRefused, LateralWalkRefused):  # ends the run by its own reason and names no take
                 raise
-            except BaseException as exc:  # noqa: BLE001 - any other error names its take (ADR-0395); an unexpected one still propagates
+            except BaseException as exc:  # any other error names its take (ADR-0395); an unexpected one still propagates
                 manifest.reason = (signals.stop_reason if isinstance(exc, CaptureStopped) or
                                    (isinstance(exc, asyncio.CancelledError) and signals.stop.is_set()) else
                                    str(exc.code) if isinstance(exc, _OWN_CODE) else
@@ -581,7 +558,7 @@ async def _run(
     except (MeasurementDoorRefused, LateralWalkRefused) as exc:
         if not manifest.reason:
             manifest.reason, manifest.detail = exc.reason, exc.detail
-    except BaseException as exc:  # noqa: BLE001 - finalize failure evidence, then propagate unchanged
+    except BaseException as exc:  # finalize failure evidence, then propagate unchanged
         manifest.reason = manifest.reason or _failure_reason(exc)
         manifest.detail = manifest.detail or exception_detail(exc)
         raise
@@ -591,7 +568,7 @@ async def _run(
         except MeasurementDoorRefused as exc:
             if not manifest.reason:
                 manifest.reason, manifest.detail = exc.reason, exc.detail
-        except BaseException as exc:  # noqa: BLE001 - preserve cleanup failures after finalizing
+        except BaseException as exc:  # preserve cleanup failures after finalizing
             # A window that cancelled the run names why, as its page does.
             code = _failure_reason(exc)
             manifest.reason = (code if isinstance(exc, MeasurementWindowError) and manifest.cancelled

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The chip-reference leg's counters and its STATUS blocks. The playout thread and the
-//! writer thread mark them; neither may wait, so each lock is a `try_lock` there.
+//! writer thread mark them; neither may wait, so each lock is a `try_lock` there: a skip
+//! costs one STATUS observation, never audio.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,7 +26,6 @@ pub struct ChipRefWrite {
     pub reference_sequence: u64,
     pub underruns: u64,
     pub xruns: u64,
-    pub recoveries: u64,
     pub write_failed: bool,
 }
 
@@ -73,14 +73,11 @@ pub struct ChipRefStats {
     snd_pcm_delay_sample_ms: AtomicU64,
     write_underruns: AtomicU64,
     write_xruns: AtomicU64,
-    write_recoveries: AtomicU64,
     write_errors: AtomicU64,
     /// Oldest first. Holds its full capacity from the start: the writer thread is
     /// real-time and must not reach the allocator.
     recent_writes: Mutex<VecDeque<Observation>>,
-    recent_writes_lock_skips: AtomicU64,
     pub(crate) sro_estimator: Mutex<SroEstimator>,
-    sro_estimator_lock_skips: AtomicU64,
     /// `frames_written` at the last estimator feed.
     sro_last_fed_frames: AtomicU64,
 }
@@ -115,12 +112,9 @@ impl ChipRefStats {
             snd_pcm_delay_sample_ms: AtomicU64::new(NEVER_MS),
             write_underruns: AtomicU64::new(0),
             write_xruns: AtomicU64::new(0),
-            write_recoveries: AtomicU64::new(0),
             write_errors: AtomicU64::new(0),
             recent_writes: Mutex::new(VecDeque::with_capacity(CHIP_REF_RECENT_WRITES)),
-            recent_writes_lock_skips: AtomicU64::new(0),
             sro_estimator: Mutex::new(SroEstimator::new()),
-            sro_estimator_lock_skips: AtomicU64::new(0),
             sro_last_fed_frames: AtomicU64::new(0),
         }
     }
@@ -184,7 +178,6 @@ impl ChipRefStats {
     ) {
         add(&self.write_underruns, write.underruns);
         add(&self.write_xruns, write.xruns);
-        add(&self.write_recoveries, write.recoveries);
         add(&self.write_errors, u64::from(write.write_failed));
         if write.frames_written == 0 {
             return;
@@ -202,19 +195,16 @@ impl ChipRefStats {
             .store(delay_frames, Ordering::Relaxed);
         self.snd_pcm_delay_sample_ms
             .store(uptime_ms, Ordering::Relaxed);
-        match self.recent_writes.try_lock() {
-            Ok(mut writes) => {
-                if writes.len() == CHIP_REF_RECENT_WRITES {
-                    writes.pop_front();
-                }
-                writes.push_back(Observation {
-                    uptime_ms,
-                    delay_frames,
-                    frames_written,
-                    reference_sequence: write.reference_sequence,
-                });
+        if let Ok(mut writes) = self.recent_writes.try_lock() {
+            if writes.len() == CHIP_REF_RECENT_WRITES {
+                writes.pop_front();
             }
-            Err(_) => add(&self.recent_writes_lock_skips, 1),
+            writes.push_back(Observation {
+                uptime_ms,
+                delay_frames,
+                frames_written,
+                reference_sequence: write.reference_sequence,
+            });
         }
         let Some(dac_delay) = dac_delay else {
             return;
@@ -227,27 +217,15 @@ impl ChipRefStats {
         if frames_written.saturating_sub(last_fed) < u64::from(CHIP_REF_SAMPLE_RATE) {
             return;
         }
-        match self.sro_estimator.try_lock() {
-            Ok(mut estimator) => {
-                self.sro_last_fed_frames
-                    .store(frames_written, Ordering::Relaxed);
-                estimator.update(dac_written, dac_delay, frames_written, delay_frames);
-            }
-            Err(_) => add(&self.sro_estimator_lock_skips, 1),
+        if let Ok(mut estimator) = self.sro_estimator.try_lock() {
+            self.sro_last_fed_frames
+                .store(frames_written, Ordering::Relaxed);
+            estimator.update(dac_written, dac_delay, frames_written, delay_frames);
         }
     }
 
     pub(crate) fn writer_active(&self) -> bool {
         self.writer_active.load(Ordering::Relaxed)
-    }
-
-    /// Updates skipped because the state thread held the lock: the recent-writes list,
-    /// then the drift estimator.
-    pub(crate) fn lock_skips(&self) -> (u64, u64) {
-        (
-            self.recent_writes_lock_skips.load(Ordering::Relaxed),
-            self.sro_estimator_lock_skips.load(Ordering::Relaxed),
-        )
     }
 
     /// `desired`: a chip-reference PCM is configured. `mix_sequence`: the newest period
@@ -310,7 +288,6 @@ impl ChipRefStats {
                 event_age_ms(uptime_ms, self.snd_pcm_delay_sample_ms.load(Ordering::Relaxed)),
             "write_underrun_count": self.write_underruns,
             "write_xrun_count": self.write_xruns,
-            "write_recovery_count": self.write_recoveries,
             "write_error_count": write_errors,
             "dropped_periods_due_to_full_queue": self.dropped_full_periods,
             "dropped_periods_due_to_disconnected_writer": self.dropped_disconnected_periods,
@@ -372,20 +349,20 @@ mod tests {
     }
 
     /// The real-time writer never waits on a lock a STATUS read holds: it skips that
-    /// update, counts it, and the next write feeds the estimator.
+    /// update, and the next write feeds the estimator.
     #[test]
-    fn a_held_status_lock_costs_the_writer_a_counted_skip_not_a_wait() {
+    fn a_held_status_lock_costs_the_writer_a_skip_not_a_wait() {
         let stats = ChipRefStats::new();
         {
             let _writes = stats.recent_writes.lock().unwrap();
             let _estimator = stats.sro_estimator.lock().unwrap();
             stats.mark_write(write(16_000), 0, 48_000, DAC_DELAY);
         }
-        assert_eq!(stats.lock_skips(), (1, 1));
+        assert!(stats.recent_writes.lock().unwrap().is_empty());
         assert_eq!(stats.sro_last_fed_frames.load(Ordering::Relaxed), 0);
 
         stats.mark_write(write(1), 0, 48_003, DAC_DELAY);
-        assert_eq!(stats.lock_skips(), (1, 1));
+        assert_eq!(stats.recent_writes.lock().unwrap().len(), 1);
         assert_eq!(stats.sro_last_fed_frames.load(Ordering::Relaxed), 16_001);
     }
 

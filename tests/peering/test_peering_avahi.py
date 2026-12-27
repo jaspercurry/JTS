@@ -18,7 +18,6 @@ _TEMPLATE = """<?xml version="1.0" standalone='no'?>
     <port>5354</port>
     <txt-record>peer_id=__PEER_ID__</txt-record>
     <txt-record>primary=__PRIMARY__</txt-record>
-    <txt-record>proto=1</txt-record>
   </service>
 </service-group>
 """

@@ -124,24 +124,6 @@ def test_program_domain_dsp_matches_emit_sound_config_byte_for_byte() -> None:
     assert normalised == reference
 
 
-# --- writing -----------------------------------------------------------------
-
-
-def test_writes_group_readable(tmp_path) -> None:
-    out = tmp_path / "grouping_leader.yml"
-    emit_active_speaker_program_bake_config(_profile(), out_path=out)
-    assert out.exists()
-    assert (out.stat().st_mode & 0o777) == 0o640
-    assert f"# Source: {ACTIVE_PROGRAM_BAKE_SOURCE}" in out.read_text()
-
-
-def test_missing_parent_dir_raises(tmp_path) -> None:
-    with pytest.raises(FileNotFoundError):
-        emit_active_speaker_program_bake_config(
-            _profile(), out_path=tmp_path / "nope" / "grouping_leader.yml"
-        )
-
-
 def test_marker_restamp_failure_is_loud(monkeypatch) -> None:
     # The bake re-stamps emit_sound_config's `# Source:` line; if that upstream
     # marker ever changes shape the substitution must fail LOUD, never ship a

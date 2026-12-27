@@ -5,41 +5,22 @@
 // `__AUDIO_BACKEND_LATENCY_OFFSET_SECONDS__` and `__RENDERER_DEVICE__`
 // (see the alsa block below).
 //
-// LANE GEOMETRY — every seconds-valued sync knob below is sized against
-// it. snd-aloop locks the writer's buffer to the capture side jasper-fanin
-// opens: JASPER_FANIN_INPUT_BUFFER_FRAMES=4096 in
-// 256-frame PERIOD_FRAMES steps (rust/jasper-fanin/src/config.rs),
-// at 48 kHz:
-//   4096 frames = 85.333 ms of depth. jasper-fanin reads one 256-frame
-//   period per 5.333 ms, at the DAC rate; the writer's side drains on the
-//   kernel tick, which jasper-fanin steers to the same rate (ADR-0521).
-// A knob that does not clear that 5.333 ms grain servos on quantization
-// noise, and a target above the lane's 85.333 ms depth can never be
-// reached.
+// AirPlay's lane is snd-aloop at 48 kHz. shairport sees only the playback
+// end, which drains on the kernel tick; jasper-fanin steers that tick to
+// the DAC rate (ADR-0521).
 // Requires source-built shairport-sync with --with-airplay-2 plus
 // nqptp.service running (UDP 319/320). The Debian Trixie apt package
 // is AP1-only — install.sh source-builds the AP2 variant.
 
 general = {
     name = "__AIRPLAY_NAME__";
-    // "auto" benchmarks soxr at startup and can silently settle on
-    // "basic" — a single inserted/dropped sample per correction, which
-    // is the click — on Pi-class CPUs. soxr is compiled in
+    // "auto" measures soxr at startup and can silently choose "vernier"
+    // (linear interpolation) on a slow CPU. soxr is compiled in
     // (--with-soxr, deploy/lib/install/renderers.sh), so pin it.
     interpolation = "soxr";
     output_backend = "alsa";
-    // Continuous ±1-frame-per-packet stuffing, the smooth correction path.
-    // shairport draws a per-packet random threshold uniform in [1x, 2x]
-    // this value: under 1x it never corrects, over 2x it always does.
-    // LOWER BOUND: 2x must exceed one 5.333 ms lane grain, or a single
-    // slot of ring-fill quantization reads as drift and parks the
-    // corrector in its always-correct regime with nothing to correct.
-    // 0.010 => never under 10 ms (1.9 grains), always over 20 ms (3.8).
-    drift_tolerance_in_seconds = 0.010;
-    // The other correction path: discrete do_flush + silence injection,
-    // which drops ~6,600 source frames and injects up to 250 ms of zeros
-    // = an audible tear. Stays far above the stuffing band so only a
-    // genuine large error reaches it.
+    // Past this error shairport drops packets, or flushes and plays
+    // silence: an audible gap. Only a large error may reach it.
     resync_threshold_in_seconds = 0.2;
     // The fixed downstream delay the lane's own snd_pcm_delay() cannot
     // see, so video and multi-room sync stay honest. Computed at every
@@ -81,19 +62,13 @@ general = {
     //   jasper-grouping-reconcile only while this speaker is an active
     //   bonded leader; 0 on solo and followers.
     audio_backend_latency_offset_in_seconds = __AUDIO_BACKEND_LATENCY_OFFSET_SECONDS__;
-    // Servo target for lane fill. Must be reachable inside the lane's
-    // 85.333 ms depth with room on both sides, or the servo saturates
-    // one-sided and the lane pins near full with nothing left to give
-    // back.
-    // 0.045 s = 2160 frames = 8.4 of the lane's 16 periods (53 % of the
-    // 85.333 ms depth): ~40 ms of growth room, 45 ms of drain room, both
-    // far over the 5.333 ms grain.
+    // The audio that shairport keeps queued in the lane. It is short because
+    // shairport drops the whole offset above when the latency of the sender
+    // is below the offset plus this. jasper/multiroom/airplay_latency.py
+    // holds the same number.
     audio_backend_buffer_desired_length_in_seconds = 0.045;
-    // Under this delay shairport abandons soxr for "basic" stuffing (the
-    // click). The ALSA-backend default of 0.120 exceeds the lane's
-    // 85.333 ms depth, so it can never be met and soxr never engages
-    // at all. 0.020 sits 25 ms (4.7 grains) under the target above, so a
-    // multi-period dip keeps soxr.
+    // Below this queue shairport uses "vernier", not soxr. The default of
+    // 0.060 is above the target, so most packets would miss soxr.
     // HARD CONSTRAINT: shairport die()s at startup when this exceeds
     // audio_backend_buffer_desired_length_in_seconds (audio.c).
     audio_backend_buffer_interpolation_threshold_in_seconds = 0.020;

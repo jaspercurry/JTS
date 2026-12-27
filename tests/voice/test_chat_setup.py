@@ -172,33 +172,24 @@ def _capture_post(body: bytes | None, content_length: str | None = None):
 
 
 @pytest.mark.parametrize(
-    ("body", "content_length", "expected_error"),
+    ("body", "content_length", "code"),
     (
-        (None, None, "enabled must be true or false"),
-        (b"{}", "not-a-number", "invalid Content-Length"),
-        (b"", "-1", "invalid body length"),
-        (b"", str(chat_setup.MAX_JSON_BYTES + 1), "invalid body length"),
-        (
-            b"{",
-            "1",
-            "invalid JSON body: Expecting property name enclosed in double "
-            "quotes: line 1 column 2 (char 1)",
-        ),
-        (b"{}", "3", "incomplete body"),
-        (b"[]", "2", "body must be a JSON object"),
+        (None, None, None),
+        (b"{}", "not-a-number", "invalid_content_length"),
+        (b"", "-1", "negative_content_length"),
+        (b"", "4097", "body_too_large"),
+        (b"{", "1", "invalid_json"),
+        (b"{}", "3", "incomplete_body"),
+        (b"[]", "2", "non_object"),
     ),
 )
-def test_chat_capture_preserves_public_body_error_messages(
-    body,
-    content_length,
-    expected_error,
-):
+def test_chat_capture_refuses_a_bad_body(body, content_length, code):
     handler, captured = _capture_post(body, content_length)
 
     handler.do_POST()
 
     assert captured["status"] == 400
-    assert json.loads(handler.wfile.getvalue()) == {"error": expected_error}
+    assert json.loads(handler.wfile.getvalue()).get("code") == code
 
 
 def test_chat_capture_leaves_stream_oserror_distinct():

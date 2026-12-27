@@ -43,8 +43,8 @@ async function runLiveDraft() {
       } else {
         if (payload.dsp_write_epoch) dspWriteEpoch = payload.dsp_write_epoch;
         if (payload.live_status === 'live') status('Listening to this draft live.');
-        else if (payload.live_status === 'stale') status('Speaker DSP changed — move a control again to hear this draft.');
-        else status('Live preview unavailable on this CamillaDSP connection.', true);
+        else if (payload.live_status === 'stale') status('The sound changed elsewhere. Move a control again to hear this draft.');
+        else status('This draft cannot play live right now. Save it to hear it.', true);
       }
     }
   } catch (e) {

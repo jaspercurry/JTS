@@ -16,30 +16,28 @@
 //! The gauges are atomics the work loop writes and this server reads, both `Relaxed`; a
 //! few milliseconds of skew do not matter to a STATUS reader.
 
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
-use log::{info, warn};
+use log::info;
 
 use jasper_daemon::json::{event_age_ms, round_to};
-use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
+use jasper_daemon::uds::CommandLimits;
 use jasper_daemon::Heartbeat;
 use jasper_pcm::SAMPLE_RATE;
 use jasper_ring::PROGRAM_RING_SLOTS;
 use jasper_tts_protocol::metrics::TtsMetrics;
 use serde_json::{json, Value};
 
-use crate::config::{PERIOD_FRAMES, RING_PATH, STATE_SOCKET_PATH};
+use crate::config::{PERIOD_FRAMES, RING_PATH};
 use crate::lane_resampler::{DecayFrozenReason, LaneResamplerObservability, LatencyMode};
 use crate::mixer::ring_output::RingObservability;
 use crate::mixer::{event_stamp_ms, DirectObservability, LaneObservability, Mixer, ALOOP_SOURCE};
 
 /// The timeout defends the single server thread against a client that connects and
 /// never finishes a line.
-const COMMAND_LIMITS: CommandLimits = CommandLimits {
+pub const COMMAND_LIMITS: CommandLimits = CommandLimits {
     max_command_bytes: 1024,
     read_timeout: Duration::from_secs(2),
 };
@@ -106,32 +104,7 @@ impl StateServer {
         }
     }
 
-    /// Blocks until `shutdown` is set.
-    pub fn run(&self, shutdown: &AtomicBool) -> Result<()> {
-        // systemd's RuntimeDirectory= handles this in production. Not fatal: the bind
-        // below reports what actually went wrong.
-        let socket_path = Path::new(STATE_SOCKET_PATH);
-        if let Some(parent) = socket_path.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                warn!(
-                    "event=fanin.state_server.parent_dir_create_failed path={} detail={}",
-                    parent.display(),
-                    e
-                );
-            }
-        }
-
-        let server = UdsCommandServer::bind(
-            socket_path.to_path_buf(),
-            crate::EVENT_PREFIX,
-            COMMAND_LIMITS,
-        )
-        .with_context(|| format!("binding UDS socket at {STATE_SOCKET_PATH}"))?;
-        server.serve(shutdown, |command| self.response_for_command(command));
-        Ok(())
-    }
-
-    fn response_for_command(&self, command: &str) -> String {
+    pub fn response_for_command(&self, command: &str) -> String {
         match command {
             "STATUS" => self.snapshot_json(),
             "NONE" => {
@@ -340,7 +313,7 @@ fn direct_json(d: &DirectObservability) -> Value {
 mod tests {
     use super::*;
     use crate::mixer::DrainStats;
-    use std::sync::atomic::AtomicI64;
+    use std::sync::atomic::{AtomicBool, AtomicI64};
 
     /// Any value renders the same code path; seconds keep the assertion clear of clock
     /// noise.

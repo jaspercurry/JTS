@@ -467,7 +467,7 @@ def _run_with_session_retry(
             raise
         try:
             return _attempt(), True
-        except Exception as second_exc:  # noqa: BLE001 - report both hardware attempts
+        except Exception as second_exc:  # report both hardware attempts
             raise _RetryExhausted(first_exc, second_exc) from second_exc
 
 

@@ -42,13 +42,13 @@ class _Echo(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         if self.path == "/state":
             self._send({"voice": {"provider": "test"}})
         else:
             self._send({"error": "nope"}, status=404)
 
-    def do_POST(self):  # noqa: N802
+    def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n)) if n else None
         self._send({"echo": body, "path": self.path})
@@ -140,7 +140,7 @@ def test_guarded_server_accepts_client_built_from_bind_address():
     from jasper.net.http_security import management_read_allowed
 
     class _Guarded(_Echo):
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             ok, reason = management_read_allowed(self.headers)
             if not ok:
                 self._send({"error": reason}, status=403)
@@ -178,10 +178,10 @@ class _HeaderEcho(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         self._reply()
 
-    def do_POST(self):  # noqa: N802
+    def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n:
             self.rfile.read(n)
@@ -240,7 +240,7 @@ class _Flood(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         body = b"x" * int(self.path.lstrip("/"))
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -296,7 +296,7 @@ def redirect_pair():
             self.send_header("Content-Length", "0")
             self.end_headers()
 
-        do_GET = do_POST = _record  # noqa: N815
+        do_GET = do_POST = _record
 
     sink = ThreadingHTTPServer(("127.0.0.1", 0), _Sink)
     Thread(target=sink.serve_forever, daemon=True).start()
@@ -306,7 +306,7 @@ def redirect_pair():
         def log_message(self, *a):
             pass
 
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             n = int(self.headers.get("Content-Length") or 0)
             if n:
                 self.rfile.read(n)

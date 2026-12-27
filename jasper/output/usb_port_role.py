@@ -16,9 +16,10 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from jasper.platform.atomic_io import atomic_write_text
+from jasper.platform.install_remedy import INSTALL_AGAIN
 from jasper.output.usbgadget import DEFAULT_UDC_CLASS_DIR
 
 from .config_txt import (
@@ -28,7 +29,7 @@ from .config_txt import (
     configured_usb_role,
     render_boot_config,
 )
-from .dac import all_profiles, by_id, is_boot_managed_i2s_profile
+from .dac import by_id
 from .hat_eeprom import DEFAULT_HAT_DIR
 from .i2s_hat import (
     I2sHatCollision,
@@ -107,87 +108,6 @@ class UsbPortRoleState:
             configured_i2s_overlays=configured_i2s_overlays,
         )
 
-    @classmethod
-    def from_mapping(cls, raw: Mapping[str, Any]) -> "UsbPortRoleState | None":
-        try:
-            board_model = raw["board_model"]
-            board_topology = str(raw["board_topology"])
-            desired_role = str(raw["desired_role"])
-            configured_role = str(raw["configured_role"])
-            active_role = str(raw["active_role"])
-            reason = str(raw["reason"])
-            decision_reason = str(raw["decision_reason"])
-        except (KeyError, TypeError, ValueError):
-            return None
-        if not isinstance(board_model, str):
-            return None
-        if board_usb_topology(board_model) != board_topology:
-            return None
-        if any(
-            role not in {"host", "peripheral", "unknown"}
-            for role in (desired_role, configured_role, active_role)
-        ):
-            return None
-        raw_overlays = raw.get("configured_i2s_overlays", [])
-        if not isinstance(raw_overlays, list) or not all(
-            isinstance(item, str) for item in raw_overlays
-        ):
-            return None
-        overlays = tuple(
-            sorted({item.strip().lower() for item in raw_overlays if item.strip()})
-        )
-        if len(overlays) != len(raw_overlays):
-            return None
-        registered_i2s_overlays = {
-            profile.dtoverlay.lower()
-            for profile in all_profiles()
-            if is_boot_managed_i2s_profile(profile) and profile.dtoverlay
-        }
-        if not set(overlays) <= registered_i2s_overlays:
-            return None
-        if board_topology == "shared_otg_port":
-            if desired_role == "host":
-                if overlays:
-                    return None
-                valid_decisions = {
-                    "shared_otg_usb_output_requires_host",
-                    "shared_otg_defaults_host_without_i2s",
-                }
-            elif desired_role == "peripheral":
-                if not overlays:
-                    return None
-                valid_decisions = {"registered_i2s_leaves_otg_available"}
-            else:
-                return None
-        elif board_topology == "separate_host_ports":
-            if desired_role != "peripheral":
-                return None
-            valid_decisions = {"dedicated_host_ports_leave_otg_available"}
-        else:
-            if desired_role != "unknown":
-                return None
-            valid_decisions = {"unsupported_board"}
-        if decision_reason not in valid_decisions:
-            return None
-        state = cls._from_roles(
-            board_model=board_model,
-            board_topology=board_topology,  # type: ignore[arg-type]
-            desired_role=desired_role,  # type: ignore[arg-type]
-            configured_role=configured_role,  # type: ignore[arg-type]
-            active_role=active_role,  # type: ignore[arg-type]
-            decision_reason=decision_reason,
-            configured_i2s_overlays=overlays,
-        )
-        if (
-            raw.get("gadget_available") is not state.gadget_available
-            or raw.get("reboot_required") is not state.reboot_required
-            or raw.get("management_transport_available")
-            is not state.management_transport_available
-            or reason != state.reason
-        ):
-            return None
-        return state
-
     def to_dict(self) -> dict[str, Any]:
         return {
             "board_model": self.board_model,
@@ -217,7 +137,7 @@ def gadget_unavailable_detail(state: UsbPortRoleState) -> str:
     if state.decision_reason == "registered_i2s_leaves_otg_available":
         return (
             "The supported I2S output leaves the USB data port available, but "
-            "peripheral mode is not active. Re-run the installer and reboot."
+            f"peripheral mode is not active. {INSTALL_AGAIN}, then restart the speaker."
         )
     if state.board_topology == "shared_otg_port":
         return (

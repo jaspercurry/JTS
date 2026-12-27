@@ -9,11 +9,11 @@ One line per note, ``<UTC time> <text>``, appended and never rewritten. Plain da
 from __future__ import annotations
 
 import os
-import time
 from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.tune.bank import campaign_root
+from jasper.platform.json_fields import utc_iso, utc_now_iso
 
 NOTES_FILE = "agent_notes.md"
 MAX_NOTE_CHARS = 1000
@@ -46,7 +46,7 @@ def append_note(text: str, *, now: float | None = None) -> dict[str, Any]:
     if len(text) > MAX_NOTE_CHARS:
         raise NoteRefused(f"A note holds at most {MAX_NOTE_CHARS} characters.", value=len(text),
                           limit=MAX_NOTE_CHARS, unit="characters")
-    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now is None else now))
+    at = utc_now_iso() if now is None else utc_iso(now)
     fd = os.open(notes_path(), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
     with os.fdopen(fd, "a", encoding="utf-8") as notes:
         notes.write(f"{at} {text}\n")

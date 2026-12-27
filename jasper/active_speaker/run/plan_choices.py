@@ -3,13 +3,13 @@
 
 """Measurement screen facts and plan choices, separate from speaker setup."""
 
-from dataclasses import replace
 from typing import Any, Mapping
 
 from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.plan.movers import MOVER_ARM
 from jasper.active_speaker.plan.programs import (
-    Preset, available_presets, first_plan, named_layout, offered_here, plan_poses, preset, run_preset,
+    POSE_KIND_BEARING, PURPOSE_REFERENCE, RUNNABLE_PROGRAMS, Preset, available_presets, first_plan, named_layout,
+    offered_here, preset, run_preset,
 )
 from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, refusal_copy_for,
@@ -63,6 +63,31 @@ def _choice_id(row: Preset, layout: str) -> str:
     return row.preset if layout == row.layout else f"{row.preset}@{layout}"
 
 
+#: What each plan measures. The closed menu shows about 33 characters on a phone.
+_PLAN_NAMES = {
+    "speaker/mark": "Drivers: each alone",
+    "tournament/express": "Drivers: each alone",
+    "branches/express": "Drivers: each as tuned",
+    "front_rear/express": "Drivers: both woofers",
+    "rear/pair": "Cardioid: each woofer",
+    "rear/express": "Cardioid: whole speaker",
+    "rear/seat": "Cardioid: whole speaker",
+    "room/seat": "Room: whole speaker",
+    "drivers/each": "Reference: each driver",
+    "nearfield/each": "Reference: near woofer",
+}
+
+
+def _choice_label(plan: Preset) -> str:
+    """``Cardioid: each woofer, mark twice``: what the plan measures, then where, so no two are equal."""
+    if all(pose.kind == POSE_KIND_BEARING and not pose.azimuth_deg and not pose.elevation_deg for pose in plan.poses):
+        times = max(pose.repeats for pose in plan.poses)
+        where = f"mark {({1: 'once', 2: 'twice'}).get(times, f'{times} times')}"
+    else:
+        where = f"{len(plan.poses)} {'angles' if plan.poses[0].kind == POSE_KIND_BEARING else 'spots'}"
+    return f"{_PLAN_NAMES.get(plan.preset, plan.preset)}, {where}"
+
+
 def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict[str, Any]]:
     from jasper.active_speaker.run.preflight import mover_unavailable_issue  # lazy: import cost
     from jasper.active_speaker.run.runner import preview_schedule  # lazy: import cost
@@ -71,16 +96,16 @@ def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict
     programs = view["programs"]
     targets = view["near_field_drivers"]
     rows = [preset(name) for name in available_presets()]
-    plans = {_choice_id(row, layout): run_preset(row.preset, layout) for row in rows for layout in row.layouts}
-    plans = {key: plan for key, plan in plans.items() if offered_here(plan, programs=programs, targets=targets)}
+    known = {_choice_id(row, layout): run_preset(row.preset, layout) for row in rows for layout in row.layouts}
+    order = (*RUNNABLE_PROGRAMS, PURPOSE_REFERENCE)
+    plans = {key: plan for key, plan in sorted(known.items(), key=lambda item: order.index(item[1].purpose))
+             if offered_here(plan, programs=programs, targets=targets)}
     first = first_plan(view["next_action"].get("program") or programs[0])
     refused = bool(selected_id) and selected_id not in plans
     default_id = selected_id or _choice_id(preset(first.preset), first.layout)
     choices = []
     for plan_id, plan in plans.items():
-        walked = replace(plan, poses=plan_poses(plan, targets))
-        choice: dict[str, Any] = {"id": plan_id, "label": plan_id, "default": plan_id == default_id,
-                                  "poses": walked.mic_move_count, "captures": walked.capture_count}
+        choice: dict[str, Any] = {"id": plan_id, "label": _choice_label(plan), "default": plan_id == default_id}
         if choice["id"] == default_id:
             # Posted as the request, which the door resolves (#5737).
             door = run_door(plan)
@@ -101,12 +126,12 @@ def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict
                     choice.update(lines=round_lines(facts), action={"id": "run_program", "label": "Start measurement", **door})
                 else:
                     issue = mover_unavailable_issue(request.program)
-                    choice.update(code=issue.code, lines=[issue.detail], next_action=issue.next_action,
-                                  evidence=dict(issue.evidence))
+                    choice.update(code=issue.code, lines=[issue.detail])
             choice["lines"] = [plan.description, named_layout(plan.layout).description, *choice["lines"]]
         choices.append(choice)
     if refused:
         copy, _ = refusal_copy_for(REASON_MEASUREMENT_PROGRAM_NOT_OFFERED)
-        choices.append({"id": selected_id, "label": selected_id, "default": True,
+        choices.append({"id": selected_id, "default": True,
+                        "label": _choice_label(known[selected_id]) if selected_id in known else selected_id,
                         "code": REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, "lines": [copy]})
     return choices

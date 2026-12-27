@@ -92,7 +92,7 @@ PAGES: tuple[Page, ...] = (
     Page(("/speaker/",), speaker_setup._make_handler, requires=None),
     Page(("/system/",), system_setup._make_handler, requires=None),
     Page(
-        ("/sound/", "/sound/eq/", "/sound/speaker/", "/sound/output/"),
+        ("/sound/eq/", "/sound/speaker/", "/sound/output/"),
         sound_setup._make_handler, requires=None, idle_hold=True,
     ),
     Page(("/sound/pair/",), rooms_setup._make_handler, requires=None),
@@ -199,8 +199,8 @@ def _start(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    # `/sound/eq/` and `/sound/` apply generated DSP configs from this process, so
-    # their graph swaps need a canonical target to release the swap duck to.
+    # The sound pages apply generated DSP configs from this process, so their graph
+    # swaps need a canonical target to release the swap duck to.
     volume_process.install_env_canonical_target_provider()
     return run_wizard_cli(
         "jasper-web", "JTS settings pages", PORT, argv,

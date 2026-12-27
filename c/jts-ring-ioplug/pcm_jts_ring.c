@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // JTS Ring — ALSA ioplug (`pcm.jts_ring`), both directions: playback publishes
-// slots, capture reads them. jts_ring_shm.c owns the SHM transport;
-// jts_ring_shm.h owns pointer advancement, peer liveness and pacing.
+// slots, capture reads them. jts_ring_shm.c owns the SHM transport and capture
+// silence; jts_ring_shm.h owns pointer advancement, peer liveness and pacing.
 //
 // Ring depth must exceed CamillaDSP's target_level: n_slots >=
 // ceil(target_level / period_frames). Otherwise its rate controller chases a
@@ -59,24 +59,14 @@ typedef struct {
     jts_ring_pace_log_state_t pace_log;
     uint64_t pace_bind_bound_ns;        // pace_bound_ns when the standing bind began
     int opened; // writer/reader attached
-    // PLAYBACK: frames accumulate here until a full slot is ready. CAPTURE: one
-    // slot copied out of the ring, drained across readi() calls, with
-    // `stage_frames` = frames still UNREAD, so the next read starts at
-    // stage_capacity_frames - stage_frames. Byte-typed: use frame_bytes() for
-    // the stride.
+    // PLAYBACK: frames accumulate here until a full slot is ready. Byte-typed:
+    // use frame_bytes() for the stride.
     uint8_t *stage;
     size_t stage_frames;
     size_t stage_capacity_frames; // == period_frames
     // Total frames ACCEPTED from / DELIVERED to the app (== ALSA appl_ptr).
     snd_pcm_uframes_t appl_frames;
-    // CAPTURE writer-dead silence. When the writer is heartbeat-dead and the
-    // real ring is empty, capture_service_tick arms one period of pending
-    // silence, bounded so avail never runs away. The pointer report adds it to
-    // `readable`; the transfer callback consumes it as zeros. Without it a
-    // COLD-START dead-writer ring (an `arecord` open probe with no fanin) never
-    // advances hw and never ends.
-    uint64_t pending_silence_frames;
-    uint64_t silence_periods;        // logged at close
+    jts_ring_capture_t cap; // CAPTURE only
     // Transfer calls that could deliver NOTHING although ALSA's avail gate
     // granted frames. Each one sleeps one tick, so alsa-lib's rw loop (which
     // only poll-waits at avail == 0) cannot spin an RT thread into the
@@ -85,9 +75,6 @@ typedef struct {
     // Failed jts_ring_scrub_mmap_area calls; the first one per PCM is logged.
     // Should stay 0.
     uint64_t scrub_failures;
-    // When silence was last armed (CLOCK_MONOTONIC); 0 = not armed since the
-    // last real data. See capture_service_tick.
-    uint64_t last_silence_ns;
     // Reported-position state; see jts_ring_pointer_report and
     // jts_ring_capture_pointer_report. Reset on (re)prepare.
     jts_ring_pointer_state_t ptr_state;
@@ -373,23 +360,22 @@ static int jts_ring_close(snd_pcm_ioplug_t *io) {
                    "silence_periods=%llu empty_reads=%llu startup_empty_reads=%llu "
                    "reader_resyncs=%llu epoch_resets=%llu starved_naps=%llu",
                    (unsigned long long)p->reader.frames_read_slots,
-                   (unsigned long long)p->silence_periods,
+                   (unsigned long long)p->cap.silence_periods,
                    (unsigned long long)p->reader.empty_reads,
                    (unsigned long long)p->reader.startup_empty_reads,
                    (unsigned long long)p->reader.reader_resyncs,
                    (unsigned long long)p->reader.epoch_resets,
                    (unsigned long long)p->transfer_starved_naps);
             jts_ring_reader_close(&p->reader);
+            free(p->cap.stage);
         } else {
             SNDERR("jts_ring: closing published_slots=%llu drop_no_reader=%llu full_waits=%llu",
                    (unsigned long long)p->writer.published_slots,
                    (unsigned long long)p->writer.drop_no_reader,
                    (unsigned long long)p->writer.full_waits);
             jts_ring_writer_close(&p->writer);
+            free(p->stage);
         }
-        free(p->stage);
-        p->stage = NULL;
-        p->opened = 0;
     }
     if (p->timer_fd >= 0) close(p->timer_fd);
     free(p);
@@ -400,52 +386,17 @@ static int jts_ring_close(snd_pcm_ioplug_t *io) {
 
 // Drain the timerfd and arm the writer-dead silence. It MUST run on every
 // consumer wake, so both `pointer` and poll_revents call it (see CONSUMER
-// REALITY above).
-//
-//   - DRAIN: the repeating timerfd is level-readable until read. Without the
-//     drain every raw poll returns instantly, forever. With it the next poll
-//     sleeps (<= one tick), which paces the loop and resets the kernel's
-//     RLIMIT_RTTIME accounting (a voluntary sleep).
-//   - ARM SILENCE, WALL-CLOCK PACED: one period at most, and only after one
-//     period of REAL time since the last. Without that pacing an unpaced
-//     consumer (arecord re-polls immediately) drains fabricated silence at
-//     multiples of realtime, so a writer that returns mid-capture finds its
-//     audio window already consumed as silence and no live reader.
-//
-// THE PACING ERROR IS IN THE SAFE (SLOW) DIRECTION. `now` is sampled only on a
-// wake, and `last_silence_ns = now` re-anchors to that wake and not to the
-// ideal period boundary, so silence runs slightly SLOW of realtime (measured
-// ~14% at the period/4 cadence: 4 s of silence ~= 4.66 s wall). Slow silence
-// never over-drains. Do NOT advance last_silence_ns past `now` to catch up: the
-// fast direction consumes a returning writer's real audio as silence.
+// REALITY above). The repeating timerfd is level-readable until read: without
+// the drain every raw poll returns instantly, forever. With it the next poll
+// sleeps (<= one tick), which paces the loop and resets the kernel's
+// RLIMIT_RTTIME accounting (a voluntary sleep).
 static void capture_service_tick(jts_ring_pcm_t *p) {
     if (p->timer_fd >= 0) {
         uint64_t expirations = 0;
         ssize_t r = read(p->timer_fd, &expirations, sizeof(expirations));
         (void)r; // TFD_NONBLOCK: EAGAIN when no expiration is pending
     }
-    if (!p->opened) return;
-    // SELF-HEAL an out-of-range occupancy here, not only in consume: at avail 0
-    // alsa-lib never calls transfer, so consume's own resync never runs and a
-    // reader that stalled past the 2 s liveness window stays silent for good
-    // against a LIVE writer.
-    jts_ring_reader_resync_if_overrun(&p->reader);
-    int writer_live = jts_ring_reader_writer_is_live(&p->reader);
-    // Bounded in case the resync above raced a further writer advance.
-    uint64_t occ = jts_ring_capture_occupancy_bounded(
-        jts_ring_reader_occupancy_slots(&p->reader), p->n_slots);
-    int real_empty = (occ == 0) && (p->stage_frames == 0);
-    if (!writer_live && real_empty &&
-        p->pending_silence_frames < (uint64_t)p->period_frames) {
-        uint64_t now = jts_ring_monotonic_ns();
-        uint64_t period_ns = jts_ring_period_ns(p->period_frames, JTS_RING_RATE_HZ);
-        // The first period after real data arms immediately so there is no
-        // period of dead air.
-        if (p->last_silence_ns == 0 || now - p->last_silence_ns >= period_ns) {
-            p->pending_silence_frames = (uint64_t)p->period_frames;
-            p->last_silence_ns = now;
-        }
-    }
+    if (p->opened) jts_ring_capture_service(&p->cap, &p->reader, jts_ring_monotonic_ns());
 }
 
 static int jts_ring_capture_prepare(snd_pcm_ioplug_t *io) {
@@ -461,20 +412,16 @@ static int jts_ring_capture_prepare(snd_pcm_ioplug_t *io) {
                    rc == -EBUSY ? " (ring already has a live reader — EBUSY)" : "");
             return rc < 0 ? rc : -EIO;
         }
-        p->stage_capacity_frames = p->period_frames;
-        p->stage = calloc(p->stage_capacity_frames, frame_bytes(p));
-        if (!p->stage) {
+        p->cap.stage = calloc(p->period_frames, frame_bytes(p));
+        if (!p->cap.stage) {
             jts_ring_reader_close(&p->reader);
             return -ENOMEM;
         }
         p->opened = 1;
     }
-    p->stage_frames = 0;
+    p->cap = (jts_ring_capture_t){.stage = p->cap.stage};
     p->appl_frames = 0;
-    p->pending_silence_frames = 0;
-    p->silence_periods = 0;
     p->transfer_starved_naps = 0;
-    p->last_silence_ns = 0;
     jts_ring_pointer_state_reset(&p->ptr_state);
     return 0;
 }
@@ -485,13 +432,11 @@ static snd_pcm_sframes_t jts_ring_capture_pointer(snd_pcm_ioplug_t *io) {
     // the consumer's next poll actually sleeps.
     capture_service_tick(p);
     uint64_t occupancy = p->opened ? jts_ring_reader_occupancy_slots(&p->reader) : 0;
-    // Frames copied out of a slot but not yet returned to the app.
-    uint64_t destage_remainder = (uint64_t)p->stage_frames;
     jts_ring_capture_pointer_inputs_t in = {
         .appl_frames = (uint64_t)p->appl_frames,
         .occupancy_slots = occupancy,
-        .destage_frames = destage_remainder,
-        .pending_silence_frames = p->pending_silence_frames,
+        .destage_frames = (uint64_t)p->cap.stage_frames,
+        .pending_silence_frames = p->cap.pending_silence_frames,
         .period_frames = p->period_frames,
         .buffer_size = (uint64_t)io->buffer_size,
     };
@@ -499,64 +444,17 @@ static snd_pcm_sframes_t jts_ring_capture_pointer(snd_pcm_ioplug_t *io) {
     return (snd_pcm_sframes_t)(reported % io->buffer_size);
 }
 
-// Refill the destage buffer with one slot when it is empty. Returns the
-// readable frames in it, 0 if the caller must block (writer alive, ring empty,
-// nothing armed).
-//
-// ARMED silence is served FIRST, then real ring data. `pointer` has already
-// REPORTED an armed period to ALSA as readable and the reported position is
-// forward-only, so it is a delivery COMMITMENT: discarding it when the writer's
-// first slot races in leaves hw_ptr one period ahead of anything this function
-// can serve. ALSA's rw loop only poll-waits at avail == 0, so that phantom
-// avail turns every genuinely-empty moment into a hot 0-frame-transfer spin
-// (the RLIMIT_RTTIME SIGKILL). Arming needs a dead writer AND an empty ring, so
-// the extra 128-frame period (~2.7 ms) of zeros extends the gap that just
-// ended, never steady-state music.
-static size_t capture_refill_destage(jts_ring_pcm_t *p) {
-    if (p->stage_frames > 0) return p->stage_frames;
-    if (p->pending_silence_frames >= p->period_frames) {
-        // Nothing else clears the destage, which still holds the previous
-        // slot's audio.
-        memset(p->stage, 0, p->stage_capacity_frames * frame_bytes(p));
-        p->pending_silence_frames -= p->period_frames;
-        p->stage_frames = p->stage_capacity_frames;
-        p->silence_periods++;
-        return p->stage_frames;
-    }
-    jts_ring_slot_read_t got = jts_ring_reader_consume(&p->reader, p->stage);
-    if (got == JTS_RING_SLOT_FILLED) {
-        p->stage_frames = p->stage_capacity_frames;
-        // Real data flowed: let a later writer-death gap arm its FIRST silence
-        // period immediately.
-        p->last_silence_ns = 0;
-        return p->stage_frames;
-    }
-    return 0;
-}
-
 static snd_pcm_sframes_t jts_ring_capture_transfer(snd_pcm_ioplug_t *io,
                                                    const snd_pcm_channel_area_t *areas,
                                                    snd_pcm_uframes_t offset,
                                                    snd_pcm_uframes_t size) {
     jts_ring_pcm_t *p = io->private_data;
-    const size_t fb = frame_bytes(p);
     uint8_t *dst = (uint8_t *)areas[0].addr + (areas[0].first / 8) +
                    (size_t)offset * (areas[0].step / 8);
 
-    snd_pcm_uframes_t delivered = 0;
-    while (delivered < size) {
-        size_t avail = capture_refill_destage(p);
-        if (avail == 0) {
-            // Writer alive + ring empty: a short read. ALSA re-polls; it treats
-            // 0 as "try again".
-            break;
-        }
-        size_t origin = p->stage_capacity_frames - p->stage_frames; // frames already read
-        size_t take = (size - delivered) < p->stage_frames ? (size - delivered) : p->stage_frames;
-        memcpy(dst + delivered * fb, p->stage + origin * fb, take * fb);
-        p->stage_frames -= take;
-        delivered += take;
-    }
+    // Writer alive + ring empty: a short read. ALSA re-polls; it treats 0 as
+    // "try again".
+    snd_pcm_uframes_t delivered = jts_ring_capture_read(&p->cap, &p->reader, dst, size);
     // alsa-lib retries a 0-frame transfer without polling when avail > 0. Sleep
     // here so that divergence resets RTTIME instead of spinning.
     if (delivered == 0 && size > 0) {
@@ -583,7 +481,7 @@ static int jts_ring_capture_delay(snd_pcm_ioplug_t *io, snd_pcm_sframes_t *delay
                                jts_ring_reader_occupancy_slots(&p->reader), p->n_slots)
                          : 0;
     snd_pcm_sframes_t delay =
-        (snd_pcm_sframes_t)(slots * p->period_frames + p->stage_frames);
+        (snd_pcm_sframes_t)(slots * p->period_frames + p->cap.stage_frames);
     if (delayp) *delayp = delay;
     return 0;
 }
@@ -607,7 +505,8 @@ static int jts_ring_capture_poll_revents(snd_pcm_ioplug_t *io, struct pollfd *pf
     } else {
         uint64_t occ = jts_ring_capture_occupancy_bounded(
             jts_ring_reader_occupancy_slots(&p->reader), p->n_slots);
-        readable = (occ > 0) || (p->stage_frames > 0) || (p->pending_silence_frames > 0);
+        readable =
+            (occ > 0) || (p->cap.stage_frames > 0) || (p->cap.pending_silence_frames > 0);
     }
     if (readable) *revents |= POLLIN;
     return 0;

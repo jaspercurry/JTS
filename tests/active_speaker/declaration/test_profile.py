@@ -25,27 +25,6 @@ def test_two_way_active_speaker_preset_round_trips():
     assert ActiveSpeakerPreset.from_mapping(preset.to_dict()) == preset
 
 
-def test_driver_spec_drops_removed_legacy_fields():
-    """``fs_hz``/``rated_power_w``/``expected_nearfield_response`` were removed
-    from ``DriverSpec`` -- schema-complete but never read by any consumer.
-    """
-    raw = _two_way_preset()
-    raw["drivers"]["woofer"]["fs_hz"] = 40
-    raw["drivers"]["woofer"]["rated_power_w"] = 60
-    raw["drivers"]["woofer"]["expected_nearfield_response"] = "legacy text"
-
-    preset = ActiveSpeakerPreset.from_mapping(raw)
-    woofer = preset.drivers["woofer"]
-
-    assert not hasattr(woofer, "fs_hz")
-    assert not hasattr(woofer, "rated_power_w")
-    assert not hasattr(woofer, "expected_nearfield_response")
-    woofer_dict = preset.to_dict()["drivers"]["woofer"]
-    assert "fs_hz" not in woofer_dict
-    assert "rated_power_w" not in woofer_dict
-    assert "expected_nearfield_response" not in woofer_dict
-
-
 def test_driver_bring_up_note_is_identity_inert():
     """A per-driver ``bring_up_note`` string must never change preset identity."""
     raw_without_note = _two_way_preset()
@@ -266,12 +245,3 @@ def test_mono_split_mixer_sums_l_plus_r_to_exactly_unity_and_never_inverts(side)
     for entry in split["mapping"]:
         assert [source["inverted"] for source in entry["sources"]] == [False, False]
         assert sum(10 ** (source["gain"] / 20.0) for source in entry["sources"]) == pytest.approx(1.0, abs=1e-4)
-
-
-def test_the_emitted_graph_file_is_group_readable(tmp_path):
-    """The non-root web service reads it back."""
-    path = tmp_path / "active_speaker_baseline.yml"
-    emit_active_speaker_baseline_config(
-        ActiveSpeakerPreset.from_mapping(_two_way_preset()), playback_device="hw:ActiveDAC", out_path=path,
-    )
-    assert path.stat().st_mode & 0o777 == 0o640

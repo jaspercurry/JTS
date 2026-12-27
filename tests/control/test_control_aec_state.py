@@ -13,8 +13,10 @@ import pytest
 
 from jasper.platform import atomic_io
 from jasper.platform.env_file import read_env_file
+from jasper.platform.service_units import AEC_BRIDGE_SERVICE
 from jasper.voice import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV, BRIDGE_STATS_STALE_SEC
+from jasper.chip_aec import record
 from jasper.chip_aec.health import (
     ACTION_RECOMMISSION, ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth,
 )
@@ -66,7 +68,7 @@ def test_batched_probe_spawns_once_and_falls_back_on_an_unresolved_unit(monkeypa
     monkeypatch.setattr(aec_endpoints.systemd_probe.subprocess, "run", fake_run)
 
     with aec_endpoints._batched_unit_probes(
-        aec_endpoints.AEC_BRIDGE_SERVICE, _MAINTENANCE_UNIT,
+        AEC_BRIDGE_SERVICE, _MAINTENANCE_UNIT,
     ):
         assert aec_endpoints._aec_bridge_active() is True
         assert aec_endpoints.unit_active(_MAINTENANCE_UNIT) is True
@@ -74,7 +76,7 @@ def test_batched_probe_spawns_once_and_falls_back_on_an_unresolved_unit(monkeypa
     assert len(spawns) == 2
     assert spawns[0] == [
         "systemctl", "is-active",
-        aec_endpoints.AEC_BRIDGE_SERVICE, _MAINTENANCE_UNIT,
+        AEC_BRIDGE_SERVICE, _MAINTENANCE_UNIT,
     ]
     assert spawns[1] == ["systemctl", "is-active", _MAINTENANCE_UNIT]
 
@@ -593,11 +595,9 @@ def test_aec_full_status_commission_carries_last_run_verdict(
         lambda: {"JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle"},
     )
     outcome = tmp_path / "chip-aec-commission.json"
-    outcome.write_text(
-        '{"state": "failed", "detail": "timing peak ratio 1.02 below 1.10"}'
-    )
+    record.write(outcome, record.CommissionOutcome.now(state="failed", detail="timing peak ratio 1.02 below 1.10"))
     monkeypatch.setattr(
-        aec_endpoints.commission_record, "OUTCOME_PATH", outcome,
+        record, "OUTCOME_PATH", outcome,
     )
 
     status = aec_endpoints.aec_full_status()

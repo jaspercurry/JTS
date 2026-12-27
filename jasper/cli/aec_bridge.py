@@ -302,17 +302,14 @@ class _UsbHostMicLeg:
         self._emitter = emitter
         self._mode = str(source["mode"])
         self._selected_leg = str(source["leg"])
-        self._planned_fallback = bool(source["fallback_active"])
         self._primary_leg = chip_aec_primary_leg
         self._raw0_missing_log = DropLogDebouncer()
         self._leg_missing_log = DropLogDebouncer()
         self._published_leg = self._selected_leg
-        self._published_fallback = self._planned_fallback
         self._frame: bytes | None = None  # None exports the primary clean frame
 
     def select(self, raw0_bytes: bytes, chip_frames: dict[str, bytes]) -> None:
         effective_leg = self._selected_leg
-        fallback_active = self._planned_fallback
         self._frame = None
         if self._selected_leg == USB_MIC_RAW_XVF_LEG:
             # The raw source gets no voice gain and no clean/chip fallback.
@@ -331,7 +328,6 @@ class _UsbHostMicLeg:
                 self._frame = selected_frame
             else:
                 effective_leg = self._primary_leg
-                fallback_active = True
                 if outcome := self._leg_missing_log.record(time.monotonic()):
                     drops, window_sec = outcome
                     log_event(
@@ -339,15 +335,12 @@ class _UsbHostMicLeg:
                         fallback=self._primary_leg, frames=drops,
                         window_sec=f"{window_sec:.1f}", level=logging.WARNING,
                     )
-        if (
-            effective_leg != self._published_leg
-            or fallback_active != self._published_fallback
-        ):
+        if effective_leg != self._published_leg:
             _bridge_stats.set_usb_mic_effective_source(
-                mode=self._mode, leg=effective_leg, fallback_active=fallback_active,
+                mode=self._mode, leg=effective_leg,
+                fallback_active=effective_leg != self._selected_leg,
             )
             self._published_leg = effective_leg
-            self._published_fallback = fallback_active
 
     def emit(self, clean: bytes, gain_lin: float) -> None:
         if self._emitter is None:
@@ -389,10 +382,8 @@ class _RmsWindow:
         self, mic_bytes: bytes, ref_bytes: bytes, aec_bytes: bytes, raw0_bytes: bytes,
     ) -> None:
         """`aec_bytes` is the pre-gain primary beam."""
-        mic_arr = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float32)
         ref_arr = np.frombuffer(ref_bytes, dtype=np.int16).astype(np.float32)
         aec_arr = np.frombuffer(aec_bytes, dtype=np.int16).astype(np.float32)
-        self._sum_mic_sq += float(np.mean(mic_arr * mic_arr))
         self._sum_ref_sq += float(np.mean(ref_arr * ref_arr))
         self._sum_aec_sq += float(np.mean(aec_arr * aec_arr))
         self._frames += 1
@@ -400,13 +391,15 @@ class _RmsWindow:
             raw0_arr = np.frombuffer(raw0_bytes, dtype=np.int16).astype(np.float32)
             self._sum_raw0_sq += float(np.mean(raw0_arr * raw0_arr))
             self._raw0_frames += 1
+        else:
+            mic_arr = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float32)
+            self._sum_mic_sq += float(np.mean(mic_arr * mic_arr))
 
     def publish_if_due(self, frames_processed: int, ref_q: Queue, mic_q: Queue) -> None:
         now = time.monotonic()
         if now - self._last_log <= RMS_LOG_INTERVAL_SEC:
             return
         if self._frames > 0:
-            mic_rms = math.sqrt(self._sum_mic_sq / self._frames)
             ref_rms = math.sqrt(self._sum_ref_sq / self._frames)
             raw0_rms = (
                 math.sqrt(self._sum_raw0_sq / self._raw0_frames)
@@ -414,20 +407,20 @@ class _RmsWindow:
             )
             _bridge_stats.record_rms_window(
                 ref=ref_rms,
-                mic=raw0_rms if raw0_rms is not None else mic_rms,
+                mic=raw0_rms if raw0_rms is not None else math.sqrt(self._sum_mic_sq / self._frames),
             )
             ref_clip_pct = ref_clip_percent()
             if self.ref_starved_frames or self.out_clipped_samples or ref_clip_pct:
+                # raw0 has no microphone gain, so one raw0/primary ratio is not echo
+                # rejection. Only its change between two runs is.
                 logger.info(
-                    "chip_aec rms over %.1fs: ref=%.0f near=%.0f "
-                    "primary=%s:%.0f%s "
+                    "chip_aec rms over %.1fs: ref=%.0f raw0=%s primary=%s:%.0f "
                     "(frames=%d ref_q=%d mic_q=%d ref_starve=%d "
                     "ref_clip=%.2f%% out_clip=%.2f%%)",
                     self._frames * FRAME_SAMPLES / SAMPLE_RATE,
-                    ref_rms, mic_rms,
+                    ref_rms, "none" if raw0_rms is None else "%.0f" % raw0_rms,
                     self._chip_primary_leg,
                     math.sqrt(self._sum_aec_sq / self._frames),
-                    "" if raw0_rms is None else " raw0=%.0f" % raw0_rms,
                     frames_processed, ref_q.qsize(), mic_q.qsize(),
                     self.ref_starved_frames,
                     ref_clip_pct,

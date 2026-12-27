@@ -81,8 +81,8 @@ export function createToolActions({
     }
     applyBtn.disabled = false;
     statusEl.textContent =
-      "Still applying — if the assistant doesn't come back, check the " +
-      "System page.";
+      "Still applying. If the assistant does not come back, open the " +
+      "Status page and press Reboot speaker.";
   }
 
   return { onToggle, onApply };

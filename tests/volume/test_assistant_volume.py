@@ -173,7 +173,7 @@ async def test_dispatch_publishes_absolute_canonical_and_downstream_facts(tmp_pa
 
     coord, _, _ = _coord(
         tmp_path,
-        active={"spotactive": True},
+        active={"spotify": True},
         volume_context_publisher=publish,
     )
 
@@ -206,7 +206,7 @@ async def test_nonzero_intent_publishes_before_slow_spotify_dispatch(
 
     coord, _, _ = _real_coord(
         tmp_path,
-        active={"spotactive": True},
+        active={"spotify": True},
         volume_context_publisher=publish,
     )
     pushes.hook = blocked_cloud
@@ -241,7 +241,7 @@ async def test_mute_intent_is_local_and_published_before_the_slow_write(
 
     coord, cam, _ = _real_coord(
         tmp_path,
-        active={"spotactive": True} if blocker == "source_push" else {},
+        active={"spotify": True} if blocker == "source_push" else {},
         db=percent_to_db(59),
         level=59,
         volume_context_publisher=publish,
@@ -285,7 +285,7 @@ async def test_overlapping_push_writes_keep_source_persistence_and_context_align
     persistence = VolumePersistence(str(tmp_path / "speaker_volume.json"))
     persistence.save_listening_level(50)
     cam = _FakeCamilla(db=0.0)
-    backend = _FakeBackend(active={"spotactive": True})
+    backend = _FakeBackend(active={"spotify": True})
     first_started = asyncio.Event()
     release_first = asyncio.Event()
     applied = []
@@ -373,7 +373,7 @@ async def test_unmute_and_push_mode_nonzero_publish_unmuted_context(tmp_path):
     push = VolumeCoordinator(
         camilla=_FakeCamilla(db=0.0),
         persistence=persistence,
-        backend=_FakeBackend(active={"spotactive": True}),
+        backend=_FakeBackend(active={"spotify": True}),
     )
     assert (await push.effective_volume_context()).muted is False
 

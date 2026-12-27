@@ -85,27 +85,6 @@ def test_load_rejects_out_of_range(tmp_path):
     assert VolumePersistence(str(path)).load() is None
 
 
-def test_load_ignores_retired_loudness_anchor_fields(tmp_path):
-    path = tmp_path / "speaker_volume.json"
-    path.write_text(json.dumps({
-        "version": 2,
-        "main_volume_db": -20.0,
-        "loudness_anchor_dbfs": -28.0,
-        "loudness_anchor_updated_at": "2026-05-05T10:00:00Z",
-        "updated_at": "2026-05-05T10:00:00Z",
-    }))
-    p = VolumePersistence(str(path))
-
-    rec = p.load()
-    assert rec is not None
-    p.save_now(rec.main_volume_db)
-    rewritten = json.loads(path.read_text())
-
-    assert rec.main_volume_db == -20.0
-    assert "loudness_anchor_dbfs" not in rewritten
-    assert "loudness_anchor_updated_at" not in rewritten
-
-
 @pytest.mark.parametrize(("spare", "level"), [
     pytest.param({"revision": 8, "listening_level": 20}, 20, id="newer-although-its-clock-is-behind"),
     pytest.param({"revision": 8, "listening_level": 80}, 80, id="newer-and-louder"),
@@ -115,6 +94,7 @@ def test_load_ignores_retired_loudness_anchor_fields(tmp_path):
     pytest.param({"revision": 7, "listening_level": 80, "pre_mute_level": 80, "mute_token": "m"}, 80, id="tie-muted"),
     pytest.param({"revision": "damaged", "listening_level": 20}, 50, id="damaged-revision"),
     pytest.param({"main_volume_db": 50.0, "revision": 8}, 50, id="damaged"),
+    pytest.param({"updated_at": 1, "revision": 8}, 50, id="time-is-not-text"),
 ])
 def test_the_newer_of_the_card_and_the_spare_record_answers(tmp_path, monkeypatch, spare, level):
     monkeypatch.setattr(VolumePersistence, "SPARE_DIR", tmp_path / "ram")

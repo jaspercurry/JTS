@@ -114,25 +114,8 @@ function wireConnected() {
   const pageData = readPageData() || {};
   const currentAgent = pageData.currentAgent || "";
 
-  // ./ready is one HA call (GET /api/), for the poll loop; ./verify is three, for
-  // the agent picker.
-  async function pollReady() {
-    try {
-      return (await postJSON("./ready")).ok;
-    } catch (e) {
-      return false;
-    }
-  }
-  async function fullVerify() {
-    try {
-      return await postJSON("./verify");
-    } catch (e) {
-      return null;
-    }
-  }
-
   function populateAgents(data) {
-    if (!data || !data.ok || !agentSelect) return;
+    if (!data.ok || !agentSelect) return;
     while (agentSelect.options.length > 1) agentSelect.remove(1);
     for (const a of data.agents || []) {
       const opt = document.createElement("option");
@@ -141,66 +124,10 @@ function wireConnected() {
       if (a.entity_id === currentAgent) opt.selected = true;
       agentSelect.appendChild(opt);
     }
-    if (data.instance_name && data.instance_name !== "Home Assistant") {
-      document.title = data.instance_name + " · Home Assistant · JTS speaker";
-    }
   }
 
-  // restarting=1: the page just landed from a successful ./save. Poll ./ready
-  // every 1 s for up to 15 s, behind a "Configuring…" chip. ./ready asks Home
-  // Assistant only, not jasper-voice.
-  const isRestarting =
-    new URLSearchParams(window.location.search).get("restarting") === "1";
-
-  (async () => {
-    if (!isRestarting) {
-      populateAgents(await fullVerify());
-      return;
-    }
-    const card = document.querySelector(".info-card");
-    const chip = document.createElement("div");
-    chip.className = "banner banner--warn";
-    chip.append(
-      spinner(),
-      Object.assign(document.createElement("span"), {
-        textContent:
-          "Configuring… the speaker is finishing its restart. " +
-          "Voice commands will work in a few seconds.",
-      }),
-    );
-    if (card) card.insertAdjacentElement("afterend", chip);
-
-    const deadline = Date.now() + 15000;
-    while (Date.now() < deadline) {
-      if (await pollReady()) {
-        const data = await fullVerify();
-        chip.className = "banner banner--ok";
-        chip.replaceChildren(
-          Object.assign(document.createElement("strong"), {
-            textContent: "Ready.",
-          }),
-          document.createTextNode(" Smart-home commands work now."),
-        );
-        populateAgents(data);
-        history.replaceState(null, "", window.location.pathname);
-        return;
-      }
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-    chip.className = "banner banner--danger";
-    chip.replaceChildren(
-      document.createTextNode(
-        "The restart is taking longer than expected. ",
-      ),
-    );
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "btn btn--default";
-    retry.textContent = "Test connection";
-    retry.addEventListener("click", async () => populateAgents(await fullVerify()));
-    chip.append(retry, document.createTextNode(" in a moment."));
-    history.replaceState(null, "", window.location.pathname);
-  })();
+  // A failed check leaves the select as it is; the Test button says why.
+  postJSON("./verify").then(populateAgents).catch(() => {});
 
   const testStatus = document.getElementById("test-status");
   if (testBtn) {

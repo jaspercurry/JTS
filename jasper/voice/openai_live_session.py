@@ -122,7 +122,6 @@ class OpenAILiveTurn(BaseLiveTurn):
         self._input_admitted = True
         self._input_caught_up = 0.0
         self._sender = None
-        self._transcript_intervals: dict[str, list[dict[str, Any]]] = {"user": [], "assistant": []}
         self._seconds = 0.0
         self._quiet_played = 0
         self._quiet_discarded = 0
@@ -188,9 +187,6 @@ class OpenAILiveTurn(BaseLiveTurn):
             # Allow capture jitter before substituting silence, without holding real PCM.
             silence_at = loop.time() + len(pcm) / 32000 + (jitter_grace if captured else 0.0)
             await self._send_input(pcm)
-
-    async def send_text_context(self, text: str) -> None:
-        await self._conn._send({"type": "session.instructions.append", "content": text, "delegation_id": None})
 
     async def end_input(self) -> None:
         # Live needs silence as well as speech to advance its audio timeline.
@@ -299,7 +295,6 @@ class OpenAILiveTurn(BaseLiveTurn):
         return TurnCapture(
             user_text=self.user_transcript() or None,
             assistant_text=self.assistant_transcript() or None,
-            data={"transcript_intervals": self._transcript_intervals, "voice_usage": self.usage().breakdown},
         )
 
     async def release(self) -> None:
@@ -345,7 +340,6 @@ class OpenAILiveTurn(BaseLiveTurn):
             self._on_output_audio(base64.b64decode(event["delta"]))
         elif kind in {"session.input_transcript.delta", "session.output_transcript.delta"}:
             speaker = "user" if kind == "session.input_transcript.delta" else "assistant"
-            self._transcript_intervals[speaker].append({k: event[k] for k in ("delta", "start_ms", "end_ms")})
             self.add_transcript(**{speaker: event["delta"]})
             self._note_activity()
         elif kind == "session.delegation.created":
@@ -580,7 +574,7 @@ class OpenAILiveConnection(BaseLiveConnection):
                 turn._sender = asyncio.create_task(turn._send_audio_stream())
                 turn._sender.add_done_callback(lambda task: turn._on_connection_lost() if not task.cancelled() and task.exception() else None)
                 return turn
-            except BaseException as exc:  # noqa: BLE001 — release the socket on cancellation and redact SDK failures
+            except BaseException as exc:  # release the socket on cancellation and redact SDK failures
                 try:
                     await self._teardown_session()
                 finally:
@@ -616,7 +610,7 @@ class OpenAILiveConnection(BaseLiveConnection):
             self._active_turn = turn
             try:
                 await self._open_session(will_retry=lambda exc: self._retry_open(exc, attempt))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 if not self._retry_open(exc, attempt):
                     raise
                 self._on_reconnect_attempt_failed(exc, attempt, True)

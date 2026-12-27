@@ -19,7 +19,7 @@ from ..transit._mta_stations import stations_by_id
 from ..transit.base import Stop, TransitError, TransitProvider
 from ..transit.registry import covering
 from ..transit.bus import parse_bus_stops
-from jasper.platform.env_load import BASE_ENV_PATH, TRANSIT_ENV_PATH, parse_bool_value, GOOGLE_ROUTES_ENV_PATH
+from jasper.platform.env_load import parse_bool_value
 from jasper.platform.secret_redaction import redact_secrets
 from ._common import csrf_field_html, mask_secret, typed_back, value_for_env as _value_for
 from .chrome import canonical_page
@@ -56,12 +56,6 @@ def _bus_key_source(state: dict[str, str]) -> str:
     return "none"
 
 
-def _routes_key_source(routes_state: dict[str, str]) -> str:
-    if routes_state.get(GOOGLE_ROUTES_API_KEY_ENV, "").strip():
-        return "state"
-    return "none"
-
-
 def _routes_key_value(routes_state: dict[str, str]) -> str:
     return routes_state.get(GOOGLE_ROUTES_API_KEY_ENV, "").strip()
 
@@ -79,7 +73,7 @@ def transit_page(
     return canonical_page(
         "Transit", body, page_css_href="/assets/transit/transit.css",
         back_href=back_href, status_msg=status_msg,
-        module="/assets/transit/js/main.js",
+        module="/assets/shared/js/confirm-page.js",
     )
 
 
@@ -293,21 +287,15 @@ def _bus_card_html(
     if key_source == "env":
         external_notice_html = (
             '<div class="banner banner--info" role="status">'
-            'Detected an MTA BusTime API key in '
-            f'<code>{html.escape(BASE_ENV_PATH)}</code> (set outside the wizard). '
-            'The daemon is using it already; a key you save here replaces it.</div>'
+            'The speaker already uses an MTA BusTime API key that was not saved '
+            'on this page. A key you save here replaces it.</div>'
         )
 
     saved_key = _value_for(state, "JASPER_MTA_BUSTIME_KEY")
     masked = mask_secret(saved_key.strip())
-    key_source_label = {
-        "state": TRANSIT_ENV_PATH,
-        "env": f"{BASE_ENV_PATH} (external)",
-    }.get(key_source, "")
     masked_key_html = (
         f'<p class="saved-key">Saved key: '
-        f'<code>{html.escape(masked)}</code> '
-        f'({html.escape(key_source_label)})</p>'
+        f'<code>{html.escape(masked)}</code></p>'
         if masked else ""
     )
 
@@ -508,16 +496,10 @@ def _travel_routes_card_html(
         + f'>{html.escape(label)}</option>'
         for value, label in options
     )
-    key_source = _routes_key_source(routes_state)
-    saved_key = _routes_key_value(routes_state)
-    masked = mask_secret(saved_key)
-    source_label = {
-        "state": GOOGLE_ROUTES_ENV_PATH,
-    }.get(key_source, "")
+    masked = mask_secret(_routes_key_value(routes_state))
     saved_key_html = (
         f'<p class="saved-key">Saved key: '
-        f'<code>{html.escape(masked)}</code> '
-        f'({html.escape(source_label)})</p>'
+        f'<code>{html.escape(masked)}</code></p>'
         if masked else ""
     )
     key_input_html = """
@@ -530,7 +512,7 @@ def _travel_routes_card_html(
          placeholder="AIzaSy…">
   <p class="form-hint">Restrict this key to the Google Routes API. Saving does not call Google; the voice tool validates it on use.</p>
 </div>"""
-    if saved_key:
+    if masked:
         clear = bool(typed_back(submitted, "google_routes_clear_key"))
         key_input_html = f"""
 <details class="replace-key"{" open" * clear}>
@@ -575,11 +557,8 @@ def _no_coverage_html() -> str:
 <section class="no-coverage">
   <p><strong>No transit support for your area yet.</strong></p>
   <p>
-    JTS bundles NYC subway and bus today. If you'd like another city or system
-    (Berlin BVG, London TfL, Citi Bike, …), open an issue on
+    JTS knows the New York City subway, buses and Citi Bike. For another city, open an issue on
     <a href="https://github.com/jaspercurry/JTS/issues" target="_blank" rel="noopener">GitHub</a>.
-    Adding one is a single new module under <code>jasper/transit/providers/</code> —
-    see <code>nyc_subway.py</code> for the shape.
   </p>
   <p>Voice still works for everything else — you can skip transit setup entirely.</p>
 </section>"""
@@ -629,6 +608,13 @@ def _advanced_section_html(
 </details>"""
 
 
+_PROVIDER_CARDS = {
+    "nyc_subway": _subway_card_html,
+    "nyc_bus": _bus_card_html,
+    "citibike": _citibike_card_html,
+}
+
+
 def index_html(
     state: dict[str, str],
     csrf_token: str = "",
@@ -676,24 +662,8 @@ def index_html(
 {_advanced_section_html(state, submitted=submitted)}"""
         return page(body)
 
-    # New providers add a branch: see the checklist in jasper/transit/registry.py.
-    cards: list[str] = [_travel_routes_card_html(state, routes_state, submitted)]
-    for p in providers_covering:
-        if p.id == "nyc_subway":
-            cards.append(_subway_card_html(p, state, coords, saved))
-        elif p.id == "nyc_bus":
-            cards.append(_bus_card_html(p, state, coords, saved))
-        elif p.id == "citibike":
-            cards.append(_citibike_card_html(p, state, coords, saved))
-        else:
-            cards.append(f"""
-<section class="info-card provider-card">
-  <div class="provider-card__head">
-    <h2 class="provider-card__title">{html.escape(p.label)}</h2>
-    <span class="badge badge--idle">no UI yet</span>
-  </div>
-  <p class="provider-card__blurb">This provider is in the registry but doesn't have a wizard card yet. Add one to <code>jasper/web/transit_page.py</code>.</p>
-</section>""")
+    cards = [_travel_routes_card_html(state, routes_state, submitted)]
+    cards += [_PROVIDER_CARDS[p.id](p, state, coords, saved) for p in providers_covering]
 
     save_form = f"""
 <form method="post" action="save" id="save-form">
@@ -708,7 +678,7 @@ def index_html(
 </form>"""
 
     body = f"""
-<p class="form-hint">Configure travel-time directions plus NYC subway and bus settings.</p>
+<p class="form-hint">Configure travel-time directions plus NYC subway, bus and Citi Bike settings.</p>
 
 {_home_section_html(home)}
 
@@ -717,7 +687,7 @@ def index_html(
 {_advanced_section_html(state, frozenset(p.id for p in providers_covering), submitted)}
 
 <form method="post" action="clear" id="clear-form" class="clear-form"
-      data-confirm="Clear all saved transit settings? Subway and bus tools will stop responding until reconfigured."
+      data-confirm="Clear all saved transit settings? Subway, bus, Citi Bike and travel-time answers stop until you set them up again. The saved API keys are deleted."
       data-confirm-danger="1">
   {csrf_field_html(csrf_token)}
   <button type="submit" class="btn btn--danger">Clear all transit settings</button>

@@ -28,15 +28,14 @@ from jasper.active_speaker.capture.play_context import CaptureProvenance, Captur
 from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, place_wired_answer
 from jasper.active_speaker.takes.manifest import RunManifest
 from jasper.active_speaker.run.schedule import PlanCapture
-from jasper.active_speaker.run.runner import run_plan
+from jasper.active_speaker.run.capture_analysis import bind_production_analyze
+from jasper.active_speaker.run.take_binding import TakeBinding
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.refusals import TakeVerdict
-from jasper.web.correction_crossover_v2_evidence import bind_production_analyze
-from jasper.web.correction_run_host import bind_plan_analysis
 from tests.measurement_session_fixtures import (
     FakeSeams, _check_analysis, _conductor, _measure_analysis, _verify_analysis, smooth_pose_curve,
 )
-from tests.engine_twin import AnsweredGate, FakePlay, FakeSeams as TwinSeams, twin_door
+from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, run_twin, twin_door
 from jasper.audio_measurement.stimulus.program import ExcitationProgram, build_verify_program, render_program_pcm
 from jasper.audio_measurement.mic.wired_capture import encode_wav_s32
 from jasper.active_speaker.takes.bundle import open_bundle
@@ -48,9 +47,8 @@ from jasper.active_speaker.plan.programs import Pose
 from jasper.active_speaker.plan import vocabulary
 from jasper.audio_measurement.response import evidence_grid
 from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
-from jasper.active_speaker.plan import spec as plan_spec
 from jasper.active_speaker.takes import pose_curve
-from jasper.active_speaker.run.walk import position_geometry
+from jasper.active_speaker.run.walk import mark_distance_m, placement
 from jasper.active_speaker.plan.vocabulary import DRIVER_ROLE_TWEETER, DRIVER_ROLE_WOOFER
 from jasper.active_speaker.plan.phases import (
     PHASE_CHECK,
@@ -162,7 +160,6 @@ def _open_round(
     with mock.patch.object(takes_bundle, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=round_id))):
         info = open_bundle(
             mono_output_topology(mode=mode),
-            calibration_id="calibration-test",
             sessions_dir=round_dir / "bundle",
         )
     assert info is not None, "open_bundle refused to open a fixture bundle"
@@ -205,19 +202,6 @@ class LateralPose:
             if curve.role == role:
                 return curve
         return None
-
-
-def pose_kind_fields(
-    geometry: plan_spec.PositionGeometry, *, gating_applied: bool | None = None,
-) -> dict[str, Any]:
-    return {
-        "mark_distance_m": geometry.mark_distance_m,
-        "pose_kind": geometry.kind,
-        **({"gating_applied": gating_applied} if gating_applied is not None else {}),
-        **({
-            "seat_offset_m": list(geometry.seat_offset_m) if geometry.seat_offset_m is not None else None,
-        } if geometry.kind != programs.POSE_KIND_BEARING else {}),
-    }
 
 
 def take_id_for(position_id: str, attempt: int) -> str:
@@ -270,57 +254,10 @@ def _take_identity(
     }
 
 
-def cloud_position_record(
-    *,
-    position_id: str,
-    phase: str,
-    index: int,
-    attempt: int,
-    prompt: str,
-    wide: bool,
-    role: str,
-    geometry: plan_spec.PositionGeometry,
-    captured_at: float,
-    session_id: str,
-    gate_window_ms: float | None,
-    gate_floor_source: str | None,
-    validity_floor_hz: float | None,
-    gating_applied: bool,
-    summed_ripple_db: float | None,
-    glitch_detected: bool,
-    wav_sha256: str | None,
-    graph_fingerprint: str = "",
-    curves: Sequence[Mapping[str, Any]] = (),
-    claim: TakeClaim = TakeClaim(),
-) -> dict[str, Any]:
-    return {
-        "position_id": position_id,
-        **_take_identity(
-            position_id=position_id, phase=phase, index=index, attempt=attempt,
-            run_id=session_id, wav_sha256=wav_sha256,
-            graph_fingerprint=graph_fingerprint, claim=claim,
-        ),
-        "prompt": prompt,
-        "wide": wide,
-        "role": role,
-        "position_deg": geometry.degrees,
-        "position_axis": geometry.axis,
-        "vertical_deg": geometry.vertical_deg,
-        "captured_at": captured_at,
-        "gate_window_ms": gate_window_ms,
-        "gate_floor_source": gate_floor_source,
-        "validity_floor_hz": validity_floor_hz,
-        "summed_ripple_db": summed_ripple_db,
-        "glitch_detected": glitch_detected,
-        "curves": [dict(curve) for curve in curves],
-        **pose_kind_fields(geometry, gating_applied=gating_applied),
-    }
-
-
 def lateral_pose_record(
     pose: LateralPose,
     *,
-    geometry: plan_spec.PositionGeometry,
+    at: Pose,
     lateral_consumer: str,
     run_id: str,
     graph_fingerprint: str,
@@ -329,8 +266,6 @@ def lateral_pose_record(
     claim: TakeClaim = TakeClaim(),
     gating_applied: bool | None = None,
 ) -> dict[str, Any]:
-    if geometry.degrees is None:
-        raise ValueError("a lateral pose commands a horizontal bearing; this geometry declares none")
     return {
         "pose_id": pose.pose_id,
         **_take_identity(
@@ -340,15 +275,18 @@ def lateral_pose_record(
         ),
         "prompt": pose.prompt,
         "role": pose.role,
-        "position_deg": int(geometry.degrees),
+        "position_deg": at.azimuth_deg,
         "position_axis": vocabulary.POSITION_AXIS_HORIZONTAL,
-        "vertical_deg": int(geometry.vertical_deg),
+        "vertical_deg": at.elevation_deg,
         "offset_cm": float(pose.offset_cm),
         "at_mark": bool(pose.at_mark),
         "lateral_consumer": lateral_consumer,
         "captured_at": captured_at,
         "curves": [pose_curve.pose_curve_record(curve) for curve in pose.curves],
-        **pose_kind_fields(geometry, gating_applied=gating_applied),
+        "mark_distance_m": None if at.kind == programs.POSE_KIND_SEAT else mark_distance_m(at),
+        "pose_kind": at.kind,
+        **({"gating_applied": gating_applied} if gating_applied is not None else {}),
+        **({"seat_offset_m": at.seat_offset_m and list(at.seat_offset_m)} if at.kind != programs.POSE_KIND_BEARING else {}),
     }
 
 
@@ -428,13 +366,6 @@ def timing_take_record(
     }
 
 
-_DESIGN_AXIS_GEOMETRY = plan_spec.PositionGeometry(
-    axis=vocabulary.POSITION_AXIS_HORIZONTAL,
-    degrees=0,
-    mark_distance_m=programs.MARK_DISTANCE_M,
-)
-
-
 def bank_measure_round(
     root: Path,
     *,
@@ -456,9 +387,7 @@ def bank_measure_round(
                 prompt="", role="", offset_cm=0.0, at_mark=True,
                 curves=_tilted(_pose_curves(mode), float(rung)),
             ),
-            geometry=plan_spec.PositionGeometry(
-                vocabulary.POSITION_AXIS_HORIZONTAL, 7, programs.MARK_DISTANCE_M,
-            ),
+            at=Pose(7, 0),
             lateral_consumer="fc_selector",
             claim=TakeClaim(candidate_id=candidate_id), **stamp,
         )
@@ -551,9 +480,7 @@ def bank_seat_round(
     magnitudes_db: Sequence[np.ndarray] | None = None,
 ) -> Path:
     round_dir, store, session_id = _open_round(root, name, MODE_TWO_WAY, "r3")
-    stops = run_stops.resolve_request(
-        run_stops.request_for_preset(programs.run_preset("room", "seat_cube"))
-    )
+    stops = run_stops.request_for_preset(programs.run_preset("room", "seat_cube")).stops
     magnitudes = (
         [np.full(SEAT_GRID_HZ.shape, -30.0)] * len(stops)
         if magnitudes_db is None
@@ -571,8 +498,8 @@ def bank_seat_round(
         *(
             {**lateral_pose_record(
                 LateralPose(
-                    pose_id=f"lateral_{stop.index:02d}", index=stop.index, attempt=1,
-                    prompt=stop.prompt.text, role=stop.prompt.role,
+                    pose_id=f"lateral_{index:02d}", index=index, attempt=1,
+                    prompt=placement(stop.pose).text, role=placement(stop.pose).role,
                     offset_cm=0.0, at_mark=False,
                     curves=(
                         smooth_pose_curve(
@@ -582,12 +509,12 @@ def bank_seat_round(
                         ),
                     ),
                 ),
-                geometry=position_geometry(stop.prompt),
+                at=stop.pose,
                 lateral_consumer="forward_model_evidence",
                 gating_applied=False,
                 **stamp,
-            ), **_seat_capture(store, program, stop.index, magnitude), "measurement_purpose": programs.PURPOSE_ROOM}
-            for stop, magnitude in zip(stops, magnitudes)
+            ), **_seat_capture(store, program, index, magnitude), "measurement_purpose": programs.PURPOSE_ROOM}
+            for index, (stop, magnitude) in enumerate(zip(stops, magnitudes), 1)
         ),
     )
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
@@ -637,9 +564,9 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
                     raise analysis_error
                 return analysis
             patch.setattr("jasper.audio_measurement.program_analysis.dispatch.analyze_program_capture", analyzed)
-            patch.setattr("jasper.web.correction_crossover_v2_evidence.bass_evidence", lambda *_args: None)
-            patch.setattr("jasper.web.correction_crossover_v2_evidence.distortion_evidence", lambda *_args: None)
-        info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=root / "sessions")
+            patch.setattr("jasper.active_speaker.run.capture_analysis.bass_evidence", lambda *_args: None)
+            patch.setattr("jasper.active_speaker.run.capture_analysis.distortion_evidence", lambda *_args: None)
+        info = open_bundle(mono_output_topology(), sessions_dir=root / "sessions")
         store = CommissioningEvidenceStore.open(Path(info["bundle_dir"]), expected_session_id=info["session_id"])
         manifest = RunManifest("executor", BankedRecordStore(store, "executor"))
         stated = dict(pose or {})
@@ -668,29 +595,28 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
         capture = SimpleNamespace(take_answer=take_answer, bundle_dir=store.bundle_dir)
         conductor = (_conductor(FakeSeams(), index_phase_map={1: program.phase}) if recording is None else
                      _conductor(FakeSeams(), index_phase_map={1: PHASE_LATERAL},
-                                lateral_prompts=(run_stops.resolve_request(request)[0].prompt,)))
+                                measure_specs_by_index={1: spec}))
         refs: dict[str, Any] = {}
         conductor.analyze = bind_production_analyze(meta=refs)
         seams = TwinSeams(play=FakePlay(wav_path=answer.wav_path))
 
-        def assessor(*_args, **_kwargs):
+        def grade(record, **_level):
+            if "analysis_error" in record:
+                return takes.grade(record)  # It raises what the analysis raised.
             played = seams.play.calls[-1]["spec"]
             if played.level_probe and played.graph_scope == "timing":  # The run's probe (ADR-0403 §4).
                 return TakeVerdict(False, next="retake_quieter", charge="replay", next_gain_db=-40.0)
             return TakeVerdict(True)
 
-        def bound(run):
-            records = CapturedRecordStore(run, capture)
-            analyze, _ = bind_plan_analysis(conductor, records, manifest=run, evidence=refs, provenance=provenance)
-            return SimpleNamespace(bank=lambda record: records.bank({**record, **raw_record})), analyze
+        captured = CapturedRecordStore(manifest, capture)
+        takes = TakeBinding(conductor, captured, manifest, refs, provenance=provenance)
+        records = SimpleNamespace(bank=lambda record: captured.bank({**record, **raw_record}))
 
         async def bank():
-            records, analyze = bound(manifest)
             with suppress(type(analysis_error)):
-                await run_plan(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
+                await run_twin(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
                                door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
-                               manifest=manifest, analyze=analyze,
-                               captures=(PlanCapture(stop, spec),), assessor=assessor, gate=AnsweredGate())
+                               manifest=manifest, captures=(PlanCapture(stop, spec),), grade=grade)
             assert manifest.status == ("partial" if analysis_error is not None else "complete")
             _, record_id = manifest.pending
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())

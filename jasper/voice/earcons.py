@@ -58,8 +58,8 @@ def synthetic_audio_profile(
     fallback_source_lufs: float = -24.0,
     fallback_peak_dbfs: float = -12.0,
 ) -> AssistantLoudnessProfile:
-    """Source-loudness metadata for generated earcons, which the active
-    assistant voice profile would misdescribe. `wide` is the width `pcm` was
+    """Source-loudness metadata for a cue or a generated earcon, which the
+    active assistant voice profile would misdescribe. `wide` is the width `pcm` was
     baked at; the profile is identical for both.
     """
     try:

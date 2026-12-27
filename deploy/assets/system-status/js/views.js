@@ -59,15 +59,14 @@ export function buildSystemPanel(handlers) {
       "Power off before unplugging or changing cables; it stays off until power is re-plugged."),
   );
 
-  const diagOutput = h("div.diag-output", { style: { display: "none" } });
+  const diagOutput = h("div.diag-output", { hidden: true });
   const diagButton = actionButton("Run diagnostics now", {
     variant: "default", onClick: () => handlers.runDiagnostics(diagButton, diagOutput),
   });
   const diag = titledCard("Run diagnostics", { accent: true });
   diag.body.append(
     h("p.info-card__note", null,
-      "Shows the latest ", h("code", null, "jasper-doctor"),
-      " snapshot and refreshes stale results in the background."),
+      "Shows the latest check of the speaker. An old result is renewed in the background."),
     h("div", null, diagButton),
     diagOutput,
   );

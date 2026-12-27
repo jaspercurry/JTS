@@ -342,7 +342,7 @@ class _SeamTurn(_FakeTurn):
 
 def _flush_ack(events=()):
     return {
-        "ok": True, "requests": 1, "pending_frames": 0,
+        "ok": True, "requests": 1,
         "segments": len(events), "flushed_frames": 0,
         "max_audio_played_ms": 9999, "events": list(events),
     }

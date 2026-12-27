@@ -130,12 +130,13 @@ class _GTFSRealtimeFeed:
     ignores unknown NYCT extension fields.
     """
 
+    last_generated: datetime
+
     def __init__(self, line: str) -> None:
         url = feed_url_for_line(line)
         if url is None:
             raise ValueError(f"unknown subway line: {line}")
         self._url = url
-        self.last_generated: datetime | None = None
         self._trips: tuple[_Trip, ...] = ()
         self.refresh()
 
@@ -144,7 +145,6 @@ class _GTFSRealtimeFeed:
         """A recorded feed, for tests."""
         feed = cls.__new__(cls)
         feed._url = "recorded://mta-gtfs"
-        feed.last_generated = None
         feed._trips = ()
         feed._load(payload)
         return feed
@@ -545,22 +545,20 @@ class SubwayClient:
         if not lines_to_poll:
             return []
 
-        # Deduplicate by feed group, so BDFM isn't loaded twice for a D+F
-        # station.
-        feeds_to_load: dict[str, str] = {}
+        # One load per feed group: BDFM serves both lines of a D+F station.
+        lines_by_feed: dict[str, list[str]] = {}
         for line in lines_to_poll:
             group = LINE_TO_FEED.get(line)
-            if group is None:
-                continue
-            feeds_to_load[group] = line
+            if group is not None:
+                lines_by_feed.setdefault(group, []).append(line)
 
         now = self._clock()
         arrivals: list[dict] = []
         any_feed_succeeded = False
 
-        for group, representative_line in feeds_to_load.items():
+        for group, lines in lines_by_feed.items():
             try:
-                feed = self._get_feed(representative_line)
+                feed = self._get_feed(lines[-1])
             except Exception as e:  # noqa: BLE001
                 log_event(
                     logger,
@@ -572,73 +570,47 @@ class SubwayClient:
                 )
                 continue
 
-            last_gen = getattr(feed, "last_generated", None)
-            if last_gen is not None:
-                try:
-                    age = (now - last_gen).total_seconds()
-                    if age > STALE_AFTER_SEC:
-                        log_event(
-                            logger,
-                            "transit.subway.feed.stale",
-                            station=self._station_id,
-                            feed=group,
-                            age_s=int(age),
-                        )
-                        continue
-                except TypeError:
-                    pass
+            age = (now - feed.last_generated).total_seconds()
+            if age > STALE_AFTER_SEC:
+                log_event(
+                    logger,
+                    "transit.subway.feed.stale",
+                    station=self._station_id,
+                    feed=group,
+                    age_s=int(age),
+                )
+                continue
 
             any_feed_succeeded = True
-
-            for line in lines_to_poll:
-                if LINE_TO_FEED.get(line) != group:
-                    continue
-                for ns in directions:
-                    platform_id = f"{self._station_id}{ns}"
-                    direction_label = self._direction_label(ns)
-                    try:
-                        trips = feed.filter_trips(
-                            line_id=line,
-                            headed_for_stop_id=platform_id,
-                            underway=True,
-                        )
-                    except Exception as e:  # noqa: BLE001
-                        log_event(
-                            logger,
-                            "transit.subway.filter.error",
-                            line=line,
-                            platform=platform_id,
-                            err=repr(e),
-                        )
-                        continue
-                    for trip in trips:
-                        for stu in getattr(trip, "stop_time_updates", []) or []:
-                            if getattr(stu, "stop_id", None) != platform_id:
-                                continue
-                            ts = (
-                                getattr(stu, "arrival", None)
-                                or getattr(stu, "departure", None)
-                            )
-                            if ts is None:
-                                continue
-                            try:
-                                delta = (ts - now).total_seconds()
-                            except TypeError:
-                                continue
-                            if delta <= 0:
-                                continue
-                            arrivals.append({
-                                "line": line,
-                                "direction": ns,
-                                "direction_label": direction_label,
-                                "minutes_from_now": round(delta / 60),
-                            })
+            for line in lines:
+                arrivals += self._line_arrivals(feed, line, directions, now)
 
         if not any_feed_succeeded:
             return None
 
         arrivals.sort(key=lambda a: a["minutes_from_now"])
         return arrivals[:ARRIVAL_LIMIT]
+
+    def _line_arrivals(
+        self, feed: _GTFSRealtimeFeed, line: str, directions: list[str], now: datetime,
+    ) -> list[dict]:
+        arrivals: list[dict] = []
+        for ns in directions:
+            platform_id = f"{self._station_id}{ns}"
+            trips = feed.filter_trips(line_id=line, headed_for_stop_id=platform_id, underway=True)
+            for stop in (stop for trip in trips for stop in trip.stop_time_updates):
+                at = stop.arrival or stop.departure
+                if stop.stop_id != platform_id or at is None:
+                    continue
+                delta = (at - now).total_seconds()
+                if delta > 0:
+                    arrivals.append({
+                        "line": line,
+                        "direction": ns,
+                        "direction_label": self._direction_label(ns),
+                        "minutes_from_now": round(delta / 60),
+                    })
+        return arrivals
 
     def _get_feed(self, line: str) -> _GTFSRealtimeFeed:
         now_mono = time.monotonic()

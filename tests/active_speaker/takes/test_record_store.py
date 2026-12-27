@@ -43,7 +43,6 @@ CAPTURE = "cap-capture-1"
 def _bundle(tmp_path: Path) -> Mapping[str, Any]:
     info = open_bundle(
         mono_output_topology(mode="active_3_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None

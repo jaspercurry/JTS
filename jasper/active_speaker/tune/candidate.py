@@ -28,7 +28,7 @@ from jasper.active_speaker.graph.names import driver_delay_name as _driver_delay
 from jasper.active_speaker.graph.predicates import unprotected_tweeter_outputs, view_from_yaml_dict
 from jasper.active_speaker.graph.rear_stage import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration
 from jasper.active_speaker.plan.programs import PROGRAM_DOCUMENT_ORDER
-from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.plan.vocabulary import POLARITIES, POLARITY_INVERT, POLARITY_KEEP
 from jasper.audio_measurement.evidence_identity import EvidenceIdentityError, json_fingerprint
 from jasper.audio_measurement.response.null_walk import MAX_DSP_DELAY_US
 from jasper.audio_measurement.response.room_boundary import CEILING_SOURCES, ROOM_BOUNDARY_MAX_HZ, ROOM_BOUNDARY_MIN_HZ
@@ -44,8 +44,6 @@ from jasper.platform.json_fields import canonical_json_bytes, finite_float, free
 
 SCHEMA_VERSION = 1
 CANDIDATE_KIND = "jts_measured_crossover_candidate_v2"
-
-_POLARITY_VALUES = frozenset({POLARITY_KEEP, POLARITY_INVERT})
 
 # to_dict writes each optional field, empty or not, and from_mapping requires each one.
 _OPTIONAL_FIELD_TYPES = {field.name: field.type for row in PROGRAM_DOCUMENT_ORDER for field in row.candidate_fields}
@@ -278,10 +276,10 @@ class MeasuredCrossoverAlignment:
         object.__setattr__(self, "delay_us", delay_us)
         if not isinstance(self.delay_role, str) or not self.delay_role.strip():
             _refuse("delay_role_invalid", "delay_role must be a non-empty string")
-        if self.polarity not in _POLARITY_VALUES:
+        if self.polarity not in POLARITIES:
             _refuse(
                 "polarity_invalid",
-                f"polarity must be one of {sorted(_POLARITY_VALUES)}",
+                f"polarity must be one of {sorted(POLARITIES)}",
             )
 
     def to_dict(self) -> dict[str, Any]:

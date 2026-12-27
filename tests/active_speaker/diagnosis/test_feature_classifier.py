@@ -66,6 +66,7 @@ from jasper.active_speaker.diagnosis.feature_verdicts import (
     LAB_ROW_NOT_AN_UNCERTAINTY,
     LAB_ROW_UNCERTAINTY,
     ROOM,
+    UNCERTAINTY_KINDS,
     UNRESOLVED,
     read_feature_verdicts,
 )
@@ -772,6 +773,7 @@ def test_every_uncertainty_the_register_labels_is_a_column_that_exists(
     assert not set(LAB_ROW_UNCERTAINTY) & set(LAB_ROW_NOT_AN_UNCERTAINTY)
     for name in LAB_ROW_UNCERTAINTY:
         assert isinstance(row[name], float), name
+        assert LAB_ROW_UNCERTAINTY[name]["kind"] in UNCERTAINTY_KINDS, name
 
 
 def test_the_instrument_stamps_no_vertical_blindness_field(

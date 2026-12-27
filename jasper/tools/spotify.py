@@ -12,7 +12,7 @@ from typing import Any, Literal
 from rapidfuzz import fuzz
 
 from .registry import tool
-from jasper.local_sources.music_sources import SOURCE_TO_ACTIVE_KEY, Source
+from jasper.local_sources.music_sources import Source
 from jasper.local_sources.renderer import airplay_now_playing
 from jasper.local_sources.spotify_router import (
     ACCOUNT_REVOKED, airplay_client_name, classify_oauth_error,
@@ -428,9 +428,7 @@ async def _resolve_for_play(
     if not await ensure_clients(router):
         return None
     renderers = await renderer.active_renderers()
-    airplay_active = bool(
-        renderers.get(SOURCE_TO_ACTIVE_KEY[Source.AIRPLAY])
-    )
+    airplay_active = bool(renderers.get(Source.AIRPLAY))
     if airplay_active:
         client_name = await airplay_client_name()
         try:

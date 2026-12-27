@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from jasper.control.service_restart import RestartResult
+from jasper.control.service_restart import RestartOutcome, RestartResult
 
 import json
 import logging
@@ -160,7 +160,6 @@ def effects(monkeypatch, restarts) -> list[str]:
         (rooms_peers, "fan_out_grouping"),
         (rooms_peers, "post_grouping_to_member"),
         (rooms_setup, "read_grouping_state"),
-        (rooms_setup, "_set_pair_balance"),
         (rooms_setup, "locked_transform_env_file"),
     ):
         monkeypatch.setattr(
@@ -426,23 +425,31 @@ def test_post_peering_rewrites_only_the_wake_response_keys(
     assert _rooms()["self"]["peering"] == request_body
 
 
+def test_a_saved_wake_response_whose_restart_was_refused_says_so(lan, monkeypatch):
+    monkeypatch.setattr(rooms_setup, "restart_systemd_units", lambda *_units: RestartOutcome.REFUSED)
+
+    reply = _reply(_post("/peering", {"enabled": True, "primary": False}))
+
+    assert (reply["ok"], _common.RESTART_CLAUSE[RestartOutcome.REFUSED] in reply["message"]) == (True, True)
+
+
 _BOND_BODY = b'{"peer_addr":"192.168.1.9"}'
 _TRIM_BODY = b'{"target":"pair","balance_db":1.5}'
 
 
 @pytest.mark.parametrize(
-    ("path", "body", "declared", "reads"),
+    ("path", "body", "declared", "reads", "code"),
     [
-        ("/peering", b"{", "1", [1]),
-        ("/peering", b"{}", "invalid", []),
-        ("/peering", b"{}", str(rooms_setup._PEERING_BODY_LIMIT + 1), []),
-        ("/bond", _BOND_BODY, str(len(_BOND_BODY) + 1), [len(_BOND_BODY) + 1]),
-        ("/trim", _TRIM_BODY, str(len(_TRIM_BODY) + 1), [len(_TRIM_BODY) + 1]),
+        ("/peering", b"{", "1", [1], "invalid_json"),
+        ("/peering", b"{}", "invalid", [], "invalid_content_length"),
+        ("/peering", b"{}", "4097", [], "body_too_large"),
+        ("/bond", _BOND_BODY, str(len(_BOND_BODY) + 1), [len(_BOND_BODY) + 1], "incomplete_body"),
+        ("/trim", _TRIM_BODY, str(len(_TRIM_BODY) + 1), [len(_TRIM_BODY) + 1], "incomplete_body"),
     ],
     ids=["not-json", "bad-length", "over-the-limit", "short-bond", "short-trim"],
 )
 def test_a_malformed_body_is_refused_before_any_write(
-    effects, path, body, declared, reads,
+    effects, path, body, declared, reads, code,
 ):
     """The bond and trim bodies are valid but for their length."""
     handler, _ = make_real_handler(
@@ -454,8 +461,7 @@ def test_a_malformed_body_is_refused_before_any_write(
     handler.do_POST()
 
     assert handler.status == 400
-    reply = _reply(handler)
-    assert reply["ok"] is False and isinstance(reply["error"], str)
+    assert _reply(handler)["code"] == code
     assert handler.rfile.read_calls == reads
     assert effects == []
 

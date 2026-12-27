@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from jasper.active_speaker.graph.emit.flat import BASE_CONFIG_PATH
 from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.tune import applied as tune_applied
 from jasper.active_speaker.tune.apply.reemit import reemit_applied_baseline
@@ -25,7 +26,6 @@ from jasper.active_speaker.graph.proof.loaded_graph import (
     read_camilla_statefile_config_path,
 )
 from jasper.active_speaker.tune.apply.select import (
-    DEFAULT_FLAT_OUTPUTD_CONFIG,
     PARKED_MUTED_STATUS,
     SafeGraphDecision,
     parked_muted_exits,
@@ -345,7 +345,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     runtime.add_argument(
         "--flat-config",
-        default=str(DEFAULT_FLAT_OUTPUTD_CONFIG),
+        default=str(BASE_CONFIG_PATH),
         help="normal full-range outputd config path",
     )
     runtime.add_argument(

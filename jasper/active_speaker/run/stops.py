@@ -8,7 +8,6 @@ x {angles} x {arm | human-guided}``. It returns poses and refusals; the session 
 
 from __future__ import annotations
 
-import math
 from dataclasses import asdict, dataclass, fields, replace
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
@@ -16,20 +15,20 @@ from typing import Any, Mapping, Sequence
 from jasper.active_speaker.capture.fader_hold import EMERGENCY_MEASUREMENT_VOLUME_DB
 from jasper.active_speaker.plan.movers import MOVER_ARM, MOVER_CONFIRMED, MOVER_HUMAN, MOVERS
 from jasper.active_speaker.plan.programs import (
-    BASE_CANDIDATE, BRANCH_PAIR_DRIVERS, MARK_DISTANCE_M, POSE_KIND_BEARING, REGIME_BRANCHES, REGIME_PER_DRIVER,
+    BASE_CANDIDATE, BRANCH_PAIR_DRIVERS, POSE_KIND_BEARING, REGIME_BRANCHES, REGIME_PER_DRIVER,
     REGIME_SUMMED, SPOT_LEVEL, Pose, PoseLevel, Preset, UnknownPresetError, candidate_identity, cleared_layers,
     plan_poses, pose_level, preset, run_level, validated_angle, validated_branch_pair, validated_capture_purpose,
     validated_purposes, validated_stimulus,
 )
-from jasper.active_speaker.plan.spec import POSITION_ROLE_OFFAX, POSITION_ROLE_ONAX, MeasureSpec, branch_target_ids_for
+from jasper.active_speaker.plan.spec import MeasureSpec, branch_target_ids_for
 from jasper.active_speaker.plan.vocabulary import (
     MEASURE_KIND_CANDIDATE, MEASURE_KIND_VERIFY, POSITION_AXIS_HORIZONTAL, POSITION_AXIS_VERTICAL, CrossoverV2FlowError,
 )
-from jasper.active_speaker.refusals import REASON_MEASUREMENT_CANDIDATE_REQUIRED, REASON_WALK_MOVER_MISMATCH
-from jasper.active_speaker.run.walk import (
-    AUTO_ADVANCE_COUNTDOWN, AUTO_ADVANCE_COUNTDOWN_S, AUTO_ADVANCE_TAP, POSITION_DEG_KEY, POSITION_ROLE_KEY,
-    WIDE_OFFSET_MIN_CM, CloudPositionPrompt, position_angle_deg, remote_position_prompt,
+from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_CANDIDATE_REQUIRED, REASON_WALK_LEVEL_POLICY_INVALID, REASON_WALK_MOVER_MISMATCH,
+    REASON_WALK_OVER_MOVER_ENVELOPE, REASON_WALK_STIMULUS_NOT_ACCEPTED,
 )
+from jasper.active_speaker.run.walk import placement
 from jasper.audio_measurement.stimulus.excitation import SWEEPS_PER_TAKE
 from jasper.audio_measurement.stimulus.program import RoleBand
 from jasper.platform.json_fields import finite_float
@@ -123,7 +122,7 @@ class AngleStop:
                     raise ValueError("a stop plays a stimulus only on the driver its pose names")
                 validated_stimulus(self.stimulus)
             except ValueError as exc:
-                raise LateralWalkRefused(WALK_STIMULUS_NOT_ACCEPTED, str(exc)) from None
+                raise LateralWalkRefused(REASON_WALK_STIMULUS_NOT_ACCEPTED, str(exc)) from None
 
     @property
     def plays_summed(self) -> bool:
@@ -210,7 +209,7 @@ class LevelPolicy:
     def __post_init__(self) -> None:
         if self.level_db is not None and (finite_float(self.level_db) is None
                 or not EMERGENCY_MEASUREMENT_VOLUME_DB < self.level_db <= 0):
-            raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, "level_db is outside the measurement fader range")
+            raise LateralWalkRefused(REASON_WALK_LEVEL_POLICY_INVALID, "level_db is outside the measurement fader range")
 
     def to_dict(self) -> dict[str, Any]:
         return {"level_db": self.level_db}
@@ -253,7 +252,7 @@ class AngleCaptureRequest:
         unreachable = sorted({stop.pose.kind for stop in self.stops if stop.pose.kind != POSE_KIND_BEARING})
         if unreachable and self.externally_positioned:
             raise LateralWalkRefused(
-                WALK_OVER_MOVER_ENVELOPE,
+                REASON_WALK_OVER_MOVER_ENVELOPE,
                 f"mover={self.mover!r} turns bearings at the mark, so it cannot "
                 f"reach a {', '.join(unreachable)} pose",
             )
@@ -273,12 +272,12 @@ class AngleCaptureRequest:
 
     def _validate_policy(self) -> None:
         if not isinstance(self.level, LevelPolicy):
-            raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, "level must be a LevelPolicy")
+            raise LateralWalkRefused(REASON_WALK_LEVEL_POLICY_INVALID, "level must be a LevelPolicy")
         if not self.level_source:
             object.__setattr__(self, "level_source", "operator" if self.level.level_db is not None
                                else "program_default")
         if self.level_source not in LEVEL_SOURCES:
-            raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, f"level_source must be one of {LEVEL_SOURCES}")
+            raise LateralWalkRefused(REASON_WALK_LEVEL_POLICY_INVALID, f"level_source must be one of {LEVEL_SOURCES}")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -298,7 +297,7 @@ class AngleCaptureRequest:
         outside = tuple(deg for deg in asked if abs(deg) > bound)
         if outside:
             raise LateralWalkRefused(
-                WALK_OVER_MOVER_ENVELOPE,
+                REASON_WALK_OVER_MOVER_ENVELOPE,
                 f"mover={self.mover!r} travels +/-{bound} deg on the {axis} "
                 "axis, so it cannot reach "
                 + ", ".join(f"{deg:+d}" for deg in outside)
@@ -313,52 +312,15 @@ class AngleCaptureRequest:
         return self.mover == MOVER_ARM
 
 
-def pose_at_angle(pose: Pose) -> CloudPositionPrompt:
-    """The prompt for a pose at its stated bearing, the exact inverse of :func:`position_angle_deg` for every whole
-    degree this accepts.
-
-    The bearing is carried as the cm move ``offset_cm``, and the elevation as ``vertical_offset_cm``. ``role`` follows
-    from the SIDEWAYS offset alone. The words state the ANGLE for every mover: "keep it 1 m from the speaker and
-    pointed at it" is what a taut string does by construction and what an arm does by its radius.
-    """
-    degrees = _validated_angle(pose.azimuth_deg)
-    elevation = _validated_angle(pose.elevation_deg)
-    distance = MARK_DISTANCE_M if pose.distance_m is None else pose.distance_m
-    offset_cm = _offset_cm_at(degrees, distance)
-    role = POSITION_ROLE_OFFAX if offset_cm >= WIDE_OFFSET_MIN_CM else POSITION_ROLE_ONAX
-    worded = remote_position_prompt(CloudPositionPrompt(
-        # Placeholder: the copy is derived from the geometry.
-        headline="",
-        detail="",
-        offset_cm=offset_cm,
-        role=role,
-        lateral_sign=_sign_of(degrees),
-        vertical_sign=_sign_of(elevation),
-        vertical_offset_cm=_offset_cm_at(elevation, distance),
-        pose=pose,
-    ))
-    return replace(worded, headline=pose.headline or worded.headline, detail=pose.detail or worded.detail)
-
-
-def _sign_of(degrees: int) -> int:
-    return 0 if degrees == 0 else (1 if degrees > 0 else -1)
-
-
-def _offset_cm_at(degrees: int, distance_m: float = MARK_DISTANCE_M) -> float:
-    """The displacement one bearing names in the mark's own plane, cm."""
-    return 100.0 * distance_m * math.tan(math.radians(abs(degrees)))
-
-
 def stop_specs(
     request: AngleCaptureRequest,
     *,
-    prompts: Sequence[CloudPositionPrompt],
     baseline_id: str,
     roles_bands: Sequence[RoleBand] = (),
 ) -> tuple[MeasureSpec | None, ...]:
     """The spec of each summed stop, on the banked base or its named candidate; ``None`` for a per-driver take."""
     placed: list[MeasureSpec | None] = []
-    for stop, prompt in zip(request.stops, prompts):
+    for stop in request.stops:
         if not stop.plays_summed:
             placed.append(None)
             continue
@@ -366,7 +328,7 @@ def stop_specs(
             kind=MEASURE_KIND_CANDIDATE if stop.candidate_id else MEASURE_KIND_VERIFY,
             position_deg=stop.pose.azimuth_deg,
             vertical_deg=stop.pose.elevation_deg,
-            prompt=prompt.text,
+            prompt=placement(stop.pose).text,
             candidate_id=stop.candidate_id or baseline_id,
             graph_scope="candidate_branches" if stop.regime == REGIME_BRANCHES else "candidate",
             branch_target_ids=(branch_target_ids_for(stop.branch_pair, roles_bands)
@@ -423,83 +385,9 @@ def request_for_preset(
     )
 
 
-@dataclass(frozen=True)
-class ResolvedStop:
-    """One stop, resolved into what the runner consumes. ``index`` is the 1-based capture index."""
-
-    index: int
-    regime: str
-    prompt: CloudPositionPrompt
-    screen: Mapping[str, str]
-    candidate_id: str = ""
-
-    def __post_init__(self) -> None:
-        # Read-only, and still equal to a plain dict.
-        object.__setattr__(self, "screen", MappingProxyType(dict(self.screen)))
-
-
-def _screen_policy(request: AngleCaptureRequest, prompt: CloudPositionPrompt) -> dict[str, str]:
-    """One stop's advance policy and, for an arm, its target position. A hand-guided stop declares no target.
-    """
-    if not request.externally_positioned:
-        return {"auto_advance": AUTO_ADVANCE_TAP}
-    return {
-        "auto_advance": AUTO_ADVANCE_COUNTDOWN,
-        "countdown_s": str(AUTO_ADVANCE_COUNTDOWN_S),
-        POSITION_DEG_KEY: str(position_angle_deg(prompt)),
-        POSITION_ROLE_KEY: prompt.role,
-    }
-
-
-def resolve_request(request: AngleCaptureRequest) -> tuple[ResolvedStop, ...]:
-    resolved: list[ResolvedStop] = []
-    for offset, stop in enumerate(request.stops):
-        prompt = pose_at_angle(stop.pose)
-        resolved.append(
-            ResolvedStop(
-                index=offset + 1,
-                regime=stop.regime,
-                prompt=prompt,
-                screen=_screen_policy(request, prompt),
-                candidate_id=stop.candidate_id,
-            )
-        )
-    return tuple(resolved)
-
-
-#: A stop is outside the stated mover's own reach on one AXIS.
-WALK_OVER_MOVER_ENVELOPE = "walk_over_mover_envelope"
-
-WALK_LEVEL_POLICY_INVALID = "walk_level_policy_invalid"
-
-#: The walk states an SPL ceiling and no microphone sensitivity resolves, so nothing could turn a recording into dB
-#: SPL to watch it.
-WALK_SPL_CALIBRATION_REQUIRED = "measure_spl_calibration_required"
-
-#: The walk states an SPL ceiling and the box's own commissioning preset declares no finite stop to bound it.
-WALK_COMMISSIONING_STOP_UNSET = "walk_commissioning_stop_unset"
-
-#: A stop's stimulus is one its pose and regime cannot play.
-WALK_STIMULUS_NOT_ACCEPTED = "walk_stimulus_not_accepted"
-
-#: The composed session would need more capture blob indexes than exist.
-WALK_OVER_CAPTURE_CAPACITY = "walk_over_capture_capacity"
-
-WALK_REFUSAL_REASONS = frozenset({
-    REASON_WALK_MOVER_MISMATCH,
-    REASON_MEASUREMENT_CANDIDATE_REQUIRED,
-    WALK_OVER_MOVER_ENVELOPE,
-    WALK_LEVEL_POLICY_INVALID,
-    WALK_SPL_CALIBRATION_REQUIRED,
-    WALK_COMMISSIONING_STOP_UNSET,
-    WALK_STIMULUS_NOT_ACCEPTED,
-    WALK_OVER_CAPTURE_CAPACITY,
-})
-
-
 class LateralWalkRefused(CrossoverV2FlowError):
-    """A walk may not run, as STATED or in THIS session. ``reason`` is from :data:`WALK_REFUSAL_REASONS`; ``detail``
-    is the sentence a person reads.
+    """A walk may not run, as STATED or in THIS session. ``reason`` is a code in ``refusals.REASON_REGISTRY``;
+    ``detail`` is the sentence a person reads.
     """
 
     def __init__(self, reason: str, detail: str) -> None:

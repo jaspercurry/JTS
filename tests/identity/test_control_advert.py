@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.dom import minidom
@@ -18,7 +17,6 @@ from tests._log_events import event_records
 
 _REPO = Path(__file__).resolve().parents[2]
 _TEMPLATE_SRC = _REPO / "deploy" / "avahi" / "jasper-control.service.template"
-_STATIC_SRC = _REPO / "deploy" / "avahi" / "jasper-control.service"
 
 # Every XML metacharacter at once. One unescaped character makes Avahi
 # reject the whole service-group and room discovery goes offline.
@@ -47,12 +45,6 @@ def _txt_records(xml_text: str) -> list[str]:
     ]
 
 
-def _service_block(xml_text: str) -> str:
-    m = re.search(r"<service>.*?</service>", xml_text, re.DOTALL)
-    assert m, "no <service> block found"
-    return m.group(0)
-
-
 def test_module_path_constants_are_pinned():
     # deploy/lib/install/discovery.sh drops the template at the first path.
     assert ca.CONTROL_AVAHI_TEMPLATE == "/etc/jasper/avahi-templates/jasper-control.service"
@@ -77,6 +69,8 @@ def test_hostile_values_yield_valid_xml_and_round_trip(template, tmp_path, monke
     assert root.find("./service/txt-record").text == "name=" + HOSTILE
     assert root.tag == "service-group"
     assert len(root.findall("./service")) == 1
+    assert root.findtext("./service/type") == "_jasper-control._tcp"
+    assert root.findtext("./service/port") == "8780"
     assert len(root.findall("./service/txt-record")) == 3
 
 
@@ -130,24 +124,6 @@ def test_default_peer_id_reads_identity(template, tmp_path, monkeypatch, stored)
     assert _txt_records(out.read_text()) == [
         "name=Kitchen", "room=", "peer_id=" + (stored or ""),
     ]
-
-
-def test_rendered_service_block_matches_static_fallback(template, tmp_path):
-    """discovery.sh installs the static file when the render is unavailable:
-    the two must differ only by the TXT records."""
-    out = tmp_path / "rendered.service"
-    ca.render_control_advert(
-        "Whatever", peer_id="pid-1", template=str(template), out=str(out),
-    )
-    rendered_block = _service_block(out.read_text())
-    static_block = _service_block(_STATIC_SRC.read_text())
-    stripped = re.sub(
-        r"\n[ \t]*<txt-record>(?:name|room|peer_id)=.*?</txt-record>", "", rendered_block,
-    )
-    assert stripped == static_block
-    assert "<type>_jasper-control._tcp</type>" in rendered_block
-    assert "<port>8780</port>" in rendered_block
-    assert rendered_block.count("<txt-record>") == static_block.count("<txt-record>") + 3
 
 
 def _missing(template: Path, monkeypatch) -> None:

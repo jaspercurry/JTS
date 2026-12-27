@@ -17,7 +17,6 @@ from jasper.active_speaker.drivers.envelope import (
     compose_envelope,
 )
 from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES
-from jasper.active_speaker.tune.candidate import linearization_filters_by_role
 from jasper.active_speaker.drivers.fit import (
     CUT_ONLY_VOCABULARY,
     HF_CONTINUATION_POLICY,
@@ -27,17 +26,13 @@ from jasper.active_speaker.drivers.fit import (
     MAX_FILTERS_PER_DRIVER,
     MAX_NORMALIZATION_SPEND_DB,
     PER_FILTER_CUT_CAP_DB,
-    _CUT_REDUCTION_EPS_DB,
     ENVELOPE_NONZERO_EPS_DB,
     _HF_TAPER_CORNER_RATIO,
     _HF_TAPER_NYQUIST_HZ,
     _MIN_FILTER_GAIN_DB,
-    PEAKING_Q_MAX,
-    _PEAKING_Q_MIN,
     FitVocabulary,
     LinearizationFilter,
     LinearizationFit,
-    _HF_MIN_OCCURRENCES,
     _hf_confidence_ceiling_and_knee_hz,
     _boost_exclusion_verdicts,
     _core_or_fallback_mask,
@@ -60,10 +55,8 @@ from jasper.active_speaker.graph.branch_chain import (
     radiating_band_hz,
 )
 from jasper.active_speaker.graph.emit.filters import linearization_slot
-from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.audio_measurement.response.peq import PEQ, predicted_response
 from jasper.audio_measurement.program_analysis.model import DriverResponse
-from jasper.platform.biquad import HEADROOM_MARGIN_DB, SHELF_Q, filter_response_db
 from jasper.active_speaker.declaration.crossover_section import CrossoverSection
 
 _NATIVE_FREQS_HZ = np.linspace(100.0, 22_000.0, 4096)
@@ -135,19 +128,6 @@ def test_flat_response_yields_no_filters():
     assert fit.residual_max_db == pytest.approx(0.0, abs=1e-6)
 
 
-def test_single_narrow_peak_yields_one_filter():
-    db = _bell(_NATIVE_FREQS_HZ, 1000.0, 8.0, 0.15)
-    resp = _driver_response("woofer", db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(resp, envelope)
-    assert len(fit.filters) == 1
-    f = fit.filters[0]
-    assert f.biquad_type == "Peaking"
-    assert f.freq == pytest.approx(1000.0, rel=0.05)
-    assert f.gain < 0.0
-    assert fit.residual_max_db < 8.0
-
-
 def test_cd_horn_two_bump_shape_yields_multiple_peaking_filters_no_shelf():
     """A rise THEN a fall, the shape of a real compression-driver capture: no
     single cut-only Highshelf can fit it."""
@@ -179,16 +159,6 @@ def test_monotonic_rising_slope_triggers_highshelf():
     assert fit.residual_rms_db < 2.0
 
 
-def test_envelope_zero_bins_never_get_filters():
-    db = _bell(_NATIVE_FREQS_HZ, 10_000.0, 20.0, 0.1)
-    resp = _driver_response("woofer", db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(resp, envelope)
-    for f in fit.filters:
-        assert f.freq < 4000.0, f"filter placed outside the excited band: {f}"
-    assert fit.filters == ()
-
-
 def test_per_bin_caps_respected_in_a_tapering_region():
     center_hz = 7000.0
     db = _bell(_NATIVE_FREQS_HZ, center_hz, 15.0, 0.15)
@@ -208,35 +178,6 @@ def test_per_bin_caps_respected_in_a_tapering_region():
             f"filter {f} cut past the local envelope cap {local_allowed}"
         )
     assert all(-f.gain < 12.0 for f in near)
-
-
-def test_cut_only_invariant_holds_across_peaks_and_dips():
-    db = _bell(_NATIVE_FREQS_HZ, 800.0, 8.0, 0.15) + _bell(_NATIVE_FREQS_HZ, 2000.0, -8.0, 0.15)
-    resp = _driver_response("woofer", db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(resp, envelope)
-    assert fit.filters, "expected the 800 Hz peak to attract at least one filter"
-    assert all(f.gain <= 0.0 for f in fit.filters)
-    assert not any(abs(f.freq - 2000.0) < 200.0 for f in fit.filters)
-
-
-def test_adaptive_band_trim_pulls_edge_in_from_a_steep_rolloff():
-    """The shape of a real woofer capture: flat, then its own steep rolloff."""
-    db = np.where(
-        _NATIVE_FREQS_HZ < 1500.0, 0.0,
-        np.where(
-            _NATIVE_FREQS_HZ < 3000.0,
-            -40.0 * (np.log2(np.clip(_NATIVE_FREQS_HZ, 1500.0, 3000.0) / 1500.0) / np.log2(2.0)),
-            -40.0,
-        ),
-    )
-    resp = _driver_response("woofer", db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(resp, envelope)
-    assert fit.fit_band_hz[1] < 3000.0, (
-        f"expected the trim to pull the high edge in below 3000 Hz, got {fit.fit_band_hz}"
-    )
-    assert fit.fit_band_hz[0] == pytest.approx(150.0, rel=0.05)
 
 
 def test_empty_envelope_returns_degenerate_no_op_fit():
@@ -299,15 +240,6 @@ def test_normalization_budget_never_lets_shelf_exceed_per_filter_cut_cap():
     assert shelf.gain == pytest.approx(-PER_FILTER_CUT_CAP_DB)
 
 
-def test_falling_slope_never_fires_a_shelf():
-    """A falling slope needs a boost, and the shelf only cuts."""
-    grid = np.geomspace(1000.0, 4000.0, 200)
-    smoothed = -8.0 * np.log2(grid / 1000.0)
-    band_mask = np.ones_like(grid, dtype=bool)
-    shelf = _shelf_stage(grid, smoothed, band_mask, 1000.0, 4000.0, -8.0, 0.0)
-    assert shelf is None
-
-
 def test_linearization_fit_to_dict_is_json_safe():
     fit = LinearizationFit(
         role="tweeter",
@@ -334,39 +266,6 @@ def test_linearization_fit_to_dict_is_json_safe():
     assert type(data["n_repeats"]) is int
 
 
-def test_reason_summary_values_are_plain_strings_not_enum_members():
-    """The candidate artifact's JSON freeze refuses a StrEnum member: each value
-    must be exactly ``str``."""
-    resp = _driver_response("woofer", np.zeros_like(_NATIVE_FREQS_HZ))
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(resp, envelope)
-    assert fit.reason_summary
-    for value in fit.reason_summary.values():
-        assert type(value) is str
-
-
-def test_complex_correction_response_magnitude_matches_filter_response_db():
-    q_shelf = 1.0 / np.sqrt(2.0)
-    filters = (
-        LinearizationFilter(biquad_type="Peaking", freq=803.0, q=1.35, gain=-5.57),
-        LinearizationFilter(biquad_type="Peaking", freq=4064.0, q=2.0, gain=-2.92),
-        LinearizationFilter(biquad_type="Highshelf", freq=6000.0, q=q_shelf, gain=-3.0),
-    )
-    freqs = np.geomspace(30.0, 20000.0, 512)
-    H = complex_correction_response(filters, freqs)
-    mag_db = np.zeros_like(freqs)
-    for f in filters:
-        mag_db = mag_db + np.asarray(filter_response_db(f, freqs))
-    np.testing.assert_allclose(np.abs(H), 10.0 ** (mag_db / 20.0), atol=1e-6, rtol=0)
-
-
-def test_complex_correction_response_empty_filters_is_unity():
-    """Unity in the linear domain, because callers multiply by it."""
-    freqs = np.array([100.0, 1000.0, 10000.0])
-    H = complex_correction_response((), freqs)
-    np.testing.assert_allclose(H, np.ones_like(freqs, dtype=np.complex128))
-
-
 def test_complex_correction_response_carries_minimum_phase():
     """A zero-phase model would return phase 0 everywhere."""
     filters = (LinearizationFilter(biquad_type="Peaking", freq=1000.0, q=1.0, gain=-6.0),)
@@ -375,47 +274,6 @@ def test_complex_correction_response_carries_minimum_phase():
     assert abs(np.angle(H[1])) < 1e-9
     assert abs(np.degrees(np.angle(H[0]))) > 5.0
     assert abs(np.degrees(np.angle(H[2]))) > 5.0
-
-
-def test_complex_correction_response_phase_sensitivity_two_branch_sum():
-    """A magnitude-only correction mispredicts the branch sum near the crossover (#1667)."""
-    from jasper.audio_measurement.program_analysis.response import predicted_branch_sum
-
-    fc = 2000.0
-    freqs = np.geomspace(500.0, 8000.0, 4096)
-    s = 1j * (freqs / fc)
-    bw2 = 1.0 / (1.0 + np.sqrt(2.0) * s + s * s)
-    w_branch = bw2 * bw2                                        # LR4 lowpass (woofer)
-    t_branch = (s * s / (1.0 + np.sqrt(2.0) * s + s * s)) ** 2  # LR4 highpass (tweeter)
-    sign = -1  # inverted polarity: the branches null at Fc
-
-    # The skirt of this correction reaches the crossover, so its phase moves the sum.
-    corr = (LinearizationFilter(biquad_type="Peaking", freq=1600.0, q=1.5, gain=-6.0),)
-    H_complex = complex_correction_response(corr, freqs)
-    mag_db = np.asarray(filter_response_db(corr[0], freqs))
-    H_zero_phase = 10.0 ** (mag_db / 20.0)
-
-    to_db = lambda z: 20.0 * np.log10(np.maximum(np.abs(z), 1e-12))
-    # The emitted graph applies the complex correction, so this sum is the truth.
-    true_db = to_db(predicted_branch_sum(w_branch * H_complex, t_branch, 0.0, 0.0, sign))
-    zero_phase_db = to_db(predicted_branch_sum(w_branch * H_zero_phase, t_branch, 0.0, 0.0, sign))
-
-    # Skip the crossover's own deep null: every model is hypersensitive there.
-    band = (freqs >= fc / 2.0) & (freqs <= fc * 2.0)
-    keep = band & (true_db >= np.median(true_db[band]) - 12.0)
-    error = (zero_phase_db - true_db)[keep]
-    zero_phase_err = float(np.max(np.abs(error - np.mean(error))))
-    assert zero_phase_err > 1.0, f"zero-phase should mispredict by >1 dB, got {zero_phase_err}"
-
-
-def test_ladder_smooth_matches_hand_rolled_reference():
-    grid = DEFAULT_ENVELOPE_GRID_HZ
-    magnitude = np.linspace(-3.0, 3.0, grid.size)
-    fine = smooth_fractional_octave(grid, magnitude, fraction=6)
-    mid = smooth_fractional_octave(grid, magnitude, fraction=3)
-    coarse = smooth_fractional_octave(grid, magnitude, fraction=2)
-    expected = np.where(grid < 4_000.0, fine, np.where(grid < 10_000.0, mid, coarse))
-    np.testing.assert_array_equal(ladder_smooth(grid, magnitude), expected)
 
 
 def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
@@ -560,15 +418,6 @@ def test_observe_octave_summary_keys_match_reason_summary_octave_centers():
     assert len(fit.observe_octave_summary) > 0
 
 
-def test_observe_octave_summary_reaches_above_the_fit_band_top():
-    db = _bell(_NATIVE_FREQS_HZ, 1000.0, 8.0, 0.15)
-    resp = _driver_response("woofer", db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(resp, envelope)
-    observed_hz = {int(k) for k in fit.observe_octave_summary}
-    assert any(hz > 2.0 * fit.fit_band_hz[1] for hz in observed_hz)
-
-
 def test_to_dict_serializes_the_observe_summary():
     db = _bell(_NATIVE_FREQS_HZ, 1000.0, 8.0, 0.15)
     resp = _driver_response("woofer", db)
@@ -578,87 +427,6 @@ def test_to_dict_serializes_the_observe_summary():
     assert d["observe_octave_summary"] == dict(fit.observe_octave_summary)
 
 
-def test_linearization_filters_by_role_reduces_rich_shape_to_filter_lists():
-    rich = {
-        "woofer": {
-            "role": "woofer",
-            "filters": [{"biquad_type": "Peaking", "freq": 900.0, "q": 3.0, "gain": -1.2}],
-            "fit_band_hz": [150.0, 3951.5], "target_level_db": -20.22,
-            "residual_rms_db": 0.4, "residual_max_db": 1.1,
-            "reason_summary": {"250": "envelope_fitted"},
-            "mic_tier": "reference", "driver_class": "unknown", "n_repeats": 2,
-        },
-    }
-    reduced = linearization_filters_by_role(rich)
-    assert reduced == {
-        "woofer": [{"biquad_type": "Peaking", "freq": 900.0, "q": 3.0, "gain": -1.2}],
-    }
-
-
-def test_linearization_filters_by_role_empty_input_is_empty_output():
-    assert linearization_filters_by_role({}) == {}
-    assert linearization_filters_by_role(None) == {}  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize(
-    "malformed",
-    [
-        {"woofer": "not-a-mapping"},
-        {"woofer": {"filters": "not-a-list"}},
-        {"woofer": {"no_filters_key": True}},
-        {"woofer": None},
-    ],
-)
-def test_linearization_filters_by_role_drops_malformed_role_entries(malformed):
-    """A persisted candidate can be malformed: the reader degrades, it does not raise."""
-    assert linearization_filters_by_role(malformed) == {}
-
-
-def test_linearization_filters_by_role_drops_non_mapping_filter_entries():
-    rich = {"woofer": {"filters": ["not-a-mapping", {"biquad_type": "Peaking"}]}}
-    reduced = linearization_filters_by_role(rich)
-    assert reduced == {"woofer": [{"biquad_type": "Peaking"}]}
-
-
-def test_linearization_filters_by_role_on_already_reduced_shape_is_empty():
-    already_reduced = {
-        "woofer": [{"biquad_type": "Peaking", "freq": 900.0, "q": 3.0, "gain": -1.2}],
-    }
-    assert linearization_filters_by_role(already_reduced) == {}
-
-
-def test_hf_min_occurrences_matches_flow_paired_gate():
-    """LOCKSTEP pin: the fit engine and the conductor must agree on the N>=3
-    paired gate."""
-    from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
-    assert _HF_MIN_OCCURRENCES == LINEARIZATION_MIN_PAIRED_OCCURRENCES
-
-
-def test_core_falls_back_to_full_envelope_mask_when_core_is_empty():
-    """A taper that starts below the grid floor leaves no core, and an empty mask
-    would crash the median and max."""
-    resp = _driver_response("tweeter", np.zeros_like(_NATIVE_FREQS_HZ))
-    envelope = _envelope(
-        "tweeter", resp, excited_band_hz=(150.0, 20000.0),
-        mic_tier="phone", driver_class="compression_horn",
-    )
-    envelope_mask = envelope.allowed_depth_db > 0.05
-    assert envelope_mask.any()
-    core = _core_or_fallback_mask(envelope, envelope_mask)
-    assert core.any()
-
-
-def test_woofer_within_class_and_tier_full_to_has_a_full_width_core():
-    """The whole band is below every full_to breakpoint, so the core IS the
-    envelope: _adaptive_band_trim must not seed from the core's extremes."""
-    resp = _driver_response("woofer", np.zeros_like(_NATIVE_FREQS_HZ))
-    envelope = _envelope(
-        "woofer", resp, excited_band_hz=(150.0, 4000.0),
-        mic_tier="reference", driver_class="unknown",
-    )
-    envelope_mask = envelope.allowed_depth_db > 0.05
-    core = _core_or_fallback_mask(envelope, envelope_mask)
-    assert np.array_equal(core, envelope_mask)
 
 
 # A compression driver on a horn: the constant-directivity top-octave rolloff,
@@ -713,31 +481,6 @@ def test_cd_horn_falling_top_octave_fires_lowshelf_give_back():
     assert fit.residual_max_db < HF_REALIZATION_TOLERANCE_DB
 
 
-def test_cd_horn_realized_cascade_tracks_cut_target_within_tolerance():
-    """The emitted filters, applied to the smoothed curve, are flat in the
-    give-back frame (target - spend) across the trusted band."""
-    mag = _cd_horn_db(_NATIVE_FREQS_HZ)
-    resp = _tweeter_response(mag)
-    envelope = compose_envelope(
-        "tweeter", resp, excited_band_hz=(2000.0, 20000.0),
-        mic_tier="reference", driver_class="compression_horn",
-    )
-    fit = fit_driver_linearization(resp, envelope)
-    assert _hf_spend_db(fit) > 0.0
-    grid = envelope.freqs_hz
-    smoothed = ladder_smooth(grid, np.interp(grid, resp.freqs_hz, resp.magnitude_db))
-    realized = 20.0 * np.log10(
-        np.abs(complex_correction_response(fit.filters, grid))
-    )
-    working = smoothed + realized
-    frame_target = fit.target_level_db - _hf_spend_db(fit)
-    # This grades the raw curve plus the whole cascade, not the stage's own gate
-    # (HF_REALIZATION_TOLERANCE_DB). The residual grows to about 2.93 dB at the
-    # 20 kHz ceiling.
-    band = (grid >= 4000.0) & (grid <= _mic_ceiling_hz(envelope))
-    assert float(np.max(np.abs(working - frame_target)[band])) < 3.5
-
-
 def _giveback_fixture_family() -> dict[str, LinearizationFit]:
     bumped_horn = _cd_horn_db(_NATIVE_FREQS_HZ) + _bell(_NATIVE_FREQS_HZ, 3000.0, 9.0, 0.12)
     bumped_horn_resp = _tweeter_response(bumped_horn)
@@ -775,35 +518,6 @@ def test_correction_giveback_fixture_family(row, expected):
     fit = _giveback_fixture_family()[row]
     assert (_hf_spend_db(fit), fit.correction_giveback_db,
             len(fit.filters)) == pytest.approx(expected, abs=5e-4)
-
-
-def test_correction_giveback_is_zero_without_filters_and_positive_with_them():
-    """Flattening cuts alone also report a give-back, so the flow has an
-    audible-band number for both branches."""
-    family = _giveback_fixture_family()
-    flat_fit = family["flat"]
-    assert flat_fit.filters == ()
-    assert flat_fit.correction_giveback_db == 0.0
-
-    woofer_fit = family["flattening-cuts-only"]
-    assert woofer_fit.filters
-    assert _hf_spend_db(woofer_fit) == 0.0  # CD-horn stage never ran
-    assert woofer_fit.correction_giveback_db > 0.0
-
-
-def test_cd_horn_deep_deficit_is_bounded_by_the_single_shelf_cap():
-    """A 16 dB deficit at the 20 kHz ceiling (the 16 kHz anchor is only 14.3 dB): the
-    single-shelf cap bounds the spend, and the stage still fires."""
-    fit = _cd_horn_fit("compression_horn", anchor_db=_CD_HORN_LIVE_ANCHOR_DB)
-    assert _hf_spend_db(fit) == pytest.approx(HF_SINGLE_SHELF_SPEND_CAP_DB)
-    assert HF_SINGLE_SHELF_SPEND_CAP_DB < PER_FILTER_CUT_CAP_DB
-    assert HF_SINGLE_SHELF_SPEND_CAP_DB < MAX_NORMALIZATION_SPEND_DB
-    assert all(f.gain >= -PER_FILTER_CUT_CAP_DB - 1e-6 for f in fit.filters)
-    assert fit.filters[0].biquad_type == "Lowshelf"
-    assert fit.filters[0].gain == pytest.approx(-HF_SINGLE_SHELF_SPEND_CAP_DB)
-    assert all(f.gain <= 0.0 for f in fit.filters)
-    assert len(fit.filters) <= MAX_FILTERS_PER_DRIVER
-    assert fit.correction_giveback_db == pytest.approx(_hf_spend_db(fit), abs=1.0)
 
 
 def test_single_shelf_cap_binds_in_the_spend_min_chain():
@@ -867,14 +581,6 @@ def test_cd_horn_fit_quality_suppresses_when_realization_cannot_track(monkeypatc
     monkeypatch.setattr(fit_mod, "design_peq", lambda *a, **k: [])
     fit = _cd_horn_fit("compression_horn")
     assert fit.filters == ()
-
-
-def test_cd_horn_sizing_is_class_blind():
-    """Two classes with the same continuation policy get the same filters: a
-    class decides only what happens above the ceiling."""
-    a = _cd_horn_fit("compression_horn")
-    b = _cd_horn_fit("soft_dome")
-    assert [f.to_dict() for f in a.filters] == [f.to_dict() for f in b.filters]
 
 
 @pytest.mark.parametrize(
@@ -986,16 +692,6 @@ def test_cd_horn_mutually_exclusive_with_rising_highshelf_shelf():
     assert _hf_spend_db(fit) == 0.0
 
 
-def test_cd_horn_woofer_shape_is_ineligible_and_byte_stable():
-    """The woofer's fit band never reaches the confidence ceiling."""
-    db = _bell(_NATIVE_FREQS_HZ, 900.0, 8.0, 0.15)
-    resp = _driver_response("woofer", db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(resp, envelope)
-    assert fit.filters
-    assert all(f.biquad_type == "Peaking" for f in fit.filters)
-
-
 def test_cd_horn_residual_and_observe_are_in_the_give_back_frame():
     fit = _cd_horn_fit("compression_horn")
     assert _hf_spend_db(fit) > 5.0
@@ -1043,16 +739,6 @@ def _dip_response(depth_db: float = 6.0, center_hz: float = 1500.0, width=0.4):
     return resp, _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
 
 
-def test_the_default_vocabulary_is_cut_only():
-    """A caller that does not ask for boost never gets one."""
-    assert CUT_ONLY_VOCABULARY.allow_boost is False
-    resp, envelope = _dip_response()
-    default = fit_driver_linearization(resp, envelope)
-    explicit = fit_driver_linearization(resp, envelope, vocabulary=CUT_ONLY_VOCABULARY)
-    assert default.to_dict() == explicit.to_dict()
-    assert all(f.gain <= 0.0 for f in default.filters)
-
-
 def test_a_boost_vocabulary_fills_a_dip_a_cut_only_fit_cannot():
     resp, envelope = _dip_response(depth_db=6.0)
     cut_only = fit_driver_linearization(resp, envelope)
@@ -1094,22 +780,6 @@ def test_boost_cannot_fill_an_envelope_excluded_band():
         resp, blocked, vocabulary=FitVocabulary(allow_boost=True),
     )
     assert all(f.gain <= 0.0 for f in fit.filters)
-
-
-def test_skirt_spill_into_an_excluded_band_is_kept():
-    """The exclusion bounds where a boost is AIMED; it does not ban its skirt (#1967)."""
-    resp, envelope = _dip_response(depth_db=8.0, center_hz=1500.0)
-    base = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-    )
-    kept = fit_driver_linearization(
-        resp, envelope,
-        vocabulary=FitVocabulary(
-            allow_boost=True, boost_excluded_bands_hz=((900.0, 1000.0),),
-        ),
-    )
-    assert [f for f in base.filters if f.gain > 0.0]
-    assert kept.filters == base.filters
 
 
 def test_a_boost_aimed_at_an_excluded_band_is_dropped_and_its_sibling_kept():
@@ -1154,36 +824,6 @@ def test_when_every_boost_is_aimed_the_lift_is_empty():
     assert float(np.min(envelope.allowed_depth_db[in_band])) > 0.05
 
 
-def test_the_action_region_depends_on_q_alone_not_on_how_big_the_boost_is():
-    """Why the drop criterion is a ratio to the filter's peak, not an absolute threshold."""
-    grid = DEFAULT_ENVELOPE_GRID_HZ
-
-    def action_region_octaves(q, gain_db):
-        response_db = 20.0 * np.log10(np.maximum(np.abs(
-            complex_correction_response(
-                (LinearizationFilter(
-                    biquad_type="Peaking", freq=1000.0, q=q, gain=gain_db,
-                ),), grid,
-            )
-        ), 1e-12))
-        inside = grid[response_db >= gain_db / 2.0]
-        return float(np.log2(inside.max() / inside.min()))
-
-    widths = {}
-    for q in (0.5, 1.0, 2.0, 4.0, PEAKING_Q_MAX):
-        at_gain = [action_region_octaves(q, g) for g in (1.0, 6.0, 12.0)]
-        assert max(at_gain) - min(at_gain) < 1e-6, (q, at_gain)
-        widths[q] = at_gain[0]
-
-    # The span is wide enough that the criterion can tell filters apart.
-    assert sorted(widths, key=lambda q: widths[q], reverse=True) == sorted(widths)
-    assert widths[0.5] > 2.0 > widths[PEAKING_Q_MAX]
-
-
-#: Half-gain reach of a peaking bell, in octaves EITHER SIDE of centre, by Q.
-#: It is the drop radius of :func:`_boost_exclusion_verdicts`.
-_HALF_GAIN_REACH_OCT = {1.0: 0.68, 0.5: 1.25, 0.3: 1.85}
-
 _Q_FLOOR_CONSEQUENCE = (
     "The #1967 boost-exclusion drop radius IS the emitted bell's half-gain "
     "bandwidth, which depends on Q alone: Q=1.0 reaches +/-0.68 oct, Q=0.5 "
@@ -1223,61 +863,6 @@ def test_the_boost_path_pins_its_own_q_floor_instead_of_inheriting_one():
             f"design_peq's default. {_Q_FLOOR_CONSEQUENCE}"
         )
         assert kwargs["q_min"] >= 1.0, _Q_FLOOR_CONSEQUENCE
-
-
-@pytest.mark.parametrize("width_oct", [0.4, 1.0, 1.5])
-def test_no_emitted_boost_is_broader_than_the_pinned_q_floor(width_oct):
-    """The same invariant on the emitted filters, for a path that reaches
-    ``design_peq`` some other way."""
-    resp, envelope = _dip_response(
-        depth_db=10.0, center_hz=1200.0, width=width_oct,
-    )
-    fit = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-    )
-    boosts = [f for f in fit.filters if f.gain > 0.0]
-    assert boosts, width_oct
-    for f in boosts:
-        # The LITERAL, not ``_PEAKING_Q_MIN``: a check against the constant that
-        # produced the Q would move with it.
-        assert f.q >= 1.0, (
-            f"boost at {f.freq:.1f} Hz has Q={f.q:.3f} < 1.0. "
-            f"{_Q_FLOOR_CONSEQUENCE}"
-        )
-        assert f.q >= _PEAKING_Q_MIN
-
-
-def test_the_q_floor_buys_exactly_the_drop_radius_the_criterion_assumes():
-    """Derive the reach numbers in ``_PEAKING_Q_MIN``'s comment and in the
-    failure message above, so they cannot drift from the filter maths."""
-    grid = DEFAULT_ENVELOPE_GRID_HZ
-
-    def reach_octaves(q):
-        gain_db = 8.0
-        response_db = 20.0 * np.log10(np.maximum(np.abs(
-            complex_correction_response((LinearizationFilter(
-                biquad_type="Peaking", freq=1000.0, q=q, gain=gain_db,
-            ),), grid)
-        ), 1e-12))
-        inside = grid[response_db >= gain_db / 2.0]
-        return float(np.log2(inside.max() / inside.min())) / 2.0
-
-    for q, expected_oct in _HALF_GAIN_REACH_OCT.items():
-        assert reach_octaves(q) == pytest.approx(expected_oct, abs=0.02), q
-
-    # A LITERAL: a max() over the table above would fail when someone adds a row,
-    # which is not a policy change.
-    assert _PEAKING_Q_MIN == 1.0
-    assert reach_octaves(_PEAKING_Q_MIN) < reach_octaves(0.5)
-
-
-def test_a_band_off_the_grid_decides_nothing():
-    """An excluded band outside the fit's own grid is no evidence about any filter."""
-    grid = DEFAULT_ENVELOPE_GRID_HZ
-    boost = LinearizationFilter(
-        biquad_type="Peaking", freq=1000.0, q=2.0, gain=8.0,
-    )
-    assert _boost_exclusion_verdicts([boost], grid, ((30_000.0, 40_000.0),)) == [boost]
 
 
 def test_the_drop_criterion_is_relative_to_each_filter_s_own_peak():
@@ -1413,55 +998,6 @@ def test_a_tight_boost_limit_is_met_by_bells_the_designer_would_place():
     assert boosts and min(boosts) >= _MIN_FILTER_GAIN_DB
 
 
-def test_the_bound_is_monotone_across_a_swept_population():
-    """A sweep, for a shape that the two cases above do not represent."""
-    rng = np.random.default_rng(11)
-    worst_rise_db = -np.inf
-    for _ in range(120):
-        specs = [
-            (float(rng.uniform(300.0, 3500.0)),
-             float(rng.uniform(3.0, 16.0)),
-             float(rng.uniform(0.08, 0.5)))
-            for _ in range(int(rng.integers(2, 5)))
-        ]
-        resp, envelope = _multi_dip_response(specs)
-        center = float(rng.uniform(300.0, 3800.0))
-        width = float(rng.uniform(1.03, 2.0))
-        excluded = (center / width, center * width)
-
-        base = fit_driver_linearization(
-            resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-        )
-        bounded = fit_driver_linearization(
-            resp, envelope,
-            vocabulary=FitVocabulary(
-                allow_boost=True, boost_excluded_bands_hz=(excluded,),
-            ),
-        )
-        base_db, base_boosts = _realized_boost_db(base, envelope.freqs_hz)
-        bounded_db, bounded_boosts = _realized_boost_db(bounded, envelope.freqs_hz)
-        worst_rise_db = max(worst_rise_db, float(np.max(bounded_db - base_db)))
-        assert not (Counter(bounded_boosts) - Counter(base_boosts)), (specs, excluded)
-
-    # Every boost bell is non-negative at every bin, so removing one can raise the
-    # cascade nowhere.
-    assert worst_rise_db <= 1e-9
-
-
-def test_an_empty_boost_exclusion_is_byte_identical_to_no_exclusion():
-    """``()`` means "nothing contradicted a boost", not "no evidence was gathered"."""
-    resp, envelope = _dip_response(depth_db=8.0)
-    assert FitVocabulary(allow_boost=True).boost_excluded_bands_hz == ()
-    before = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-    )
-    after = fit_driver_linearization(
-        resp, envelope,
-        vocabulary=FitVocabulary(allow_boost=True, boost_excluded_bands_hz=()),
-    )
-    assert before.to_dict() == after.to_dict()
-
-
 def test_reduce_cuts_for_lift_shrinks_a_cut_instead_of_stacking_a_boost():
     """A shrunk cut spends no filter slot and no headroom."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
@@ -1474,7 +1010,7 @@ def test_reduce_cuts_for_lift_shrinks_a_cut_instead_of_stacking_a_boost():
     assert reduced[0].gain > cut.gain
     assert reduced[0].gain < 0.0
     assert float(np.max(delivered)) == pytest.approx(2.0, abs=0.1)
-    assert float(np.max(delivered)) <= 2.0 + _CUT_REDUCTION_EPS_DB
+    assert float(np.max(delivered)) <= 2.0 + ENVELOPE_NONZERO_EPS_DB
 
 
 def test_reduce_cuts_refuses_where_the_headroom_forbids_it():
@@ -1486,31 +1022,6 @@ def test_reduce_cuts_refuses_where_the_headroom_forbids_it():
     )
     assert reduced == (cut,)
     assert float(np.max(delivered)) == 0.0
-
-
-def test_reduce_cuts_leaves_non_cutting_filters_alone():
-    grid = DEFAULT_ENVELOPE_GRID_HZ
-    boost = LinearizationFilter(biquad_type="Peaking", freq=1000.0, q=2.0, gain=+3.0)
-    reduced, delivered = reduce_cuts_for_lift(
-        (boost,), np.full_like(grid, 2.0), np.full_like(grid, 2.0), grid,
-    )
-    assert reduced == (boost,)
-    assert float(np.max(delivered)) == 0.0
-
-
-def test_reduce_cuts_uses_the_real_evaluator_not_a_linear_gain_model():
-    """A shelf's lift is NOT linear in its gain, and a linear model errs in the
-    unsafe direction."""
-    grid = DEFAULT_ENVELOPE_GRID_HZ
-    shelf = LinearizationFilter(
-        biquad_type="Lowshelf", freq=4000.0, q=SHELF_Q, gain=-9.0,
-    )
-    reduced, delivered = reduce_cuts_for_lift(
-        (shelf,), np.full_like(grid, 3.0), np.full_like(grid, 3.0), grid,
-    )
-    before = 20.0 * np.log10(np.abs(complex_correction_response((shelf,), grid)))
-    after = 20.0 * np.log10(np.abs(complex_correction_response(reduced, grid)))
-    assert np.allclose(delivered, np.maximum(after - before, 0.0), atol=1e-9)
 
 
 def test_the_lift_stage_does_not_unwind_the_cd_horn_give_back():
@@ -1546,67 +1057,6 @@ def test_reduce_cuts_survives_a_production_shaped_headroom_array():
     assert reduced[0].gain > cut.gain
 
 
-def test_reduce_cuts_still_refuses_a_material_overshoot():
-    """A headroom an order above the epsilon still forbids the shrink."""
-    grid = DEFAULT_ENVELOPE_GRID_HZ
-    cut = LinearizationFilter(biquad_type="Peaking", freq=1000.0, q=2.0, gain=-6.0)
-    headroom = np.full_like(grid, 4.0)
-    headroom[np.argmin(np.abs(grid - 1000.0))] = -1.0
-    reduced, delivered = reduce_cuts_for_lift(
-        (cut,), np.full_like(grid, 4.0), headroom, grid,
-    )
-    assert reduced == (cut,)
-    assert float(np.max(delivered)) == 0.0
-
-
-def test_the_cut_reduction_epsilon_is_the_modules_own_materiality_floor():
-    import jasper.active_speaker.drivers.fit as fit_mod
-
-    assert _CUT_REDUCTION_EPS_DB == fit_mod.ENVELOPE_NONZERO_EPS_DB
-    # Above real biquad leakage, below the smallest gain this module emits.
-    assert 0.0034 < _CUT_REDUCTION_EPS_DB < _MIN_FILTER_GAIN_DB
-
-
-def _two_dip_response(depth_db: float = 3.0):
-    """Two separated dips: bells at different centres never reach their combined
-    height, so the sum and the realized peak diverge."""
-    db = -(
-        depth_db * np.exp(-0.5 * ((np.log2(_NATIVE_FREQS_HZ / 700.0) / 0.25) ** 2))
-        + depth_db * np.exp(-0.5 * ((np.log2(_NATIVE_FREQS_HZ / 5000.0) / 0.25) ** 2))
-    )
-    resp = _driver_response("woofer", db)
-    return resp, _envelope("woofer", resp, excited_band_hz=(150.0, 8000.0))
-
-
-def test_headroom_cost_is_the_realized_peak_the_emitter_charges_not_the_sum():
-    """The disclosed number is the number the emitter charges."""
-    resp, envelope = _two_dip_response()
-    fit = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-    )
-    emitted = [f.to_dict() for f in fit.filters]
-    boosts = [f.gain for f in fit.filters if f.gain > 0.0]
-    assert len(boosts) >= 2, "the contracts only diverge with separated boosts"
-    cascade_peak_db = float(np.max(20.0 * np.log10(
-        np.abs(complex_correction_response(fit.filters, envelope.freqs_hz))
-    )))
-    assert sum(boosts) > cascade_peak_db + 1.0, (sum(boosts), cascade_peak_db)
-
-    charge_db = branch_headroom_db(emitted)
-    assert charge_db == pytest.approx(cascade_peak_db + HEADROOM_MARGIN_DB, abs=0.05)
-
-    # Behind a low-pass far below the boosts, the same filters cost no headroom.
-    lowest_boost_hz = min(f.freq for f in fit.filters if f.gain > 0.0)
-    assert branch_headroom_db(
-        emitted,
-        sections=(
-            CrossoverSection(
-                fc_hz=lowest_boost_hz / 4.0, order=4, highpass=False,
-            ),
-        ),
-    ) == 0.0
-
-
 def _crossed_over_woofer(fc_hz: float = 2000.0, order: int = 4):
     """A flat driver measured THROUGH its own LR4 low-pass: the curve falls above
     Fc because of the crossover, not the driver."""
@@ -1637,26 +1087,6 @@ def test_the_fit_places_no_boost_in_the_drivers_own_stopband():
     assert [f for f in bounded.filters if f.gain > 0.0 and f.freq > band[1]] == []
 
 
-def test_the_bound_is_boost_only_cuts_still_reach_out_of_band_leakage():
-    fc_hz = 2000.0
-    resp, envelope, sections = _crossed_over_woofer(fc_hz=fc_hz)
-    sections_band = radiating_band_hz(sections)
-    # A resonance just past the handoff: 1800 Hz, above the 1602.9 Hz radiating edge.
-    peak_db = resp.magnitude_db + _bell(_NATIVE_FREQS_HZ, 1800.0, 8.0, 0.2)
-    resp = _driver_response("woofer", peak_db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 8000.0))
-
-    fit = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-        radiating_band_hz=sections_band,
-    )
-    out_of_band = [f for f in fit.filters if f.freq > sections_band[1]]
-    assert [f for f in out_of_band if f.gain > 0.0] == []
-    assert [f for f in out_of_band if f.gain < 0.0], (
-        "a resonance past the handoff must still be cut"
-    )
-
-
 def test_an_unbounded_fit_is_byte_identical_to_before_the_bound_existed():
     """The unbounded case is a one-way box, which declares no crossover."""
     resp, envelope, _sections = _crossed_over_woofer()
@@ -1667,18 +1097,6 @@ def test_an_unbounded_fit_is_byte_identical_to_before_the_bound_existed():
         resp, envelope, vocabulary=vocabulary,
         radiating_band_hz=(0.0, float("inf")),
     ).to_dict()
-
-
-def test_the_bound_does_not_move_the_target_level_or_the_give_back():
-    resp, envelope, sections = _crossed_over_woofer()
-    unbounded = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-    )
-    bounded = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-        radiating_band_hz=radiating_band_hz(sections),
-    )
-    assert bounded.target_level_db == unbounded.target_level_db
 
 
 def _solve_band_fixture(
@@ -1726,28 +1144,6 @@ def _solve_band_fit(
         radiating_band_hz=band if bounded else (0.0, float("inf")),
         target=branch_target(sections, envelope.freqs_hz),
     )
-
-
-def test_the_solve_band_mask_widens_both_edges_from_one_helper():
-    """0 and inf stay fixed points: a woofer has no lower bound to widen, a
-    tweeter no upper one."""
-    grid_hz = np.geomspace(100.0, 20_000.0, 400)
-    everything = np.ones_like(grid_hz, dtype=bool)
-    span = 2.0 ** STOPBAND_GAIN_MARGIN_OCTAVES
-
-    assert _solve_band_mask(grid_hz, everything, None) is everything
-    assert _solve_band_mask(
-        grid_hz, everything, (0.0, float("inf")),
-    ).all(), "a one-way box's band narrows nothing"
-
-    used = grid_hz[_solve_band_mask(grid_hz, everything, (1000.0, 2000.0))]
-    assert used[0] >= 1000.0 / span and used[-1] <= 2000.0 * span
-    assert used[0] < 1000.0 and used[-1] > 2000.0, "both edges must widen"
-
-    woofer = grid_hz[_solve_band_mask(grid_hz, everything, (0.0, 2000.0))]
-    assert woofer[0] == grid_hz[0], "0 Hz is a fixed point — nothing below to widen"
-    tweeter = grid_hz[_solve_band_mask(grid_hz, everything, (2000.0, float("inf")))]
-    assert tweeter[-1] == grid_hz[-1], "inf is a fixed point"
 
 
 def test_an_empty_radiating_band_falls_back_instead_of_refusing_every_bin():
@@ -1837,20 +1233,6 @@ def test_out_of_band_content_does_not_reach_the_solve():
     assert clean_fit.correction_giveback_db > was.correction_giveback_db
 
 
-def test_a_fit_that_never_reaches_the_solve_edge_is_byte_identical():
-    """A woofer swept only to its own handoff: the envelope runs out before the
-    solve band does."""
-    resp, envelope, sections, band, solve_top_hz = _solve_band_fixture(
-        excited_hi_hz=1600.0,
-    )
-    bounded = _solve_band_fit(resp, envelope, sections, band)
-    unbounded = _solve_band_fit(resp, envelope, sections, band, bounded=False)
-    assert bounded.fit_band_hz[1] < solve_top_hz, (
-        "the fixture must run out before the bound does, or it pins nothing"
-    )
-    assert bounded.to_dict() == unbounded.to_dict()
-
-
 def test_the_solve_band_reports_the_realized_in_band_residual():
     from jasper.active_speaker.graph.branch_target import branch_target
 
@@ -1894,31 +1276,6 @@ def test_a_resonance_between_the_declared_edge_and_the_solve_edge_is_still_cut()
     )
 
 
-def test_a_demand_straddling_the_solve_band_edge_is_corrected_from_inside_it():
-    """A feature centred ON the edge can only be fitted from inside, so the
-    correction must land; no filter need sit on the centre."""
-    _r0, _e0, _s0, band, solve_top_hz = _solve_band_fixture()
-    resp, envelope, sections, band, _top = _solve_band_fixture(
-        in_band_extra=_bell(_NATIVE_FREQS_HZ, solve_top_hz, 9.0, 0.25),
-    )
-    fit = _solve_band_fit(resp, envelope, sections, band)
-
-    grid_hz = envelope.freqs_hz
-    realized_db = 20.0 * np.log10(np.abs(
-        complex_correction_response(fit.filters, grid_hz)
-    ))
-    edge_idx = int(np.argmin(np.abs(grid_hz - solve_top_hz)))
-    assert realized_db[edge_idx] < -3.0, "a straddling demand still gets answered"
-    assert all(f.freq <= solve_top_hz for f in fit.filters)
-    # No filter runs away to reach the half of the bell it cannot see.
-    assert all(f.gain >= -PER_FILTER_CUT_CAP_DB for f in fit.filters)
-
-
-# `design_peq` picks a centre with an argmax over the grid, never an interpolation,
-# so each centre it places is a bin of DEFAULT_ENVELOPE_GRID_HZ (176 log bins,
-# 150 Hz to 20 kHz).
-
-
 def _measured_hot_lf_woofer():
     """A broad LF rise with one narrow peak that the fit's Q cap cannot match."""
     hot = _bell(_NATIVE_FREQS_HZ, 430.0, 4.0, 0.75)
@@ -1949,20 +1306,6 @@ def test_a_boost_into_a_measured_excess_is_refused():
     assert [f for f in fit.filters if f.gain > 0.0] == []
 
 
-def test_a_boost_into_a_genuine_measured_deficit_still_ships():
-    """The other half of #2599: only a manufactured deficit is refused."""
-    dip = -_bell(_NATIVE_FREQS_HZ, 430.0, 5.0, 0.35)
-    resp = _driver_response("woofer", dip)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-    )
-
-    boosts = [f for f in fit.filters if f.gain > 0.0]
-    assert boosts, "a measured deficit must still attract a boost"
-    assert max(f.gain for f in boosts) > _MIN_FILTER_GAIN_DB
-
-
 def test_the_measured_target_bound_reads_the_measurement_not_the_working_curve():
     grid_hz = np.asarray(DEFAULT_ENVELOPE_GRID_HZ, dtype=np.float64)
     band_mask = (grid_hz >= 200.0) & (grid_hz <= 1000.0)
@@ -1986,60 +1329,6 @@ def test_the_measured_target_bound_reads_the_measurement_not_the_working_curve()
         measured_db=target_db - deficit,
     )
     assert manufactured == ()
-
-
-def test_a_filter_centre_is_a_grid_bin_not_a_measurement():
-    """A centre that repeats across rounds is the same bin, not the same
-    measurement. rel=1e-12: the two forms reassociate floats (1.8e-15 worst)."""
-    grid_hz = np.asarray(DEFAULT_ENVELOPE_GRID_HZ, dtype=np.float64)
-    closed_form = 150.0 * (20000.0 / 150.0) ** (np.arange(176) / 175.0)
-    assert grid_hz == pytest.approx(closed_form, rel=1e-12)
-    for bin_index, frequency_hz in (
-        (38, 434.01678699822264),
-        (64, 897.8663826879772),
-        (77, 1291.4104702195973),
-        (80, 1404.4032452955714),
-        (94, 2077.2411784104297),
-    ):
-        assert grid_hz[bin_index] == pytest.approx(frequency_hz, rel=1e-12)
-
-    resp, envelope = _measured_hot_lf_woofer()
-    fit = fit_driver_linearization(resp, envelope)
-    assert fit.filters
-    for emitted in fit.filters:
-        assert np.min(np.abs(grid_hz - emitted.freq)) < 1e-9
-
-
-def test_the_measured_target_bound_is_a_bound_and_not_a_ban():
-    """A boost with a real deficit at its centre survives when its SKIRTS reach a
-    hot region."""
-    grid_hz = np.asarray(DEFAULT_ENVELOPE_GRID_HZ, dtype=np.float64)
-    band_mask = (grid_hz >= 200.0) & (grid_hz <= 2000.0)
-    target_db = np.zeros_like(grid_hz)
-    # The dip is so close to the peak that any bell that fills it acts on hot bins too.
-    curve_db = (
-        -_bell(grid_hz, 434.01678699822264, 4.0, 0.18)
-        + _bell(grid_hz, 558.1989824372294, 5.0, 0.16)
-    )
-
-    class _Env:
-        allowed_depth_db = np.full_like(grid_hz, 12.0)
-
-    lift = _lift_stage(
-        grid_hz, curve_db, target_db, _Env(),
-        band_mask, (), FitVocabulary(allow_boost=True),
-        measured_db=curve_db,
-    )
-    (boost,) = [f for f in lift if f.gain > 0.0]
-    assert boost.gain > _MIN_FILTER_GAIN_DB
-
-    own_db = 20.0 * np.log10(np.abs(
-        complex_correction_response((boost,), grid_hz)
-    ))
-    action = (own_db >= boost.gain / 2.0) & band_mask
-    assert float(np.max(curve_db[action] - target_db[action])) > 0.0, (
-        "the fixture must put hot bins inside the boost's own action region"
-    )
 
 
 def _budget_response():

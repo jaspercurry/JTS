@@ -32,13 +32,13 @@ from jasper.platform import env_load, systemd_probe
 from jasper.voice import wake_models
 from ..mics import xvf3800
 from jasper.platform.paths import XVF_FIRMWARE_UPDATE_STATE_PATH
+from jasper.platform.service_units import AEC_BRIDGE_SERVICE
 
 
 _WAKE_MODEL_FILE = WAKE_MODEL_FILE
 _XVF_FIRMWARE_UPDATE_STATE_FILE = XVF_FIRMWARE_UPDATE_STATE_PATH
 XVF_FIRMWARE_UPDATE_SERVICE = "jasper-xvf-firmware-update.service"
 AEC_COMMISSION_SERVICE = "jasper-aec-commission.service"
-AEC_BRIDGE_SERVICE = "jasper-aec-bridge.service"
 # /aec is polled every 3 s; a wedged manager must not hold a worker.
 _PROBE_TIMEOUT_SEC = 2.0
 

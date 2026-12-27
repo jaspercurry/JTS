@@ -90,7 +90,6 @@
       "snd_pcm_delay_sample_age_ms": "null|number",
       "status": "string",
       "write_error_count": "number",
-      "write_recovery_count": "number",
       "write_underrun_count": "number",
       "write_xrun_count": "number"
     },
@@ -103,11 +102,6 @@
     "udp_dropped_count": "number",
     "udp_error_count": "number",
     "udp_target": "null|string"
-  },
-  "rt_lock_skips": {
-    "chip_ref_writes": "number",
-    "sro_estimator": "number",
-    "tts_loudness": "number"
   },
   "sched_policy": "string",
   "shm_ring": {
@@ -136,9 +130,7 @@
       "content_anchor_lufs": "null",
       "content_short_lufs": "null",
       "decision_seen": "bool",
-      "envelope_offset_lu": "null",
       "final_gain_db": "null",
-      "held_assistant": "null",
       "held_content": "null",
       "peak_cap_gain_db": "null",
       "profile_confidence": "number",

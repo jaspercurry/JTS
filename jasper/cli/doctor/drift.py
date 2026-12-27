@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...voice.config import Config
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.memory_policy import (
     ZRAM_TARGET_PERCENT,
     ZRAM_WARN_PERCENT,
@@ -31,7 +32,6 @@ _LABEL = "installed settings"
 
 REASON_SETTINGS_DRIFTED = "settings_drifted"
 
-_INSTALL_FIX = "redeploy (bash scripts/deploy-to-pi.sh)"
 _REBOOT_FIX = "reboot to apply the installed boot setting"
 _RESTART_FIX = "`systemctl restart <unit>` to apply now"
 _SYSCTL_FIX = "`sudo sysctl --system`"
@@ -145,7 +145,7 @@ def _sysctl_drift() -> tuple[list[DriftItem], int, list[str]]:
         text = _JTS_SYSCTL_CONF.read_text()
     except OSError:
         return (
-            [DriftItem(str(_JTS_SYSCTL_CONF), "missing", "installed", _INSTALL_FIX)],
+            [DriftItem(str(_JTS_SYSCTL_CONF), "missing", "installed", REDEPLOY)],
             1,
             [],
         )
@@ -161,7 +161,7 @@ def _sysctl_drift() -> tuple[list[DriftItem], int, list[str]]:
         if want.startswith("__") and want.endswith("__"):
             checked += 1
             drift.append(
-                DriftItem(key, "unsubstituted placeholder", "a value", _INSTALL_FIX)
+                DriftItem(key, "unsubstituted placeholder", "a value", REDEPLOY)
             )
             continue
         try:
@@ -173,7 +173,7 @@ def _sysctl_drift() -> tuple[list[DriftItem], int, list[str]]:
             drift.append(DriftItem(key, got, want, _SYSCTL_FIX))
     if not rows:
         return (
-            [DriftItem(str(_JTS_SYSCTL_CONF), "empty", "vm.* settings", _INSTALL_FIX)],
+            [DriftItem(str(_JTS_SYSCTL_CONF), "empty", "vm.* settings", REDEPLOY)],
             1,
             [],
         )
@@ -225,7 +225,7 @@ def _unit_enablement_drift() -> tuple[list[DriftItem], int, list[str]]:
         checked += 1
         got = state.get("unit_file_state") or "unknown"
         if got != want:
-            drift.append(DriftItem(f"{unit} UnitFileState", got, want, _INSTALL_FIX))
+            drift.append(DriftItem(f"{unit} UnitFileState", got, want, REDEPLOY))
     return drift, checked, notes
 
 
@@ -245,7 +245,7 @@ def _zram_drift() -> tuple[list[DriftItem], int, list[str]]:
     return (
         [DriftItem(
             "zram0 size", f"{usage.percent_of_ram}% of RAM",
-            f"{ZRAM_TARGET_PERCENT}% of RAM ({_ZRAM_DROPIN})", _INSTALL_FIX,
+            f"{ZRAM_TARGET_PERCENT}% of RAM ({_ZRAM_DROPIN})", REDEPLOY,
         )],
         1,
         [],
@@ -329,10 +329,10 @@ def _journald_drift() -> tuple[list[DriftItem], int, list[str]]:
     except OSError:
         installed_cap = None
     if storage is not None and storage.lower() != "persistent":
-        return [DriftItem("journald Storage", storage, "persistent", _INSTALL_FIX)], 1, []
+        return [DriftItem("journald Storage", storage, "persistent", REDEPLOY)], 1, []
     if storage is None and installed_cap is None:
         return (
-            [DriftItem(str(_JOURNALD_DROPIN), "no SystemMaxUse", "installed", _INSTALL_FIX)],
+            [DriftItem(str(_JOURNALD_DROPIN), "no SystemMaxUse", "installed", REDEPLOY)],
             1,
             [],
         )
@@ -341,7 +341,7 @@ def _journald_drift() -> tuple[list[DriftItem], int, list[str]]:
         return (
             [DriftItem(
                 "journald SystemMaxUse", str(effective_cap), str(installed_cap),
-                _INSTALL_FIX,
+                REDEPLOY,
             )],
             1,
             [],
@@ -362,12 +362,12 @@ def _state_dir_drift(
     try:
         st = state_dir.stat()
     except FileNotFoundError:
-        return [DriftItem(str(state_dir), "missing", _GROUP_WRITABLE, _INSTALL_FIX)], 1, []
+        return [DriftItem(str(state_dir), "missing", _GROUP_WRITABLE, REDEPLOY)], 1, []
     except OSError as exc:
         return (
             [DriftItem(
                 str(state_dir), f"stat failed: {exc.strerror}", _GROUP_WRITABLE,
-                _INSTALL_FIX, status="fail",
+                REDEPLOY, status="fail",
             )],
             1,
             [],
@@ -379,7 +379,7 @@ def _state_dir_drift(
     if not writable:
         drift.append(DriftItem(
             str(state_dir), f"{group_name} {oct(st.st_mode & 0o7777)}",
-            _GROUP_WRITABLE, _INSTALL_FIX, status="fail",
+            _GROUP_WRITABLE, REDEPLOY, status="fail",
         ))
     checked = 1
     for path in (
@@ -392,7 +392,7 @@ def _state_dir_drift(
         except OSError as exc:
             checked += 1
             drift.append(DriftItem(
-                str(path), f"stat failed: {exc.strerror}", _GROUP_WRITABLE, _INSTALL_FIX,
+                str(path), f"stat failed: {exc.strerror}", _GROUP_WRITABLE, REDEPLOY,
             ))
             continue
         checked += 1
@@ -403,7 +403,7 @@ def _state_dir_drift(
         if group_name != "jasper" or not st.st_mode & stat.S_IWGRP:
             drift.append(DriftItem(
                 str(path), f"{group_name} {oct(st.st_mode & 0o777)}",
-                _GROUP_WRITABLE, _INSTALL_FIX,
+                _GROUP_WRITABLE, REDEPLOY,
             ))
     return drift, checked, []
 

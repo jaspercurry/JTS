@@ -17,7 +17,7 @@ from jasper.net.mdns import DiscoveredService, browse_once
 
 
 class _FakeInfo:
-    def __init__(self, type_, name):  # noqa: ANN001
+    def __init__(self, type_, name):
         self._type = type_
         self.name = name
         spec = _RESOLVE_MAP.get(name, {})
@@ -27,7 +27,7 @@ class _FakeInfo:
         self._addresses = spec.get("addresses", [])
         self.properties = spec.get("properties", {})
 
-    async def async_request(self, zc, timeout_ms):  # noqa: ANN001
+    async def async_request(self, zc, timeout_ms):
         if isinstance(self._ok, Exception):
             raise self._ok
         return self._ok
@@ -41,7 +41,7 @@ class _FakeZeroconfCore:
 
 
 class _FakeAsyncZeroconf:
-    def __init__(self, *a, ip_version=None, **k):  # noqa: ANN001
+    def __init__(self, *a, ip_version=None, **k):
         self.zeroconf = _FakeZeroconfCore()
         self.closed = False
 
@@ -50,7 +50,7 @@ class _FakeAsyncZeroconf:
 
 
 class _FakeAsyncServiceBrowser:
-    def __init__(self, zc, types_, handlers=None):  # noqa: ANN001
+    def __init__(self, zc, types_, handlers=None):
         import asyncio
 
         loop = asyncio.get_running_loop()

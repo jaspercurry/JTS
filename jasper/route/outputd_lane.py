@@ -154,16 +154,6 @@ def outputd_active_lane_decision(
         )
 
     if primary_graph.classification != GRAPH_PROGRAM_BAKE_PIPE:
-        if not primary_graph.allowed:
-            _unused, authority_problem = _config_path_from_statefile_with_reason(
-                primary_statefile,
-                missing="camilla_statefile_missing",
-                unreadable="camilla_statefile_unreadable",
-                config_missing="camilla_statefile_config_path_missing",
-                target_missing="active_config_missing",
-            )
-            if authority_problem:
-                problem = authority_problem
         return OutputdActiveLaneDecision(
             ok=False,
             width=None,

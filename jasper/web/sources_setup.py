@@ -18,7 +18,7 @@ from ..platform.uds import mux_socket_command
 from ..local_sources import status as source_status
 from jasper.platform.http_json import JsonAnswer
 from jasper.platform.log_event import log_event
-from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, Source
+from jasper.local_sources.music_sources import MUSIC_SOURCE_VALUES, Source
 from jasper.local_sources.source_intent import request_source_intent, source_intent_enabled
 from ._common import (
     Refused,
@@ -32,38 +32,29 @@ from .chrome import canonical_page, toggle_html
 logger = logging.getLogger(__name__)
 
 
-VALID_SOURCES = tuple(spec.wizard_key for spec in MUSIC_SOURCE_SPECS)
-SOURCE_BY_WIZARD_KEY = {spec.wizard_key: spec.id for spec in MUSIC_SOURCE_SPECS}
-
-
-def _apply(source: str, enabled: bool) -> None:
+def _apply(source: Source, enabled: bool) -> None:
     """Record desired state and ask the one root coordinator to converge it. The blocker
     is consulted only when turning a source on, so a stale desired-On source stays
     turn-offable."""
-    target = SOURCE_BY_WIZARD_KEY[source]
     if enabled:
-        blocker = source_status.enable_blocker(target)
+        blocker = source_status.enable_blocker(source)
         if blocker:
-            raise RuntimeError(blocker)
-    request_source_intent(target, enabled)
+            raise Refused(blocker, 502)
+    request_source_intent(source, enabled)
 
 
 def _source_row(
-    *, name: str, input_id: str, note_html: str = "", unavailable_html: str = "",
-    actions_html: str = "",
+    source: Source, label: str, *, note_html: str = "", actions_html: str = "",
 ) -> str:
     """One source row. The toggle is disabled at first paint; the /state poll hydrates
-    it."""
-    notes = ""
-    if note_html:
-        notes += note_html
-    if unavailable_html:
-        notes += unavailable_html
+    it and the warning note."""
+    input_id = f"t-{source.value}"
     return f"""
     <div class="control-row source-row">
       <div>
-        <div class="source-name"><label for="{input_id}">{name}</label>{actions_html}</div>
-        {notes}
+        <div class="source-name"><label for="{input_id}">{label}</label>{actions_html}</div>
+        {note_html}
+        <div class="source-note warn" id="{source.value}-unavailable-note" hidden></div>
       </div>
       {toggle_html(input_id, disabled=True)}
     </div>
@@ -74,49 +65,28 @@ def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
     pair_note = (
         '<div class="info-card info-card--accent" id="pair-note" '
         'hidden role="note">This speaker is part of a '
-        "stereo pair — music plays through the pair leader, so local "
-        "sources are parked. Unpair on "
-        '<a href="/sound/pair/">the Speakers page</a> to use them again.'
+        "stereo pair and plays from its leader, so its own sources are off. "
+        'Press Dissolve group on <a href="/sound/pair/">the Stereo pair page</a> '
+        "to use them again."
         "</div>"
     )
     state_error = (
         '<div class="banner banner--danger" id="sources-state-error" '
-        'hidden role="alert">Source settings could not be read. '
-        "Controls are paused to avoid showing a false state. Run jasper-doctor "
-        "or re-run install.sh, then retry.</div>"
+        'hidden role="alert"></div>'
     )
     rows = "".join([
         _source_row(
-            name="AirPlay", input_id="t-airplay",
+            Source.AIRPLAY, "AirPlay",
             actions_html=(
                 '<button type="button" class="btn btn--ghost source-reset" '
                 'id="airplay-reset" aria-label="Reset AirPlay connection" disabled>'
                 'Reset</button>'
             ),
-            unavailable_html=(
-                '<div class="source-note warn" id="airplay-unavailable-note" '
-                'hidden>AirPlay is not installed on this speaker. '
-                "Re-run install.sh to set up the local renderer stack.</div>"
-            ),
         ),
+        _source_row(Source.BLUETOOTH, "Bluetooth"),
+        _source_row(Source.SPOTIFY, "Spotify Connect"),
         _source_row(
-            name="Bluetooth", input_id="t-bluetooth",
-            note_html=(
-                '<div class="source-note warn" id="bt-note" hidden>'
-                "Bluetooth adapter not available on this device.</div>"
-            ),
-        ),
-        _source_row(
-            name="Spotify Connect", input_id="t-spotify_connect",
-            unavailable_html=(
-                '<div class="source-note warn" '
-                'id="spotify_connect-unavailable-note" hidden>'
-                "Spotify Connect is not installed on this speaker. Re-run "
-                "install.sh to set up the local renderer stack.</div>"
-            ),
-        ),
-        _source_row(
-            name="USB Audio Input", input_id="t-usbsink",
+            Source.USBSINK, "USB Audio Input",
             note_html=(
                 '<div class="source-note" id="usbsink-note">'
                 "Plug a computer into the Pi's USB data/OTG port through a "
@@ -129,18 +99,10 @@ def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
                 "source; pin another source to prevent automatic switching."
                 "</div>"
             ),
-            unavailable_html=(
-                '<div class="source-note warn" id="usbsink-unavailable-note" '
-                'hidden>USB gadget support is unavailable for '
-                "the current hardware configuration.</div>"
-            ),
         ),
     ])
     body = f"""  <p class="form-hint">Turn each playback source on or off. Every choice
-  persists across reboots, including Bluetooth. USB Audio Input is off by
-  default — flip it on to use JTS as a USB audio output
-  for a computer plugged into the Pi's USB data/OTG port through a
-  compatible power/data splitter or hub.</p>
+  persists across reboots, including Bluetooth.</p>
 
   <section class="info-card">
     <h2 class="section__title">Sources</h2>
@@ -166,16 +128,17 @@ def _get_index(handler: _Handler) -> None:
 def _get_state(_handler: _Handler) -> dict[str, Any]:
     try:
         return source_status.read_source_status()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("/state failed")
-        raise Refused(str(e), 502) from e
+        raise Refused(source_status.CHECK_FAILED_REASON, 502) from e
 
 
 @json_body
 def _post_set(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
-    source = str(body.get("source") or "")
-    if source not in VALID_SOURCES:
-        raise Refused(f"unknown source {source!r}")
+    name = str(body.get("source") or "")
+    if name not in MUSIC_SOURCE_VALUES:
+        raise Refused(f"unknown source {name!r}")
+    source = Source(name)
     enabled_value = body.get("enabled")
     if not isinstance(enabled_value, bool):
         raise Refused("enabled must be true or false")
@@ -184,44 +147,44 @@ def _post_set(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
         # A follower must not accumulate hidden member-local changes that would
         # surprise the household on unpair.
         raise Refused(
-            "sources are managed by the stereo pair while this speaker is a "
-            "follower — unpair on /sound/pair/ to change local sources", 409,
+            "This speaker plays from the leader of its stereo pair. To change its "
+            "sources, press Dissolve group on the Stereo pair page.", 409,
         )
     try:
         _apply(source, enabled)
-    except Exception as e:  # noqa: BLE001
-        logger.exception("toggle %s -> %s failed", source, enabled)
+    except Refused:
+        raise
+    except Exception:
+        logger.exception("toggle %s -> %s failed", name, enabled)
         # The intent write happens before reconciliation. Read it back, so the client
         # keeps the user's durable choice checked and shows the degraded runtime.
         try:
             state = source_status.read_source_status()
         except (OSError, RuntimeError, ValueError):
             logger.exception("failed toggle state readback")
-            payload: dict[str, Any] = {"error": str(e)}
+            payload: dict[str, Any] = {"error": source_status.CHANGE_FAILED_REASON}
             try:
-                durable_desired = source_intent_enabled(
-                    SOURCE_BY_WIZARD_KEY[source],
-                )
+                durable_desired = source_intent_enabled(source)
             except (OSError, RuntimeError, ValueError):
                 logger.exception("failed isolated intent readback")
             else:
                 payload["desired"] = durable_desired
                 payload["intentRecorded"] = durable_desired is enabled
             return payload, 502
-        return {"error": str(e), "state": state}, 502
+        return {"error": source_status.CHANGE_FAILED_REASON, "state": state}, 502
     log_event(
         logger,
         "sources.set",
-        source=source,
+        source=name,
         enabled=enabled,
         client=handler.address_string(),
     )
     # Read back, in case systemctl no-op'd or DBus rejected the property write.
     try:
         state = source_status.read_source_status()
-    except Exception as e:  # noqa: BLE001
+    except Exception:
         logger.exception("/set readback failed")
-        return {"error": str(e), "desired": enabled, "intentRecorded": True}, 502
+        return {"error": source_status.CHECK_FAILED_REASON, "desired": enabled, "intentRecorded": True}, 502
     return state
 
 

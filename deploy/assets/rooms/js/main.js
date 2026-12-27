@@ -231,7 +231,7 @@ function makeWakeCard() {
       enabledCb.checked = !!ret.enabled;
       primaryCb.checked = !!ret.primary;
       reflectPrimaryVisibility();
-      status.textContent = SAVED;
+      status.textContent = data?.message || SAVED;
       setTimeout(() => {
         if (status.textContent === SAVED) status.textContent = "";
       }, RESTART_MS);

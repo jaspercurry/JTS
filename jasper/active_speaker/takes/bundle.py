@@ -32,7 +32,6 @@ from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from jasper.output.topology import OutputTopology, canonical_fingerprint
 from jasper.platform.atomic_io import fsync_directory
 from jasper.platform.env_file import read_env_file
-from jasper.platform.json_fields import sha256_file
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
@@ -54,8 +53,8 @@ SESSIONS_MAX_BUNDLES_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_MAX_BUNDLES"
 BUNDLE_DIRECTORY_MODE = 0o750
 
 # ``closed`` ends a measurement session without claiming success or adoption.
-_VALID_STATES = frozenset({"open", "closed", "proposal_ready", "applied", "failed", "abandoned"})
-_UNFINISHED_STATES = frozenset({"open", "proposal_ready"})
+STATE_OPEN = "open"
+_VALID_STATES = frozenset({STATE_OPEN, "closed", "abandoned"})
 
 _BUILD_MANIFEST_PATH = BUILD_MANIFEST_FILE
 
@@ -139,26 +138,6 @@ def _detect_build_sha() -> str | None:
 
     sha = read_env_file(_BUILD_MANIFEST_PATH).get("JASPER_GIT_SHA")
     return sha if sha and sha not in {"unknown", "dev"} else None
-
-
-def _calibration_sha256(calibration_id: str) -> str | None:
-    """Any lookup failure yields ``None``: a forensic field, never a gate."""
-
-    if not calibration_id:
-        return None
-    try:
-        from jasper.audio_measurement.mic.calibration import load_calibration_record  # lazy: import cost
-
-        record = load_calibration_record(calibration_id)
-    except (FileNotFoundError, ValueError, OSError, KeyError, TypeError):
-        return None
-    sha = getattr(record, "file_sha256", None)
-    if sha:
-        return str(sha)
-    try:
-        return sha256_file(Path(record.raw_path))
-    except OSError:
-        return None
 
 
 def _info_path(bundle_dir: Path) -> Path:
@@ -250,7 +229,7 @@ def _abandon_open_bundles(root: Path) -> None:
             info = _read_info(bundle_dir)
         except BundleError:
             continue
-        if info.get("state") == "open":
+        if info.get("state") == STATE_OPEN:
             _write_info(
                 bundle_dir,
                 {
@@ -265,9 +244,6 @@ def _abandon_open_bundles(root: Path) -> None:
 def open_bundle(
     topology: OutputTopology,
     *,
-    calibration_id: str,
-    mic_calibration_sha256: str | None = None,
-    build_sha: str | None = None,
     now: float | None = None,
     sessions_dir: Path | None = None,
 ) -> dict[str, Any] | None:
@@ -282,12 +258,6 @@ def open_bundle(
     session_id = uuid.uuid4().hex[:12]
     bundle_dir = root / session_id
     created_at = now if now is not None else time.time()
-    resolved_build_sha = build_sha if build_sha is not None else _detect_build_sha()
-    resolved_mic_sha = (
-        mic_calibration_sha256
-        if mic_calibration_sha256 is not None
-        else _calibration_sha256(calibration_id)
-    )
 
     # A topology of an unexpected shape degrades to "no bundle recorded" rather than crashing the flow it describes.
     try:
@@ -317,14 +287,10 @@ def open_bundle(
         "session_id": session_id,
         "started_at": created_at,
         "updated_at": created_at,
-        "state": "open",
+        "state": STATE_OPEN,
         "fingerprints": {
             **topology_fingerprints,
-            "mic": {
-                "calibration_id": str(calibration_id or ""),
-                "calibration_sha256": resolved_mic_sha,
-            },
-            "build_sha": resolved_build_sha,
+            "build_sha": _detect_build_sha(),
         },
         "placement": {"policy_id": DRIVER_PLACEMENT_POLICY_ID},
     }
@@ -398,7 +364,7 @@ def enforce_retention(
 ) -> None:
     """Delete the oldest whole bundles once storage exceeds a cap.
 
-    Every unfinished COMPLETE bundle and the newest complete one are protected, so a live or just-completed session
+    Every open COMPLETE bundle and the newest complete one are protected, so a live or just-completed session
     cannot be evicted by its own size. An interrupted directory without a parseable ``info.json`` counts against both
     caps and is never protected. Any I/O error WARNs and stops the sweep.
     """
@@ -434,7 +400,7 @@ def _enforce_retention(root: Path, *, max_bytes: int, max_bundles: int) -> None:
             info = _read_info(bundle_dir)
         except BundleError:
             continue
-        if info.get("state") in _UNFINISHED_STATES:
+        if info.get("state") == STATE_OPEN:
             protected.add(bundle_dir)
 
     sizes = {bundle_dir: _bundle_byte_size(bundle_dir) for bundle_dir in bundle_dirs}

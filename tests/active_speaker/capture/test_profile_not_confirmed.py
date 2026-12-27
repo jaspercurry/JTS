@@ -9,7 +9,6 @@ from __future__ import annotations
 from jasper.output import topology_store as output_topology_mod
 from jasper.active_speaker import refusals as active_speaker_refusals
 from jasper.active_speaker.capture.failures import classify_program_failure
-from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 
 from tests.measurement_session_fixtures import _inline_body
@@ -264,7 +263,7 @@ def session_open(monkeypatch, tmp_path):
 
     def _evidence_store(topo):
         calls["evidence_store"].append(topo)
-        return SimpleNamespace(publish_json_artifact=lambda *a: None), "sess-fake"
+        return SimpleNamespace(publish_json_artifact=lambda *a: None, session_id="sess-fake")
 
     def _open_capture(*args, **kwargs):
         calls["open_capture"].append(args)
@@ -272,7 +271,7 @@ def session_open(monkeypatch, tmp_path):
             "a refused pre-flight must never reach the wired session mint"
         )
 
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", _evidence_store)
+    monkeypatch.setattr(v2host, "create_evidence_store", _evidence_store)
     monkeypatch.setattr(v2host, "_mint_wired_session", _open_capture)
 
     def _install(profile) -> None:

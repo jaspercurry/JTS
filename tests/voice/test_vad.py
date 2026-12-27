@@ -49,7 +49,6 @@ def test_speech_vad_fails_clearly_when_silero_asset_missing(
 
     msg = str(exc.value)
     assert "silero_vad.onnx" in msg
-    assert "deploy/install.sh" in msg
     assert "scripts/deploy-to-pi.sh" in msg
     assert "jasper-doctor" in msg
 
@@ -64,7 +63,6 @@ def test_speech_vad_wraps_openwakeword_import_failure(
 
     msg = str(exc.value)
     assert "silero_vad.onnx" in msg
-    assert "deploy/install.sh" in msg
     assert "jasper-doctor" in msg
     assert "Original error:" in msg
 

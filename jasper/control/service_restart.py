@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""Restart saved settings through the broker and the voice availability gates."""
+"""Restart the daemons after a save, through the broker.
+
+A save restarts jasper-voice only through :func:`restart_voice_daemon`: while no
+provider is set (ADR-0293) or the pair leader runs the assistant, it sends nothing."""
 from __future__ import annotations
 
 import logging

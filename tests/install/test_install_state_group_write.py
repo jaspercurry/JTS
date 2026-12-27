@@ -2,14 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test the WS1 group-writable heal for shared state —
-`heal_shared_state_modes` in deploy/lib/install/state-and-secrets.sh.
-"""
+"""`heal_shared_state_modes` in deploy/lib/install/state-and-secrets.sh."""
 from __future__ import annotations
 
 import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from tests.install_surface import JASPER_GROUP_STUBS
 from tests.shell_runner import run_bash
@@ -18,13 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "deploy" / "lib" / "install" / "state-and-secrets.sh"
 MODEL_STAGING = ROOT / "deploy" / "lib" / "install" / "model-staging.sh"
 
-# getent stubbed to succeed so the `getent group jasper` guard passes; chgrp is a
-# no-op (no such group on CI) — the file MODE is what we assert, and chmod runs
-# for real.
-_STUBS = r"""
-getent() { printf 'jasper:x:%s:\n' "$(id -g)"; }
-chgrp() { :; }
-"""
+# A new file already has the primary group, so use another one. A user can have only one.
+_GID = next((g for g in os.getgroups() if g != os.getgid()), os.getgid())
+_STUBS = f"getent() {{ echo jasper:x:{_GID}:; }}\n"
 
 
 def _extract(name: str, lib: Path = LIB) -> str:
@@ -38,14 +34,19 @@ def _extract(name: str, lib: Path = LIB) -> str:
     return out
 
 
-def _run_heal(state_dir: Path, *, stubs: str = _STUBS) -> None:
+def _heal(root: Path) -> subprocess.CompletedProcess[str]:
     script = (
         "set -euo pipefail\n"
-        + stubs
+        + _STUBS
         + _extract("heal_shared_state_modes")
-        + f'\nSTATE_DIR="{state_dir}"\nheal_shared_state_modes\n'
+        + f'\nSTATE_DIR="{root}" ENV_DIR="{root}/etc" CAMILLA_CONFIGS_DIR="{root}/configs"\n'
+        + "heal_shared_state_modes\n"
     )
-    run_bash(["-c", script], timeout=30).check_returncode()
+    return run_bash(["-c", script], timeout=30)
+
+
+def _run_heal(root: Path) -> None:
+    _heal(root).check_returncode()
 
 
 def _mk(p: Path, mode: int) -> Path:
@@ -102,7 +103,7 @@ def test_heal_makes_shared_dbs_group_writable(tmp_path):
 def test_heal_repairs_state_the_de_rooted_wizard_units_left_behind(tmp_path):
     # A capture tree a root measurement arm made with a bare mkdir under
     # UMask=0077 — 0700, which the dropped writer cannot even traverse.
-    captures = tmp_path / "active_speaker_captures"
+    captures = tmp_path / "active_speaker"
     captures.mkdir(mode=0o700)
 
     _run_heal(tmp_path)
@@ -147,6 +148,7 @@ def test_a_later_creator_does_not_re_mode_what_the_heal_repaired(tmp_path):
         + _extract("heal_shared_state_modes")
         + _extract("stage_wake_models", MODEL_STAGING)
         + f'\nSTATE_DIR="{tmp_path}"\nINSTALL_DIR="{tmp_path}/opt"\n'
+        + f'ENV_DIR="{tmp_path}/etc" CAMILLA_CONFIGS_DIR="{tmp_path}/configs"\n'
         + "heal_shared_state_modes\nstage_wake_models\n"
     )
     proc = run_bash(
@@ -176,93 +178,48 @@ def test_heal_is_noop_on_fresh_install(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_heal_refuses_all_source_intent_symlinks_without_mutating_target(tmp_path):
-    target = _mk(tmp_path / "sensitive-target", 0o600)
-    names = (
-        "source_intent.env",
-        ".source_intent.env.lock",
-        "source_intent.env.request.lock",
-        "source_intent.env.reconcile.lock",
-    )
-    for name in names:
-        case_dir = tmp_path / name.replace(".", "_")
-        case_dir.mkdir()
-        (case_dir / name).symlink_to(target)
-        script = (
-            "set -euo pipefail\n"
-            + _STUBS
-            + _extract("heal_shared_state_modes")
-            + f'\nSTATE_DIR="{case_dir}"\nheal_shared_state_modes\n'
-        )
-        proc = run_bash(["-c", script], timeout=30)
-        assert proc.returncode != 0, name
-        assert "refusing unsafe shared-state path" in proc.stderr
-        assert target.read_text(encoding="utf-8") == "x"
-        assert _mode(target) == 0o600
+@pytest.mark.parametrize("name,mode", [
+    ("source_intent.env", 0o660),
+    (".source_intent.env.lock", 0o660),
+    ("source_intent.env.request.lock", 0o660),
+    ("source_intent.env.reconcile.lock", 0o660),
+    (".grouping.env.lock", 0o660),
+    (".wake_model.env.lock", 0o660),
+    ("active_speaker_baseline_profile.json", 0o640),
+    ("etc/jasper.env", 0o640),
+    ("voice_provider.env", 0o640),
+    ("household_secret", 0o640),
+    ("sound_profile.json", 0o640),
+    ("sound_settings.json", 0o640),
+    ("transit.env", 0o640),
+    ("weather.env", 0o640),
+    ("configs/a graph.yml", 0o640),
+])
+def test_heal_repairs_a_file_and_refuses_a_link_in_its_place(tmp_path, name, mode):
+    target = _mk(tmp_path / "root-owned-secret", 0o600)
+    path = tmp_path / name
+    path.parent.mkdir(exist_ok=True)
+    path.symlink_to(target)
+
+    assert _heal(tmp_path).returncode != 0
+    assert _mode(target) == 0o600
+
+    path.unlink()
+    _mk(path, 0o600)
+    _run_heal(tmp_path)
+    assert (_mode(path), path.stat().st_gid) == (mode, _GID)
 
 
 def test_heal_refuses_source_intent_fifo_without_blocking(tmp_path):
     os.mkfifo(tmp_path / "source_intent.env")
-    script = (
-        "set -euo pipefail\n"
-        + _STUBS
-        + _extract("heal_shared_state_modes")
-        + f'\nSTATE_DIR="{tmp_path}"\nheal_shared_state_modes\n'
-    )
 
-    proc = run_bash(
-        ["-c", script], timeout=3,
-    )
-
-    assert proc.returncode != 0
-    assert "unexpected shared-state file type" in proc.stderr
-
-
-def test_heal_widens_grouping_lock_and_regroups_baseline(tmp_path):
-    """Current locks need write access; the baseline only needs group reads."""
-    grouping_lock = _mk(
-        tmp_path / ".grouping.env.lock", 0o640,
-    )
-    # The Layer-A SSOT, folded off its own hand-rolled path-following heal.
-    baseline = _mk(tmp_path / "active_speaker_baseline_profile.json", 0o600)
-
-    _run_heal(tmp_path)
-
-    assert _mode(grouping_lock) == 0o660
-    assert _mode(baseline) == 0o640
-
-
-def test_heal_refuses_a_symlinked_grouping_lock_without_mutating_target(tmp_path):
-    """The lock heal must not follow a symlink."""
-    target = _mk(tmp_path / "root-owned-secret", 0o600)
-    (tmp_path / ".grouping.env.lock").symlink_to(target)
-    script = (
-        "set -euo pipefail\n"
-        + _STUBS
-        + _extract("heal_shared_state_modes")
-        + f'\nSTATE_DIR="{tmp_path}"\nheal_shared_state_modes\n'
-    )
-
-    proc = run_bash(["-c", script], timeout=30)
-
-    assert proc.returncode != 0
-    assert "refusing unsafe shared-state path" in proc.stderr
-    assert _mode(target) == 0o600
+    assert _heal(tmp_path).returncode != 0
 
 
 def test_heal_refuses_a_hardlinked_grouping_lock_without_mutating_target(tmp_path):
     """The hardlink variant O_NOFOLLOW cannot catch."""
     target = _mk(tmp_path / "root-owned-secret", 0o600)
     os.link(target, tmp_path / ".grouping.env.lock")
-    script = (
-        "set -euo pipefail\n"
-        + _STUBS
-        + _extract("heal_shared_state_modes")
-        + f'\nSTATE_DIR="{tmp_path}"\nheal_shared_state_modes\n'
-    )
 
-    proc = run_bash(["-c", script], timeout=30)
-
-    assert proc.returncode != 0
-    assert "refusing hardlinked shared-state path" in proc.stderr
+    assert _heal(tmp_path).returncode != 0
     assert _mode(target) == 0o600

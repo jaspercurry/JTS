@@ -28,14 +28,9 @@ from jasper.fanin import (coupling as fanin_coupling, )
 from jasper.route import (
     ring_assets, )
 from jasper.fanin import (ring_conf, )
-from jasper.platform import source_intent_units
 
 from jasper.platform.env_load import FANIN_ENV_PATH
-from jasper.platform.service_units import (
-    AUDIO_HARDWARE_RECONCILE_UNIT,
-    FANIN_SERVICE,
-    OUTPUTD_SERVICE,
-)
+from jasper.platform.service_units import FANIN_SERVICE, OUTPUTD_SERVICE
 
 logger = logging.getLogger(__name__)
 
@@ -64,50 +59,27 @@ class CouplingResult:
     detail: str = ""
 
 
-# A deliberate restart must not spend a daemon's crash budget (ADR-0103): systemd counts
-# it in the same StartLimitBurst window, and an exhausted window reboots the box.
-_START_BUDGET_VERBS = frozenset({"start", "restart", "try-restart"})
-_CRASH_BUDGET_UNITS = frozenset({FANIN_UNIT, OUTPUTD_UNIT})
-
-
-def _restart_unit(
-    unit: str, *, verb: str = "restart", reason: str, timeout: float,
-    no_block: bool = False,
-) -> tuple[bool, str]:
+def _restart_unit(unit: str, reason: str) -> tuple[bool, str]:
     """Returns after systemd reports the change complete; for jasper-fanin that is
-    ``READY=1``, with its ring writer attached."""
-    drive = (
-        restart_broker.reset_then_manage
-        if verb in _START_BUDGET_VERBS and unit in _CRASH_BUDGET_UNITS
-        else restart_broker.manage_units
-    )
-    resp = drive(
-        unit,
-        verb=verb,
-        reason=reason,
-        no_block=no_block,
-        timeout=timeout,
-    )
+    ``READY=1``, with its ring writer attached.
+
+    A deliberate restart must not spend the daemon's crash budget (ADR-0103): systemd
+    counts it in the same StartLimitBurst window, and an exhausted window reboots the box.
+    """
+    # systemd allows fan-in 90 s of start and 5 s of stop, so 8 s calls a slow restart a
+    # failure. Measured restarts take 0.4 to 1.0 s.
+    resp = restart_broker.reset_then_manage(unit, reason=reason, no_block=False, timeout=8.0)
     if not resp.get("ok"):
         return False, str(resp.get("error") or f"rc={resp.get('rc')}")
     return True, ""
 
 
 def _restart_fanin(reason: str) -> tuple[bool, str]:
-    # systemd allows 90 s of start and 5 s of stop, so 8 s calls a slow restart a
-    # failure. Measured restarts take 0.4 to 1.0 s.
-    return _restart_unit(FANIN_UNIT, reason=reason, timeout=8.0)
+    return _restart_unit(FANIN_UNIT, reason)
 
 
 def _restart_outputd(reason: str) -> tuple[bool, str]:
-    return _restart_unit(OUTPUTD_UNIT, reason=reason, timeout=8.0)
-
-
-def start_audio_hardware_reconcile(reason: str) -> tuple[bool, str]:
-    return _restart_unit(
-        AUDIO_HARDWARE_RECONCILE_UNIT, verb="start", reason=reason,
-        timeout=source_intent_units._HARDWARE_RECONCILE_TIMEOUT_SEC,
-    )
+    return _restart_unit(OUTPUTD_UNIT, reason)
 
 
 def _reconcile_camilla(

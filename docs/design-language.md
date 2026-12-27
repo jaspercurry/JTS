@@ -117,8 +117,8 @@ is a separate decision: a 32px disc can be right for a 56px header row — what
 must not be 32px is the *hit* area. Grow it with an absolutely-positioned,
 paint-free `::after` overlay (or by sizing the transparent input that already
 carries the hit), never with padding, which reflows the layout you liked. The
-exceptions are `.btn` and `.segmented__btn`, with a `min-height` of 40px: a tab
-strip clips an overlay.
+exceptions are `.btn`, `.segmented__btn` (a tab strip clips an overlay) and a
+slider, with a `min-height` of 40px, and a `<summary>`, with padding.
 
 ```css
 .icon-button { position: relative; }          /* visual stays 32x32 */

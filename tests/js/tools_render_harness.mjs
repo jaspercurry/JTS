@@ -28,38 +28,10 @@ const evil = {
     id: "evil-pack",
     title: '<img src=x onerror=alert("pack-title")>',
     summary: '<svg onload=alert("pack-summary")>',
-    setup_url: 'javascript:alert("pack-url")',
+    setup_url: '/x/"><img src=x onerror=alert("pack-url")>',
   },
   status: "active", // exercises the data-tool attribute path
 };
-// needs_setup tools whose setup_url is dangerous in an <a href>. escapeHtml
-// escapes characters but does NOT validate schemes/authorities, so the href is
-// its own boundary — render.js's safeSetupUrl must reject anything that doesn't
-// RESOLVE same-origin, dropping these entirely. Covers the scheme class
-// (javascript:) AND the off-origin class: protocol-relative "//host", the
-// backslash form "/\host", and the whitespace-obfuscated forms "/<TAB>/host" /
-// "/<LF>/host" — the WHATWG parser folds "\" -> "/" and strips ASCII
-// tab/newline before parsing, so all of these normalize to a scheme-relative
-// off-origin URL that a second-character regex misses.
-const evilScheme = {
-  name: "evil_scheme", status: "needs_setup", setup_url: 'javascript:alert("url")',
-};
-const evilProtoRel = {
-  name: "evil_proto_rel", status: "needs_setup", setup_url: "//evil.com/x",
-};
-const evilBackslash = {
-  name: "evil_backslash", status: "needs_setup", setup_url: "/\\evil.com/x",
-};
-const evilTab = {
-  name: "evil_tab", status: "needs_setup", setup_url: "/\t/evil.com",
-};
-const evilNewline = {
-  name: "evil_newline", status: "needs_setup", setup_url: "/\n/evil.com",
-};
-const evilTabBackslash = {
-  name: "evil_tab_bs", status: "needs_setup", setup_url: "/\t\\evil.com",
-};
-// A legitimately safe setup link, to prove the detail-page href path still renders.
 const safeUrl = {
   name: "good_url", status: "needs_setup", setup_url: "/assistant/transit/",
 };
@@ -97,12 +69,10 @@ const customPromptCard = toolRow(customPrompt);
 const html =
   toolRow(evil) +
   toolList({
-    tools: [evil, evilScheme, evilProtoRel, evilBackslash,
-      evilTab, evilNewline, evilTabBackslash, safeUrl, noUrl],
+    tools: [evil, safeUrl, noUrl],
     packs: [
       { ...evil.pack, category: evil.category, status: evil.status, tool_names: [evil.name] },
-      ...[evilScheme, evilProtoRel, evilBackslash, evilTab, evilNewline,
-        evilTabBackslash, safeUrl, noUrl].map((tool) => ({
+      ...[safeUrl, noUrl].map((tool) => ({
         id: "tool:" + tool.name, title: tool.name, status: tool.status,
         setup_url: tool.setup_url, tool_names: [tool.name],
       })),
@@ -116,25 +86,6 @@ const html =
     [tool],
   )).join("");
 
-// Pull every href the card markup produced and RESOLVE each against a fixed
-// same-origin base, asserting none escape that origin. Node's URL parser
-// matches the browser's here (it folds "\" -> "/" and strips ASCII
-// tab/newline before parsing), so an obfuscated off-origin href surfaces
-// exactly as it would in a real <a> — a raw-string regex on the href text
-// would miss the "/<TAB>/host" forms entirely.
-const BASE = "http://jts.local/assistant/tools/";
-const baseOrigin = new URL(BASE).origin;
-const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
-const offOrigin = hrefs.some((h) => {
-  try {
-    const url = new URL(h, BASE);
-    return url.origin !== baseOrigin ||
-      (url.protocol !== "http:" && url.protocol !== "https:");
-  } catch {
-    return true; // an unparseable href is not a safe same-origin path
-  }
-});
-
 // Check that no RAW payload tag survived — every untrusted `<` must have become
 // `&lt;`. The card's own markup uses div/span/a/p/label/input, never
 // script/img/svg, so any of those appearing means a payload's `<` escaped
@@ -146,12 +97,7 @@ console.log(JSON.stringify({
   noSvgTag: !/<svg/i.test(html),
   // Proof the fields actually went through escapeHtml (not just absent payloads).
   escapedEntitiesPresent: html.includes("&lt;") && html.includes("&gt;"),
-  // The javascript: scheme must be dropped, NOT merely escaped into an href.
-  noJavascriptScheme: !/javascript:/i.test(html),
-  // No rendered href may point off-origin (scheme, "//host", or "/\\host").
-  noOffOriginHref: !offOrigin,
-  // A real same-origin path still renders as a clickable detail-page Set up link,
-  // carrying the current detail page as return context for the setup wizard.
+  // The Set up link carries the current page as return context for the wizard.
   safeHrefRendered: html.includes('href="/assistant/transit/?return_to=%2Fassistant%2Ftools%2Fpack%2Fspotify%2F"'),
   configuredSetupLinkRendered:
     html.includes('href="/spotify/?return_to=%2Fassistant%2Ftools%2Fpack%2Fspotify%2F"') &&

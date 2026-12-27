@@ -43,9 +43,9 @@ async def test_terminal_restore_replaces_the_previous_run(monkeypatch, tmp_path,
         return SimpleNamespace(reason="", cancelled=False)
     monkeypatch.setattr(run_runner, "run_plan", execute)
     runner = build_v2_wired_run_and_consume(
-        SimpleNamespace(measure_gain_ceiling_db={}), door=door,
+        SimpleNamespace(), door=door,
         signals=run_runner.RunSignals(), ceiling_s=30,
-        manifest=None, request=None, captures=None, analyze=None, assessor=None, position_gate=PositionGate(),
+        manifest=None, request=None, captures=None, grade=None, position_gate=PositionGate(),
     )
     if failure:
         with pytest.raises(failure):
@@ -66,9 +66,9 @@ async def test_a_cancelled_run_stays_cancelled_when_its_terminal_persists_time_o
         await asyncio.Event().wait()
     monkeypatch.setattr(run_runner, "run_plan", execute)
     runner = build_v2_wired_run_and_consume(
-        SimpleNamespace(measure_gain_ceiling_db={}), door=SimpleNamespace(isolation=None),
+        SimpleNamespace(), door=SimpleNamespace(isolation=None),
         signals=run_runner.RunSignals(), ceiling_s=30,
-        manifest=None, request=None, captures=None, analyze=None, assessor=None, position_gate=PositionGate(),
+        manifest=None, request=None, captures=None, grade=None, position_gate=PositionGate(),
     )
 
     with spawn_lock_holder(tmp_path / "state.json", hold_seconds=60):

@@ -30,7 +30,7 @@ document.addEventListener("click", async (event) => {
   if (revealBtn) {
     const display = document.getElementById("client-id-display");
     if (display) display.textContent = revealBtn.dataset.full || "";
-    revealBtn.style.display = "none";
+    revealBtn.hidden = true;
     return;
   }
 

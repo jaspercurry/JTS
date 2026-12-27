@@ -16,9 +16,7 @@ from typing import Any, Mapping
 
 from ..output.usb_port_role import gadget_unavailable_detail
 from jasper.local_sources.bluetooth_availability import (
-    BLUETOOTH_CONTROL_PLANE_UNIT,
     BluetoothAvailability,
-    bluetooth_unavailable_reason,
     probe_bluetooth_availability,
 )
 from ..fanin.status import (
@@ -29,7 +27,9 @@ from ..fanin.status import (
 )
 from jasper.local_sources.music_sources import SOURCE_SPECS, Source
 from jasper.output.classify import current_usb_data_role
+from jasper.platform.install_remedy import INSTALL_AGAIN
 from jasper.platform.service_units import read_unit_states, unit_active, unit_activating, unit_loaded
+from jasper.platform.source_intent_units import BLUETOOTH_SERVICE
 from jasper.local_sources.source_intent import read_source_intents
 from jasper.output.usbgadget import uac2_card_present
 from ..grouping.config import LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER
@@ -62,27 +62,17 @@ USBSINK_GADGET_UNIT = _single_unit(
     local_source_lifecycle(Source.USBSINK).advertise_units,
     "USB Audio Input advertise units",
 )
-SOURCE_UNAVAILABLE = {
-    "airplay": (
-        "AirPlay is not installed on this speaker. Re-run install.sh to "
-        "set up the local renderer stack."
-    ),
-    "spotify_connect": (
-        "Spotify Connect is not installed on this speaker. Re-run install.sh "
-        "to set up the local renderer stack."
-    ),
-    "usbsink": (
-        "USB Audio Input is not installed on this speaker. Re-run install.sh "
-        "to set up the local renderer stack."
-    ),
-}
-
 # read_unit_states() returning None means systemctl itself is unreachable, timed
 # out or answered nothing, not that no JTS units are installed. Every source then
-# reports this instead of its SOURCE_UNAVAILABLE message, so the UI suggests a
-# retry rather than a re-run of install.sh on a speaker that is fine.
-UNIT_STATE_UNAVAILABLE_REASON = (
-    "systemd unit state is unavailable right now; retry shortly."
+# reports this and not that it is missing, so the UI suggests a retry and not a new
+# install on a speaker that is fine.
+CHECK_FAILED_REASON = (
+    "The speaker could not check this source right now. Try again in a moment."
+)
+# What the pages say for a source change that failed. The log names the cause.
+CHANGE_FAILED_REASON = (
+    "The speaker could not finish this change. Try again in a moment. If that does "
+    "not help, press Reboot speaker on the Status page."
 )
 
 BLUETOOTH_RUNTIME_UNITS = local_source_lifecycle(Source.BLUETOOTH).runtime_units
@@ -92,7 +82,7 @@ _STATE_UNITS = tuple(dict.fromkeys((
     *local_source_lifecycle(Source.SPOTIFY).runtime_units,
     USBSINK_UNIT,
     USBSINK_GADGET_UNIT,
-    BLUETOOTH_CONTROL_PLANE_UNIT,
+    BLUETOOTH_SERVICE,
     *_BLUETOOTH_LIFECYCLE.runtime_units,
 )))
 
@@ -102,11 +92,12 @@ def _usbsink_capability() -> tuple[bool, str]:
         state = current_usb_data_role()
     except (OSError, RuntimeError, ValueError) as exc:
         logger.debug("USB data-role probe failed: %s", exc)
-        return False, "USB hardware capability state is unavailable."
+        return False, CHECK_FAILED_REASON
     return state.gadget_available, gadget_unavailable_detail(state)
 
 
 def _source_state(
+    source: Source,
     *,
     desired: bool,
     observed: bool,
@@ -119,25 +110,26 @@ def _source_state(
         effective = "parked"
     elif desired and not available:
         effective = "unavailable"
-    elif degraded_reason or observed != desired:
+    elif observed != desired:
         effective = "degraded"
     else:
         effective = "on" if observed else "off"
     state: dict[str, bool | str] = {
-        # The sources page reads `enabled`. Both fields are the persisted desired
-        # state, never an inference from a process that may have crashed.
+        # The persisted choice, never an inference from a process that may have
+        # crashed.
         "enabled": bool(desired),
-        "desired": bool(desired),
         "effective": effective,
         "available": bool(available),
     }
     if not available and unavailable_reason:
         state["unavailableReason"] = unavailable_reason
     if effective == "degraded":
-        state["degradedReason"] = degraded_reason or (
-            "This source is set to "
-            f"{'on' if desired else 'off'}, but its current runtime state "
-            "does not match. Check jasper-doctor or try the toggle again."
+        # `jasper-doctor` names the cause for an operator.
+        state["degradedReason"] = degraded_reason or SOURCE_SPECS[source].display_name + (
+            " is on, but it does not work right now. If this stays, turn it off and "
+            "on again, or press Reboot speaker on the Status page." if desired else
+            " is off, but it still runs. If this stays, press Reboot speaker on the "
+            "Status page."
         )
     return state
 
@@ -154,28 +146,30 @@ def _source_availability(
     unreachable, which is not "not installed"), then the source's units, then
     hardware (USB data role; Bluetooth adapter and units together).
     """
-    wizard_key = SOURCE_SPECS[source].wizard_key
+    not_installed = (
+        f"{SOURCE_SPECS[source].display_name} is not installed on this speaker. "
+        f"{INSTALL_AGAIN}."
+    )
     if records is None:
-        return False, UNIT_STATE_UNAVAILABLE_REASON
+        return False, CHECK_FAILED_REASON
     if source == Source.BLUETOOTH:
         if bluetooth is None:
             bluetooth = _bluetooth_availability(records)
-        if not bluetooth.available:
-            return False, bluetooth_unavailable_reason(bluetooth)
-        return True, ""
+        if bluetooth.available:
+            return True, ""
+        if not bluetooth.radio_present:
+            return False, "No Bluetooth adapter was detected on this device."
+        if bluetooth.hard_blocked:
+            return False, "Bluetooth is disabled by the device's hardware radio switch."
+        return False, not_installed
     if source == Source.USBSINK:
-        if not unit_loaded(records.get(USBSINK_UNIT)):
-            return False, SOURCE_UNAVAILABLE[wizard_key]
-        if not unit_loaded(records.get(USBSINK_GADGET_UNIT)):
-            return False, (
-                "USB Audio Input is missing its composite gadget unit. Re-run "
-                "install.sh to repair the local renderer stack."
-            )
+        if not all(unit_loaded(records.get(unit)) for unit in (USBSINK_UNIT, USBSINK_GADGET_UNIT)):
+            return False, not_installed
         gadget_available, reason = _usbsink_capability()
         return gadget_available, ("" if gadget_available else reason)
     lifecycle = local_source_lifecycle(source)
     if not all(unit_loaded(records.get(unit)) for unit in lifecycle.runtime_units):
-        return False, SOURCE_UNAVAILABLE[wizard_key]
+        return False, not_installed
     return True, ""
 
 
@@ -191,25 +185,14 @@ def _systemd_source_state(
     # With ``records`` None every unit reads as "not observed active": unknown,
     # never a fabricated "still active" degradation.
     records_map = records or {}
-    active = {
-        unit: unit_active(records_map.get(unit)) for unit in lifecycle.runtime_units
-    }
-    observed = all(active.values()) if desired else any(active.values())
-    inactive = [unit for unit, running in active.items() if not running]
-    degraded_reason = ""
-    if desired and inactive:
-        degraded_reason = f"required services are inactive: {', '.join(inactive)}"
-    elif not desired:
-        unexpected = [unit for unit, running in active.items() if running]
-        if unexpected:
-            degraded_reason = f"services are still active: {', '.join(unexpected)}"
+    active = [unit_active(records_map.get(unit)) for unit in lifecycle.runtime_units]
     return _source_state(
+        source,
         desired=desired,
-        observed=observed,
+        observed=all(active) if desired else any(active),
         available=available,
         parked=parked,
         unavailable_reason=unavailable_reason,
-        degraded_reason=degraded_reason,
     )
 
 
@@ -244,7 +227,7 @@ async def _bt_state() -> tuple[bool | None, bool]:
 
 def _bluetooth_units() -> tuple[str, ...]:
     lifecycle = local_source_lifecycle(Source.BLUETOOTH)
-    return (BLUETOOTH_CONTROL_PLANE_UNIT, *lifecycle.runtime_units)
+    return (BLUETOOTH_SERVICE, *lifecycle.runtime_units)
 
 
 def _bluetooth_availability(
@@ -273,56 +256,33 @@ def bluetooth_state(
     powered: bool | None,
     records: Mapping[str, dict[str, Any]] | None,
     parked: bool,
-) -> tuple[dict[str, bool | str], tuple[str, ...]]:
-    """The one Bluetooth verdict: the ``/sources/`` state row and every reason it
-    is degraded.
+) -> dict[str, bool | str]:
+    """The one Bluetooth verdict, a ``/sources/`` state row.
 
     ``powered`` is None when BlueZ cannot be read; ``records`` is a
-    ``read_unit_states`` batch over ``_bluetooth_units()``. Every desired-vs-observed
-    mismatch is a reason, so observed equals desired exactly when there is none.
+    ``read_unit_states`` batch over ``_bluetooth_units()``.
     """
     records_map = records or {}
     availability = _bluetooth_availability(records_map)
     available, unavailable_reason = _source_availability(
         Source.BLUETOOTH, records=records, bluetooth=availability,
     )
-    active = {
-        unit: unit_active(records_map.get(unit)) for unit in BLUETOOTH_RUNTIME_UNITS
-    }
-    reasons: list[str] = []
+    active = [unit_active(records_map.get(unit)) for unit in BLUETOOTH_RUNTIME_UNITS]
+    mismatch = powered is (not desired) or (
+        not all(active) or availability.any_soft_blocked is True if desired
+        else any(active) or availability.all_soft_blocked is False
+    )
     # An absent adapter already explains an unreadable BlueZ.
-    bluez_unknown = powered is None and availability.radio_present
-    if availability.error:
-        reasons.append(f"RF-kill state is unreadable: {availability.error}")
-    if desired:
-        if availability.any_soft_blocked is True:
-            reasons.append("the Bluetooth radio is RF-killed")
-        if powered is False:
-            reasons.append("BlueZ reports the adapter powered off")
-        elif bluez_unknown:
-            reasons.append("BlueZ adapter state is unavailable")
-        inactive = [unit for unit, running in active.items() if not running]
-        if inactive:
-            reasons.append(f"required services are inactive: {', '.join(inactive)}")
-    else:
-        still_active = [unit for unit, running in active.items() if running]
-        if still_active:
-            reasons.append(f"services are still active: {', '.join(still_active)}")
-        if powered:
-            reasons.append("BlueZ still reports the adapter powered on")
-        elif bluez_unknown:
-            reasons.append("BlueZ adapter state is unavailable")
-        if availability.all_soft_blocked is False:
-            reasons.append("the Bluetooth radio is not RF-killed")
-    state = _source_state(
+    unread = bool(availability.error) or powered is None and availability.radio_present
+    return _source_state(
+        Source.BLUETOOTH,
         desired=desired,
-        observed=desired,
+        observed=not desired if mismatch or unread else desired,
         available=available,
         parked=parked,
         unavailable_reason=unavailable_reason,
-        degraded_reason="; ".join(reasons),
+        degraded_reason="" if mismatch else CHECK_FAILED_REASON,
     )
-    return state, () if parked else tuple(reasons)
 
 
 def sources_parked() -> bool:
@@ -337,7 +297,7 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
     dbus-next is async-only."""
     intents = read_source_intents()
     # None (not {}) means the batch itself was unavailable, which every source must
-    # report as UNIT_STATE_UNAVAILABLE_REASON, not as "every unit not-found".
+    # report as CHECK_FAILED_REASON, not as "every unit not-found".
     # ``records_map`` is only for reads of observed state.
     records = read_unit_states(_STATE_UNITS, timeout=5.0)
     records_map = records or {}
@@ -386,35 +346,7 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
             or usbsink_direct_present
         )
     )
-    usbsink_degraded_reason = ""
-    if usbsink_available and usbsink_desired:
-        if usbsink_card_present and not (
-            usbsink_main_active or usbsink_starting
-        ):
-            usbsink_degraded_reason = (
-                "USB Audio Input is advertised to hosts, but its lifecycle "
-                "service is not active yet. Toggle it off to hide the USB "
-                "device, or "
-                "check jasper-doctor if it stays here."
-            )
-        elif (usbsink_main_active or usbsink_starting) and not usbsink_card_present:
-            usbsink_degraded_reason = (
-                "USB Audio Input's lifecycle service is running, but the "
-                "host-visible audio device is not advertised. Check "
-                "jasper-doctor or turn "
-                "the source off until gadget mode is repaired."
-            )
-        elif not usbsink_direct_present:
-            usbsink_degraded_reason = (
-                "USB Audio Input is advertised, but fan-in has no direct USB "
-                "capture lane. Check jasper-doctor or toggle the source again."
-            )
-        elif usbsink_direct_sample is not None and not usbsink_direct_healthy:
-            usbsink_degraded_reason = (
-                "USB Audio Input's direct fan-in capture lane is not healthy "
-                f"({usbsink_direct_sample.health or 'unknown'})."
-            )
-    bt_state, _ = bluetooth_state(
+    bt_state = bluetooth_state(
         desired=intents[Source.BLUETOOTH],
         powered=bt_powered,
         records=records,
@@ -430,18 +362,18 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
             records=records,
         ),
         "bluetooth": {**bt_state, "hasPairedHid": bt_has_hid},
-        "spotify_connect": _systemd_source_state(
+        "spotify": _systemd_source_state(
             Source.SPOTIFY,
             desired=intents[Source.SPOTIFY], parked=parked,
             records=records,
         ),
         "usbsink": _source_state(
+            Source.USBSINK,
             desired=usbsink_desired,
             observed=usbsink_effectively_on,
             available=usbsink_available,
             parked=parked,
             unavailable_reason=usbsink_reason,
-            degraded_reason=usbsink_degraded_reason,
         ),
     }
 

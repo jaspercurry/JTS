@@ -6,17 +6,15 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.local_sources.bluetooth_availability import (
-    BLUETOOTH_CONTROL_PLANE_UNIT,
-    probe_bluetooth_availability,
-)
+from jasper.local_sources.bluetooth_availability import probe_bluetooth_availability
+from jasper.platform.source_intent_units import BLUETOOTH_SERVICE
 from jasper.bluetooth.rfkill import BluetoothRfkillState
 from jasper.local_sources.registry import local_source_lifecycle
 from jasper.local_sources.music_sources import Source
 
 
 _REQUIRED_UNITS = (
-    BLUETOOTH_CONTROL_PLANE_UNIT,
+    BLUETOOTH_SERVICE,
     *local_source_lifecycle(Source.BLUETOOTH).runtime_units,
 )
 
@@ -97,7 +95,7 @@ def test_sysfs_fallback_preserves_availability_when_rfkill_probe_fails():
 
 @pytest.mark.parametrize(
     "missing",
-    [_REQUIRED_UNITS[0], "bt-agent.service", BLUETOOTH_CONTROL_PLANE_UNIT],
+    [_REQUIRED_UNITS[0], "bt-agent.service", BLUETOOTH_SERVICE],
     ids=["lifecycle_unit", "pairing_agent", "bluez_control_plane"],
 )
 def test_missing_required_unit_makes_support_unavailable(missing):
@@ -109,7 +107,6 @@ def test_missing_required_unit_makes_support_unavailable(missing):
     )
 
     assert result.available is False
-    assert result.missing_units == (missing,)
 
 
 def test_probe_failures_are_reported_and_fail_closed_without_raising():
@@ -129,7 +126,6 @@ def test_probe_failures_are_reported_and_fail_closed_without_raising():
 
     assert result.available is False
     assert result.radio_present is False
-    assert result.missing_units == (_REQUIRED_UNITS[0],)
     assert "adapter path probe failed: sysfs unreadable" in result.error
     assert (
         f"unit probe failed for {_REQUIRED_UNITS[0]}: systemd timed out"

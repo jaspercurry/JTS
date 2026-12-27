@@ -206,7 +206,7 @@ def compile_tuning_graph(
     candidate_text = compile_candidate_config(
         candidate, playback_device=profile.playback_device,
         preference_filters=preference_filters or (), output_trim_db=output_trim_db,
-        **devices.emit_kwargs(),
+        devices=devices,
         protection_sections_by_role=profile.protection_sections_by_role,
         room_peqs=candidate_room_peqs(candidate),
         excited_target_ids=excited_target_ids,
@@ -266,7 +266,7 @@ def emit_measurement_graph(
         role_channels=dict(profile.role_channels),
         playback_device=profile.playback_device,
         protection_sections_by_role=profile.protection_sections_by_role,
-        **devices.emit_kwargs(),
+        devices=devices,
         parked_target_ids=profile.parked_target_ids,
         outputs=side_outputs(profile.topology, side),
     )

@@ -26,7 +26,7 @@ var volumeFloorTone = {
   inFlight: false,
   pending: null,
   generation: 0,
-  savedNotice: false
+  saved: null              // the floor save that the tone text still has to tell
 };
 
 function render() {
@@ -103,6 +103,7 @@ function syncVolumeFloorControls(v) {
 }
 function setVolumeFloorDraft(v) {
   outputPage.volumeFloorDraftDb = coerceVolumeFloorDb(v);
+  volumeFloorTone.saved = null;
   syncVolumeFloorControls(outputPage.volumeFloorDraftDb);
 }
 function renderMatchLoudnessSetting() {
@@ -179,14 +180,14 @@ async function saveSettings(patch) {
     outputPage.blocked = blocked;
     ingestState(payload);
     if (blockChanged) render();
-    if (payload.warning) status(payload.warning, true);
-    else if (payload.volume_warning) status(payload.volume_warning, true);
-    return true;
+    var warning = payload.warning || payload.volume_warning;
+    status(warning || 'Saved.', !!warning);
+    return {warning: warning};
   } catch (e) {
     outputPage.soundSettings = prev;
     status('Could not save sound settings: ' + e.message, true);
     render();
-    return false;
+    return null;
   }
 }
 
@@ -202,7 +203,7 @@ async function saveI2sHatProfileId(profileId, input) {
   } catch (e) {
     if (e.body && 'desired_profile_id' in e.body) {
       outputPage.i2sHat = e.body;
-      return status('Setting saved, but the boot change could not be applied. Try again; if it still fails, open System and run diagnostics.', true);
+      return status('Setting saved, but the boot change could not be applied. Try again. If it still fails, open the Status page and press Run diagnostics now.', true);
     }
     status('Could not save I²S HAT setting: ' + e.message, true);
   } finally {
@@ -244,13 +245,11 @@ async function flushVolumeFloorToneUpdate() {
     }
     volumeFloorTone.active = true;
     setVolumeFloorToneButton();
-    var toneStatus = '1% calibration tone at ' +
-      fmtVolumeFloor(payload.volume_floor_db || value) + '.';
-    if (volumeFloorTone.savedNotice) {
-      toneStatus = 'Volume floor saved. ' + toneStatus;
-      volumeFloorTone.savedNotice = false;
-    }
-    status(toneStatus);
+    var saved = volumeFloorTone.saved;
+    if (saved && saved.warning) return;
+    status((saved ? 'Volume floor saved. ' : '') + '1% calibration tone at ' +
+      fmtVolumeFloor(payload.volume_floor_db || value) + '.');
+    volumeFloorTone.saved = null;
   } catch (e) {
     volumeFloorTone.active = false;
     setVolumeFloorToneButton();
@@ -266,7 +265,7 @@ async function flushVolumeFloorToneUpdate() {
 function startVolumeFloorTone() {
   volumeFloorTone.active = true;
   volumeFloorTone.generation += 1;
-  volumeFloorTone.savedNotice = false;
+  volumeFloorTone.saved = null;
   setVolumeFloorToneButton();
   scheduleVolumeFloorToneUpdate(volumeFloorValue(), {force: true, immediate: true});
 }
@@ -289,10 +288,8 @@ async function saveVolumeFloor() {
     outputPage.volumeFloorDraftDb = null;
     syncVolumeFloorControls(savedVolumeFloorDb());
     if (volumeFloorTone.active) {
-      volumeFloorTone.savedNotice = true;
+      volumeFloorTone.saved = saved;
       scheduleVolumeFloorToneUpdate(savedVolumeFloorDb(), {immediate: true});
-    } else {
-      status('Volume floor saved.');
     }
   } else {
     syncVolumeFloorControls(volumeFloorValue());
@@ -303,7 +300,7 @@ async function stopVolumeFloorTone(options) {
   options = options || {};
   volumeFloorTone.active = false;
   volumeFloorTone.generation += 1;
-  volumeFloorTone.savedNotice = false;
+  volumeFloorTone.saved = null;
   volumeFloorTone.pending = null;
   if (volumeFloorTone.timer) {
     clearTimeout(volumeFloorTone.timer);

@@ -25,6 +25,7 @@ from jasper.active_speaker.graph.proof.verdict import (
 from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
 from jasper.camilla import apply as dsp_apply
 from jasper.fanin.coupling import capture_half
+from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, crossover_statefile
 from jasper.platform.log_event import log_event
 from . import follower_config, role_stash
@@ -167,19 +168,19 @@ async def precheck_active_leader(
     # CAPTURE HALF ONLY: this sink is a `File` at SNAPFIFO and the emitter takes no
     # playback parameter.
     bake_capture_kwargs = capture_half(capture_kwargs_for_coupling())
-    emit_active_speaker_program_bake_config(
+    bake_text = emit_active_speaker_program_bake_config(
         profile,
         room_peqs=[],
         output_trim_db=sound_settings.output_trim_db(profile, settings),
-        out_path=LEADER_BAKE_CONFIG_PATH,
         profile_id=f"grouping-{cfg.bond_id or 'bond'}",
         # mypy cannot narrow a ``**`` splat to the two keys it carries.
         **bake_capture_kwargs,  # type: ignore[arg-type]
     )
+    atomic_write_text(LEADER_BAKE_CONFIG_PATH, bake_text, mode=CONFIG_FILE_MODE)
     bake_graph = classify_bass_extension_graph(
         topology,
         evidence_source="desired",
-        graph_text=Path(LEADER_BAKE_CONFIG_PATH).read_text(encoding="utf-8"),
+        graph_text=bake_text,
         applied_baseline_state={},
     )
     if not bake_graph.allowed:

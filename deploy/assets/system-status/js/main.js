@@ -20,11 +20,11 @@ const entries = {};
 
 const handlers = {
   restartVoice: (e) => postAction("restart/voice", e.target,
-    ["Restart jasper-voice? Wake-word will be unavailable for ~30 s."],
-    { statusEl: activeEntry.refs.actionsStatus, sentMessage: "Restarting voice — wake will be unavailable for ~30 s." }),
+    ["Restart the voice assistant? It will not answer for ~30 s."],
+    { statusEl: activeEntry.refs.actionsStatus, sentMessage: "Restarting the voice assistant. It will not answer for ~30 s." }),
   restartAudio: (e) => postAction("restart/audio", e.target,
-    ["Restart the audio chain (camilla + librespot + shairport + bluez)? Music will stop momentarily."],
-    { statusEl: activeEntry.refs.actionsStatus, sentMessage: "Restarting the audio chain — music will resume in a moment." }),
+    ["Restart audio? Music will stop for a moment."],
+    { statusEl: activeEntry.refs.actionsStatus, sentMessage: "Restarting audio. If the music does not come back, press play again." }),
   reboot: (e) => postAction("reboot", e.target,
     ["Reboot the speaker? This takes ~60 s.",
      "Are you sure? You will lose audio for about a minute."],

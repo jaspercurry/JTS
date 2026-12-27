@@ -29,6 +29,7 @@ from jasper.platform.doctor_contract import (  # noqa: F401 — re-exported for 
     summarize,
 )
 from jasper.identity.install_profile import is_streambox_install_profile, read_install_profile
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.service_units import unit_not_running
 
@@ -192,7 +193,7 @@ def service_state_failure(
     if code == "missing":
         return CheckResult(
             label, "fail",
-            f"{unit} is not installed. Re-run install.sh.",
+            f"{unit} is not installed; {REDEPLOY}",
             reason=missing, speaker_silent=silent,
         )
     if code == "not_enabled":

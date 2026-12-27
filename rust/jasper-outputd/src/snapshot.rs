@@ -20,7 +20,6 @@ impl OutputdState {
             // One sink shape; the key stays because Python readers key on it.
             "sink_mode": "single_alsa",
             "sched_policy": self.sched_policy(),
-            "rt_lock_skips": self.rt_lock_skips_json(),
             "content": self.content_json(),
             "content_bridge": { "mode": self.content_source() },
             "shm_ring": self.shm_ring_json(),
@@ -39,19 +38,6 @@ impl OutputdState {
                 "last_progress_age_ms":
                     uptime_ms.saturating_sub(self.heartbeat.last_progress_ms()),
             },
-        })
-    }
-
-    /// How many updates each real-time thread skipped because the state thread
-    /// held the lock it `try_lock`s. Each skip costs one STATUS observation,
-    /// never audio. Skips of the `shm_ring` and `dac_content` cells are not
-    /// counted.
-    fn rt_lock_skips_json(&self) -> Value {
-        let (chip_ref_writes, sro_estimator) = self.chip_ref.lock_skips();
-        json!({
-            "chip_ref_writes": chip_ref_writes,
-            "sro_estimator": sro_estimator,
-            "tts_loudness": self.tts.get().map_or(0, |(_, m)| m.loudness.publish_skips()),
         })
     }
 

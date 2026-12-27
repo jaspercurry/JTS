@@ -53,6 +53,7 @@ JASPER_RETIRED_FILES=(
     "/opt/jasper/.cache/enhanced-aec"
     "/opt/jasper/.cache/webrtc-aec3-v2"
     "/var/lib/jasper/wifi_guardian.env"
+    "/var/lib/jasper/voice_provider_ids"
     "/var/lib/jasper/active_speaker_path_safety.json"
     "/var/lib/jasper/active_speaker_startup_load.json"
     "/var/lib/jasper/active_speaker_staged_config.json"
@@ -62,6 +63,7 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper/rate-storms"
     "/var/lib/jasper/aec_mode.env"
     "/var/lib/jasper/.aec_mode.env.lock"
+    /var/lib/jasper/{,outputd_}assistant_volume_reference.json
     "/var/lib/jasper/audio_quality.env"
     "/var/lib/jasper/.audio_quality.env.lock"
     "/usr/local/sbin/jasper-render-asound-conf"

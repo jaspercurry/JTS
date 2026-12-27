@@ -34,9 +34,9 @@ tune_nginx_worker_processes() {
     #
     # Rewritten in nginx.conf, not in a file under modules-enabled/: nginx rejects a
     # second main-context worker_processes as a duplicate, and `nginx -t` would then
-    # fail each install. nginx.conf is a dpkg conffile, so a package upgrade reports it
-    # as changed and keeps this copy. To undo, put `worker_processes auto;` back by
-    # hand.
+    # fail each install. nginx.conf is a dpkg conffile: a package upgrade that also
+    # changes it stops at the prompt, and the next deploy keeps this copy. To undo, put
+    # `worker_processes auto;` back by hand.
     #
     # Every failure below leaves the packaged value and does not fail the deploy.
     local main="${JTS_NGINX_MAIN_CONF:-/etc/nginx/nginx.conf}"
@@ -126,23 +126,10 @@ install_nginx_site() {
 }
 
 widen_jasper_web_writable_dirs() {
-    # jasper-web replaces files in both directories, and os.replace() needs WRITE on the
-    # DIRECTORY: main.conf for the BlueZ name (/speaker/) and the CamillaDSP profiles of
-    # /sound/. setgid: new files inherit group jasper. jasper-control reads the YAML too,
-    # so a root:root 0600 file is repaired to 0640. Root CLIs and web flows share the
-    # DSP-apply lock.
+    # jasper-web replaces main.conf there (the BlueZ name, /speaker/), and os.replace()
+    # needs WRITE on the DIRECTORY. setgid: new files inherit group jasper.
     if [[ -d /etc/bluetooth ]]; then
         chgrp jasper /etc/bluetooth 2>/dev/null || true
         chmod 2775 /etc/bluetooth 2>/dev/null || true
     fi
-    install -d -m 2775 -g jasper /var/lib/camilladsp/configs
-    touch /var/lib/camilladsp/configs/.dsp_apply.lock
-    chgrp jasper /var/lib/camilladsp/configs/.dsp_apply.lock 2>/dev/null || true
-    chmod 0660 /var/lib/camilladsp/configs/.dsp_apply.lock 2>/dev/null || true
-    find /var/lib/camilladsp/configs -maxdepth 1 -type f -name '*.yml' \
-        -exec chgrp jasper {} + -exec chmod 0640 {} + 2>/dev/null || true
-    # NOT here: files under the group-writable /var/lib/jasper. A chgrp or chmod that
-    # follows a path there is a local privilege escalation, because a group member can put
-    # a symlink onto a root file. heal_shared_state_modes pins each inode first.
-    echo "  Widened /etc/bluetooth + /var/lib/camilladsp/configs to root:jasper 2775 (jasper-web writes)"
 }

@@ -21,7 +21,7 @@ from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass.fit import bass_enclosures
 from jasper.active_speaker.tune.bank import BankedCandidate, CandidateBankRefusal, publish_authored_candidate
 from jasper.active_speaker.tune.base import named_base, program_charge_db
-from jasper.active_speaker.plan.programs import programs_for_topology
+from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, first_plan, programs_for_topology
 from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.crossover.blend_prescription import read_prescription_bytes
 from jasper.active_speaker.crossover.corner_rank import rank_corners
@@ -58,7 +58,9 @@ from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT
 from jasper.active_speaker.rounds.facts import sealed_advisories
+from jasper.active_speaker.rounds.status import apply_call, current_round
 from jasper.active_speaker.diagnosis.view_catalog import TAKES_THIS_ROUND, CatalogRow, view_rows
+from jasper.active_speaker.drivers.prescription import PASSBAND_UNAVAILABLE
 from jasper.active_speaker.drivers.round_fit import few_position_boosts
 from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
@@ -103,6 +105,9 @@ def _show_round(args: argparse.Namespace) -> NextCall:
 
 #: Refusals of which set or take the call read: the fix is naming one, not the document.
 _SELECTION_CODES = ("round_set", "round_take", SET_REQUIRED)
+#: Refusals of evidence that a round holds, and that round's program: with no round named, neither the document nor the
+#: speaker's setup is at fault.
+_ROUND_HOLDS = {PASSBAND_UNAVAILABLE: PURPOSE_SPEAKER, ROOM_MEDIAN_UNAVAILABLE: PURPOSE_ROOM}
 #: A forecast reads one take of each driver and the sum on one clock, played through the base: a round with no
 #: such take is answered by the one speaker run that takes it.
 _NO_BRANCH_TAKE = (REFUSE_NO_CAPTURES, REFUSE_ROLE_NOT_RECORDED)
@@ -114,6 +119,18 @@ def _resolving(args: argparse.Namespace, reason: str) -> NextCall:
     if args.round and reason.startswith(_SELECTION_CODES):
         return _show_round(args)
     return NEXT_CALLS.get(reason, ((TUNE, "status"), "shows where tuning stands and what to do next"))
+
+
+def _round_required(args: argparse.Namespace, program: str) -> int:
+    """The refusal of a call that reads a ``program`` round and names none: the same call on the current one, else the
+    run that takes one."""
+    if program not in programs_for_topology(load_output_topology()):
+        return failed(EXIT_REFUSED, "prescription_section_unavailable", f"this speaker offers no {program} program",
+                      next_call=((TUNE, "schema"), "the sections offered here"))
+    round_id = current_round(program)
+    return failed(EXIT_REFUSED, "round_required", f"this call reads a {program} round; name one", code="round_required",
+                  next_call=((TUNE, *args.words, "--round", round_id), f"the same call on the current {program} round")
+                  if round_id else ((TUNE, "plan", "--program", first_plan(program).preset), f"no {program} round is current: plans one"))
 
 
 def _spelled(call: NextCall) -> dict[str, str]:
@@ -357,6 +374,8 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
 
 def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRefused, exit_code: int | None = None,
                       *, evidence: Mapping[str, Any] | None = None, base_id: str | None = None) -> int:
+    if not args.round and refusal.code in _ROUND_HOLDS:
+        return _round_required(args, _ROUND_HOLDS[refusal.code])
     if exit_code is None:
         exit_code = {REASON_UNREADABLE: EXIT_UNREADABLE, REASON_UNWRITABLE: EXIT_WRITE_FAILED}.get(refusal.code, EXIT_REFUSED)
     # A refusal of no section and not of the document's shape (a base, the round, the evidence): `schema`
@@ -422,10 +441,9 @@ def _cmd_document(args: argparse.Namespace) -> int:
                 fields["out"] = publish_authored_candidate(candidate, root=root).path
             except (OSError, BundleError) as exc:
                 raise PrescriptionDocumentRefused(REASON_UNWRITABLE, None, str(exc)) from exc
-            fields["next"] = [{**_spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial")),
-                               "person": "hears the speaker change: tell them what will change and get a yes first"},
-                              _spelled(((TUNE, "measure", "--tune", candidate.fingerprint),
-                                        "only when it can change your choice: trials it beside base in a round"))]
+            fields["next"] = [apply_call(candidate.fingerprint, why="apply it without a trial"),
+                              _next("measure", "--tune", candidate.fingerprint,
+                                    why="only when it can change your choice: trials it beside base in a round")]
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc, base_id=document.get("base"))
     except RoundSetRefused as exc:

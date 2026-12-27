@@ -38,7 +38,7 @@ def reconcile_i2s_hat_boot(run: Pass, logger: logging.Logger) -> None:
             udc_class_dir=run.udc_class_dir,
             i2s_hat_intent_path=run.i2s_hat_intent_file,
         )
-    # noqa reason: any failure here means the boot config was NOT applied, and
+    # any failure here means the boot config was NOT applied, and
     # 66 (rather than a traceback) is what says the config was preserved.
     except Exception:  # noqa: BLE001
         run.log("i2s_hat_apply", result="error", action="preserve_boot_config")

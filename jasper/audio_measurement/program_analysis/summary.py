@@ -11,7 +11,7 @@ from typing import Any, Mapping
 
 from jasper.audio_measurement.program_analysis.check import channel_map_isolation_db
 from jasper.audio_measurement.program_analysis.model import (
-    DRIVER_SNR_ALIGNMENT_KEY, TIMING_NEEDS_MEASUREMENT, DriverResponse,
+    DRIVER_SNR_ALIGNMENT_KEY, TIMING_NEEDS_MEASUREMENT, CrossoverCandidate, DriverResponse, ProgramAnalysis,
 )
 from jasper.audio_measurement.program_analysis.response import polarity_label
 
@@ -57,183 +57,142 @@ def _gate_floor_source_of(response: "DriverResponse | None") -> str | None:
     return str(source) if isinstance(source, str) else None
 
 
-def timing_fit_json(candidate: Any) -> dict[str, Any]:
+def _rounded(value: float | None, places: int = 3) -> float | None:
+    return None if value is None else round(float(value), places)
+
+
+def timing_fit_json(candidate: CrossoverCandidate | None) -> dict[str, Any]:
     """The candidate's timing fit as stored with a take (ADR-0464): its numbers, each repeat's
     delay and polarity, and the fit minus a saved delay; ``timing_needs`` when no fit ran."""
-    fit = getattr(candidate, "timing_fit", None)
-    saved = getattr(candidate, "timing_saved", None)
-    out: dict[str, Any] = {"timing_needs": getattr(candidate, "timing_needs", None)}
-    for key in ("residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us"):
-        value = getattr(fit, key, None)
-        out[key] = None if value is None else float(value)
-    out["repeat_count"] = getattr(fit, "repeat_count", None)
-    out.update({
-        "fit_delay_us": None if fit is None else round(float(fit.delay_us), 3),
-        "fit_polarity": None if fit is None else polarity_label(fit.polarity_sign),
-        "fit_band_hz": None if fit is None else [round(float(edge), 1) for edge in fit.band_hz],
-        "repeat_fits": None if fit is None else [
-            {"delay_us": round(float(repeat.delay_us), 3), "prefers_polarity": polarity_label(repeat.prefers_polarity)}
-            for repeat in fit.repeats],
-        "fit_minus_saved_us": (round(float(fit.delay_us) - float(saved.delay_us), 3)
-                               if fit is not None and saved is not None else None),
-    })
-    return out
+    out: dict[str, Any] = {"timing_needs": candidate.timing_needs if candidate else None, **dict.fromkeys((
+        "residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us", "repeat_count", "fit_delay_us",
+        "fit_polarity", "fit_band_hz", "repeat_fits", "fit_minus_saved_us"))}
+    if candidate is None or (fit := candidate.timing_fit) is None:
+        return out
+    saved = candidate.timing_saved
+    return {
+        **out,
+        "residual_rms_db": float(fit.residual_rms_db),
+        "margin_db": float(fit.margin_db),
+        "repeat_spread_db": None if fit.repeat_spread_db is None else float(fit.repeat_spread_db),
+        "repeat_spread_us": None if fit.repeat_spread_us is None else float(fit.repeat_spread_us),
+        "repeat_count": fit.repeat_count,
+        "fit_delay_us": _rounded(fit.delay_us),
+        "fit_polarity": polarity_label(fit.polarity_sign),
+        "fit_band_hz": [_rounded(edge, 1) for edge in fit.band_hz],
+        "repeat_fits": [{"delay_us": _rounded(one.delay_us), "prefers_polarity": polarity_label(one.prefers_polarity)}
+                        for one in fit.repeats],
+        "fit_minus_saved_us": None if saved is None else _rounded(float(fit.delay_us) - float(saved.delay_us)),
+    }
 
 
-def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
-    """Flat, JSON-safe numeric diagnostics from one :class:`ProgramAnalysis`.
-    Duck-typed (``getattr(..., None)`` throughout), so a malformed or foreign
-    ``analysis`` degrades to an emptier summary rather than raising.
-    """
-    out: dict[str, Any] = {"phase": getattr(analysis, "phase", None)}
+def _response_summary(prefix: str, response: DriverResponse) -> dict[str, Any]:
+    return {
+        f"{prefix}_gate_window_ms": gate_window_ms(response),
+        f"{prefix}_gate_floor_source": _gate_floor_source_of(response),
+        f"{prefix}_validity_floor_hz": response.validity_floor_hz,
+    }
 
-    drift = getattr(analysis, "drift", None)
-    if drift is not None:
-        out["epsilon_ppm"] = round(float(drift.epsilon_ppm), 3)
-        out["max_residual_samples"] = round(float(drift.max_residual_samples), 3)
-        out["repeat_level_delta_db"] = round(
-            float(getattr(drift, "repeat_level_delta_db", 0.0)), 3
-        )
-        out["glitch_detected"] = bool(drift.glitch_detected)
-        out["glitch_inputs"] = ",".join(getattr(drift, "glitch_inputs", ()) or ())
-        # May be DISCONTINUITY_UNRESOLVED (a str); float() would raise.
-        discontinuity = getattr(drift, "discontinuity_samples", 0.0)
-        out["discontinuity_samples"] = (
-            round(float(discontinuity), 3)
-            if isinstance(discontinuity, (int, float))
-            else discontinuity
-        )
-        out["discontinuity_after_segment"] = getattr(
-            drift, "discontinuity_after_segment", "",
-        )
-        for role, eps in (getattr(drift, "per_role_epsilon_ppm", None) or {}).items():
-            out[f"{role}_repeat_epsilon_ppm"] = round(float(eps), 3)
 
-    alignment = getattr(analysis, "alignment", None)
-    if alignment is not None:
-        out["alignment_confidence"] = round(float(alignment.confidence), 4)
-        out["alignment_confidence_source"] = getattr(
-            alignment, "confidence_source", "gcc_phat",
+def _snr_summary(prefix: str, block: Mapping[str, Any]) -> dict[str, Any]:
+    worst = block.get("worst_relevant") or {}
+    return {
+        f"{prefix}_snr_db": worst.get("estimated_snr_db"),
+        f"{prefix}_snr_verdict": _snr_verdict_of(block),
+        f"{prefix}_snr_band": worst.get("band_id"),
+    }
+
+
+def analysis_diagnostic_summary(analysis: ProgramAnalysis) -> dict[str, Any]:
+    """Flat, JSON-safe numeric diagnostics from one :class:`ProgramAnalysis`."""
+    out: dict[str, Any] = {"phase": analysis.phase}
+    if (drift := analysis.drift) is not None:
+        lost = drift.discontinuity_samples  # DISCONTINUITY_UNRESOLVED is a str
+        out.update(
+            epsilon_ppm=_rounded(drift.epsilon_ppm),
+            max_residual_samples=_rounded(drift.max_residual_samples),
+            repeat_level_delta_db=_rounded(drift.repeat_level_delta_db),
+            glitch_detected=bool(drift.glitch_detected),
+            glitch_inputs=",".join(drift.glitch_inputs),
+            discontinuity_samples=lost if isinstance(lost, str) else _rounded(lost),
+            discontinuity_after_segment=drift.discontinuity_after_segment,
+            **{f"{role}_repeat_epsilon_ppm": _rounded(eps) for role, eps in drift.per_role_epsilon_ppm.items()},
         )
-        out["alignment_status"] = alignment.status
-        out["delay_us"] = round(float(alignment.delay_us), 3)
-        for field in ("alignment_pair_count", "alignment_pair_spread_us", "alignment_drift_residual_us"):
-            out[field] = getattr(alignment, field, None)
-        seed_delay_us = getattr(getattr(analysis, "candidate", None), "alignment_seed_delay_us", None)
-        out["gcc_delay_us"] = round(alignment.seed_delay_us if alignment.seed_delay_us is not None else alignment.delay_us, 3)
-        if seed_delay_us is not None:
-            out["alignment_seed_delay_us"] = round(float(seed_delay_us), 3)
-            out["alignment_refinement_delta_us"] = round(
-                float(alignment.delay_us) - float(seed_delay_us), 3,
-            )
-        out["polarity"] = alignment.polarity
+    candidate = analysis.candidate
+    if (alignment := analysis.alignment) is not None:
+        out.update(
+            alignment_confidence=_rounded(alignment.confidence, 4),
+            alignment_confidence_source=alignment.confidence_source,
+            alignment_status=alignment.status,
+            delay_us=_rounded(alignment.delay_us),
+            alignment_pair_count=alignment.alignment_pair_count,
+            alignment_pair_spread_us=alignment.alignment_pair_spread_us,
+            alignment_drift_residual_us=alignment.alignment_drift_residual_us,
+            gcc_delay_us=_rounded(alignment.delay_us if alignment.seed_delay_us is None else alignment.seed_delay_us),
+        )
+        if candidate is not None and (seed_us := candidate.alignment_seed_delay_us) is not None:
+            out["alignment_seed_delay_us"] = _rounded(seed_us)
+            out["alignment_refinement_delta_us"] = _rounded(float(alignment.delay_us) - float(seed_us))
         # ``None`` when nothing cross-checked it, which is not "correlation agreed".
-        out["polarity_agrees_with_sum"] = getattr(
-            alignment, "polarity_agrees_with_sum", None,
-        )
-
-    candidate = getattr(analysis, "candidate", None)
+        out.update(polarity=alignment.polarity, polarity_agrees_with_sum=alignment.polarity_agrees_with_sum)
     if candidate is not None:
-        out["predicted_ripple_db"] = round(float(candidate.predicted_ripple_db), 4)
-        out["alignment_objective"] = getattr(candidate, "alignment_objective", "")
-        out.update(timing_fit_json(candidate))
-        for field in ("timing_verdict", "timing_verification"):
-            out[field] = getattr(candidate, field, None)
-        if getattr(candidate, "timing_verdict", None) == TIMING_NEEDS_MEASUREMENT:
+        seed_sign = candidate.seed_polarity_sign
+        out.update(
+            predicted_ripple_db=_rounded(candidate.predicted_ripple_db, 4),
+            alignment_objective=candidate.alignment_objective,
+            **timing_fit_json(candidate),
+            timing_verdict=candidate.timing_verdict,
+            timing_verification=candidate.timing_verification,
+        )
+        if candidate.timing_verdict == TIMING_NEEDS_MEASUREMENT:
             out["delay_us"] = None
-        seed_polarity_sign = getattr(candidate, "seed_polarity_sign", None)
-        out["seed_polarity"] = (
-            None if seed_polarity_sign is None
-            else polarity_label(int(seed_polarity_sign))
-        )
-        out["left_anchor_lobe"] = bool(getattr(candidate, "left_anchor_lobe", False))
-        anchor_delay_us = getattr(candidate, "anchor_delay_us", None)
-        if anchor_delay_us is not None:
-            out["anchor_delay_us"] = round(float(anchor_delay_us), 3)
-            snap_delta_us = getattr(candidate, "snap_delta_us", None)
-            out["snap_delta_us"] = (
-                round(float(snap_delta_us), 3) if snap_delta_us is not None else None
-            )
-            out["snap_found"] = bool(getattr(candidate, "snap_found", False))
-
-    for resp in getattr(analysis, "driver_responses", None) or ():
-        role = resp.role
-        out[f"{role}_gate_window_ms"] = gate_window_ms(resp)
-        out[f"{role}_gate_floor_source"] = _gate_floor_source_of(resp)
-        out[f"{role}_validity_floor_hz"] = resp.validity_floor_hz
-        if resp.snr is not None:
-            worst = resp.snr.get("worst_relevant") or {}
-            out[f"{role}_snr_db"] = worst.get("estimated_snr_db")
-            out[f"{role}_snr_verdict"] = driver_snr_verdict(resp)
-            out[f"{role}_snr_band"] = worst.get("band_id")
+        out["seed_polarity"] = None if seed_sign is None else polarity_label(int(seed_sign))
+        out["left_anchor_lobe"] = bool(candidate.left_anchor_lobe)
+        if candidate.anchor_delay_us is not None:
+            out["anchor_delay_us"] = _rounded(candidate.anchor_delay_us)
+            out["snap_delta_us"] = _rounded(candidate.snap_delta_us)
+            out["snap_found"] = bool(candidate.snap_found)
+    for response in analysis.driver_responses:
+        out.update(_response_summary(response.role, response))
+        if response.snr is not None:
+            out.update(_snr_summary(response.role, response.snr))
             # A separate law (35 dB, no reduced rung) from magnitude's 25 dB.
-            alignment = resp.snr.get(DRIVER_SNR_ALIGNMENT_KEY) or {}
-            alignment_worst = alignment.get("worst_relevant") or {}
-            out[f"{role}_alignment_snr_db"] = alignment_worst.get(
-                "estimated_snr_db"
-            )
-            out[f"{role}_alignment_snr_verdict"] = driver_alignment_snr_verdict(
-                resp
-            )
-            out[f"{role}_alignment_snr_band"] = alignment_worst.get("band_id")
-
-    for pilot in getattr(analysis, "pilots", None) or ():
-        role = pilot.role
-        snr_db = getattr(pilot, "snr_db", math.inf)
-        out[f"{role}_pilot_snr_db"] = round(snr_db, 2) if math.isfinite(snr_db) else None
-        out[f"{role}_captured_delta_db"] = round(float(pilot.captured_delta_db), 3)
-        out[f"{role}_programmed_delta_db"] = round(float(pilot.programmed_delta_db), 3)
-        out[f"{role}_channel_map_target_rise_db"] = pilot.channel_map_target_rise_db
-        out[f"{role}_channel_map_cross_rise_db"] = pilot.channel_map_cross_rise_db
-        out[f"{role}_channel_map_isolation_db"] = channel_map_isolation_db(
-            pilot.channel_map_target_rise_db, pilot.channel_map_cross_rise_db
-        )
-
-    gain_plan = getattr(analysis, "gain_plan", None)
-    if gain_plan is not None:
+            out.update(_snr_summary(f"{response.role}_alignment", response.snr.get(DRIVER_SNR_ALIGNMENT_KEY) or {}))
+    for pilot in analysis.pilots:
+        target_rise_db, cross_rise_db = pilot.channel_map_target_rise_db, pilot.channel_map_cross_rise_db
+        out.update({
+            f"{pilot.role}_pilot_snr_db": _rounded(pilot.snr_db, 2) if math.isfinite(pilot.snr_db) else None,
+            f"{pilot.role}_captured_delta_db": _rounded(pilot.captured_delta_db),
+            f"{pilot.role}_programmed_delta_db": _rounded(pilot.programmed_delta_db),
+            f"{pilot.role}_channel_map_target_rise_db": target_rise_db,
+            f"{pilot.role}_channel_map_cross_rise_db": cross_rise_db,
+            f"{pilot.role}_channel_map_isolation_db": channel_map_isolation_db(target_rise_db, cross_rise_db),
+        })
+    if (gain_plan := analysis.gain_plan) is not None:
         out["gain_plan_snr_floor_ok"] = gain_plan.snr_floor_ok
-        out["gain_plan_predicted_peak_dbfs"] = round(
-            float(gain_plan.predicted_peak_dbfs), 3
-        )
-        for role, solve in (getattr(gain_plan, "role_solves", None) or {}).items():
-            out[f"{role}_measure_gain_db"] = round(float(solve.gain_db), 3)
-            out[f"{role}_measure_gain_reduction_db"] = round(
-                float(solve.reduction_db), 3
-            )
+        out["gain_plan_predicted_peak_dbfs"] = _rounded(gain_plan.predicted_peak_dbfs)
+        for role, solve in gain_plan.role_solves.items():
+            out[f"{role}_measure_gain_db"] = _rounded(solve.gain_db)
+            out[f"{role}_measure_gain_reduction_db"] = _rounded(solve.reduction_db)
             out[f"{role}_measure_gain_bound_by"] = solve.bound_by
-
     for flag in ("pilot_snr_ok", "pilot_ambient", "linearity_ok", "channel_map_ok"):
-        value = getattr(analysis, flag, None)
-        if value is not None:
+        if (value := getattr(analysis, flag)) is not None:
             out[flag] = value
-
-    integrity = getattr(analysis, "capture_integrity", None)
-    if integrity is not None:
-        out["integrity_failed"] = ",".join(getattr(integrity, "failed", ()) or ())
-        out["integrity_not_evaluated"] = ",".join(
-            getattr(integrity, "not_evaluated", ()) or ()
+    if (integrity := analysis.capture_integrity) is not None:
+        out.update(
+            integrity_failed=",".join(integrity.failed),
+            integrity_not_evaluated=",".join(integrity.not_evaluated),
+            integrity_locate_confidence_min=integrity.locate_confidence_min,
+            integrity_schedule_residual_ms_worst=integrity.schedule_residual_ms_worst,
+            integrity_clipped_segments=",".join(integrity.clipped_segments),
         )
-        out["integrity_locate_confidence_min"] = getattr(
-            integrity, "locate_confidence_min", None
+    if (ledger := analysis.frame_ledger) is not None:
+        out.update(
+            frames_received=ledger.received_frames,
+            frames_capture_gaps=ledger.capture_gaps,
+            frames_capture_gap_frames=ledger.capture_gap_frames,
+            frames_lost_at=",".join(ledger.lost_at),
         )
-        out["integrity_schedule_residual_ms_worst"] = getattr(
-            integrity, "schedule_residual_ms_worst", None
-        )
-        out["integrity_clipped_segments"] = ",".join(
-            getattr(integrity, "clipped_segments", ()) or ()
-        )
-
-    ledger = getattr(analysis, "frame_ledger", None)
-    if ledger is not None:
-        out["frames_received"] = ledger.received_frames
-        out["frames_capture_gaps"] = ledger.capture_gaps
-        out["frames_capture_gap_frames"] = ledger.capture_gap_frames
-        out["frames_lost_at"] = ",".join(ledger.lost_at)
-
-    summed_response = getattr(analysis, "summed_response", None)
-    if summed_response is not None:
-        out["verify_gate_window_ms"] = gate_window_ms(summed_response)
-        out["verify_gate_floor_source"] = _gate_floor_source_of(summed_response)
-        out["verify_validity_floor_hz"] = summed_response.validity_floor_hz
-
+    if analysis.summed_response is not None:
+        out.update(_response_summary("verify", analysis.summed_response))
     return out

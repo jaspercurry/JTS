@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
+import uuid
 from unittest.mock import MagicMock
 
 import pytest
@@ -364,18 +366,6 @@ async def _arm_suppressed(d, transport):
     await transport.inject(encode_claim(epoch="ep-bob", peer_id="bob-uuid", ts_ns=0))
 
 
-async def _arm_adopted_round(d, transport):
-    """A peer heard the utterance first, so we are CANDIDATE in its round."""
-    await transport.inject(encode_wake(
-        epoch="ep-bob",
-        report=WakeReport(
-            peer_id="bob-uuid", score=0.7, snr_db=20.0,
-            rms_dbfs=-20.0, primary=False, can_serve=True,
-        ),
-        ts_ns=0,
-    ))
-
-
 async def _claim_for_our_epoch(d, transport):
     await _await_pending_epoch(d)
     await transport.inject(
@@ -385,7 +375,6 @@ async def _claim_for_our_epoch(d, transport):
 
 @pytest.mark.parametrize(("arm", "during", "end_state", "broadcasts"), (
     (_arm_suppressed, None, PeerState.SUPPRESSED, False),
-    (_arm_adopted_round, None, PeerState.CANDIDATE, False),
     (None, _claim_for_our_epoch, PeerState.SUPPRESSED, True),
 ))
 async def test_terminal_wake_paths_resolve_arbitrate_as_lose(
@@ -506,3 +495,113 @@ async def test_stop_resolves_pending_decision_as_win(monkeypatch, daemon_setup):
     await d.stop()
     result = await task
     assert result["result"] == "WIN"
+
+
+class _ExactLoop(asyncio.SelectorEventLoop):
+    """The clock jumps to the next timer, so a busy host cannot reorder them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._now = 0.0
+        real_select = self._selector.select
+
+        def select(timeout):
+            if not timeout:
+                return real_select(timeout)
+            self._now += timeout
+            return real_select(0)
+
+        self._selector.select = select
+
+    def time(self) -> float:
+        return self._now
+
+
+class _Speaker(_FakeTransport):
+    """A real daemon and its voice; what it sends reaches `peer` after `delay` s."""
+
+    def __init__(self, name: str, delay: float, *, score: float, rms_dbfs: float) -> None:
+        super().__init__()
+        self.delay = delay
+        self.peer: _Speaker | None = None
+        self.wake = {"score": score, "rms_dbfs": rms_dbfs, "can_serve": True}
+        self.daemon = daemon_mod.PeeringDaemon(PeeringConfig(
+            peer_id=name, primary=False, arb_window_ms=150, break_threshold=0.85,
+        ))
+
+    async def send(self, payload: bytes) -> None:
+        loop = asyncio.get_running_loop()
+        loop.call_later(
+            self.delay, lambda: self.peer._on_message(decode(payload, loop.time())),
+        )
+
+    async def hear(self, after: float, turn: float) -> str:
+        """The answer to a wake; a WIN opens a turn of `turn` seconds."""
+        await asyncio.sleep(after)
+        reply = await self.daemon._handle_arbitrate(self.wake)
+        if reply["result"] == "WIN":
+            await asyncio.sleep(0.2)  # voice opens the turn
+            await self.daemon._handle_session_started(reply["epoch"])
+            await asyncio.sleep(turn)
+            await self.daemon._handle_session_ended(reply["epoch"], "done")
+        return reply["result"]
+
+
+def _run_two_speakers(monkeypatch, delays, epochs, scenario) -> None:
+    async def inline(fn, **kw):
+        return fn(**kw)
+
+    async def run() -> None:
+        far = _Speaker("a", delays[0], score=0.55, rms_dbfs=-45.0)
+        near = _Speaker("b", delays[1], score=0.80, rms_dbfs=-20.0)
+        far.peer, near.peer = near, far
+        for speaker in (far, near):
+            monkeypatch.setattr(daemon_mod, "MulticastTransport", lambda s=speaker: s)
+            await speaker.daemon.start()
+        minted = iter(epochs)
+        monkeypatch.setattr(uuid, "uuid4", lambda: next(minted))
+        try:
+            await scenario(far, near)
+        finally:
+            for speaker in (far, near):
+                await speaker.daemon.stop()
+
+    # _ExactLoop does not wait for a thread.
+    monkeypatch.setattr(asyncio, "to_thread", inline)
+    asyncio.run(run(), loop_factory=_ExactLoop)
+
+
+# Each speaker mints an epoch when the second wake comes before the first WAKE.
+@pytest.mark.parametrize("epochs", ("12", "21"))
+@pytest.mark.parametrize("skew", (0.0, 0.005, 0.060, 0.120))
+def test_the_nearer_speaker_answers_when_the_far_one_hears_first(
+    monkeypatch, skew, epochs,
+):
+    """ADR-0531: also the second report enters the ranking."""
+    async def scenario(far: _Speaker, near: _Speaker) -> None:
+        answers = asyncio.gather(far.hear(0.0, 5.0), near.hear(skew, 5.0))
+        # Past the heartbeat timeout: the winner holds its turn.
+        await asyncio.sleep(4.0)
+        assert (far.daemon._sm.state, near.daemon._sm.state) == (
+            PeerState.SUPPRESSED, PeerState.ACTIVE,
+        )
+        assert await answers == ["LOSE", "WIN"]
+        await asyncio.sleep(0.1)
+        assert far.daemon._sm.state is near.daemon._sm.state is PeerState.IDLE
+
+    _run_two_speakers(monkeypatch, (0.010, 0.010), epochs, scenario)
+
+
+@pytest.mark.parametrize("skew", (0.0, 0.060, 0.149))
+@pytest.mark.parametrize("delays", list(itertools.product((0.001, 0.100, 0.400), repeat=2)))
+def test_no_network_delay_leaves_a_wake_without_an_answer(monkeypatch, skew, delays):
+    """ADR-0128: two answers are allowed, silence is not. A delay above the window
+    is the same as a lost report."""
+    async def scenario(far: _Speaker, near: _Speaker) -> None:
+        for _ in range(2):
+            assert "WIN" in await asyncio.gather(
+                far.hear(0.0, 1.0), near.hear(skew, 1.0),
+            )
+            await asyncio.sleep(0.5)
+
+    _run_two_speakers(monkeypatch, delays, "2143", scenario)

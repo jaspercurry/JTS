@@ -115,13 +115,13 @@ separate and survive: hearing safety, not transport arbitration.
 | outputd | `outputd-chip-ref` | writes the chip AEC reference PCM | FIFO 35 |
 | fan-in | `fanin-state-server`, `-heartbeat`, `-direct-opener`, `-source-notify`, `-host-clock`, `-output-clock` | STATUS, watchdog, PCM open, mux hints, USB clock servo, pacing poll and aloop lane clocks | OTHER |
 | outputd | `outputd-state`, `-heartbeat` | STATUS, watchdog | OTHER |
-| both | `<daemon>-tts-ipc`, `-tts-client`, `-assistant-reference-writer` | TTS socket, reference file | OTHER |
+| both | `<daemon>-tts-ipc`, `-tts-client` | TTS socket | OTHER |
 
 The units give the whole process FIFO. Audio threads keep it; every other
 thread starts through `jasper_daemon::spawn_helper`, which drops it to OTHER.
-Real-time code only `try_lock`s a lock a helper shares, and outputd counts each
-skip under `rt_lock_skips` in STATUS. One known exception can still wait
-briefly: the std `mpsc` waker mutex.
+Real-time code only `try_lock`s a lock a helper shares: a skip costs one STATUS
+observation, never audio. One known exception can still wait briefly: the std
+`mpsc` waker mutex.
 
 ## Manual source selection
 
@@ -340,8 +340,10 @@ level would ignore how the user currently listens. One mixer compensates,
 `rust/jasper-tts-protocol/src/mixer.rs`: `jasper-fanin` runs it before the DSP, and
 outputd runs it after the DSP on the leader of a passive pair
 ([ADR-0526](adr/0526-one-assistant-mixer-serves-both-audio-daemons.md)). What follows
-is the cross-process contract; the reference/held-content algorithm itself lives in
-`rust/jasper-tts-protocol/src/loudness.rs` and is not restated here.
+is the cross-process contract; the held-content algorithm itself lives in
+`rust/jasper-tts-protocol/src/loudness.rs` and is not restated here. In a quiet room the
+level is `tts_envelope(listening_level)` and nothing else: no reply changes the level of a
+later one ([ADR-0525](adr/0525-the-assistant-level-is-a-fixed-curve.md)).
 
 **What Python sends fan-in over `/run/jasper-fanin/tts.sock`:**
 
@@ -359,7 +361,7 @@ is the cross-process contract; the reference/held-content algorithm itself lives
   realtime. That pacing is load-bearing: providers deliver faster than realtime
   (OpenAI Realtime, ~11 s of reply audio in ~4 s), and without it the surviving
   chunks play as garbled fast-forward audio.
-- `SEGMENT_END`, which commits calibration for completed assistant speech only.
+- `SEGMENT_END`, after the last PCM of a segment.
 
 **What fan-in guarantees back:**
 
@@ -378,8 +380,6 @@ is the cross-process contract; the reference/held-content algorithm itself lives
   floored. There is deliberately no fixed source-gain ceiling — the positive
   side is the dynamic peak cap — and a new segment's lower cap applies to every
   rendered frame immediately, even mid-ramp from a prior segment.
-- Any muted rendered frame disqualifies a whole segment and `FLUSH_SYNC` clears
-  the candidate: interrupted tails, cues and chirps never train the record.
 
 **What Python owns alone** — provider source profiles, persisted in
 `/var/lib/jasper/assistant_loudness_profiles.json`
@@ -396,9 +396,8 @@ advisory: missing or malformed, fan-in falls back to conservative built-in
 source loudness/peak values and still applies the peak cap and gain floor.
 
 The loudness policy values (offset, -3 dBFS peak ceiling, fallback source
-loudness, held-content TTL) are compiled defaults of
-`AssistantLoudnessConfig` in `jasper-tts-protocol`, shared by both daemons; no
-env key retunes them.
+loudness, held-content TTL) are constants in `loudness.rs`, shared by both
+daemons; no env key retunes them.
 
 A cue, chirp or assistant segment arriving with no prepared wake-turn context
 and no measurable content uses the default TTS envelope (-41 LUFS)
@@ -412,17 +411,17 @@ active mix owner:
 
 ```
 event=fanin.assistant_loudness kind=assistant provider=openai
-  model=gpt-realtime-2 voice=verse reference=held_assistant
+  model=gpt-realtime-2 voice=verse reference=held_content
   calibrated=true confidence=0.82 baseline_lufs=-29.4 target_lufs=-27.9
-  target_speaker_lufs=-39.5 envelope_offset_lu=1.2 source_lufs=-18.2
+  target_speaker_lufs=-39.5 source_lufs=-18.2
   source_peak_dbfs=-2.5 requested_gain_db=-9.7 peak_cap_gain_db=-0.5
   final_gain_db=-9.7 reason=target
 ```
 
 `jasper-fanin` exposes the same decision fields under
 `tts.assistant_loudness` in `/run/jasper-fanin/control.sock`, together with the
-accepted volume context and stamp, held content/assistant values, the live
-`envelope_offset_lu`, and `volume_context_rejected`. `/state.fanin`
+accepted volume context and stamp, the held content level and
+`volume_context_rejected`. `/state.fanin`
 embeds that STATUS block verbatim.
 
 The clamp `final_gain_db = max(MIN_TTS_GAIN_DB, min(requested_gain_db,
@@ -432,7 +431,7 @@ is no fixed ceiling, because the ceiling is the per-decision peak cap.
 `jasper-doctor`'s fan-in row shows the decided gain and does not judge it. Read that
 STATUS block first when debugging a loudness report: it names
 whether a calibrated profile was used, which reference won (`live_content`,
-`held_content`, `held_assistant`, `first_use_fallback`) and which clamp path
+`held_content`, `quiet_room`) and which clamp path
 applied (`target`, `peak_cap`, `fallback_profile`, `gain_floor`).
 
 ## End-of-turn drain

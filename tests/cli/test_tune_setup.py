@@ -48,13 +48,10 @@ def _run(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, dict
 
 
 def _parses(call: str) -> None:
-    """A printed call runs through ``jts-tune``'s own parser; a ``--help`` call exits 0."""
-    words = shlex.split(call)
+    """A printed call runs through ``jts-tune``'s own parser, with a number for each one the person measures."""
+    words = ["1" if word in ("<m>", "<mm>", "<degrees>") else word for word in shlex.split(call)]
     assert words[:2] == ["sudo", f"{BIN}/{TUNE}"]
-    try:
-        tune.build_parser().parse_args(words[2:])
-    except SystemExit as exc:
-        assert exc.code == 0 and words[-1] == "--help"
+    tune.build_parser().parse_args(words[2:])
 
 
 class _Response(io.BytesIO):
@@ -130,7 +127,7 @@ def test_geometry_set_then_show_gives_the_numbers_with_units_and_the_owner_s_byt
     assert path.read_bytes() == owner.read_bytes()
     assert stored["declared"] == shown["declared"] == expected.to_dict()
     assert shown["derived_at_declared_distance"] == expected.facts()["derived_at_declared_distance"]
-    assert set(shown["derived_at_declared_distance"]) == {"first_bounce_ms", "entanglement_floor_hz",
+    assert set(shown["derived_at_declared_distance"]) == {"first_bounce_ms", "entanglement_floor_hz", "not_counted",
                                                           "front_panel_to_wall_m"}
 
 
@@ -419,7 +416,7 @@ def test_a_profile_door_that_does_not_answer_is_not_a_traceback(monkeypatch, cap
     code, answer = _run(["profile"], capsys)
 
     assert (code, answer["code"], answer["evidence"]["path"]) == (
-        _refusal.EXIT_UNREADABLE, basic_profile.ANSWER_LOST, basic_profile.REVIEW_PATH)
+        _refusal.EXIT_UNREADABLE, wizard_client.REASON_ANSWER_LOST, basic_profile.REVIEW_PATH)
 
 
 @pytest.mark.parametrize("code", ["measure_spl_calibration_required", "declared_geometry_unreadable"])

@@ -111,7 +111,7 @@ def test_transport_state_pairs_the_route_error_with_the_dac_capability_reason(
     plus the DAC-capability reason resolved from the saved topology."""
     register_passive_only_dac(monkeypatch)
     state = audio_route_claim._transport_state(
-        outputd_env={"JASPER_OUTPUTD_CONTENT_PCM": "outputd_content_capture"},
+        outputd_env={},
         camilla_devices={"playback_device": "outputd_active_content_playback"},
         topology=_no_lane_active_two_way(),
     )
@@ -282,7 +282,7 @@ def test_every_transport_state_constructor_builds_coherence_errors_fresh(
     register_passive_only_dac(monkeypatch)
     empty = audio_route_claim._empty_transport()
     live = audio_route_claim._transport_state(
-        outputd_env={"JASPER_OUTPUTD_CONTENT_PCM": "outputd_content_capture"},
+        outputd_env={},
         camilla_devices={"playback_device": "outputd_content_playback"},
         topology=_no_lane_active_two_way(),
     )

@@ -51,6 +51,13 @@ REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED = "aec_clock_chip_ref_not_configured"
 REASON_AEC_CLOCK_CHIP_REF_UNAVAILABLE = "aec_clock_chip_ref_unavailable"
 REASON_AEC_CLOCK_UNTRUSTED = "aec_clock_untrusted"
 
+#: Both steps: only the first writes the ring conf.d from the saved layout, but it is
+#: skipped when no input of it moved; the second deletes a ring file of another wire.
+_RING_WIRE_REMEDY = (
+    "Run: sudo systemctl start jasper-audio-hardware-reconcile && sudo "
+    "/opt/jasper/.venv/bin/jasper-fanin-coupling-reconcile shm_ring"
+)
+
 #: ``DAC_PCM`` in rust/jasper-outputd/src/config.rs.
 _OUTPUTD_DAC_PCM = "outputd_dac"
 
@@ -190,9 +197,7 @@ def _outputd_buffer_health(
                     "fail",
                     f"shm_ring.format={observed_format!r} but this box's ring wire "
                     f"resolves to {wire.sample_format} — outputd attached to "
-                    f"{ring_label} geometry nobody declared. Run: sudo /opt/jasper/"
-                    ".venv/bin/jasper-fanin-coupling-reconcile shm_ring (it clears "
-                    "a wire-mismatched ring file before re-arming).",
+                    f"{ring_label} geometry nobody declared. {_RING_WIRE_REMEDY}",
                     reason=REASON_OUTPUTD_RING_FORMAT_SHEAR,
                 )
             if (
@@ -205,9 +210,7 @@ def _outputd_buffer_health(
                     "fail",
                     f"shm_ring.channels={observed_channels!r} but this box's "
                     f"{ring_label} resolves to {expected_channels} — outputd "
-                    f"attached to {ring_label} geometry nobody declared. Run: sudo "
-                    "/opt/jasper/.venv/bin/jasper-fanin-coupling-reconcile shm_ring "
-                    "(it clears a wire-mismatched ring file before re-arming).",
+                    f"attached to {ring_label} geometry nobody declared. {_RING_WIRE_REMEDY}",
                     reason=REASON_OUTPUTD_RING_CHANNELS_SHEAR,
                 )
         ring_detail = (
@@ -247,9 +250,8 @@ def _outputd_transport_health(
             f"content.source={actual_content_source!r}; expected "
             f"{expected_content_source!r} for {DAC_CONTENT_LANE_ENV}="
             f"{outputd_env.get(DAC_CONTENT_LANE_ENV, '')!r} in outputd's own env — "
-            "the running daemon is on an older "
-            "env than the file. Run jasper-fanin-coupling-reconcile --auto to "
-            "restart outputd onto it.",
+            "the running daemon is on an older env than the file. Run: sudo "
+            "systemctl restart jasper-outputd",
             reason=REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH,
         )
     reference_outputs_raw = data.get("reference_outputs")

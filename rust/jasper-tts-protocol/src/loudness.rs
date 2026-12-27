@@ -6,14 +6,14 @@
 //! not raw PCM RMS.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use jasper_daemon::json::round_to;
 use serde_json::{json, Value};
 
-use crate::{assistant_profile_confidence_in_range, assistant_profile_db_in_range, VolumeContext};
-pub use crate::{AssistantProfile, SegmentKind};
+use crate::{
+    assistant_profile_confidence_in_range, assistant_profile_db_in_range, AssistantProfile,
+    VolumeContext,
+};
 use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 
 pub const MIN_TTS_GAIN_DB: f32 = -60.0;
@@ -35,36 +35,17 @@ pub const K_WEIGHTING_RLB_COEFFICIENTS: [f64; 5] =
 const MOMENTARY_FRAMES: u64 = (SAMPLE_RATE as u64) * 400 / 1000;
 const SHORT_TERM_FRAMES: u64 = (SAMPLE_RATE as u64) * 3;
 const CONTENT_ANCHOR_FRAMES: u64 = (SAMPLE_RATE as u64) * 12;
-pub(crate) const MAX_SAFE_ASSISTANT_CALIBRATION_LU: f32 = 24.0;
 
-#[derive(Debug, Clone, Copy)]
-pub struct AssistantLoudnessConfig {
-    pub assistant_offset_lu: f32,
-    pub max_peak_dbfs: f32,
-    pub fallback_source_lufs: f32,
-    pub fallback_source_peak_dbfs: f32,
-    pub default_tts_envelope_lufs: f32,
-    pub content_silence_lufs: f32,
-    pub held_content_ttl_sec: f32,
-    pub assistant_envelope_offset_limit_lu: f32,
-    pub mix_stage: MixStage,
-}
-
-impl Default for AssistantLoudnessConfig {
-    fn default() -> Self {
-        Self {
-            assistant_offset_lu: 1.5,
-            max_peak_dbfs: -3.0,
-            fallback_source_lufs: -24.0,
-            fallback_source_peak_dbfs: -6.0,
-            default_tts_envelope_lufs: -41.0,
-            content_silence_lufs: -60.0,
-            held_content_ttl_sec: 600.0,
-            assistant_envelope_offset_limit_lu: 8.0,
-            mix_stage: MixStage::PreDsp,
-        }
-    }
-}
+/// How far the assistant sits above the program.
+const ASSISTANT_OFFSET_LU: f32 = 1.5;
+/// Hearing: the gain never lifts the source peak above this.
+const MAX_PEAK_DBFS: f32 = -3.0;
+const FALLBACK_SOURCE_LUFS: f32 = -24.0;
+const FALLBACK_SOURCE_PEAK_DBFS: f32 = -6.0;
+/// The quiet-room target of a segment that no volume context and no turn announced.
+const DEFAULT_TTS_ENVELOPE_LUFS: f32 = -41.0;
+const CONTENT_SILENCE_LUFS: f32 = -60.0;
+const HELD_CONTENT_TTL_FRAMES: u64 = (SAMPLE_RATE as u64) * 600;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssistantContext {
@@ -80,8 +61,7 @@ pub struct AssistantContext {
 pub enum ReferenceKind {
     LiveContent,
     HeldContent,
-    HeldAssistant,
-    FirstUseFallback,
+    QuietRoom,
 }
 
 impl ReferenceKind {
@@ -89,8 +69,7 @@ impl ReferenceKind {
         match self {
             Self::LiveContent => "live_content",
             Self::HeldContent => "held_content",
-            Self::HeldAssistant => "held_assistant",
-            Self::FirstUseFallback => "first_use_fallback",
+            Self::QuietRoom => "quiet_room",
         }
     }
 }
@@ -101,8 +80,6 @@ pub struct HeldLoudnessReference {
     pub speaker_lufs: f32,
     /// Canonical user-volume dB when ``speaker_lufs`` was achieved.
     pub canonical_db: f32,
-    /// Bounded correction to the deterministic no-music envelope.
-    pub calibration_offset_lu: f32,
 }
 
 /// Where in the output chain the assistant audio is mixed: the one difference between
@@ -120,11 +97,8 @@ pub enum MixStage {
     PostDsp,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AssistantGainDecision {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub voice: Option<String>,
     pub calibrated: bool,
     pub profile_confidence: f32,
     pub baseline_lufs: f32,
@@ -137,33 +111,30 @@ pub struct AssistantGainDecision {
     pub clamp_reason: &'static str,
     pub reference_kind: ReferenceKind,
     pub target_speaker_lufs: Option<f32>,
-    pub envelope_offset_lu: Option<f32>,
     pub volume_context: Option<VolumeContext>,
 }
 
 pub struct AssistantLoudness {
-    config: AssistantLoudnessConfig,
+    mix_stage: MixStage,
     content: KWeightedWindow,
     pending_context: Option<AssistantContext>,
     last_decision: Option<AssistantGainDecision>,
     current_volume_context: Option<VolumeContext>,
     held_content: Option<HeldLoudnessReference>,
-    held_assistant: Option<HeldLoudnessReference>,
     content_currently_audible: bool,
     content_audible_frames: u64,
     content_silence_frames: u64,
 }
 
 impl AssistantLoudness {
-    pub fn new(config: AssistantLoudnessConfig) -> Self {
+    pub fn new(mix_stage: MixStage) -> Self {
         Self {
-            config,
+            mix_stage,
             content: KWeightedWindow::new(CONTENT_ANCHOR_FRAMES),
             pending_context: None,
             last_decision: None,
             current_volume_context: None,
             held_content: None,
-            held_assistant: None,
             content_currently_audible: false,
             content_audible_frames: 0,
             content_silence_frames: 0,
@@ -173,28 +144,26 @@ impl AssistantLoudness {
     /// The downstream attenuation at this mix stage (see [`MixStage`]). The stored wire
     /// value stays untouched, so `/state` still reports the real Camilla gain.
     fn effective_downstream_db(&self, context: &VolumeContext) -> f32 {
-        match self.config.mix_stage {
+        match self.mix_stage {
             MixStage::PreDsp => context.downstream_db,
             MixStage::PostDsp => 0.0,
         }
     }
 
     pub fn mix_stage(&self) -> MixStage {
-        self.config.mix_stage
+        self.mix_stage
     }
 
     pub fn observe_content_period(&mut self, samples: &[i16]) {
         let period_lufs = self.content.push_interleaved(samples);
-        self.content_currently_audible = period_lufs
-            .is_some_and(|value| value.is_finite() && value >= self.config.content_silence_lufs);
+        self.content_currently_audible =
+            period_lufs.is_some_and(|value| value.is_finite() && value >= CONTENT_SILENCE_LUFS);
         if !self.content_currently_audible {
             self.content_audible_frames = 0;
             self.content_silence_frames = self
                 .content_silence_frames
                 .saturating_add((samples.len() / (CHANNELS as usize)) as u64);
-            let expiry_frames =
-                (self.config.held_content_ttl_sec.max(0.0) * (SAMPLE_RATE as f32)) as u64;
-            if self.content_silence_frames >= expiry_frames {
+            if self.content_silence_frames >= HELD_CONTENT_TTL_FRAMES {
                 self.held_content = None;
             }
             return;
@@ -215,13 +184,12 @@ impl AssistantLoudness {
             return;
         }
         // Content loudness on the achieved-at-the-speaker scale: outputd observes
-        // content that is ALREADY post-Camilla. The HeldContent branch of `decide_gain`
+        // content that is ALREADY post-Camilla. The HeldContent branch of `target`
         // must subtract the same effective downstream, so that a stale Camilla gain
         // cannot inflate the held-content target.
         self.held_content = Some(HeldLoudnessReference {
             speaker_lufs: content_lufs + self.effective_downstream_db(&context),
             canonical_db: context.canonical_db,
-            calibration_offset_lu: 0.0,
         });
     }
 
@@ -232,11 +200,7 @@ impl AssistantLoudness {
         voice: String,
         tts_envelope_lufs: f32,
     ) {
-        let baseline_lufs = if self.content_is_qualified() {
-            self.observed_content_lufs()
-        } else {
-            None
-        };
+        let baseline_lufs = self.observed_content_lufs();
         self.pending_context = Some(AssistantContext {
             provider,
             model,
@@ -263,21 +227,8 @@ impl AssistantLoudness {
         }
     }
 
-    pub fn set_held_assistant(&mut self, reference: Option<HeldLoudnessReference>) {
-        self.held_assistant = reference.filter(|value| {
-            value.speaker_lufs.is_finite()
-                && value.canonical_db.is_finite()
-                && value.calibration_offset_lu.is_finite()
-                && value.calibration_offset_lu.abs() <= MAX_SAFE_ASSISTANT_CALIBRATION_LU
-        });
-    }
-
-    pub fn held_assistant(&self) -> Option<HeldLoudnessReference> {
-        self.held_assistant
-    }
-
-    pub fn held_content(&self) -> Option<HeldLoudnessReference> {
-        self.held_content
+    pub fn pending_context(&self) -> Option<&AssistantContext> {
+        self.pending_context.as_ref()
     }
 
     pub fn current_volume_context(&self) -> Option<VolumeContext> {
@@ -292,111 +243,63 @@ impl AssistantLoudness {
         self.pending_context = None;
     }
 
-    pub fn decide_gain(&mut self, profile: Option<AssistantProfile>) -> AssistantGainDecision {
-        let context = self.pending_context.clone();
-        let observed_baseline_lufs =
-            context
-                .as_ref()
-                .and_then(|ctx| ctx.baseline_lufs)
-                .or_else(|| {
-                    if self.content_is_qualified() {
-                        self.observed_content_lufs()
-                    } else {
-                        None
-                    }
-                });
-        let volume_context = context
+    /// What the next segment is matched to: the reference, then the baseline, the target
+    /// at the mixer and the target at the speaker.
+    fn target(
+        &self,
+        volume_context: Option<VolumeContext>,
+    ) -> (ReferenceKind, f32, f32, Option<f32>) {
+        let context = self.pending_context.as_ref();
+        let downstream_db =
+            volume_context.map_or(0.0, |context| self.effective_downstream_db(&context));
+        if let Some(baseline) = context
+            .and_then(|context| context.baseline_lufs)
+            .or_else(|| self.observed_content_lufs())
+        {
+            let target = baseline + ASSISTANT_OFFSET_LU;
+            let speaker = volume_context.map(|_| target + downstream_db);
+            return (ReferenceKind::LiveContent, baseline, target, speaker);
+        }
+        if let (Some(reference), Some(current)) = (self.held_content, volume_context) {
+            let speaker = reference.speaker_lufs
+                + (current.canonical_db - reference.canonical_db)
+                + ASSISTANT_OFFSET_LU;
+            let target = speaker - downstream_db;
+            let baseline = target - ASSISTANT_OFFSET_LU;
+            return (ReferenceKind::HeldContent, baseline, target, Some(speaker));
+        }
+        let envelope = volume_context
+            .map(|context| context.tts_envelope_lufs)
+            .or(context.map(|context| context.tts_envelope_lufs))
+            .unwrap_or(DEFAULT_TTS_ENVELOPE_LUFS);
+        let speaker = volume_context.map(|_| envelope);
+        let target = envelope - downstream_db;
+        (ReferenceKind::QuietRoom, envelope, target, speaker)
+    }
+
+    pub fn decide_gain(&mut self, profile: Option<&AssistantProfile>) -> AssistantGainDecision {
+        let volume_context = self
+            .pending_context
             .as_ref()
-            .and_then(|ctx| ctx.volume_context)
+            .and_then(|context| context.volume_context)
             .or(self.current_volume_context);
-        let (baseline_lufs, target_lufs, target_speaker_lufs, reference_kind, envelope_offset_lu) =
-            if let Some(baseline) = observed_baseline_lufs {
-                let target = baseline + self.config.assistant_offset_lu;
-                (
-                    baseline,
-                    target,
-                    volume_context.map(|ctx| target + self.effective_downstream_db(&ctx)),
-                    ReferenceKind::LiveContent,
-                    None,
-                )
-            } else if let (Some(reference), Some(current)) = (self.held_content, volume_context) {
-                let target_speaker = reference.speaker_lufs
-                    + (current.canonical_db - reference.canonical_db)
-                    + self.config.assistant_offset_lu;
-                let target = target_speaker - self.effective_downstream_db(&current);
-                (
-                    target - self.config.assistant_offset_lu,
-                    target,
-                    Some(target_speaker),
-                    ReferenceKind::HeldContent,
-                    None,
-                )
-            } else if let (Some(reference), Some(current)) = (self.held_assistant, volume_context) {
-                // Quiet-room speech follows one product curve at every knob position;
-                // the last achieved turn contributes only a bounded calibration
-                // correction.
-                let baseline = current.tts_envelope_lufs;
-                let offset = reference.calibration_offset_lu.clamp(
-                    -self.config.assistant_envelope_offset_limit_lu,
-                    self.config.assistant_envelope_offset_limit_lu,
-                );
-                let target_speaker = baseline + offset;
-                let target = target_speaker - self.effective_downstream_db(&current);
-                (
-                    baseline,
-                    target,
-                    Some(target_speaker),
-                    ReferenceKind::HeldAssistant,
-                    Some(offset),
-                )
-            } else {
-                let baseline = volume_context.map_or_else(
-                    || {
-                        context
-                            .as_ref()
-                            .map_or(self.config.default_tts_envelope_lufs, |ctx| {
-                                ctx.tts_envelope_lufs
-                            })
-                    },
-                    |current| current.tts_envelope_lufs,
-                );
-                let target_speaker = baseline;
-                let target = volume_context.map_or(target_speaker, |current| {
-                    target_speaker - self.effective_downstream_db(&current)
-                });
-                (
-                    baseline,
-                    target,
-                    volume_context.map(|_| target_speaker),
-                    ReferenceKind::FirstUseFallback,
-                    Some(0.0),
-                )
-            };
-        let confidence = profile.as_ref().map_or(0.0, |p| {
-            if assistant_profile_confidence_in_range(p.confidence) {
-                p.confidence
-            } else {
-                0.0
-            }
-        });
+        let (reference_kind, baseline_lufs, target_lufs, target_speaker_lufs) =
+            self.target(volume_context);
         let profile_source_lufs = profile
-            .as_ref()
-            .and_then(|p| p.source_lufs)
-            .filter(|v| assistant_profile_db_in_range(*v));
-        let source_lufs = profile_source_lufs.unwrap_or(self.config.fallback_source_lufs);
-        let profile_source_peak_dbfs = profile
-            .as_ref()
-            .and_then(|p| p.source_peak_dbfs)
-            .filter(|v| assistant_profile_db_in_range(*v));
-        let source_peak_dbfs =
-            profile_source_peak_dbfs.unwrap_or(self.config.fallback_source_peak_dbfs);
-        let requested_gain = target_lufs - source_lufs;
-        let peak_cap_gain = self.config.max_peak_dbfs - source_peak_dbfs;
-        let limited_gain = requested_gain.min(peak_cap_gain);
-        let final_gain = sanitize_tts_gain_db(limited_gain);
-        let clamp_reason = if final_gain != limited_gain {
+            .and_then(|profile| profile.source_lufs)
+            .filter(|value| assistant_profile_db_in_range(*value));
+        let source_lufs = profile_source_lufs.unwrap_or(FALLBACK_SOURCE_LUFS);
+        let source_peak_dbfs = profile
+            .and_then(|profile| profile.source_peak_dbfs)
+            .filter(|value| assistant_profile_db_in_range(*value))
+            .unwrap_or(FALLBACK_SOURCE_PEAK_DBFS);
+        let requested_gain_db = target_lufs - source_lufs;
+        let peak_cap_gain_db = MAX_PEAK_DBFS - source_peak_dbfs;
+        let limited_gain_db = requested_gain_db.min(peak_cap_gain_db);
+        let final_gain_db = sanitize_tts_gain_db(limited_gain_db);
+        let clamp_reason = if final_gain_db != limited_gain_db {
             "gain_floor"
-        } else if limited_gain != requested_gain {
+        } else if limited_gain_db != requested_gain_db {
             "peak_cap"
         } else if profile_source_lufs.is_none() {
             "fallback_profile"
@@ -404,73 +307,36 @@ impl AssistantLoudness {
             "target"
         };
         let decision = AssistantGainDecision {
-            provider: profile
-                .as_ref()
-                .map(|p| p.provider.clone())
-                .or_else(|| context.as_ref().map(|ctx| ctx.provider.clone())),
-            model: profile
-                .as_ref()
-                .map(|p| p.model.clone())
-                .or_else(|| context.as_ref().map(|ctx| ctx.model.clone())),
-            voice: profile
-                .as_ref()
-                .map(|p| p.voice.clone())
-                .or_else(|| context.as_ref().map(|ctx| ctx.voice.clone())),
             calibrated: profile_source_lufs.is_some(),
-            profile_confidence: confidence,
+            profile_confidence: profile
+                .map(|profile| profile.confidence)
+                .filter(|value| assistant_profile_confidence_in_range(*value))
+                .unwrap_or(0.0),
             baseline_lufs,
             target_lufs,
             source_lufs,
             source_peak_dbfs,
-            requested_gain_db: requested_gain,
-            peak_cap_gain_db: peak_cap_gain,
-            final_gain_db: final_gain,
+            requested_gain_db,
+            peak_cap_gain_db,
+            final_gain_db,
             clamp_reason,
             reference_kind,
             target_speaker_lufs,
-            envelope_offset_lu,
             volume_context,
         };
-        self.last_decision = Some(decision.clone());
+        self.last_decision = Some(decision);
         decision
     }
 
-    pub fn content_short_lufs(&self) -> Option<f32> {
-        self.content.short_lufs()
-    }
-
-    pub fn content_anchor_lufs(&self) -> Option<f32> {
-        self.content.anchor_lufs()
-    }
-
     /// `volume_context_rejected` is the daemon's count: the engine keeps none.
-    /// Decision-derived fields are `None` until the first decision.
     pub fn loudness_snapshot(&self, volume_context_rejected: u64) -> TtsLoudnessSnapshot {
-        let decision = self.last_decision.as_ref();
         TtsLoudnessSnapshot {
-            content_short_lufs: self.content.short_lufs().map(|v| v as f64),
-            content_anchor_lufs: self.content.anchor_lufs().map(|v| v as f64),
-            decision_seen: decision.is_some(),
-            calibrated: decision.is_some_and(|d| d.calibrated),
-            profile_confidence: decision.map_or(0.0, |d| d.profile_confidence as f64),
-            baseline_lufs: decision.map(|d| d.baseline_lufs as f64),
-            target_lufs: decision.map(|d| d.target_lufs as f64),
-            source_lufs: decision.map(|d| d.source_lufs as f64),
-            source_peak_dbfs: decision.map(|d| d.source_peak_dbfs as f64),
-            requested_gain_db: decision.map(|d| d.requested_gain_db as f64),
-            peak_cap_gain_db: decision.map(|d| d.peak_cap_gain_db as f64),
-            final_gain_db: decision.map(|d| d.final_gain_db as f64),
-            target_speaker_lufs: decision
-                .and_then(|d| d.target_speaker_lufs)
-                .map(|v| v as f64),
-            envelope_offset_lu: decision
-                .and_then(|d| d.envelope_offset_lu)
-                .map(|v| v as f64),
-            reference_kind: decision.map(|d| d.reference_kind.as_str()),
+            content_short_lufs: self.content.short_lufs(),
+            content_anchor_lufs: self.content.anchor_lufs(),
+            decision: self.last_decision,
             volume_context: self.current_volume_context,
             volume_context_rejected,
             held_content: self.held_content,
-            held_assistant: self.held_assistant,
         }
     }
 
@@ -489,45 +355,10 @@ impl AssistantLoudness {
             ReferenceKind::LiveContent | ReferenceKind::HeldContent => {
                 (current.canonical_db - initial.canonical_db) - downstream_delta
             }
-            ReferenceKind::HeldAssistant | ReferenceKind::FirstUseFallback => {
+            ReferenceKind::QuietRoom => {
                 (current.tts_envelope_lufs - initial.tts_envelope_lufs) - downstream_delta
             }
         }
-    }
-
-    /// Learn the no-music reference from completed assistant speech.
-    pub fn complete_assistant_segment_at(
-        &mut self,
-        decision: &AssistantGainDecision,
-        effective_gain_db: f32,
-        playout_context: VolumeContext,
-    ) -> Option<HeldLoudnessReference> {
-        if !matches!(
-            decision.reference_kind,
-            ReferenceKind::FirstUseFallback | ReferenceKind::HeldAssistant
-        ) {
-            return None;
-        }
-        if playout_context.muted || !effective_gain_db.is_finite() {
-            return None;
-        }
-        let speaker_lufs = decision.source_lufs
-            + effective_gain_db
-            + self.effective_downstream_db(&playout_context);
-        let deterministic_target = playout_context.tts_envelope_lufs;
-        let reference = HeldLoudnessReference {
-            speaker_lufs,
-            canonical_db: playout_context.canonical_db,
-            calibration_offset_lu: (speaker_lufs - deterministic_target).clamp(
-                -self.config.assistant_envelope_offset_limit_lu,
-                self.config.assistant_envelope_offset_limit_lu,
-            ),
-        };
-        if !reference.speaker_lufs.is_finite() {
-            return None;
-        }
-        self.held_assistant = Some(reference);
-        Some(reference)
     }
 
     fn observed_content_lufs(&self) -> Option<f32> {
@@ -537,7 +368,7 @@ impl AssistantLoudness {
         self.content
             .short_lufs()
             .or_else(|| self.content.anchor_lufs())
-            .filter(|v| v.is_finite() && *v >= self.config.content_silence_lufs)
+            .filter(|v| v.is_finite() && *v >= CONTENT_SILENCE_LUFS)
     }
 
     fn content_is_qualified(&self) -> bool {
@@ -574,99 +405,48 @@ pub fn apply_gain(sample: i32, gain_linear: f32) -> i32 {
 
 /// The assistant-loudness state both daemons surface under
 /// `tts.assistant_loudness` in STATUS, through [`render_assistant_loudness`].
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TtsLoudnessSnapshot {
-    pub content_short_lufs: Option<f64>,
-    pub content_anchor_lufs: Option<f64>,
-    pub decision_seen: bool,
-    pub calibrated: bool,
-    pub profile_confidence: f64,
-    pub baseline_lufs: Option<f64>,
-    pub target_lufs: Option<f64>,
-    pub source_lufs: Option<f64>,
-    pub source_peak_dbfs: Option<f64>,
-    pub requested_gain_db: Option<f64>,
-    pub peak_cap_gain_db: Option<f64>,
-    pub final_gain_db: Option<f64>,
-    pub target_speaker_lufs: Option<f64>,
-    pub envelope_offset_lu: Option<f64>,
-    pub reference_kind: Option<&'static str>,
+    pub content_short_lufs: Option<f32>,
+    pub content_anchor_lufs: Option<f32>,
+    pub decision: Option<AssistantGainDecision>,
     pub volume_context: Option<VolumeContext>,
     pub volume_context_rejected: u64,
     pub held_content: Option<HeldLoudnessReference>,
-    pub held_assistant: Option<HeldLoudnessReference>,
 }
 
-/// The assistant-loudness snapshot STATUS reads. The audio thread publishes once
-/// per period and only `try_lock`s; the state thread holds the lock for one copy.
-#[derive(Debug, Default)]
-pub struct LoudnessCell {
-    snapshot: Mutex<TtsLoudnessSnapshot>,
-    publish_skips: AtomicU64,
-}
-
-impl LoudnessCell {
-    pub fn publish(&self, snapshot: TtsLoudnessSnapshot) {
-        match self.snapshot.try_lock() {
-            Ok(mut slot) => *slot = snapshot,
-            Err(_) => {
-                self.publish_skips.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-    }
-
-    pub fn read(&self) -> TtsLoudnessSnapshot {
-        self.snapshot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    pub fn publish_skips(&self) -> u64 {
-        self.publish_skips.load(Ordering::Relaxed)
-    }
-}
-
+/// Every field of the decision is `null`, `false` or 0 until the first decision.
 pub fn render_assistant_loudness(snapshot: &TtsLoudnessSnapshot) -> Value {
-    let db = |value: Option<f64>| value.map(|value| round_to(value, 1));
-    let held = |reference: Option<HeldLoudnessReference>| {
-        reference.map(|reference| {
-            json!({
-                "speaker_lufs": round_to(reference.speaker_lufs.into(), 1),
-                "canonical_db": round_to(reference.canonical_db.into(), 1),
-                "calibration_offset_lu": round_to(reference.calibration_offset_lu.into(), 1),
-            })
-        })
-    };
-    let volume_context = snapshot.volume_context.map(|context| {
-        json!({
-            "canonical_db": round_to(context.canonical_db.into(), 1),
-            "downstream_db": round_to(context.downstream_db.into(), 1),
-            "tts_envelope_lufs": round_to(context.tts_envelope_lufs.into(), 1),
+    let db = |value: f32| round_to(value.into(), 1);
+    let decision = snapshot.decision.as_ref();
+    json!({
+        "content_short_lufs": snapshot.content_short_lufs.map(db),
+        "content_anchor_lufs": snapshot.content_anchor_lufs.map(db),
+        "decision_seen": decision.is_some(),
+        "calibrated": decision.is_some_and(|d| d.calibrated),
+        "profile_confidence":
+            round_to(decision.map_or(0.0, |d| d.profile_confidence.into()), 2),
+        "baseline_lufs": decision.map(|d| db(d.baseline_lufs)),
+        "target_lufs": decision.map(|d| db(d.target_lufs)),
+        "source_lufs": decision.map(|d| db(d.source_lufs)),
+        "source_peak_dbfs": decision.map(|d| db(d.source_peak_dbfs)),
+        "requested_gain_db": decision.map(|d| db(d.requested_gain_db)),
+        "peak_cap_gain_db": decision.map(|d| db(d.peak_cap_gain_db)),
+        "final_gain_db": decision.map(|d| db(d.final_gain_db)),
+        "target_speaker_lufs": decision.and_then(|d| d.target_speaker_lufs).map(db),
+        "reference_kind": decision.map(|d| d.reference_kind.as_str()),
+        "volume_context": snapshot.volume_context.map(|context| json!({
+            "canonical_db": db(context.canonical_db),
+            "downstream_db": db(context.downstream_db),
+            "tts_envelope_lufs": db(context.tts_envelope_lufs),
             "muted": context.muted,
             "stamp_boot_ns": context.stamp_boot_ns,
-        })
-    });
-    json!({
-        "content_short_lufs": db(snapshot.content_short_lufs),
-        "content_anchor_lufs": db(snapshot.content_anchor_lufs),
-        "decision_seen": snapshot.decision_seen,
-        "calibrated": snapshot.calibrated,
-        "profile_confidence": round_to(snapshot.profile_confidence, 2),
-        "baseline_lufs": db(snapshot.baseline_lufs),
-        "target_lufs": db(snapshot.target_lufs),
-        "source_lufs": db(snapshot.source_lufs),
-        "source_peak_dbfs": db(snapshot.source_peak_dbfs),
-        "requested_gain_db": db(snapshot.requested_gain_db),
-        "peak_cap_gain_db": db(snapshot.peak_cap_gain_db),
-        "final_gain_db": db(snapshot.final_gain_db),
-        "target_speaker_lufs": db(snapshot.target_speaker_lufs),
-        "envelope_offset_lu": db(snapshot.envelope_offset_lu),
-        "reference_kind": snapshot.reference_kind,
-        "volume_context": volume_context,
+        })),
         "volume_context_rejected": snapshot.volume_context_rejected,
-        "held_content": held(snapshot.held_content),
-        "held_assistant": held(snapshot.held_assistant),
+        "held_content": snapshot.held_content.map(|reference| json!({
+            "speaker_lufs": db(reference.speaker_lufs),
+            "canonical_db": db(reference.canonical_db),
+        })),
     })
 }
 
@@ -912,15 +692,6 @@ mod tests {
         samples
     }
 
-    fn complete_now(
-        loudness: &mut AssistantLoudness,
-        decision: &AssistantGainDecision,
-        effective_gain_db: f32,
-    ) -> Option<HeldLoudnessReference> {
-        let context = loudness.current_volume_context().expect("volume context");
-        loudness.complete_assistant_segment_at(decision, effective_gain_db, context)
-    }
-
     #[test]
     fn silence_has_no_loudness() {
         let mut meter = KWeightedWindow::new(SHORT_TERM_FRAMES);
@@ -953,195 +724,42 @@ mod tests {
         assert!((-13.0..-11.0).contains(&lufs), "lufs={lufs}");
     }
 
+    /// Speech, cues and chirps take the same path; `None` is no turn or no profile.
     #[test]
-    fn calibrated_profile_targets_first_use_envelope_exactly() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            assistant_offset_lu: 2.0,
-            max_peak_dbfs: -3.0,
-            ..AssistantLoudnessConfig::default()
-        });
-        loudness.prepare_context(
-            "openai".to_string(),
-            "gpt-realtime-2".to_string(),
-            "marin".to_string(),
-            -38.0,
-        );
-        let decision = loudness.decide_gain(Some(AssistantProfile {
-            provider: "openai".to_string(),
-            model: "gpt-realtime-2".to_string(),
-            voice: "marin".to_string(),
-            source_lufs: Some(-25.0),
-            source_peak_dbfs: Some(-8.0),
-            confidence: 1.0,
-        }));
-        assert_eq!(decision.target_lufs, -38.0);
-        assert_eq!(decision.requested_gain_db, -13.0);
-        assert_eq!(decision.final_gain_db, -13.0);
-        assert_eq!(decision.clamp_reason, "target");
+    fn a_quiet_room_decision_is_the_envelope_within_the_peak_cap_and_the_floor() {
+        for (envelope_lufs, source, requested_gain_db, final_gain_db, clamp_reason) in [
+            (None, None, -17.0, -17.0, "fallback_profile"),
+            (None, Some((-24.0, -8.0)), -17.0, -17.0, "target"),
+            (Some(-38.0), Some((-25.0, -8.0)), -13.0, -13.0, "target"),
+            (Some(-30.0), Some((-35.0, -2.0)), 5.0, -1.0, "peak_cap"),
+            (Some(-90.0), None, -66.0, MIN_TTS_GAIN_DB, "gain_floor"),
+        ] {
+            let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
+            if let Some(envelope_lufs) = envelope_lufs {
+                prepare(&mut loudness, envelope_lufs, None);
+            }
+            let source = source.map(|(lufs, peak)| profile(lufs, peak));
+            let decision = loudness.decide_gain(source.as_ref());
+            let target_lufs = envelope_lufs.unwrap_or(-41.0);
+            assert_eq!(decision.baseline_lufs, target_lufs);
+            assert_eq!(decision.target_lufs, target_lufs);
+            assert_eq!(decision.requested_gain_db, requested_gain_db);
+            assert_eq!(decision.final_gain_db, final_gain_db);
+            assert_eq!(decision.clamp_reason, clamp_reason);
+            assert_eq!(decision.calibrated, source.is_some());
+        }
     }
 
     #[test]
-    fn peak_cap_wins_over_loudness_target() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            assistant_offset_lu: 2.0,
-            max_peak_dbfs: -6.0,
-            ..AssistantLoudnessConfig::default()
-        });
-        loudness.prepare_context(
-            "gemini".to_string(),
-            "gemini-3.1".to_string(),
-            "Aoede".to_string(),
-            -30.0,
-        );
-        let decision = loudness.decide_gain(Some(AssistantProfile {
-            provider: "gemini".to_string(),
-            model: "gemini-3.1".to_string(),
-            voice: "Aoede".to_string(),
-            source_lufs: Some(-35.0),
-            source_peak_dbfs: Some(-2.0),
-            confidence: 1.0,
-        }));
-        assert_eq!(decision.peak_cap_gain_db, -4.0);
-        assert_eq!(decision.final_gain_db, -4.0);
-        assert_eq!(decision.clamp_reason, "peak_cap");
-    }
-
-    #[test]
-    fn gain_floor_wins_over_a_quieter_target() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            default_tts_envelope_lufs: -90.0,
-            ..AssistantLoudnessConfig::default()
-        });
-
-        let decision = loudness.decide_gain(None);
-
-        assert_eq!(decision.requested_gain_db, -66.0);
-        assert_eq!(decision.final_gain_db, MIN_TTS_GAIN_DB);
-        assert_eq!(decision.clamp_reason, "gain_floor");
-    }
-
-    #[test]
-    fn cue_without_context_uses_default_tts_envelope_not_fallback_gain() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            assistant_offset_lu: 1.5,
-            default_tts_envelope_lufs: -41.0,
-            max_peak_dbfs: -3.0,
-            ..AssistantLoudnessConfig::default()
-        });
-
-        let decision = loudness.decide_gain(Some(AssistantProfile {
-            provider: "openai".to_string(),
-            model: "gpt-4o-mini-tts".to_string(),
-            voice: "marin".to_string(),
-            source_lufs: Some(-24.0),
-            source_peak_dbfs: Some(-8.0),
-            confidence: 0.65,
-        }));
-
-        assert_eq!(decision.baseline_lufs, -41.0);
-        assert_eq!(decision.target_lufs, -41.0);
-        assert_eq!(decision.requested_gain_db, -17.0);
-        assert_eq!(decision.final_gain_db, -17.0);
-        assert_eq!(decision.clamp_reason, "target");
-    }
-
-    #[test]
-    fn cue_without_profile_uses_fallback_profile_not_fallback_gain() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            assistant_offset_lu: 1.5,
-            default_tts_envelope_lufs: -41.0,
-            fallback_source_lufs: -24.0,
-            fallback_source_peak_dbfs: -6.0,
-            ..AssistantLoudnessConfig::default()
-        });
-
-        let decision = loudness.decide_gain(None);
-
-        assert_eq!(decision.baseline_lufs, -41.0);
-        assert_eq!(decision.target_lufs, -41.0);
-        assert_eq!(decision.requested_gain_db, -17.0);
-        assert_eq!(decision.final_gain_db, -17.0);
-        assert_eq!(decision.clamp_reason, "fallback_profile");
-    }
-
-    #[test]
-    fn invalid_direct_profile_values_fall_back_before_gain_math() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            assistant_offset_lu: 1.5,
-            default_tts_envelope_lufs: -41.0,
-            fallback_source_lufs: -24.0,
-            fallback_source_peak_dbfs: -6.0,
-            max_peak_dbfs: -3.0,
-            ..AssistantLoudnessConfig::default()
-        });
-
-        let decision = loudness.decide_gain(Some(AssistantProfile {
-            provider: "openai".to_string(),
-            model: "gpt-realtime-2".to_string(),
-            voice: "marin".to_string(),
-            source_lufs: Some(-1000.0),
-            source_peak_dbfs: Some(-1000.0),
+    fn a_profile_with_impossible_values_counts_as_none() {
+        let impossible = AssistantProfile {
             confidence: 99.0,
-        }));
-
-        assert!(!decision.calibrated);
-        assert_eq!(decision.profile_confidence, 0.0);
-        assert_eq!(decision.source_lufs, -24.0);
-        assert_eq!(decision.source_peak_dbfs, -6.0);
-        assert_eq!(decision.requested_gain_db, -17.0);
+            ..profile(-1000.0, -1000.0)
+        };
+        let decide = |profile| AssistantLoudness::new(MixStage::PreDsp).decide_gain(profile);
+        let decision = decide(Some(&impossible));
+        assert_eq!(decision, decide(None));
         assert_eq!(decision.peak_cap_gain_db, 3.0);
-        assert_eq!(decision.final_gain_db, -17.0);
-        assert_eq!(decision.clamp_reason, "fallback_profile");
-    }
-
-    #[test]
-    fn chirp_with_profile_uses_target_loudness_not_fallback_gain() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            assistant_offset_lu: 1.5,
-            default_tts_envelope_lufs: -41.0,
-            max_peak_dbfs: -3.0,
-            ..AssistantLoudnessConfig::default()
-        });
-
-        let decision = loudness.decide_gain(Some(AssistantProfile {
-            provider: "jts".to_string(),
-            model: "synthetic-listening-chirp".to_string(),
-            voice: "wake_start".to_string(),
-            source_lufs: Some(-15.0),
-            source_peak_dbfs: Some(-14.9),
-            confidence: 1.0,
-        }));
-
-        assert_eq!(decision.provider, Some("jts".to_string()));
-        assert_eq!(
-            decision.model,
-            Some("synthetic-listening-chirp".to_string())
-        );
-        assert_eq!(decision.voice, Some("wake_start".to_string()));
-        assert_eq!(decision.baseline_lufs, -41.0);
-        assert_eq!(decision.target_lufs, -41.0);
-        assert_eq!(decision.requested_gain_db, -26.0);
-        assert_eq!(decision.final_gain_db, -26.0);
-        assert_eq!(decision.clamp_reason, "target");
-    }
-
-    #[test]
-    fn chirp_without_profile_uses_fallback_profile_not_fallback_gain() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            assistant_offset_lu: 1.5,
-            default_tts_envelope_lufs: -41.0,
-            fallback_source_lufs: -24.0,
-            fallback_source_peak_dbfs: -6.0,
-            ..AssistantLoudnessConfig::default()
-        });
-
-        let decision = loudness.decide_gain(None);
-
-        assert_eq!(decision.baseline_lufs, -41.0);
-        assert_eq!(decision.target_lufs, -41.0);
-        assert_eq!(decision.requested_gain_db, -17.0);
-        assert_eq!(decision.final_gain_db, -17.0);
-        assert_eq!(decision.clamp_reason, "fallback_profile");
     }
 
     #[test]
@@ -1169,6 +787,18 @@ mod tests {
         }
     }
 
+    fn prepare(
+        loudness: &mut AssistantLoudness,
+        tts_envelope_lufs: f32,
+        volume_context: Option<VolumeContext>,
+    ) {
+        if let Some(context) = volume_context {
+            loudness.update_volume_context(context);
+        }
+        let [provider, model, voice] = ["openai", "gpt-realtime-2", "marin"].map(String::from);
+        loudness.prepare_context(provider, model, voice, tts_envelope_lufs);
+    }
+
     fn volume_context(
         canonical_db: f32,
         downstream_db: f32,
@@ -1185,19 +815,13 @@ mod tests {
     }
 
     #[test]
-    fn first_use_fallback_compensates_downstream_at_the_speaker_boundary() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig::default());
+    fn the_quiet_room_target_compensates_downstream_at_the_speaker_boundary() {
+        let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
         let context = volume_context(-36.4, -36.4, -46.7, 1);
-        loudness.prepare_context_with_volume(
-            "openai".to_string(),
-            "gpt-realtime-2".to_string(),
-            "marin".to_string(),
-            -46.7,
-            Some(context),
-        );
-        let decision = loudness.decide_gain(Some(profile(-25.0, -30.0)));
+        prepare(&mut loudness, -41.0, Some(context));
+        let decision = loudness.decide_gain(Some(&profile(-25.0, -30.0)));
 
-        assert_eq!(decision.reference_kind, ReferenceKind::FirstUseFallback);
+        assert_eq!(decision.reference_kind, ReferenceKind::QuietRoom);
         assert!((decision.target_speaker_lufs.unwrap() - -46.7).abs() < 0.01);
         assert!((decision.target_lufs - -10.3).abs() < 0.01);
         let achieved = decision.source_lufs + decision.final_gain_db + context.downstream_db;
@@ -1205,177 +829,81 @@ mod tests {
     }
 
     #[test]
-    fn held_assistant_repeats_without_reapplying_offset_and_tracks_user_delta() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig::default());
-        loudness.set_held_assistant(Some(HeldLoudnessReference {
-            speaker_lufs: -39.0,
-            canonical_db: -30.0,
-            calibration_offset_lu: 0.5,
-        }));
-        loudness.prepare_context_with_volume(
-            "openai".to_string(),
-            "gpt-realtime-2".to_string(),
-            "marin".to_string(),
-            -41.0,
-            Some(volume_context(-24.0, 0.0, -39.0, 1)),
-        );
-        let decision = loudness.decide_gain(Some(profile(-24.0, -30.0)));
-
-        assert_eq!(decision.reference_kind, ReferenceKind::HeldAssistant);
-        assert_eq!(decision.target_speaker_lufs, Some(-38.5));
-        assert_eq!(decision.target_lufs, -38.5);
-    }
-
-    #[test]
     fn content_reference_requires_three_seconds_and_silence_cannot_overwrite_it() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig::default());
+        let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
         loudness.update_volume_context(volume_context(-20.0, -20.0, -38.0, 1));
         loudness.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) * 29 / 10));
-        assert_eq!(loudness.held_content(), None);
+        assert_eq!(loudness.held_content, None);
         loudness.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) / 10));
-        let held = loudness.held_content().expect("qualified music reference");
+        let held = loudness.held_content.expect("qualified music reference");
 
         let silence = vec![0i16; (SAMPLE_RATE as usize) * 12 * (CHANNELS as usize)];
         loudness.observe_content_period(&silence);
-        assert_eq!(loudness.held_content(), Some(held));
+        assert_eq!(loudness.held_content, Some(held));
     }
 
     #[test]
     fn held_content_expires_after_sustained_silence() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            held_content_ttl_sec: 1.0,
-            ..AssistantLoudnessConfig::default()
-        });
+        let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
         loudness.update_volume_context(volume_context(-20.0, -20.0, -38.0, 1));
         loudness.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) * 3));
-        assert!(loudness.held_content().is_some());
+        loudness.observe_content_period(&vec![0i16; SAMPLE_RATE as usize]);
 
-        loudness.observe_content_period(&vec![
-            0i16;
-            (SAMPLE_RATE as usize) * 2 * (CHANNELS as usize)
-        ]);
-        assert_eq!(loudness.held_content(), None);
-        loudness.prepare_context(
-            "openai".to_string(),
-            "gpt-realtime-2".to_string(),
-            "marin".to_string(),
-            -38.0,
-        );
-        let decision = loudness.decide_gain(Some(profile(-24.0, -12.0)));
-        assert_eq!(decision.reference_kind, ReferenceKind::FirstUseFallback);
+        loudness.content_silence_frames = HELD_CONTENT_TTL_FRAMES - 2;
+        loudness.observe_content_period(&[0i16; 2]);
+        assert!(loudness.held_content.is_some());
+        loudness.observe_content_period(&[0i16; 2]);
+        assert_eq!(loudness.held_content, None);
+        prepare(&mut loudness, -38.0, None);
+        let decision = loudness.decide_gain(Some(&profile(-24.0, -12.0)));
+        assert_eq!(decision.reference_kind, ReferenceKind::QuietRoom);
     }
 
     #[test]
     fn brief_sound_after_silence_does_not_qualify_as_music() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig::default());
+        let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
         loudness.update_volume_context(volume_context(-20.0, -20.0, -38.0, 1));
         loudness.observe_content_period(&vec![
             0i16;
             (SAMPLE_RATE as usize) * 3 * (CHANNELS as usize)
         ]);
         loudness.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) / 10));
-        assert_eq!(loudness.held_content(), None);
+        assert_eq!(loudness.held_content, None);
         loudness.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) * 29 / 10));
-        assert!(loudness.held_content().is_some());
+        assert!(loudness.held_content.is_some());
     }
 
+    /// Speech sits 1.5 LU above the program, or above the last program at the volume of
+    /// now, and nothing but the curve decides after that.
     #[test]
-    fn reference_priority_is_live_then_held_content_then_held_assistant() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            held_content_ttl_sec: 1.0,
-            ..AssistantLoudnessConfig::default()
-        });
-        loudness.set_held_assistant(Some(HeldLoudnessReference {
-            speaker_lufs: -39.5,
-            canonical_db: -30.0,
-            calibration_offset_lu: 0.0,
-        }));
+    fn reference_priority_is_live_then_held_content_then_the_quiet_room() {
+        let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
         loudness.update_volume_context(volume_context(-30.0, -30.0, -41.0, 1));
         loudness.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) * 3));
-        loudness.prepare_context(
-            "openai".to_string(),
-            "m".to_string(),
-            "v".to_string(),
-            -41.0,
-        );
-        assert_eq!(
-            loudness
-                .decide_gain(Some(profile(-24.0, -12.0)))
-                .reference_kind,
-            ReferenceKind::LiveContent
-        );
+        let program_lufs = loudness.content.short_lufs().unwrap();
+        let live = loudness.decide_gain(None);
+        assert_eq!(live.reference_kind, ReferenceKind::LiveContent);
+        assert_eq!(live.target_lufs, program_lufs + 1.5);
 
-        let short_silence = vec![0i16; (SAMPLE_RATE as usize) / 2 * (CHANNELS as usize)];
-        loudness.observe_content_period(&short_silence);
-        loudness.prepare_context(
-            "openai".to_string(),
-            "m".to_string(),
-            "v".to_string(),
-            -41.0,
-        );
-        assert_eq!(
-            loudness
-                .decide_gain(Some(profile(-24.0, -12.0)))
-                .reference_kind,
-            ReferenceKind::HeldContent
-        );
+        let half_second = vec![0i16; (SAMPLE_RATE as usize) / 2 * (CHANNELS as usize)];
+        loudness.observe_content_period(&half_second);
+        loudness.update_volume_context(volume_context(-24.0, -20.0, -38.0, 2));
+        let held = loudness.decide_gain(None);
+        assert_eq!(held.reference_kind, ReferenceKind::HeldContent);
+        let speaker_lufs = program_lufs - 30.0 + 6.0 + 1.5;
+        assert!((held.target_speaker_lufs.unwrap() - speaker_lufs).abs() < 0.001);
+        assert!((held.target_lufs - (speaker_lufs + 20.0)).abs() < 0.001);
 
-        loudness.observe_content_period(&vec![0i16; (SAMPLE_RATE as usize) * (CHANNELS as usize)]);
-        loudness.prepare_context(
-            "openai".to_string(),
-            "m".to_string(),
-            "v".to_string(),
-            -41.0,
-        );
-        assert_eq!(
-            loudness
-                .decide_gain(Some(profile(-24.0, -12.0)))
-                .reference_kind,
-            ReferenceKind::HeldAssistant
-        );
-    }
-
-    #[test]
-    fn learned_envelope_offset_is_clamped_and_reused_without_progressive_quieting() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            assistant_envelope_offset_limit_lu: 8.0,
-            ..AssistantLoudnessConfig::default()
-        });
-        loudness.prepare_context_with_volume(
-            "openai".to_string(),
-            "m".to_string(),
-            "v".to_string(),
-            -41.0,
-            Some(volume_context(-30.0, 0.0, -41.0, 1)),
-        );
-        let first = loudness.decide_gain(Some(profile(-25.0, -30.0)));
-        assert_eq!(first.envelope_offset_lu, Some(0.0));
-        assert_eq!(first.target_speaker_lufs, Some(-41.0));
-
-        let clamped = complete_now(&mut loudness, &first, first.final_gain_db - 20.0)
-            .expect("completed turn");
-        assert_eq!(clamped.calibration_offset_lu, -8.0);
-
-        loudness.prepare_context(
-            "openai".to_string(),
-            "m".to_string(),
-            "v".to_string(),
-            -41.0,
-        );
-        let second = loudness.decide_gain(Some(profile(-25.0, -30.0)));
-        assert_eq!(second.envelope_offset_lu, Some(-8.0));
-        assert_eq!(second.target_speaker_lufs, Some(-49.0));
-
-        for _ in 0..3 {
-            let reference = complete_now(&mut loudness, &second, second.final_gain_db)
-                .expect("completed replay");
-            assert_eq!(reference.calibration_offset_lu, -8.0);
-        }
+        loudness.content_silence_frames = HELD_CONTENT_TTL_FRAMES;
+        loudness.observe_content_period(&half_second);
+        let quiet = loudness.decide_gain(None);
+        assert_eq!(quiet.reference_kind, ReferenceKind::QuietRoom);
+        assert_eq!(quiet.target_speaker_lufs, Some(-38.0));
     }
 
     #[test]
     fn stale_volume_context_cannot_overwrite_newer_absolute_state() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig::default());
+        let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
         let newer = volume_context(-20.0, -20.0, -38.0, 20);
         let older = volume_context(-40.0, -40.0, -48.0, 10);
         assert!(loudness.update_volume_context(newer));
@@ -1384,63 +912,14 @@ mod tests {
     }
 
     #[test]
-    fn muted_completion_never_learns_an_assistant_reference() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig::default());
-        let mut muted = volume_context(-30.0, -30.0, -41.0, 1);
-        muted.muted = true;
-        loudness.prepare_context_with_volume(
-            "openai".to_string(),
-            "m".to_string(),
-            "v".to_string(),
-            -41.0,
-            Some(muted),
-        );
-        let decision = loudness.decide_gain(Some(profile(-25.0, -30.0)));
-        assert_eq!(
-            complete_now(&mut loudness, &decision, decision.final_gain_db),
-            None
-        );
-    }
-
-    #[test]
-    fn music_anchored_completion_does_not_poison_quiet_envelope_offset() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig::default());
-        loudness.set_held_assistant(Some(HeldLoudnessReference {
-            speaker_lufs: -39.5,
-            canonical_db: -30.0,
-            calibration_offset_lu: 0.0,
-        }));
-        loudness.update_volume_context(volume_context(-30.0, -30.0, -41.0, 1));
-        loudness.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) * 3));
-        loudness.prepare_context(
-            "openai".to_string(),
-            "m".to_string(),
-            "v".to_string(),
-            -41.0,
-        );
-        let decision = loudness.decide_gain(Some(profile(-25.0, -30.0)));
-        assert_eq!(decision.reference_kind, ReferenceKind::LiveContent);
-        assert_eq!(
-            complete_now(&mut loudness, &decision, decision.final_gain_db),
-            None
-        );
-        assert_eq!(
-            loudness.held_assistant().unwrap().calibration_offset_lu,
-            0.0
-        );
-    }
-
-    #[test]
     fn quiet_live_gain_delta_follows_the_same_silence_curve() {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig::default());
-        loudness.prepare_context_with_volume(
-            "openai".to_string(),
-            "gpt-realtime-2".to_string(),
-            "marin".to_string(),
+        let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
+        prepare(
+            &mut loudness,
             -41.0,
             Some(volume_context(-30.0, -30.0, -41.0, 1)),
         );
-        let decision = loudness.decide_gain(Some(profile(-24.0, -12.0)));
+        let decision = loudness.decide_gain(Some(&profile(-24.0, -12.0)));
         loudness.update_volume_context(volume_context(-24.0, -24.0, -39.44, 2));
         assert!((loudness.live_gain_delta_db(&decision) - -4.44).abs() < 0.01);
 
@@ -1448,64 +927,33 @@ mod tests {
         assert!((loudness.live_gain_delta_db(&decision) - -2.88).abs() < 0.01);
     }
 
-    impl AssistantLoudness {
-        fn prepare_context_with_volume(
-            &mut self,
-            provider: String,
-            model: String,
-            voice: String,
-            tts_envelope_lufs: f32,
-            volume_context: Option<VolumeContext>,
-        ) {
-            if let Some(context) = volume_context {
-                self.update_volume_context(context);
-            }
-            self.prepare_context(provider, model, voice, tts_envelope_lufs);
-        }
-    }
-
-    fn at_stage(mix_stage: MixStage) -> AssistantLoudness {
-        AssistantLoudness::new(AssistantLoudnessConfig {
-            mix_stage,
-            ..Default::default()
-        })
-    }
-
-    fn post_dsp() -> AssistantLoudness {
-        at_stage(MixStage::PostDsp)
-    }
-
     #[test]
-    fn post_dsp_decide_gain_zeroes_downstream_but_honors_canonical_envelope_muted() {
+    fn post_dsp_decide_gain_zeroes_downstream_but_honors_the_canonical_volume_and_envelope() {
         // A PRE-DSP engine would add |downstream| back and target -11 LUFS.
-        let mut loudness = post_dsp();
-        loudness.prepare_context_with_volume(
-            "openai".to_string(),
-            "m".to_string(),
-            "v".to_string(),
+        let mut loudness = AssistantLoudness::new(MixStage::PostDsp);
+        prepare(
+            &mut loudness,
             -41.0,
             Some(volume_context(-30.0, -30.0, -41.0, 1)),
         );
-        let decision = loudness.decide_gain(Some(profile(-25.0, -30.0)));
-        assert_eq!(decision.reference_kind, ReferenceKind::FirstUseFallback);
+        let decision = loudness.decide_gain(Some(&profile(-25.0, -30.0)));
+        assert_eq!(decision.reference_kind, ReferenceKind::QuietRoom);
         assert_eq!(decision.target_speaker_lufs, Some(-41.0));
         assert_eq!(decision.target_lufs, -41.0);
         assert_eq!(decision.requested_gain_db, -16.0);
 
-        loudness.prepare_context_with_volume(
-            "openai".to_string(),
-            "m".to_string(),
-            "v".to_string(),
+        prepare(
+            &mut loudness,
             -35.0,
             Some(volume_context(-30.0, -30.0, -35.0, 2)),
         );
-        let louder = loudness.decide_gain(Some(profile(-25.0, -30.0)));
+        let louder = loudness.decide_gain(Some(&profile(-25.0, -30.0)));
         assert_eq!(louder.target_lufs, -35.0);
 
         // Canonical user-delta still tracks through a held-content reference: the knob
         // at +6 dB raises the target +6 dB, and the downstream term is zeroed at BOTH
         // the store (observe) and the decide.
-        let mut held = post_dsp();
+        let mut held = AssistantLoudness::new(MixStage::PostDsp);
         held.update_volume_context(volume_context(-30.0, -30.0, -41.0, 1));
         held.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) * 3));
         // A brief silence ends "currently audible" without expiry, so the next decision
@@ -1514,8 +962,8 @@ mod tests {
             0i16;
             (SAMPLE_RATE as usize) / 2 * (CHANNELS as usize)
         ]);
-        held.prepare_context("o".to_string(), "m".to_string(), "v".to_string(), -41.0);
-        let at_low = held.decide_gain(Some(profile(-25.0, -30.0)));
+        prepare(&mut held, -41.0, None);
+        let at_low = held.decide_gain(Some(&profile(-25.0, -30.0)));
         assert_eq!(at_low.reference_kind, ReferenceKind::HeldContent);
 
         held.update_volume_context(volume_context(-24.0, -30.0, -41.0, 2));
@@ -1523,22 +971,14 @@ mod tests {
             0i16;
             (SAMPLE_RATE as usize) / 2 * (CHANNELS as usize)
         ]);
-        held.prepare_context("o".to_string(), "m".to_string(), "v".to_string(), -41.0);
-        let at_high = held.decide_gain(Some(profile(-25.0, -30.0)));
+        prepare(&mut held, -41.0, None);
+        let at_high = held.decide_gain(Some(&profile(-25.0, -30.0)));
         assert_eq!(at_high.reference_kind, ReferenceKind::HeldContent);
         assert!(
             (at_high.target_lufs - at_low.target_lufs - 6.0).abs() < 0.01,
             "canonical +6 must move the held-content target +6: {} vs {}",
             at_high.target_lufs,
             at_low.target_lufs,
-        );
-
-        let mut muted_ctx = volume_context(-30.0, -30.0, -41.0, 3);
-        muted_ctx.muted = true;
-        loudness.update_volume_context(muted_ctx);
-        assert_eq!(
-            complete_now(&mut loudness, &decision, decision.final_gain_db),
-            None
         );
     }
 
@@ -1547,16 +987,10 @@ mod tests {
         // Pre-DSP compensates for Camilla (+14 dB); post-DSP must not (-16 dB).
         let ctx = volume_context(-30.0, -30.0, -41.0, 1);
         let decide = |stage| {
-            let mut loudness = at_stage(stage);
-            loudness.prepare_context_with_volume(
-                "o".to_string(),
-                "m".to_string(),
-                "v".to_string(),
-                -41.0,
-                Some(ctx),
-            );
+            let mut loudness = AssistantLoudness::new(stage);
+            prepare(&mut loudness, -41.0, Some(ctx));
             loudness
-                .decide_gain(Some(profile(-25.0, -30.0)))
+                .decide_gain(Some(&profile(-25.0, -30.0)))
                 .final_gain_db
         };
         let pre = decide(MixStage::PreDsp);
@@ -1564,46 +998,6 @@ mod tests {
         assert_eq!(pre, 14.0);
         assert_eq!(post, -16.0);
         assert_ne!(pre, post);
-    }
-
-    #[test]
-    fn post_dsp_learns_and_reuses_clamped_envelope_offset_without_progressive_quieting() {
-        let mut loudness = post_dsp();
-        loudness.prepare_context_with_volume(
-            "o".to_string(),
-            "m".to_string(),
-            "v".to_string(),
-            -41.0,
-            Some(volume_context(-30.0, -30.0, -41.0, 1)),
-        );
-        let first = loudness.decide_gain(Some(profile(-25.0, -30.0)));
-        assert_eq!(first.reference_kind, ReferenceKind::FirstUseFallback);
-        assert_eq!(first.target_speaker_lufs, Some(-41.0));
-
-        // speaker = source(-25) + gain(-20) + downstream(0) = -45 LUFS vs envelope -41
-        // → offset -4, inside the ±8 clamp. A PRE-DSP engine would fold the -30
-        // downstream in and saturate the clamp at -8.
-        let learned = complete_now(&mut loudness, &first, -20.0).expect("completed turn");
-        assert!((learned.calibration_offset_lu - -4.0).abs() < 1e-4);
-
-        loudness.prepare_context_with_volume(
-            "o".to_string(),
-            "m".to_string(),
-            "v".to_string(),
-            -41.0,
-            Some(volume_context(-30.0, -30.0, -41.0, 2)),
-        );
-        let second = loudness.decide_gain(Some(profile(-25.0, -30.0)));
-        assert_eq!(second.reference_kind, ReferenceKind::HeldAssistant);
-        assert_eq!(second.envelope_offset_lu, Some(-4.0));
-        assert_eq!(second.target_speaker_lufs, Some(-45.0));
-        assert_eq!(second.target_lufs, -45.0);
-
-        for _ in 0..3 {
-            let replay = complete_now(&mut loudness, &second, second.final_gain_db)
-                .expect("completed replay");
-            assert!((replay.calibration_offset_lu - -4.0).abs() < 1e-4);
-        }
     }
 
     #[test]
@@ -1624,26 +1018,28 @@ mod tests {
         assert!((ramp.current_linear() - gain_db_to_linear(MIN_TTS_GAIN_DB)).abs() < 1e-9);
     }
 
-    /// The only pin on the keys inside `volume_context` and the held references:
-    /// both daemons' committed contracts see those as `null`.
+    /// The only pin on the keys inside `volume_context` and `held_content`: both
+    /// daemons' committed contracts see those as `null`.
     #[test]
     fn assistant_loudness_renders_every_key_at_its_decimals() {
         let rendered = render_assistant_loudness(&TtsLoudnessSnapshot {
             content_short_lufs: Some(-18.04),
             content_anchor_lufs: Some(-19.0),
-            decision_seen: true,
-            calibrated: true,
-            profile_confidence: 0.904,
-            baseline_lufs: Some(-41.0),
-            target_lufs: Some(-40.0),
-            source_lufs: Some(-25.0),
-            source_peak_dbfs: Some(-8.0),
-            requested_gain_db: Some(-15.0),
-            peak_cap_gain_db: Some(5.0),
-            final_gain_db: Some(-15.0),
-            target_speaker_lufs: Some(-40.0),
-            envelope_offset_lu: Some(0.5),
-            reference_kind: Some("held_assistant"),
+            decision: Some(AssistantGainDecision {
+                calibrated: true,
+                profile_confidence: 0.904,
+                baseline_lufs: -41.0,
+                target_lufs: -40.0,
+                source_lufs: -25.0,
+                source_peak_dbfs: -8.0,
+                requested_gain_db: -15.0,
+                peak_cap_gain_db: 5.0,
+                final_gain_db: -14.96,
+                clamp_reason: "target",
+                reference_kind: ReferenceKind::QuietRoom,
+                target_speaker_lufs: Some(-40.0),
+                volume_context: None,
+            }),
             volume_context: Some(VolumeContext {
                 canonical_db: -30.3,
                 downstream_db: -31.0,
@@ -1655,9 +1051,7 @@ mod tests {
             held_content: Some(HeldLoudnessReference {
                 speaker_lufs: -20.0,
                 canonical_db: -30.0,
-                calibration_offset_lu: 0.0,
             }),
-            held_assistant: None,
         });
         assert_eq!(
             rendered,
@@ -1675,8 +1069,7 @@ mod tests {
                 "peak_cap_gain_db": 5.0,
                 "final_gain_db": -15.0,
                 "target_speaker_lufs": -40.0,
-                "envelope_offset_lu": 0.5,
-                "reference_kind": "held_assistant",
+                "reference_kind": "quiet_room",
                 "volume_context": {
                     "canonical_db": -30.3,
                     "downstream_db": -31.0,
@@ -1688,24 +1081,16 @@ mod tests {
                 "held_content": {
                     "speaker_lufs": -20.0,
                     "canonical_db": -30.0,
-                    "calibration_offset_lu": 0.0,
                 },
-                "held_assistant": null,
             })
         );
     }
 
     #[test]
     fn assistant_loudness_renders_every_non_finite_number_as_null() {
-        let held = HeldLoudnessReference {
-            speaker_lufs: f32::NAN,
-            canonical_db: f32::INFINITY,
-            calibration_offset_lu: f32::NEG_INFINITY,
-        };
         let mut rendered = render_assistant_loudness(&TtsLoudnessSnapshot {
-            content_short_lufs: Some(f64::NAN),
-            content_anchor_lufs: Some(f64::INFINITY),
-            profile_confidence: f64::NEG_INFINITY,
+            content_short_lufs: Some(f32::NAN),
+            content_anchor_lufs: Some(f32::INFINITY),
             volume_context: Some(VolumeContext {
                 canonical_db: f32::NAN,
                 downstream_db: f32::INFINITY,
@@ -1713,15 +1098,16 @@ mod tests {
                 muted: false,
                 stamp_boot_ns: 7,
             }),
-            held_content: Some(held),
-            held_assistant: Some(held),
+            held_content: Some(HeldLoudnessReference {
+                speaker_lufs: f32::NAN,
+                canonical_db: f32::INFINITY,
+            }),
             ..TtsLoudnessSnapshot::default()
         });
-        let nulls = json!({
-            "speaker_lufs": null, "canonical_db": null, "calibration_offset_lu": null,
-        });
-        assert_eq!(rendered["held_content"].take(), nulls);
-        assert_eq!(rendered["held_assistant"].take(), nulls);
+        assert_eq!(
+            rendered["held_content"].take(),
+            json!({ "speaker_lufs": null, "canonical_db": null })
+        );
         assert_eq!(
             rendered["volume_context"].take(),
             json!({
@@ -1729,9 +1115,10 @@ mod tests {
                 "muted": false, "stamp_boot_ns": 7,
             })
         );
-        let mut absent = render_assistant_loudness(&TtsLoudnessSnapshot::default());
-        absent["profile_confidence"].take();
-        assert_eq!(rendered, absent);
+        assert_eq!(
+            rendered,
+            render_assistant_loudness(&TtsLoudnessSnapshot::default())
+        );
     }
 
     #[test]
@@ -1761,23 +1148,11 @@ mod tests {
     }
 
     fn representative_sequence_decisions() -> Vec<AssistantGainDecision> {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig::default());
+        let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
         let content = stereo_sine(0.08, (SAMPLE_RATE as usize) / 2);
         loudness.observe_content_period(&content);
-        loudness.prepare_context(
-            "openai".to_string(),
-            "gpt-realtime-2".to_string(),
-            "marin".to_string(),
-            -41.0,
-        );
-        let first = loudness.decide_gain(Some(AssistantProfile {
-            provider: "openai".to_string(),
-            model: "gpt-realtime-2".to_string(),
-            voice: "marin".to_string(),
-            source_lufs: Some(-25.0),
-            source_peak_dbfs: Some(-8.0),
-            confidence: 1.0,
-        }));
+        prepare(&mut loudness, -41.0, None);
+        let first = loudness.decide_gain(Some(&profile(-25.0, -8.0)));
         loudness.clear_context();
         loudness.observe_content_period(&vec![0i16; content.len()]);
         let second = loudness.decide_gain(None);

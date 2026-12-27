@@ -4,23 +4,25 @@
 
 """Pure ranking function for multi-device wake arbitration.
 
-Every peer runs ``rank()`` on the same reports and must pick the same winner,
-so it must stay pure, order-independent and free of I/O. Tiers filter in
-order: can serve, confidence band, primary flag, SNR band, RMS, lowest
-peer_id. When no peer can serve, one peer still wins and plays the failure
-cue. See ADR-0127.
+Every peer runs ``rank()`` on the reports that reached it, so it must stay
+pure, order-independent and free of I/O. The reports have one fixed order:
+the peer with the best report names itself, whatever it did not hear. When no
+peer can serve, one peer still wins and plays the failure cue. See ADR-0127
+and ADR-0531.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 
-# Scores within this distance are tied. 0.05 is wide enough to absorb the
-# per-frame jitter openWakeWord shows on the same audio.
-CONFIDENCE_TIE_EPS = 0.05
+# Scores in one step are tied. 0.05 is wide enough to absorb the per-frame
+# jitter openWakeWord shows on the same audio.
+CONFIDENCE_STEP = 0.05
 
 # 3 dB ≈ 2× power; below that, the SNR estimate's own noise dominates.
-SNR_TIE_EPS_DB = 3.0
+SNR_STEP_DB = 3.0
+
 
 @dataclass(frozen=True, slots=True)
 class WakeReport:
@@ -44,51 +46,22 @@ class WakeReport:
 def rank(reports: list[WakeReport]) -> str:
     """The winner's peer_id. Raises ValueError on empty input: the local peer
     always contributes its own report."""
-    if not reports:
-        raise ValueError("rank(): no reports to arbitrate")
-
-    # Tier 1. If none can serve, exactly one peer still wins, to play the failure
-    # cue.
-    pool = [r for r in reports if r.can_serve] or list(reports)
-
-    # Tier 2: confidence band.
-    top_score = max(r.score for r in pool)
-    pool = [r for r in pool if r.score >= top_score - CONFIDENCE_TIE_EPS]
-    if len(pool) == 1:
-        return pool[0].peer_id
-
-    # Tier 3: one primary in the band wins; several restrict the later tiers to
-    # themselves.
-    primaries = [r for r in pool if r.primary]
-    if len(primaries) == 1:
-        return primaries[0].peer_id
-    if len(primaries) > 1:
-        pool = primaries
-
-    # Tier 4: SNR band.
-    snrs = [_snr_or_neg_inf(r) for r in pool]
-    top_snr = max(snrs)
-    pool = [
-        r for r in pool
-        if _snr_or_neg_inf(r) >= top_snr - SNR_TIE_EPS_DB
-    ]
-    if len(pool) == 1:
-        return pool[0].peer_id
-
-    # Tier 5: RMS, exact.
-    rms = [_rms_or_neg_inf(r) for r in pool]
-    top_rms = max(rms)
-    pool = [r for r in pool if _rms_or_neg_inf(r) == top_rms]
-    if len(pool) == 1:
-        return pool[0].peer_id
-
-    # Tier 6: lexicographic.
-    return min(pool, key=lambda r: r.peer_id).peer_id
+    return min(reports, key=_order).peer_id
 
 
-def _snr_or_neg_inf(r: WakeReport) -> float:
-    return r.snr_db if r.snr_db is not None else float("-inf")
+def _order(r: WakeReport) -> tuple:
+    """The best report has the smallest key. Fixed steps, not a distance to the
+    best report: a distance makes the order depend on which reports arrived."""
+    return (
+        not r.can_serve,
+        -round(r.score / CONFIDENCE_STEP),
+        not r.primary,
+        # With ndigits, round() accepts an infinity.
+        -round(_or_neg_inf(r.snr_db) / SNR_STEP_DB, 0),
+        -_or_neg_inf(r.rms_dbfs),
+        r.peer_id,
+    )
 
 
-def _rms_or_neg_inf(r: WakeReport) -> float:
-    return r.rms_dbfs if r.rms_dbfs is not None else float("-inf")
+def _or_neg_inf(value: float | None) -> float:
+    return value if value is not None else -math.inf

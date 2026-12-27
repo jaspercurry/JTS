@@ -12,7 +12,7 @@ from itertools import count
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import Any, AsyncIterator, Mapping
+from typing import Any, AsyncIterator, Callable, Mapping
 
 from jasper.active_speaker.capture.door import IsolationHold
 from jasper.active_speaker.plan.spec import MeasureSpec
@@ -21,9 +21,13 @@ from jasper.active_speaker.capture.session import TuningSession
 from jasper.active_speaker.capture.seams import EngineSeams
 from jasper.active_speaker.run.capture_source import CaptureBeginDeferred
 from jasper.active_speaker.run.position_gate import PositionGate
-from jasper.active_speaker.run.runner import RunDoor
+from jasper.active_speaker.refusals import TakeVerdict
+from jasper.active_speaker.run.runner import Grade, RunDoor, RunSignals, run_plan
+from jasper.active_speaker.run.take_verdict import assess
 from jasper.active_speaker.capture.session_volume import SessionVolumeOpenResult, SessionVolumeRestoreResult
+from jasper.active_speaker.takes.manifest import RunManifest
 from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.stimulus.program import ExcitationProgram
 
 __all__ = [
     "AnsweredGate",
@@ -34,6 +38,8 @@ __all__ = [
     "FakeVolume",
     "PlayScript",
     "SeamFailure",
+    "graded",
+    "run_twin",
     "tuning_session",
     "twin_door",
 ]
@@ -240,6 +246,23 @@ def twin_door(fakes: FakeSeams, *, session_id: str = SESSION_ID, caps_dbfs: Mapp
     return RunDoor(_twin_hold(fakes), build, MicSensitivity(-12, 18, "1234"),
                    SimpleNamespace(model_key="minidsp_umik2"), 85.0,
                    {"woofer": 0.0, "tweeter": 0.0} if caps_dbfs is None else caps_dbfs, **kwargs)
+
+
+def graded(analyze: Callable[[Mapping[str, Any]], Any], assessor: Callable[..., TakeVerdict] = assess) -> Grade:
+    """A run's ``grade`` with no conductor: ``analyze`` reads a take's record, and ``assessor`` judges that."""
+    def grade(record: Mapping[str, Any], **level: Any) -> TakeVerdict:
+        analysis = analyze(record)
+        program = ExcitationProgram.from_dict(record["program"]) if record.get("program") else None
+        return assessor(analysis, phase=program.phase if program else "verify", program=program,
+                        spl=(record.get("capture_integrity") or {}).get("spl"), **level)
+    return grade
+
+
+async def run_twin(request: Any, *, grade: Grade, gate: PositionGate | None = None, signals: RunSignals | None = None,
+                   **run: Any) -> RunManifest:
+    """``run_plan`` that admits every take, at a gate that answers at once unless a test names its own."""
+    return await run_plan(request, grade=grade, gate=gate or AnsweredGate(), signals=signals or RunSignals(),
+                          admit=lambda _index, _attempt, _entry, ledger: ledger.admit(), **run)
 
 
 def retained_take_writer(store, capture_session_id, run_async):

@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import pytest
+
 from jasper.route import ring_assets
 from jasper.fanin.ring_header import MAX_RING_CHANNELS
 from jasper.fanin.coupling import DEFAULT_OUTPUTD_RING_SLOTS, RING_SLOT_FRAMES
@@ -21,65 +23,21 @@ def test_asset_path_constants_match_p1_ship_locations():
     )
 
 
-def test_all_present_when_every_asset_exists(tmp_path):
-    plugin_dir = tmp_path / "alsa-lib"
-    plugin_dir.mkdir()
-    (plugin_dir / ring_assets.RING_IOPLUG_SO).write_bytes(b"\x7fELF")
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text("pcm.jts_ring_capture {}\n")
-    shm = tmp_path / "jts-ring"
-    shm.mkdir()
+@pytest.mark.parametrize("absent", [(), ("so",), ("conf",), ("shm",), ("so", "conf", "shm")])
+def test_each_absent_asset_is_named_and_none_is_created(monkeypatch, tmp_path, absent):
+    conf, shm = tmp_path / "60-jts-ring.conf", tmp_path / "jts-ring"
+    monkeypatch.setattr(ring_assets, "RING_ALSA_PLUGIN_DIR", str(tmp_path))
+    monkeypatch.setattr(ring_assets, "RING_CONF_D", str(conf))
+    monkeypatch.setattr(ring_assets, "RING_SHM_DIR", str(shm))
+    paths = {"so": tmp_path / ring_assets.RING_IOPLUG_SO, "conf": conf, "shm": shm}
+    for name in set(paths) - set(absent):
+        paths[name].mkdir() if name == "shm" else paths[name].touch()
 
-    presence = ring_assets.ring_asset_presence(
-        plugin_dir=str(plugin_dir), conf_d=str(conf), shm_dir=str(shm)
-    )
-    assert presence.all_present is True
-    assert presence.missing() == ()
+    missing = ring_assets.missing_ring_assets()
 
-
-def test_missing_lists_each_absent_asset(tmp_path):
-    # Nothing created -> all three missing, each named.
-    presence = ring_assets.ring_asset_presence(
-        plugin_dir=str(tmp_path / "nope"),
-        conf_d=str(tmp_path / "nope.conf"),
-        shm_dir=str(tmp_path / "noshm"),
-    )
-    assert presence.all_present is False
-    missing = presence.missing()
-    assert len(missing) == 3
-    assert any("ioplug .so absent" in m for m in missing)
-    assert any("conf.d absent" in m for m in missing)
-    assert any("jts-ring" in m and "absent" in m for m in missing)
-
-
-def test_partial_presence_reports_only_the_missing(tmp_path):
-    plugin_dir = tmp_path / "alsa-lib"
-    plugin_dir.mkdir()
-    (plugin_dir / ring_assets.RING_IOPLUG_SO).write_bytes(b"\x7fELF")
-    # conf.d + shm dir absent.
-    presence = ring_assets.ring_asset_presence(
-        plugin_dir=str(plugin_dir),
-        conf_d=str(tmp_path / "absent.conf"),
-        shm_dir=str(tmp_path / "absent-shm"),
-    )
-    assert presence.so_present is True
-    assert presence.conf_present is False
-    assert presence.shm_dir_present is False
-    assert presence.all_present is False
-    assert len(presence.missing()) == 2
-
-
-def test_presence_leaves_no_residue(tmp_path):
-    # A stat-only probe must not create the ring file / conf / dir it checks for.
-    conf = tmp_path / "60-jts-ring.conf"
-    shm = tmp_path / "jts-ring"
-    ring_assets.ring_asset_presence(
-        plugin_dir=str(tmp_path / "alsa-lib"),
-        conf_d=str(conf),
-        shm_dir=str(shm),
-    )
-    assert not conf.exists()
-    assert not shm.exists()
+    assert len(missing) == len(absent)
+    assert all(str(paths[name]) in line for name, line in zip(absent, missing))
+    assert {name for name, path in paths.items() if not path.exists()} == set(absent)
 
 
 def test_python_ring_constants_match_the_generated_abi():

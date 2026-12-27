@@ -17,7 +17,7 @@ STASH_FILE="${JASPER_WIFI_STASH_FILE:-/var/lib/jasper-secrets/wifi_guardian.env}
 NMCLI="${JASPER_NMCLI:-nmcli}"
 JOURNALCTL="${JASPER_JOURNALCTL:-journalctl}"
 GUARDIAN="${JASPER_WIFI_GUARDIAN:-/usr/local/sbin/jasper-wifi-guardian}"
-IFACE="${JASPER_WIFI_SCAN_REPAIR_IFACE:-wlan0}"
+IFACE=wlan0
 PYTHON="${JASPER_WIFI_SCAN_REPAIR_PYTHON:-/opt/jasper/.venv/bin/python}"
 INSTALL_MARKER="${JASPER_INSTALL_IN_PROGRESS_MARKER:-/run/jasper-install/in_progress}"
 REASON="manual"
@@ -99,7 +99,7 @@ run_scan_repair() {
     fi
     # No fallback to the system python: only the venv can import the module.
     if [[ -x "$PYTHON" ]]; then
-        if "$PYTHON" -m jasper.net.wifi_scan_repair --iface "$IFACE" --json; then
+        if "$PYTHON" -m jasper.net.wifi_scan_repair --json; then
             emit scan_repair_ok "iface=$IFACE"
         else
             rc=$?

@@ -13,6 +13,9 @@ from typing import Any, Callable
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass.fit import bass_enclosures
+from jasper.active_speaker.drivers.corner_evidence import (
+    NoCornerTake, RoundTuneUnreadable, corner_evidence, round_preset,
+)
 from jasper.active_speaker.takes.round_inputs import (
     PACKET_FILENAME, ROUND_INPUT_ERRORS, RoundInputs, banked_packet, read_banked_round,
     read_run_manifest, round_inputs, with_records,
@@ -26,7 +29,6 @@ from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED, REASON_UNREADABLE
 from jasper.platform.atomic_io import read_json_mapping
 
-from . import tune_fit
 from ._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answered, envelope, failed, help_from_rows, round_ref
 
 VERB = "facts"
@@ -42,7 +44,7 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
     parser.add_argument("--stage", choices=STAGES, help="a stage the round holds; default: the round's own")
     parser.add_argument("--detail", action="store_true", help="add the stage's slice of the stored packet")
     parser.set_defaults(command=VERB)
-    help_from_rows(parser, view_rows(VERB, TUNE), codes=(EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE), tune=True)
+    help_from_rows(parser, view_rows(VERB, TUNE), codes=(EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE))
     parser.epilog += "\n\nscope: these facts come from a timing or level-probe capture that no view reads."
 
 
@@ -57,14 +59,14 @@ def _corner(inputs: RoundInputs, manifest: Mapping[str, Any], draft: Mapping[str
     """Whether ``fit topology`` prices a corner on this round (its own test), and the crossover the round was
     measured with, when its draft compiles one."""
     try:
-        return True, tune_fit.corner_evidence(with_records(inputs.session_dir, manifest), draft, None)[3]._asdict()
-    except tune_fit.RoundTuneUnreadable:
+        return True, corner_evidence(with_records(inputs.session_dir, manifest), draft, None)[3]._asdict()
+    except RoundTuneUnreadable:
         return False, None
-    except (tune_fit.NoCornerTake, RoundSetRefused):
+    except (NoCornerTake, RoundSetRefused):
         pass
     try:
-        return False, tune_fit.round_preset(draft)[1]._asdict()
-    except tune_fit.RoundTuneUnreadable:
+        return False, round_preset(draft)[1]._asdict()
+    except RoundTuneUnreadable:
         return False, None
 
 
@@ -95,8 +97,7 @@ def run(args: argparse.Namespace) -> int:
         priced, measured_at = (_corner(inputs, manifest, draft or {}) if args.stage in (None, PURPOSE_SPEAKER)
                                and PURPOSE_SPEAKER in held_stages(packet) else (False, None))
         facts = round_facts(packet, banked_at=banked_at, stage=args.stage, detail=args.detail, unviewed=unviewed,
-                            fit_stages=tuple(stage for stage in tune_fit.STAGES if priced or stage != "topology"),
-                            enclosures=bass_enclosures(draft or {}), measured_at=measured_at)
+                            priced=priced, enclosures=bass_enclosures(draft or {}), measured_at=measured_at)
     except StageNotHeld as exc:
         round_id = str(packet.get("round_id"))
         calls: list[NextCall] = [((TUNE, VERB, "--round", round_id, "--stage", stage), f"the round's {stage} facts")

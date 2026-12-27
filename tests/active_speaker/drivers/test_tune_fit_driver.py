@@ -100,7 +100,7 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
         groups.append({**manifest_set(rows[-1:], set_id="trial-set"), "base": False})
         groups[-1]["capture_basis"].update(role="woofer", candidate_id="trial-candidate")
     write_manifest(root, groups=groups)
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping, design_draft_path=root / "design-draft.json").path
     bank = tmp_path / "candidates"
     base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=bank)
@@ -273,7 +273,7 @@ def test_facts_names_the_driver_fit_first_for_a_speaker_round_that_kept_a_driver
     packet = json.loads((round_dir / PACKET_FILENAME).read_text())
     for series in packet["series"]:
         series["selected"] = False
-    unkept = round_facts(packet, banked_at=None, stage="speaker", fit_stages=("driver",))
+    unkept = round_facts(packet, banked_at=None, stage="speaker")
     calls = [shlex.split(row["call"])[2:4] for row in (*unkept["missing"], *unkept["next"])]
     assert ["plan", "--program"] in calls and ["fit", "driver"] not in calls
 

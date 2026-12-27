@@ -217,7 +217,7 @@ export function haBody(ha) {
   const out = [defList([["Status", statusNode], ["URL", url], ["Version", version]])];
   if (detail) out.push(h("p.info-card__note", null, detail));
   out.push(h("p.info-card__note", null,
-    "Configure at ", h("a.link", { href: "/assistant/ha/" }, "/assistant/ha/"), "."));
+    "Configure at ", h("a", { href: "/assistant/ha/" }, "/assistant/ha/"), "."));
   return out;
 }
 
@@ -277,7 +277,7 @@ export function servicesTable(m, services) {
     wrap.append(h("p.info-card__hint", null,
       "Memory unavailable: the running kernel was booted with " +
       "cgroup_disable=memory (Pi 5 default), so per-service memory reads " +
-      "are off. install.sh has added cgroup_enable=memory; reboot to apply."));
+      "are off. The installer has added cgroup_enable=memory; restart the speaker to apply it."));
   }
   if (!services.length) {
     wrap.append(h("p.info-card__note", null,

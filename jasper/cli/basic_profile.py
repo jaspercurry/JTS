@@ -16,7 +16,7 @@ from typing import Any
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.tuning_calls import tune_call
-from jasper.active_speaker.run.wizard_client import WizardClient, connection_args
+from jasper.active_speaker.run.wizard_client import REASON_ANSWER_LOST, WizardClient, connection_args
 from jasper.platform.json_fields import as_float
 
 from ._refusal import EXIT_UNREADABLE, answer, failed
@@ -24,9 +24,6 @@ from ._refusal import EXIT_UNREADABLE, answer, failed
 #: The EXTERNAL path, on jasper-web. The ``/sound/speaker/crossover/`` pages are a DIFFERENT
 #: daemon (jasper-correction-web, :8770).
 REVIEW_PATH = "/sound/speaker/active-speaker/baseline-profile"
-
-#: No answer to read. The same slug ``jts-tune`` publishes for the same condition.
-ANSWER_LOST = "answer_lost"
 
 
 def _trims(corrections: Any) -> dict[str, dict[str, Any]]:
@@ -84,7 +81,7 @@ def _cmd_review(args: argparse.Namespace) -> int:
     status, profile = wizard.get_json(REVIEW_PATH)
     if status != 200 or not isinstance(profile, dict):
         lost = f"{f'HTTP {status}' if status else 'no response'}: {str(profile).strip()[:200]}"
-        return failed(EXIT_UNREADABLE, ANSWER_LOST, {"path": REVIEW_PATH, "detail": lost})
+        return failed(EXIT_UNREADABLE, REASON_ANSWER_LOST, {"path": REVIEW_PATH, "detail": lost})
     return answer("setup profile", schema=ANSWER_SCHEMAS["setup profile"], subject={}, parameters={}, line="",
                   **_summary(profile), issues=_issues(profile),
                   next=[{"call": tune_call("status", installed=True),

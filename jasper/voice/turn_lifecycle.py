@@ -161,7 +161,6 @@ class TurnLifecycle:
         self,
         *,
         pre_roll: bool = True,
-        text_context: str | None = None,
         anchor_at: float = 0.0,
         listening_feedback: bool = False,
     ) -> None:
@@ -205,11 +204,6 @@ class TurnLifecycle:
                 acquiring.exception()
         self._check_admission(input_epoch)
         assert self.turn is not None
-
-        if text_context:
-            await self.turn.send_text_context(text_context)
-            if self.turn.turn_lost():
-                raise RuntimeError("live turn lost while sending text context")
 
         # Output preparation overlaps pending release/connect; timings are not additive.
         logger.info(

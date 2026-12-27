@@ -20,40 +20,12 @@ install_avahi_jasper_control() {
     # group jasper. An avahi upgrade can reset the directory to root:root 0755, and the
     # next deploy repairs it.
     install -d -m 2775 -g jasper /etc/avahi/services
-    # _jasper-control._tcp must always be advertised: /rooms and the doctor need it. A
-    # failed render falls back to the static file below.
-    local rendered=0
-    if [[ -x "${INSTALL_DIR}/.venv/bin/python" ]] \
-       && "${INSTALL_DIR}/.venv/bin/python" - <<'PY'
-import sys
-
+    # Avahi sees the new file through inotify. A failed render writes nothing, so the
+    # advert of the previous install stays.
+    "${INSTALL_DIR}/.venv/bin/python" -c 'import sys
 from jasper.identity.control_advert import render_control_advert
-
-# name=None -> read the current /speaker name (env-first then
-# /var/lib/jasper/speaker_name.env), empty -> hostname default, so the
-# TXT is never empty. render_control_advert only atomic-writes the file;
-# Avahi picks up the change on its own via inotify.
-sys.exit(0 if render_control_advert() else 1)
-PY
-    then
-        rendered=1
-        echo "  Advertised _jasper-control._tcp via avahi (port 8780, name= TXT)"
-    fi
-
-    if [[ "${rendered}" != "1" ]]; then
-        # No venv yet, or the render failed. The static file has no name TXT until the next
-        # good render.
-        echo "  WARNING: control-advert render unavailable; installing static jasper-control.service (no name= TXT)"
-        install -m 0644 \
-            "${REPO_DIR}/deploy/avahi/jasper-control.service" \
-            /etc/avahi/services/jasper-control.service
-        # Avahi also sees new files through inotify, but a reload is more certain on a first
-        # install. The daemon may not run yet on a fresh image.
-        systemctl reload avahi-daemon 2>/dev/null \
-            || systemctl restart avahi-daemon 2>/dev/null \
-            || true
-        echo "  Advertised _jasper-control._tcp via avahi (port 8780)"
-    fi
+sys.exit(not render_control_advert())' \
+        || echo "  WARNING: could not render the _jasper-control._tcp advert; /speaker/ or the next deploy tries again"
 }
 
 ensure_peer_id() {

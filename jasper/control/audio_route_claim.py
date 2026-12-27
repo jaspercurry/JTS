@@ -140,7 +140,6 @@ def read_route_claim() -> dict[str, Any]:
             "source_id": profile.source_id,
             "fixed_sample_rate": profile.fixed_sample_rate,
             "low_latency_claim": profile.low_latency_claim,
-            "route_config_hash": plan.route_config_hash,
             "transport": transport,
         }
     except MONITOR_ERRORS:
@@ -151,6 +150,5 @@ def read_route_claim() -> dict[str, Any]:
             "source_id": None,
             "fixed_sample_rate": None,
             "low_latency_claim": False,
-            "route_config_hash": None,
             "transport": _empty_transport(),
         }

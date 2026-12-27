@@ -63,9 +63,6 @@ from .sound_profile_apply import _sound_state_write_lock
 logger = logging.getLogger(__name__)
 
 
-I2S_HAT_RECONCILE_UNIT = "jasper-audio-hardware-reconcile.service"
-
-
 class OutputTopologyCapabilityBlocked(ValueError):
     """A posted layout needs hardware this DAC does not have. A ValueError so the POST
     dispatcher answers 400 ``{"error": ...}``, which the page renders as a layout
@@ -119,11 +116,10 @@ def _i2s_hat_payload(
         except (OSError, ValueError):
             collision = None
         if collision is not None:
-            remedy = "deploy or reboot" if detected is not None else "save again"
             warnings = [
-                f"A hand-written dtoverlay={overlay} line blocks the "
-                f"{collision.managed_overlay} boot line. "
-                f"Remove the hand-written line from config.txt, then {remedy}."
+                f"A line for another sound card ({overlay}) was added by hand to "
+                "the speaker's boot settings, and it blocks this HAT. Remove that "
+                "line from a computer. Then restart the speaker."
                 for overlay in collision.colliding_overlays
             ]
     return {
@@ -151,7 +147,7 @@ def _save_i2s_hat_payload(
         write_i2s_hat_intent(profile_id)
         try:
             result = restart_broker.manage_units(
-                I2S_HAT_RECONCILE_UNIT,
+                RECONCILE_UNIT,
                 verb="start",
                 reason="sound i2s hat setting",
                 no_block=False,

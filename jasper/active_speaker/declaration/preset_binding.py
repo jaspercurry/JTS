@@ -9,7 +9,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from jasper.active_speaker.declaration.crossover_preview import CROSSOVER_PREVIEW_KIND
 from jasper.active_speaker.declaration.driver_protection import declared_protection_highpass_floor_hz
 from jasper.active_speaker.declaration.preset import (
     ActiveChannelMap, ActiveSpeakerConfigError, ActiveSpeakerPreset, CrossoverRegion, DriverSpec, LocalSubwoofer,
@@ -31,17 +30,7 @@ def _safe_stem(value: str) -> str:
     return token[:80] or "active_speaker"
 
 
-def _role_pair_key(raw: Any) -> tuple[str, str] | None:
-    if not isinstance(raw, list) or len(raw) != 2:
-        return None
-    lower, upper = raw
-    if not isinstance(lower, str) or not isinstance(upper, str):
-        return None
-    return lower, upper
-
-
-def _driver_spec_from_preview(role: str, raw: Any) -> DriverSpec:
-    driver = raw if isinstance(raw, dict) else {}
+def _driver_spec_from_preview(role: str, driver: dict[str, Any]) -> DriverSpec:
     model = str(driver.get("model") or role).strip() or role
     manufacturer = str(driver.get("manufacturer") or "Operator research").strip()
     try:
@@ -152,11 +141,7 @@ def compile_preset_from_crossover_preview(
 
     issues: list[dict[str, str]] = []
 
-    preview_ready = (
-        preview.get("kind") == CROSSOVER_PREVIEW_KIND
-        and preview.get("status") == "ready"
-    )
-    if not preview_ready:
+    if preview.get("status") != "ready":
         # The two sides of a pair name the same crossover.
         reasons = dict.fromkeys(entry["message"] for group in preview.get("groups", [])
                                 for crossover in group["crossovers"] for entry in crossover["issues"]
@@ -168,9 +153,7 @@ def compile_preset_from_crossover_preview(
         ))
         return None, issues
 
-    source = preview.get("source") if isinstance(preview.get("source"), dict) else {}
-    topology_matches = source.get("topology_id") == topology.topology_id  # type: ignore[union-attr]
-    if not topology_matches:
+    if preview["source"]["topology_id"] != topology.topology_id:
         issues.append(_issue(
             "blocker",
             "crossover_preview_topology_mismatch",
@@ -178,14 +161,9 @@ def compile_preset_from_crossover_preview(
         ))
         return None, issues
 
-    preview_groups = [
-        group for group in preview.get("groups", []) if isinstance(group, dict)
-    ]
-    active_modes = {
-        str(group.get("mode"))
-        for group in preview_groups
-        if ADJACENT_PAIRS_BY_MAIN_MODE.get(str(group.get("mode")))
-    }
+    # "left" before "right".
+    preview_groups = sorted(preview["groups"], key=lambda group: group["kind"])
+    active_modes = {group["mode"] for group in preview_groups if ADJACENT_PAIRS_BY_MAIN_MODE[group["mode"]]}
     if len(active_modes) != 1:
         issues.append(_issue(
             "blocker",
@@ -196,10 +174,10 @@ def compile_preset_from_crossover_preview(
     mode = next(iter(active_modes))
     way_count = WAY_COUNT_BY_MAIN_MODE[mode]
 
-    kinds = {str(group.get("kind")) for group in preview_groups}
-    if kinds == {"mono"} and len(preview_groups) == 1:
+    kinds = [group["kind"] for group in preview_groups]
+    if kinds == ["mono"]:
         layout = "mono"
-    elif kinds == {"left", "right"} and len(preview_groups) == 2:
+    elif kinds == ["left", "right"]:
         layout = "stereo"
     else:
         issues.append(_issue(
@@ -216,17 +194,14 @@ def compile_preset_from_crossover_preview(
         if group.mode == mode and group.kind in {"mono", "left", "right"}
     }
     outputs: list[OutputChannel] = []
-    for preview_group in sorted(
-        preview_groups,
-        key=lambda item: {"mono": 0, "left": 0, "right": 1}.get(str(item.get("kind")), 9),
-    ):
-        group_id = str(preview_group.get("group_id") or "")
+    for preview_group in preview_groups:
+        group_id = preview_group["group_id"]
         group = topology_groups.get(group_id)
         if group is None:
             issues.append(_issue(
                 "blocker",
                 "crossover_preview_group_missing",
-                f"preview group {group_id or '<unknown>'} is not in saved topology",
+                f"preview group {group_id} is not in saved topology",
             ))
             continue
         for channel in group.channels:
@@ -239,50 +214,14 @@ def compile_preset_from_crossover_preview(
                 continue
             outputs.append(_output_channel(group.kind, channel, channel.physical_output_index))
 
-    crossover_values: dict[tuple[str, str], dict[str, Any]] = {}
-    for preview_group in preview_groups:
-        for crossover in preview_group.get("crossovers", []):
-            if not isinstance(crossover, dict):
-                continue
-            key = _role_pair_key(crossover.get("between_roles"))
-            if key is None:
-                continue
-            frequency = crossover.get("proposed_frequency_hz")
-            current = {
-                "frequency_hz": frequency,
-                "filter_type": crossover.get("filter_type"),
-                "slope_db_per_octave": crossover.get("slope_db_per_octave"),
-                # A per-side mismatch in these trips the stereo-consistency blocker below, as a frequency or slope
-                # mismatch does.
-                "lower_polarity": crossover.get("lower_polarity"),
-                "upper_polarity": crossover.get("upper_polarity"),
-                "delay_ms": crossover.get("delay_ms"),
-                "delay_target_role": crossover.get("delay_target_role"),
-            }
-            previous = crossover_values.setdefault(key, current)
-            if previous != current:
-                issues.append(_issue(
-                    "blocker",
-                    "crossover_preview_stereo_values_differ",
-                    f"preview crossover values differ for {key[0]}/{key[1]}",
-                ))
-
     regions: list[CrossoverRegion] = []
-    for lower_role, upper_role in ADJACENT_PAIRS_BY_MAIN_MODE[mode]:
-        value = crossover_values.get((lower_role, upper_role))
-        if value is None:
-            issues.append(_issue(
-                "blocker",
-                "crossover_preview_pair_missing",
-                f"preview is missing {lower_role}/{upper_role} crossover",
-            ))
-            continue
-        try:
-            frequency = float(value.get("frequency_hz"))  # type: ignore[arg-type]
-        except (TypeError, ValueError):
-            frequency = 0.0
-        filter_type = _normalise_filter_type(value.get("filter_type"))
-        order = _slope_to_lr_order(value.get("slope_db_per_octave"))
+    # Both sides of a pair name the same crossover.
+    for crossover in preview_groups[0]["crossovers"]:
+        lower_role, upper_role = crossover["between_roles"]
+        # Zero is a declared corner below 0.005 Hz: the preview rounds it.
+        frequency = crossover["proposed_frequency_hz"]
+        filter_type = _normalise_filter_type(crossover["filter_type"])
+        order = _slope_to_lr_order(crossover["slope_db_per_octave"])
         if frequency <= 0 or filter_type is None or order is None:
             # The vocabulary is READ, not spelled, so this message names the sets the entry gate offers.
             issues.append(_issue(
@@ -305,10 +244,10 @@ def compile_preset_from_crossover_preview(
             fc_hz=frequency,
             target_type=filter_type,
             order=order,
-            lower_polarity=value.get("lower_polarity") or "non-inverted",
-            upper_polarity=value.get("upper_polarity") or "non-inverted",
-            delay_ms=value.get("delay_ms"),
-            delay_target_driver=value.get("delay_target_role"),
+            lower_polarity=crossover.get("lower_polarity") or "non-inverted",
+            upper_polarity=crossover.get("upper_polarity") or "non-inverted",
+            delay_ms=crossover.get("delay_ms"),
+            delay_target_driver=crossover.get("delay_target_role"),
         ))
 
     # A routed local subwoofer is the lower half of the bass-management crossover; the mains' lowest driver carries
@@ -321,17 +260,13 @@ def compile_preset_from_crossover_preview(
     if issues:
         return None, issues
 
-    drivers_raw = preview.get("drivers") if isinstance(preview.get("drivers"), dict) else {}
     try:
         preset = ActiveSpeakerPreset(
             preset_id=f"preview-{_safe_stem(topology.topology_id)}-{way_count}way",
             name=f"{topology.name} preview-derived active {way_count}-way",
             way_count=way_count,
             channel_map=ActiveChannelMap(layout=layout, outputs=tuple(sorted(outputs, key=lambda item: item.index))),
-            drivers={
-                role: _driver_spec_from_preview(role, drivers_raw.get(role))  # type: ignore[union-attr]
-                for role in roles
-            },
+            drivers={role: _driver_spec_from_preview(role, preview["drivers"][role]) for role in roles},
             crossover_regions=tuple(regions),
             local_subwoofer=local_subwoofer,
             safety=SafetyEnvelope(),

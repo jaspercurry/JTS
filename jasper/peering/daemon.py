@@ -178,7 +178,7 @@ class PeeringDaemon:
         if self._transport is not None:
             try:
                 await self._transport.stop()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("peering: transport stop failed")
             self._transport = None
 
@@ -276,7 +276,9 @@ class PeeringDaemon:
                 self._spawn_send(encode_end(
                     epoch=epoch, peer_id=peer, reason=reason, ts_ns=ts,
                 ))
-            case StartSession():
+            case StartSession(epoch=epoch):
+                # A sibling's smaller epoch can replace the one we began with.
+                self._pending_epoch = epoch
                 self._resolve_pending("WIN")
             case StandDown():
                 self._resolve_pending("LOSE")

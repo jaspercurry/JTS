@@ -7,16 +7,15 @@
 from __future__ import annotations
 
 from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
-from jasper.active_speaker.run import take_verdict
+from jasper.active_speaker.run import take_binding, take_verdict
 from jasper.active_speaker import refusals
+from jasper.active_speaker.run.capture_analysis import bind_production_analyze
+from jasper.active_speaker.run.take_binding import TakeBinding
 from jasper.active_speaker.run.words import coverage_lines
-from jasper.active_speaker.run.walk import CloudPositionPrompt
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
 from jasper.active_speaker.run.analysis_record import analysis_json
 from jasper.active_speaker.takes.curve_records import analysis_curve_records
-from jasper.web.correction_run_host import compose_plan_program
-from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 
 import asyncio
@@ -86,7 +85,7 @@ from jasper.active_speaker.crossover import summed_alignment
 
 from tests.audio_measurement.test_wired_capture import UMIK2_USB_ID, _Sensitivity, _make_card
 from tests.active_speaker.run.test_plan_run import _Store, _walk
-from tests.engine_twin import AnsweredGate, FakeSeams as EngineSeams
+from tests.engine_twin import AnsweredGate, FakeSeams as EngineSeams, graded, run_twin
 from jasper.web.correction_runtime import refusal_envelope
 from tests.wired_capture_fixtures import FakePcm
 from tests._log_events import event_field_maps
@@ -505,7 +504,8 @@ def _run_door(tmp_path, box, fakes, manifest, records=None):
     )
 
 
-def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=None, request=None):
+def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=None, request=None,
+               assessor=take_verdict.assess):
     from jasper.active_speaker.run import runner as run_runner
     from jasper.active_speaker.takes.manifest import RunManifest
     from tests.engine_twin import FakeSeams as EngineSeams
@@ -532,7 +532,7 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
         conductor, door=door,
         signals=control, ceiling_s=30,
         manifest=manifest, request=request, captures=captures,
-        analyze=_analysis, assessor=None,
+        grade=graded(_analysis, assessor),
         position_gate=gate or AnsweredGate(),
     )
     return runner, session, fakes, manifest, control, flow
@@ -540,7 +540,6 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
 
 @pytest.mark.parametrize("phase", [None, "verify"])
 def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypatch, tmp_path, box, phase):
-    from jasper.active_speaker.run import runner as run_runner
     from jasper.active_speaker.refusals import TakeVerdict
 
     import jasper.camilla.apply as dsp_apply
@@ -549,12 +548,12 @@ def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypa
     monkeypatch.setattr("jasper.web.correction_crossover_v2_apply.handle_v2_apply", apply_route)
     monkeypatch.setattr(dsp_apply, "apply_dsp_config", apply_dsp)
     gate = AnsweredGate()
-    runner, session, fakes, manifest, _, flow = _plan_host(monkeypatch, tmp_path, box, gate=gate, phase=phase)
     def assessed(*args, **kwargs):
         assert fakes.graph.restores == 0
         assert box.volume_db == -20
         return TakeVerdict(True, next="accept")
-    monkeypatch.setattr(run_runner, "assess", assessed)
+    runner, session, fakes, manifest, _, flow = _plan_host(
+        monkeypatch, tmp_path, box, gate=gate, phase=phase, assessor=assessed)
     asyncio.run(runner(session))
     assert manifest.status == "complete"
     assert manifest.takes_measured == 2
@@ -568,13 +567,11 @@ def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypa
 def test_a_run_writes_its_fader_first_at_its_level_window(monkeypatch, tmp_path, box):
     """ADR-0403 §4: the conductor only composes, so the first fader write is the
     level window's, at the run's own level, and the household level comes back."""
-    from jasper.active_speaker.run import runner as run_runner
     from jasper.active_speaker.plan.stimuli import probe_fader_db
     from jasper.active_speaker.refusals import TakeVerdict
     from tests import measurement_session_fixtures as fixtures
 
     monkeypatch.setattr(fixtures, "SESSION_VOLUME_DB", probe_fader_db(fixtures.CAPS))
-    monkeypatch.setattr(run_runner, "assess", lambda *args, **kwargs: TakeVerdict(True, next="accept"))
     writes = []
     write = box.set_volume_db
 
@@ -583,7 +580,8 @@ def test_a_run_writes_its_fader_first_at_its_level_window(monkeypatch, tmp_path,
         return await write(db, **kwargs)
 
     monkeypatch.setattr(box, "set_volume_db", recorded)
-    runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
+    runner, session, _, manifest, _, _ = _plan_host(
+        monkeypatch, tmp_path, box, assessor=lambda *args, **kwargs: TakeVerdict(True, next="accept"))
     asyncio.run(runner(session))
 
     assert manifest.status == "complete"
@@ -699,17 +697,16 @@ def test_a_run_the_voice_pause_ends_names_its_own_fault_not_an_internal_error(mo
                                       ("analysis", "internal_error")])
 async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, tmp_path, box, step, code):
     persist, terminal = v2state.persist_conductor_state, v2state.persist_terminal_failure
-    runner, session, fakes, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
+    failure = Mock(side_effect=ValueError("x"))
+    runner, session, fakes, manifest, _, _ = _plan_host(
+        monkeypatch, tmp_path, box, assessor=failure if step == "analysis" else take_verdict.assess)
     monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
     monkeypatch.setattr(v2state, "persist_conductor_state", persist)
     monkeypatch.setattr(v2state, "persist_terminal_failure", terminal)
-    failure = Mock(side_effect=ValueError("x"))
     if step == "compose":
         monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(
             compose=failure, session_volume_plan=None, capture=_capture_half(tmp_path)).run)
-    elif step == "analysis":
-        monkeypatch.setattr(run_runner, "assess", failure)
-    else:
+    elif step == "capture":
         monkeypatch.setattr(fakes.play, "run", AsyncMock(side_effect=ValueError("x")))
     with pytest.raises((ValueError, refusals.CrossoverV2Refused)):
         await runner(session)
@@ -723,10 +720,6 @@ async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, 
 async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp_path, box, failed, kept):
     """A verdict that does not carry the failed drivers names none (#1922)."""
     persist, terminal = v2state.persist_conductor_state, v2state.persist_terminal_failure
-    runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
-    monkeypatch.setattr(v2state, "persist_conductor_state", persist)
-    monkeypatch.setattr(v2state, "persist_terminal_failure", terminal)
     check = replace(_check_analysis(SimpleNamespace(stimulus_id="check"), channel_map=False),
                     pilots=tuple(_pilot_obs(role, channel_map_ok=role not in failed) for role in ("tweeter", "woofer")))
 
@@ -736,7 +729,10 @@ async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp
             key: value for key, value in verdict.evidence.items()
             if not key.startswith(refusals.CHANNEL_MAP_FAILED_PREFIX)})
 
-    monkeypatch.setattr(run_runner, "assess", assess)
+    runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, assessor=assess)
+    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
+    monkeypatch.setattr(v2state, "persist_conductor_state", persist)
+    monkeypatch.setattr(v2state, "persist_terminal_failure", terminal)
     with pytest.raises(refusals.CrossoverV2Refused):
         await runner(session)
     named, code = failed if kept else (), refusals.REASON_CHANNEL_MAP_MISMATCH
@@ -766,7 +762,7 @@ async def test_run_failure_without_result_keeps_detail_and_restore(monkeypatch, 
     monkeypatch.setattr(run_runner, "run_plan", execute)
     runner = v2wired.build_v2_wired_run_and_consume(
         conductor, door=door, signals=RunSignals(), ceiling_s=30,
-        manifest=None, request=None, captures=None, analyze=None, assessor=None, position_gate=AnsweredGate(),
+        manifest=None, request=None, captures=None, grade=None, position_gate=AnsweredGate(),
     )
     with pytest.raises(RuntimeError):
         await runner(SimpleNamespace(session_id=conductor.session_id))
@@ -790,20 +786,19 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
     programs, play = [], fakes.play.run
 
     async def compose_and_play(**kwargs):
-        programs.append(correction_run_host.compose_plan_program(
-            conductor, kwargs["spec"], kwargs["spec"].level_dbfs))
+        programs.append(conductor.compose_program(kwargs["spec"], kwargs["spec"].level_dbfs))
         return await play(**kwargs)
 
     monkeypatch.setattr(fakes.play, "run", compose_and_play)
     records = core_capture.CapturedRecordStore(manifest, SimpleNamespace(
         take_answer=lambda: WiredCaptureAnswer(
             wav=b"", program=programs[-1].to_dict(), capture_integrity={"spl": _SPL})))
-    analyze, assessor = correction_run_host.bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
+    takes = TakeBinding(conductor, records, manifest, {})
     door = _run_door(tmp_path, box, fakes, manifest, records)
     monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
     run = v2wired.build_v2_wired_run_and_consume(
         conductor, door=door, signals=RunSignals(), ceiling_s=30, manifest=manifest, request=request,
-        captures=captures, analyze=analyze, assessor=assessor, position_gate=AnsweredGate())
+        captures=captures, grade=takes.grade, position_gate=AnsweredGate())
     with caplog.at_level(logging.INFO), (
             contextlib.nullcontext() if check_passes else pytest.raises(refusals.CrossoverV2Refused)):
         await run(SimpleNamespace(session_id=conductor.session_id))
@@ -856,15 +851,15 @@ async def _run_short_tweeter(tmp_path, box, request):
     programs, play = [], fakes.play.run
 
     async def compose_and_play(**kwargs):
-        programs.append(correction_run_host.compose_plan_program(conductor, kwargs["spec"], kwargs["spec"].level_dbfs))
+        programs.append(conductor.compose_program(kwargs["spec"], kwargs["spec"].level_dbfs))
         return await play(**kwargs)
 
     fakes.play.run = compose_and_play
     records = core_capture.CapturedRecordStore(manifest, SimpleNamespace(take_answer=lambda: WiredCaptureAnswer(
         wav=b"", program=programs[-1].to_dict(), capture_integrity={"spl": _SPL})))
-    analyze, assessor = correction_run_host.bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
-    await run_runner.run_plan(request, door=_run_door(tmp_path, box, fakes, manifest, records), manifest=manifest,
-                            captures=captures, analyze=analyze, assessor=assessor, gate=AnsweredGate())
+    takes = TakeBinding(conductor, records, manifest, {})
+    await run_twin(request, door=_run_door(tmp_path, box, fakes, manifest, records), manifest=manifest,
+                   captures=captures, grade=takes.grade)
     assert manifest.status == "complete"
     plays = [(call["position_deg"], program.phase, {segment.role: segment.gain_db for segment in program.stimulus_segments()})
              for call, program in zip(fakes.play.calls, programs, strict=True)]
@@ -905,15 +900,14 @@ async def test_host_retake_after_budget_exhaustion_keeps_its_code(monkeypatch, t
                 raise CaptureBeginDeferred("awaiting_position", "placement")
             return super().gate(index, attempt, entry)
 
-    runner, session, _, manifest, _, _ = _plan_host(
-        monkeypatch, tmp_path, box, gate=RetakingGate(), signals=signals,
-        request=_walk([0], ("fp-a", "fp-b", "fp-c")), phase="verify",
-    )
     verdicts = iter([
         *(refusals.TakeVerdict(False, "snr_floor", next="fix_and_retake", charge="operator") for _ in range(3)),
         refusals.TakeVerdict(True),
     ])
-    monkeypatch.setattr(run_runner, "assess", lambda *a, **k: next(verdicts))
+    runner, session, _, manifest, _, _ = _plan_host(
+        monkeypatch, tmp_path, box, gate=RetakingGate(), signals=signals,
+        request=_walk([0], ("fp-a", "fp-b", "fp-c")), phase="verify", assessor=lambda *a, **k: next(verdicts),
+    )
     monkeypatch.setattr(run_runner, "POSITION_HOLD_POLL_S", 0)
     with pytest.raises(refusals.CrossoverV2Refused) as caught:
         await runner(session)
@@ -1001,13 +995,12 @@ async def test_host_retake_uses_the_run_ledger_once_and_returns_to_the_gate(monk
 
     signals = run_runner.RunSignals()
     gate = AnsweredGate()
-    runner, session, fakes, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate, signals=signals,
-                                                        request=_walk([0, 20]), phase="verify")
     def assessed(*args, **kwargs):
         if len(gate.grants) == 1:
             signals.retake.set()
         return TakeVerdict(True, next="accept")
-    monkeypatch.setattr(run_runner, "assess", assessed)
+    runner, session, fakes, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate, signals=signals,
+                                                        request=_walk([0, 20]), phase="verify", assessor=assessed)
     await runner(session)
     assert manifest.status == "complete"
     assert manifest.takes_measured == 3
@@ -1024,7 +1017,7 @@ async def test_host_retake_uses_the_run_ledger_once_and_returns_to_the_gate(monk
 async def test_executor_retains_summed_reference_before_measure(
     monkeypatch, caplog, banked, position, vertical, scope
 ):
-    conductor = _conductor(FlowSeams(), index_phase_map={1: "check", 2: "timing", 3: "measure"}, timing_prior=None)
+    conductor = _conductor(FlowSeams(), index_phase_map={1: "check", 2: "timing", 3: "measure"})
     monkeypatch.setattr(conductor, "_applied_alignment", lambda: AppliedAlignment(191.6, "normal", "authored_by_model"))
     conductor._check_ambient_report = {"bands": [{"band_id": "mid", "band_hz": [1000, 4000], "level_dbfs": -45}]}
     freqs = np.fft.rfftfreq(ANALYSIS_NFFT, 1 / RATE)
@@ -1032,18 +1025,22 @@ async def test_executor_retains_summed_reference_before_measure(
                                          {role: np.ones_like for role in ("woofer", "tweeter")}, (1200, 5000))
     build_reference = Mock(return_value=reference)
     monkeypatch.setattr(summed_alignment, "session_reference", build_reference)
-    conductor.analyze = v2evidence.bind_production_analyze(resolve_calibration=None)
+    production = bind_production_analyze(resolve_calibration=None)
+
+    def analyze(*args, **kwargs):
+        analyses.append(production(*args, **kwargs))
+        return analyses[-1]
+
+    conductor.analyze = analyze
     conductor._read_reference = lambda b, p: summed_alignment.session_reference(Path("bundle"), b, p)
     saved, analyses = [], []
 
     async def bank(record):
         saved.append(record)
-        analyses.append(analyze(record))
         return record["take_id"] + ".json"
 
     records = core_capture.CapturedRecordStore(SimpleNamespace(bank=bank), None)
-    analyze, _ = correction_run_host.bind_plan_analysis(conductor, records,
-        manifest=SimpleNamespace(calibration={}, capture_record=dict), evidence={})
+    TakeBinding(conductor, records, SimpleNamespace(calibration={}, capture_record=dict), {})
     impulse = np.zeros(4096)
     impulse[200] = 1
     measure = build_measure_program({"woofer": -30, "tweeter": -30}, _roles(),
@@ -1077,10 +1074,9 @@ async def test_executor_retains_summed_reference_before_measure(
 
 @pytest.mark.parametrize("responses", [(False, True, False), (True, True, False), (False, False, False)])
 def test_executor_anchors_the_first_readable_summed_repeat(responses):
-    conductor = _conductor(FlowSeams(), index_phase_map={1: "timing"}, timing_prior=None)
+    conductor = _conductor(FlowSeams(), index_phase_map={1: "timing"})
     records = SimpleNamespace(enrich=None, after_bank=None)
-    correction_run_host.bind_plan_analysis(conductor, records,
-        manifest=SimpleNamespace(calibration={}, capture_record=dict), evidence={})
+    TakeBinding(conductor, records, SimpleNamespace(calibration={}, capture_record=dict), {})
     program = _phase_program(conductor, "timing")
     anchor = None
     for index, readable in enumerate(responses):
@@ -1100,7 +1096,6 @@ def test_executor_anchors_the_first_readable_summed_repeat(responses):
 async def test_host_binds_assessment_and_applies_its_retry_level(monkeypatch, phase, clipped_take):
     from jasper.active_speaker.plan.spec import MeasureSpec
     from jasper.audio_measurement.stimulus.program import STIMULUS_KINDS
-    from jasper.web.correction_run_host import bind_plan_analysis, compose_plan_program
     from tests.measurement_session_fixtures import FakeSeams, _conductor, _check_analysis, _measure_analysis, _verify_analysis
 
     factory = {"check": _check_analysis, "measure": _measure_analysis, "verify": _verify_analysis}[phase]
@@ -1111,21 +1106,19 @@ async def test_host_binds_assessment_and_applies_its_retry_level(monkeypatch, ph
     conductor = _conductor(fakes, index_phase_map={1: phase},
                            gain_plan_db={"woofer": -11.0, "tweeter": -13.0})
     records = SimpleNamespace(enrich=None, after_bank=None)
-    analyze, assessor = bind_plan_analysis(conductor, records,
-        manifest=SimpleNamespace(calibration={}, capture_record=dict), evidence={})
+    takes = TakeBinding(conductor, records, SimpleNamespace(calibration={}, capture_record=dict), {})
     spec = MeasureSpec(kind="baseline", graph_scope="candidate" if phase == "verify" else "drivers",
                        candidate_id="baseline-room" if phase == "verify" else "", program_phase=phase)
     gain = None
     ceilings = conductor._measure_gain_ceiling_db
     for attempt in range(1, 4 if clipped_take else 2):
-        program = compose_plan_program(conductor, spec, gain)
+        program = conductor.compose_program(spec, gain)
         peak = max(seg.gain_db for seg in program.segments if seg.kind in STIMULUS_KINDS)
         if gain is not None:
             assert peak == pytest.approx(gain)
         record = {"take_id": "engine", "index": 1, "attempt": attempt, "program": program.to_dict()}
         records.enrich(None, record)
-        analysis = await asyncio.to_thread(analyze, record)
-        verdict = await asyncio.to_thread(assessor, analysis, phase=phase, program=program, gain_ceiling_db=ceilings)
+        verdict = await asyncio.to_thread(takes.grade, record)
         if clipped_take:
             assert verdict.fault == "clipped"
             assert verdict.next == "retake_quieter"
@@ -1152,7 +1145,7 @@ def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sen
     monkeypatch.setattr(correction_run_host, "predictive_program_for_spec", lambda _context: None)
     target = sensitivity.dbfs_from_db_spl(80.0) + SWEEP_PEAK_TO_RMS_DB if sensitivity is not None else None
     with caplog.at_level(logging.INFO):
-        door, analyze, _assessor = correction_run_host.bind_run_door(
+        door, _grade = correction_run_host.bind_run_door(
             stimulus_capture=Mock(),
             device=_device(), evidence_store=None, manifest=SimpleNamespace(calibration={}, capture_record=dict),
             production=SimpleNamespace(graph=None), conductor=conductor, refs={},
@@ -1172,8 +1165,7 @@ def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sen
             program = _phase_program(conductor, phase)
             for attempt in (1, 2):
                 record = {"take_id": "engine", "index": index, "attempt": attempt, "program": program.to_dict()}
-                records.enrich(None, record)
-                analyze(record)
+                assert "analysis_error" not in records.enrich(None, record)
                 assert fakes.analyzed[-1][3].target_capture_dbfs == pytest.approx(expected.target_capture_dbfs)
     resolve.assert_called_once_with(_device())
     assert (door.sensitivity, door.ceiling_db_spl, door.caps_dbfs) == (sensitivity, 85, conductor.caps_dbfs)
@@ -1203,7 +1195,7 @@ def test_each_banked_curve_carries_the_band_its_window_trusts(monkeypatch, caplo
     monkeypatch.setattr(correction_run_host, "CapturedRecordStore", lambda *_args: records)
     monkeypatch.setattr(correction_run_host, "isolation_hold", lambda **_kwargs: None)
     monkeypatch.setattr(correction_run_host, "predictive_program_for_spec", lambda _context: None)
-    monkeypatch.setattr(correction_run_host, "load_declared_geometry", declared_room)
+    monkeypatch.setattr(take_binding, "load_declared_geometry", declared_room)
     correction_run_host.bind_run_door(
         stimulus_capture=Mock(),
         device=_device(), evidence_store=None, manifest=SimpleNamespace(calibration={}, capture_record=dict),
@@ -1236,9 +1228,8 @@ def test_each_take_gates_as_far_as_the_declared_rooms_first_bounce_at_its_pose(m
     conductor = _conductor(fakes, index_phase_map={1: "verify"})
     records = SimpleNamespace(enrich=None, after_bank=None)
     room = DeclaredGeometry(speaker_height_m=1.4, mic_height_m=1.4, distance_m=2.0)
-    monkeypatch.setattr(correction_run_host, "load_declared_geometry", lambda: room if declared else None)
-    correction_run_host.bind_plan_analysis(conductor, records, evidence={},
-                                           manifest=SimpleNamespace(calibration={}, capture_record=dict))
+    monkeypatch.setattr(take_binding, "load_declared_geometry", lambda: room if declared else None)
+    TakeBinding(conductor, records, SimpleNamespace(calibration={}, capture_record=dict), {})
 
     records.enrich(None, {"take_id": "take", "index": 1, "attempt": 1, "measurement_purpose": "speaker",
                           "program": _phase_program(conductor, "verify").to_dict(), **pose})
@@ -1257,12 +1248,10 @@ def test_each_take_is_read_through_the_window_its_pose_picks_in_every_phase(monk
     """ADR-0400: a seat reads the room, and a pose at one driver within 100 mm reads
     the room about 40 dB down, so neither take is gated."""
     fakes = FlowSeams()
-    conductor = _conductor(fakes, index_phase_map={1: phase}, gain_plan_db={"woofer": -20.0, "tweeter": -26.0},
-                           lateral_prompts=(CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0)),))
+    conductor = _conductor(fakes, index_phase_map={1: phase}, gain_plan_db={"woofer": -20.0, "tweeter": -26.0})
     records = SimpleNamespace(enrich=None, after_bank=None)
-    monkeypatch.setattr(correction_run_host, "load_declared_geometry", lambda: None)
-    correction_run_host.bind_plan_analysis(conductor, records, evidence={},
-                                           manifest=SimpleNamespace(calibration={}, capture_record=dict))
+    monkeypatch.setattr(take_binding, "load_declared_geometry", lambda: None)
+    TakeBinding(conductor, records, SimpleNamespace(calibration={}, capture_record=dict), {})
 
     records.enrich(None, {"take_id": "take", "index": 1, "attempt": 1, "measurement_purpose": purpose,
                           "program": _phase_program(conductor, phase).to_dict(), **pose})
@@ -1285,18 +1274,17 @@ def test_predictive_segment_count_survives_solved_gains_and_live_level(scope, ph
                               driver_bands=conductor._excitation.target_bands)
     predicted = predictive_program_for_spec(context)(spec)
     for stimulus_dbfs in (None, -48.0):
-        live = compose_plan_program(conductor, spec, stimulus_dbfs)
+        live = conductor.compose_program(spec, stimulus_dbfs)
         assert len(live.stimulus_segments()) == len(predicted.stimulus_segments())
 
 
 @pytest.mark.parametrize("target", [None, -48.0, -60.0])
 def test_driver_retry_program_preserves_the_solved_role_levels(target):
     from jasper.active_speaker.plan.spec import MeasureSpec
-    from jasper.web.correction_run_host import compose_plan_program
     from tests.measurement_session_fixtures import FakeSeams, _conductor
 
     conductor = _conductor(FakeSeams(), gain_plan_db={"woofer": -50.0, "tweeter": -57.0})
-    program = compose_plan_program(conductor, MeasureSpec(kind="baseline", graph_scope="drivers"), target)
+    program = conductor.compose_program(MeasureSpec(kind="baseline", graph_scope="drivers"), target)
     delta = 0 if target is None else target + 50.0
     assert program.segment("sweep_w").gain_db == pytest.approx(-50.0 + delta)
     assert program.segment("sweep_t").gain_db == pytest.approx(-57.0 + delta)
@@ -1305,15 +1293,14 @@ def test_driver_retry_program_preserves_the_solved_role_levels(target):
 @pytest.mark.parametrize("gain_plan", [None, {"woofer": -50.0, "tweeter": -57.0}])
 def test_summed_takes_keep_the_session_backoff_with_a_check_gain_plan(gain_plan):
     from jasper.active_speaker.plan.spec import MeasureSpec
-    from jasper.web.correction_run_host import compose_plan_program
     from tests.measurement_session_fixtures import FakeSeams, _conductor
 
     conductor = _conductor(FakeSeams(), gain_plan_db=gain_plan)
     spec = MeasureSpec(kind="baseline", graph_scope="candidate", candidate_id="fp-a", program_phase="verify")
-    program = compose_plan_program(conductor, spec, None)
+    program = conductor.compose_program(spec, None)
     expected = conductor._excitation.verify_program(courtesy_prelude=True).segment("sweep_verify").gain_db
     assert program.segment("sweep_verify").gain_db == pytest.approx(expected)
-    windowed = compose_plan_program(conductor, spec, -60.0)
+    windowed = conductor.compose_program(spec, -60.0)
     assert windowed.segment("sweep_verify").gain_db == pytest.approx(-60.0)
 
 
@@ -1428,24 +1415,22 @@ async def test_host_drift_preempts_consumption_and_reaches_the_manifest(monkeypa
     from jasper.active_speaker.run.take_verdict import level_drift_verdict
     from jasper.active_speaker.plan.spec import MeasureSpec
     from jasper.active_speaker.takes.manifest import RunManifest
-    from jasper.web.correction_run_host import bind_plan_analysis, compose_plan_program
     from tests.measurement_session_fixtures import FakeSeams, _conductor
     from tests.active_speaker.run.test_plan_run import _Store
     from tests.engine_twin import FakeSeams as EngineSeams
 
-    conductor = _conductor(FakeSeams(), index_phase_map={1: "verify"})
+    conductor = _conductor(FakeSeams(), index_phase_map={1: "check"})
     consume = Mock(side_effect=AssertionError("drifting take consumed"))
     monkeypatch.setattr(conductor, "check_verdict", consume)
     manifest = RunManifest("drift", _Store(EngineSeams().records))
     manifest.begin({"index": 1, "purpose": "speaker", "purposes": ["speaker"], "pose": {"kind": "bearing", "azimuth_deg": 0}}, attempt=1, pose_index=0)
     records = SimpleNamespace(enrich=None, after_bank=None)
-    analyze, assessor = bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
-    program = compose_plan_program(conductor, MeasureSpec(kind="verify", graph_scope="candidate", candidate_id="baseline-room", program_phase="verify"), None)
+    takes = TakeBinding(conductor, records, manifest, {})
+    program = conductor.compose_program(MeasureSpec(kind="baseline", program_phase="check"), None)
     record = {"take_id": "drifting", "index": 1, "attempt": 1, "program": program.to_dict()}
     records.enrich(None, record)
-    analysis = await asyncio.to_thread(analyze, record)
     level = level_drift_verdict(loudest_half_second_db_spl=73, level_reference_db_spl=70, same_pose=True)
-    verdict = await asyncio.to_thread(assessor, analysis, phase="verify", program=program, level_verdict=level)
+    verdict = await asyncio.to_thread(takes.grade, record, level_verdict=level)
     await manifest.append(record, "take", verdict, complete=True, level_observation=level.evidence)
     consume.assert_not_called()
     row = manifest.takes[0]

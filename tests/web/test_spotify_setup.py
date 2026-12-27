@@ -6,20 +6,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-def test_spotify_consumer_restart_includes_volume_handoff_daemons(monkeypatch):
-    from jasper.web import spotify_setup as ss
-
-    calls = []
-    monkeypatch.setattr(
-        ss,
-        "restart_systemd_units",
-        lambda *units: calls.append(units),
-    )
-
-    ss._restart_spotify_consumers()
-
-    assert calls == [("jasper-voice", "jasper-control", "jasper-mux")]
-
 
 def _spotipy_or_skip():
     try:

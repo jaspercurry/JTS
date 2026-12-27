@@ -24,13 +24,6 @@ def _read_unit() -> str:
     return UNIT_PATH.read_text()
 
 
-def test_unit_file_exists():
-    assert UNIT_PATH.exists(), (
-        f"jasper-fanin.service missing at {UNIT_PATH}. "
-        f"install.sh's install_systemd_units block needs this file."
-    )
-
-
 @pytest.mark.parametrize(
     ("key", "expected"),
     [
@@ -201,26 +194,8 @@ def test_hardening_directives_present():
     assert _value_for(unit, "PrivateTmp") == "true"
 
 
-def test_read_write_paths_include_jasper_state_dirs():
-    """/var/lib/jasper holds the assistant volume reference, /run/jasper-fanin the
-    socket."""
-    unit = _read_unit()
-    rwp_lines = [
-        line.strip().split("=", 1)[1]
-        for line in unit.splitlines()
-        if line.strip().startswith("ReadWritePaths=")
-    ]
-    assert rwp_lines, "jasper-fanin.service must declare ReadWritePaths"
-    rwp_combined = " ".join(rwp_lines)
-    assert "/var/lib/jasper" in rwp_combined, (
-        "ReadWritePaths must include /var/lib/jasper "
-        "(for assistant_volume_reference.json writes)"
-    )
-    assert "/run/jasper-fanin" in rwp_combined, (
-        "ReadWritePaths must include /run/jasper-fanin "
-        "(for the UDS socket; redundant with RuntimeDirectory "
-        "but explicit for ProtectSystem=full)"
-    )
+def test_the_socket_directory_stays_writable():
+    assert "/run/jasper-fanin" in _values_for(_read_unit(), "ReadWritePaths")
 
 
 def test_install_target_is_multi_user():

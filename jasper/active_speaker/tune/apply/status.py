@@ -13,6 +13,7 @@ from typing import Any, Mapping
 
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.emit.program_bake import ACTIVE_PROGRAM_BAKE_SOURCE
 from jasper.active_speaker.graph.layer_identity import active_layer_a_fingerprint, active_layer_a_projection
 from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
 from jasper.active_speaker.tune.apply.readiness import readiness_snapshot
@@ -33,9 +34,6 @@ _READINESS_DERIVATION_ERRORS = (
     ValueError,
     ActiveSpeakerConfigError,
     KeyError,
-)
-_PROGRAM_BAKE_SOURCE = (
-    "jasper.active_speaker.camilla_yaml.emit_active_speaker_program_bake_config"
 )
 
 
@@ -119,7 +117,7 @@ def _applied_layer_a_binding(
         # Layer A lives on the crossover instance, so this fingerprint cannot bind it.
         if (
             _grouped_active_runtime()
-            or f"Source: {_PROGRAM_BAKE_SOURCE}" in loaded_yaml
+            or f"Source: {ACTIVE_PROGRAM_BAKE_SOURCE}" in loaded_yaml
         ):
             return _payload("distributed_active_unsupported")
         playback_device = parse_camilla_devices_config(loaded_yaml)["playback_device"]

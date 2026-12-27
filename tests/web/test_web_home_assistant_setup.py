@@ -265,7 +265,7 @@ def test_post_unknown_route_404s():
     assert h.status == int(http.HTTPStatus.NOT_FOUND)
 
 
-@pytest.mark.parametrize("route", ["/discover", "/ready", "/verify"])
+@pytest.mark.parametrize("route", ["/discover", "/verify"])
 @pytest.mark.parametrize(
     "fetch_metadata",
     [
@@ -286,9 +286,8 @@ def test_read_only_post_routes_reject_cross_site_callers(
     # well as a cross-site fetch: the permissive navigation default exists
     # for links into a GET page, and letting it through here would let an
     # attacker page's auto-submitting form run the probe.
-    called = {"discover": 0, "ready": 0, "verify": 0}
+    called = {"discover": 0, "verify": 0}
     monkeypatch.setattr(ha, "discover_sync", lambda *a, **k: called.__setitem__("discover", 1) or [])
-    monkeypatch.setattr(ha, "ready_sync", lambda *a, **k: called.__setitem__("ready", 1) or {})
     monkeypatch.setattr(ha, "verify_sync", lambda *a, **k: called.__setitem__("verify", 1) or {})
     monkeypatch.setattr(ha, "read_env_file", lambda path: {})
     h = _make_request(
@@ -296,14 +295,13 @@ def test_read_only_post_routes_reject_cross_site_callers(
     )
     h.do_POST()
     assert h.status == int(http.HTTPStatus.FORBIDDEN)
-    assert called == {"discover": 0, "ready": 0, "verify": 0}
+    assert called == {"discover": 0, "verify": 0}
 
 
 @pytest.mark.parametrize(
     "route,fake,payload_key",
     [
         ("/discover", "discover_sync", "instances"),
-        ("/ready", "ready_sync", None),
         ("/verify", "verify_sync", None),
     ],
 )
@@ -368,7 +366,7 @@ def test_post_save_persistence(branch, recent, verify_ssl, write_fails, tmp_path
     assert h.status == (422 if write_fails or branch == "rejected" else 303)
     assert restart.call_count == int(connected and not write_fails)
     if h.status == 303:
-        assert h.header_values("Location") == ["./?restarting=1" if connected else "./"]
+        assert h.header_values("Location") == ["./"]
     if branch in ("url-only", "changed-url"):
         verifier.assert_not_called()
     else:

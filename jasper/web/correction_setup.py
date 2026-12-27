@@ -18,7 +18,6 @@ from __future__ import annotations
 from jasper.web import correction_crossover_v2_volume as v2volume
 
 import logging
-import os
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from http import HTTPStatus
@@ -62,7 +61,6 @@ from jasper.platform import systemd
 
 class _Handler(WizardHandler):
     #: Bound per server by :func:`_make_handler_class`.
-    hostname: str
     idle_hold: Callable[[str], AbstractContextManager[Any]]
 
     def _send_json(
@@ -241,39 +239,25 @@ def _dispatch_crossover(handler: _Handler) -> None:
                 succeeded, recovery = v2volume.recover_session_volume(
                     correction_runtime.run_async, correction_runtime.camilla_controller
                 )
-                # A deferral is not a failure to recover, so it must not send the
-                # household after CamillaDSP.
                 if succeeded:
-                    next_step = (
-                        "Refresh and continue crossover commissioning."
-                    )
-                elif recovery == v2volume.RECOVERY_DEFERRED:
-                    next_step = (
-                        "A measurement session still holds the volume. "
-                        "It is restored when that session finishes."
-                    )
-                else:
-                    next_step = (
-                        "Stop playback and retry recovery when "
-                        "CamillaDSP is available."
-                    )
-                handler._send_json(
-                    {
-                        "status": "recovered" if succeeded else "refused",
-                        "recovery": recovery,
-                        "next_step": next_step,
-                    },
-                    status=(
-                        HTTPStatus.OK if succeeded else HTTPStatus.CONFLICT
-                    ),
+                    handler._send_json({"status": "recovered", "recovery": recovery})
+                    return
+                # A deferral is not a failure to recover, so it must not send the household after the audio.
+                error = (
+                    "A measurement still holds the volume. The speaker restores it when that measurement ends."
+                    if recovery == v2volume.RECOVERY_DEFERRED else
+                    "The speaker could not restore the volume. Stop the music and try again. If that does not help, "
+                    "open the Status page and press Restart audio."
                 )
+                handler._send_json({"status": "refused", "recovery": recovery, "error": error},
+                                   status=HTTPStatus.CONFLICT)
                 return
 
             handler._send_json(
                 {
                     "status": "refused",
                     "reason": "crossover_volume_recovery_not_required",
-                    "next_step": "Refresh the crossover page.",
+                    "error": "The volume is already restored.",
                 },
                 status=HTTPStatus.CONFLICT,
             )
@@ -306,21 +290,13 @@ def _dispatch_crossover(handler: _Handler) -> None:
 
 def _get_crossover(handler: _Handler) -> None:
     ctx = begin_request(handler)
-    handler._send_html(
-        correction_crossover_flow.render_page(
-            handler.hostname, ctx["csrf_token"],
-        )
-    )
+    handler._send_html(correction_crossover_flow.render_page(ctx["csrf_token"]))
 
 
 def _get_measurements(handler: _Handler) -> None:
     from . import correction_measurements  # lazy: import cost
     ctx = begin_request(handler)
-    handler._send_html(
-        correction_measurements.render_page(
-            handler.hostname, ctx["csrf_token"],
-        )
-    )
+    handler._send_html(correction_measurements.render_page(ctx["csrf_token"]))
 
 
 def _get_measurements_data(handler: _Handler) -> None:
@@ -405,9 +381,7 @@ _POST_ROUTES = {
 
 
 def _make_handler_class(
-    *,
-    hostname: str,
-    idle_hold: Callable[[str], AbstractContextManager[Any]],
+    *, idle_hold: Callable[[str], AbstractContextManager[Any]],
 ) -> type[_Handler]:
     """`idle_hold` is wrapped in `staticmethod` because a plain function stored as
     a class attribute would receive the handler as its first argument."""
@@ -417,23 +391,18 @@ def _make_handler_class(
         post_routes = _POST_ROUTES
         post_run = _run_post_route
 
-    _BoundHandler.hostname = hostname
     _BoundHandler.idle_hold = staticmethod(idle_hold)
     return _BoundHandler
 
 
 def make_server(
     target,
-    *,
-    hostname: str = "jts.local",
-    idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
+    *, idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
 ) -> ThreadingHTTPServer:
     """``idle_hold`` is ``IdleShutdownTracker.hold``: it lets a route keep the
     socket-activated process alive across background work it starts but does not
     await."""
-    return systemd.make_http_server(
-        target, _make_handler_class(hostname=hostname, idle_hold=idle_hold),
-    )
+    return systemd.make_http_server(target, _make_handler_class(idle_hold=idle_hold))
 
 
 async def _restore_protected_neutral_program_graph() -> None:
@@ -546,10 +515,10 @@ def _restore_program_graph() -> bool:
     return True
 
 
-def _start(args, tracker) -> dict[str, Any]:
+def _start(_args, tracker) -> dict[str, Any]:
     # Socket Accept=no + one ExecStart make this the sole recovery owner.
     _recover_crossover_state()
-    return {"hostname": args.hostname, "idle_hold": tracker.hold}
+    return {"idle_hold": tracker.hold}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -563,13 +532,7 @@ def main(argv: list[str] | None = None) -> int:
         8770,
         argv,
         make_server=make_server,
-        extra=lambda parser: parser.add_argument(
-            "--hostname",
-            default=os.environ.get("JASPER_HOSTNAME", "jts.local"),
-            help="speaker hostname used in the cert-download fallback link",
-        ),
         start=_start,
-        detail=lambda args: f"hostname={args.hostname}",
         configure=configure_logging,
     )
 

@@ -7,13 +7,13 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 import threading
 import time
 from typing import Any
 
 from jasper.platform.http_json import JsonAnswer, Refused
 from jasper.platform.log_event import log_event
+from jasper.platform.service_units import AEC_BRIDGE_SERVICE
 from jasper.usbsink.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
@@ -97,14 +97,13 @@ def _start_aec_commission() -> bool:
     return _scheduled(resp, unit, event_prefix="aec_commission.start")
 
 
-def _start_xvf_firmware_update() -> None:
-    subprocess.run(
-        ["systemctl", "start", "--no-block", aec_endpoints.XVF_FIRMWARE_UPDATE_SERVICE],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=5.0,
+def _start_xvf_firmware_update() -> bool:
+    unit = aec_endpoints.XVF_FIRMWARE_UPDATE_SERVICE
+    resp = restart_broker.manage_units(
+        unit, verb="start", reason="xvf_firmware_update",
+        timeout=_ONESHOT_KICK_TIMEOUT_SEC,
     )
+    return _scheduled(resp, unit, event_prefix="xvf_firmware_update.start")
 
 
 _USB_MIC_LEG_APPLY_COALESCE_SECONDS = 5.0
@@ -233,7 +232,7 @@ class AecRoutes(ControlHandlerMixin):
                 client=self.address_string(),
             )
             restart = restart_broker.reset_then_manage(
-                aec_endpoints.AEC_BRIDGE_SERVICE,
+                AEC_BRIDGE_SERVICE,
                 verb="restart",
                 reason="usb_mic_leg",
                 no_block=True,
@@ -285,10 +284,11 @@ class AecRoutes(ControlHandlerMixin):
                 else "microphone firmware update is not available",
                 409,
             )
-        try:
-            _start_xvf_firmware_update()
-        except (OSError, subprocess.SubprocessError) as e:
-            raise Refused(f"firmware update start failed: {e}", 502) from e
+        if not _start_xvf_firmware_update():
+            raise Refused(
+                "the microphone firmware update could not be started",
+                502, "firmware_update_start_failed",
+            )
         log_event(
             logger,
             "aec.firmware_update.start",

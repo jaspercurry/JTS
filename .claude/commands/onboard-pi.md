@@ -109,8 +109,8 @@ a hardware next step, not a failed install.
 
 - **Full:** a speaker layout is saved, a voice key is pasted, and the speaker
   has answered the wake word once.
-- **Streambox:** `/system/` opens and at least one music source is on at
-  `/sources/`. No voice or wake test.
+- **Streambox:** a speaker layout is saved, `/system/` opens and at least one
+  music source is on at `/sources/`. No voice or wake test.
 
 Tell them that later Claude Code sessions in this checkout read
 `CLAUDE.local.md` and know which Pi to use. A second speaker gets its own

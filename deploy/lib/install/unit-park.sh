@@ -143,11 +143,8 @@ JASPER_CORE_GRAPH_RESTART_TARGETS=(
     jasper-camilla.service
 )
 
-# What the build park stops together with JASPER_CORE_GRAPH_PARK_UNITS.
+# What the build park stops after the two core-graph lists.
 JASPER_LOW_MEMORY_BUILD_PARK_UNITS=(
-    jasper-fanin.service
-    jasper-camilla.service
-    jasper-camilla-crossover.service
     jasper-control.service
     jasper-web.service
     jasper-input.service
@@ -226,18 +223,15 @@ park_units_before_build() {
     _build_sandbox_log "low_memory_build_park" \
         "stopping runtime units before a constrained build"
     local unit
-    local -a core=("${JASPER_CORE_GRAPH_RESTART_TARGETS[@]}" "${JASPER_CORE_GRAPH_PARK_UNITS[@]}")
-    local -a others=()
-    for unit in "${JASPER_LOW_MEMORY_BUILD_PARK_UNITS[@]}"; do
-        _jasper_unit_in_list "${unit}" "${core[@]}" || others+=("${unit}")
-    done
     # Before the first stop, which takes other units down with it.
-    for unit in "${core[@]}" "${others[@]}"; do
+    for unit in "${JASPER_CORE_GRAPH_RESTART_TARGETS[@]}" \
+                "${JASPER_CORE_GRAPH_PARK_UNITS[@]}" \
+                "${JASPER_LOW_MEMORY_BUILD_PARK_UNITS[@]}"; do
         _record_parked_unit "${unit}"
     done
 
     park_audio_clients_for_core_graph_restart
-    for unit in "${others[@]}"; do
+    for unit in "${JASPER_LOW_MEMORY_BUILD_PARK_UNITS[@]}"; do
         systemctl stop "${unit}" 2>/dev/null || true
         systemctl reset-failed "${unit}" 2>/dev/null || true
     done

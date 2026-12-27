@@ -48,10 +48,11 @@ provider).
 ### Install time only
 
 The installer downloads Debian packages with `apt`, Python packages from
-PyPI, pinned release archives from GitHub (checked by SHA-256), and the wake
-word models. The web pages load no scripts, fonts or images from other sites.
-The installer masks the distribution's daily `apt` timers, so the speaker
-does not update itself in the background.
+PyPI, Rust crates from crates.io (checked by the lock file), pinned release
+archives from GitHub (checked by SHA-256), and the wake word models. The web
+pages load no scripts, fonts or images from other sites. The installer masks
+the distribution's daily `apt` timers, so the speaker does not update itself
+in the background.
 
 ### Laptop and operator tools
 
@@ -130,12 +131,12 @@ column is currently null in production writes; tool arguments are not saved
 there. This database stores no audio.
 
 Text comes from the active provider's native events; history adds no separate
-speech-to-text pass. OpenAI and Grok use the shared transcript path. Gemini
-requests input and output transcription and also records a `voice_turn` marker,
-a transcript-availability flag, and tool names when present. OpenAI Live stores
-user/assistant transcript deltas with start/end times and voice-usage data in
-addition to the text. Missing provider text stays null; a turn can contain only
-metadata. The page displays that absence instead of inventing a transcript.
+speech-to-text pass. OpenAI, OpenAI Live and Grok record only the text, so a
+turn without words leaves no row. Gemini requests input and output transcription
+and also records a `voice_turn` marker, a transcript-availability flag, and tool
+names when present, so a Gemini turn can contain only metadata. Missing provider
+text stays null, and the page displays that absence instead of inventing a
+transcript.
 
 Rows stay on the speaker; history has no upload or cloud-sync path. People on
 the trusted household LAN can read them through the page and
@@ -179,8 +180,8 @@ change voice, wake, or cloud-provider routing.
 
 Voice-assistant pause also does not cover every operator-initiated measurement
 path. Room correction and active-speaker sweep flows are explicit
-setup/calibration actions that use the browser or measurement mic after the
-operator starts them.
+setup/calibration actions that use the measurement mic after the operator
+starts them.
 
 ## Trust Boundary
 

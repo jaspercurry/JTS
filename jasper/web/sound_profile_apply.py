@@ -20,7 +20,9 @@ from typing import Any, Callable, Mapping
 from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
 from jasper.active_speaker.tune.apply.live_edit import does_live_edits, plan_live_edit_for
 from jasper.camilla import client as camilla_client
-from jasper.camilla.apply import dsp_write_epoch, dsp_write_epoch_from_state, dsp_writer_lock, last_dsp_apply_state
+from jasper.camilla.apply import (
+    DspWriterLockTimeout, dsp_write_epoch, dsp_write_epoch_from_state, dsp_writer_lock, last_dsp_apply_state,
+)
 from jasper.platform.log_event import log_event
 from jasper.sound.profile import (
     ADVANCED_GAIN_LIMIT_DB,
@@ -52,6 +54,8 @@ from jasper.sound.settings import (  # aliased so local `output_trim_db` vars do
     output_trim_db as _output_trim,
     save_sound_settings,
 )
+
+from ._common import SOUND_BUSY, SOUND_NO_ANSWER
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +244,15 @@ def _carrier_refusal(exc: BaseException):
     return None
 
 
+def _failure_words(exc: BaseException) -> str:
+    """What a page says for a sound change that failed."""
+    if isinstance(exc, DspWriterLockTimeout):
+        return SOUND_BUSY
+    if isinstance(exc, camilla_client.CamillaUnavailable) and not isinstance(exc, camilla_client.CamillaConfigRejected):
+        return SOUND_NO_ANSWER
+    return str(exc)
+
+
 async def _apply_settings(
     changes: Mapping[str, Any] | SoundSettings,
     *,
@@ -293,11 +306,11 @@ async def _apply_settings(
                     persist_profile=False,
                     output_trim_db=_output_trim(profile, settings),
                 )
-        except (OSError, RuntimeError, ValueError, TypeError) as e:
+        except (camilla_client.CamillaUnavailable, OSError, RuntimeError, ValueError, TypeError) as e:
             refusal = _carrier_refusal(e)
             if refusal is None:
                 logger.exception("sound settings re-apply failed")
-                warning = f"Saved, but applying to the speaker failed: {e}"
+                warning = f"Saved, but the speaker does not use it yet. {_failure_words(e)}"
             else:
                 # The typed body /apply and /live-draft return too.
                 log_event(
@@ -313,13 +326,10 @@ async def _apply_settings(
                 reconciled = await _reconcile_volume_curve_after_settings(
                     camilla_factory=camilla_factory,
                 )
-        except (AttributeError, OSError, RuntimeError) as e:
+        except (AttributeError, camilla_client.CamillaUnavailable, OSError, RuntimeError) as e:
             reconciled = False
             logger.warning("volume floor saved but volume reconcile failed: %s", e)
-            volume_warning = (
-                "Saved, but the current volume will use the new floor on the next "
-                f"volume change: {e}"
-            )
+            volume_warning = "Saved. The new floor starts with the next volume change."
 
         # Read after every side effect, still under the lock.
         if apply_result is not None:
@@ -425,7 +435,7 @@ async def _live_draft_profile(
 
         current_path = await cam.get_config_file_path(best_effort=False)
         if not current_path:
-            raise RuntimeError("CamillaDSP did not report a loaded config path")
+            raise RuntimeError(SOUND_NO_ANSWER)
 
         carrier = carrier_for_loaded_config(current_path, config_dir=config_path)
         result = carrier.reemit(

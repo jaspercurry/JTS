@@ -24,12 +24,9 @@ from ._registry import doctor_check
 from ._shared import CheckResult, PROBE_FRAMES, run
 from .audio_runtime_camilla import evidence_statefile, loaded_device_fields
 from .audio_runtime_outputd import outputd_reconciled_env
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.service_units import FANIN_SERVICE
 
-# Aliases of the ring_assets SSOT; tests monkeypatch these names.
-_JTS_RING_ALSA_PLUGIN_DIR = ring_assets.RING_ALSA_PLUGIN_DIR
-_JTS_RING_CONF_D = ring_assets.RING_CONF_D
-_JTS_RING_SHM_DIR = ring_assets.RING_SHM_DIR
 # Every PCM the ring conf.d defines, with the tool that probes its direction and the
 # ring file it names.
 _JTS_RING_PCMS = (
@@ -53,9 +50,7 @@ REASON_RING_ASSET_MISSING = "ring_asset_missing"
 REASON_RING_OPEN_PROBE_SKIPPED = "ring_open_probe_skipped"
 REASON_RING_IOPLUG_UNOPENABLE = "ring_ioplug_unopenable"
 REASON_RING_IOPLUG_ABSENT = "ring_ioplug_absent"
-REASON_RING_IOPLUG_WIRE_UNSUPPORTED = "ring_ioplug_wire_unsupported"
 REASON_RING_IOPLUG_UNVOUCHED = "ring_ioplug_unvouched"
-REASON_RING_IOPLUG_UNREADABLE = "ring_ioplug_unreadable"
 REASON_RING_IOPLUG_STALE = "ring_ioplug_stale"
 
 REASON_RING_READER_STALLED = "ring_reader_stalled"
@@ -84,7 +79,7 @@ def _jts_ring_path_for(pcm: str) -> str | None:
     that is not one of ours."""
     for name, _tool, ring_basename in _JTS_RING_PCMS:
         if name == pcm:
-            return os.path.join(_JTS_RING_SHM_DIR, ring_basename)
+            return os.path.join(ring_assets.RING_SHM_DIR, ring_basename)
     return None
 
 
@@ -98,8 +93,8 @@ def _jts_ring_probe_wire(pcm: str) -> tuple[int, str] | None:
     what the file on disk declares as its hw_params constraint. An absent
     ``format``/``channels`` key means the ioplug default, which both parsers encode.
     """
-    channels = ring_conf.ring_conf_channels(pcm, _JTS_RING_CONF_D)
-    sample_format = ring_conf.ring_conf_format(pcm, _JTS_RING_CONF_D)
+    channels = ring_conf.ring_conf_channels(pcm, ring_assets.RING_CONF_D)
+    sample_format = ring_conf.ring_conf_format(pcm, ring_assets.RING_CONF_D)
     if channels is None or sample_format is None:
         return None
     return channels, sample_format
@@ -143,7 +138,7 @@ def _jts_ring_pcm_resolves(pcm: str, tool: str) -> tuple[bool, str]:
     wire = _jts_ring_probe_wire(pcm)
     if wire is None:
         return False, (
-            f"ring conf.d ({_JTS_RING_CONF_D}) has no readable pcm.{pcm} "
+            f"ring conf.d ({ring_assets.RING_CONF_D}) has no readable pcm.{pcm} "
             "format/channels to probe with — indeterminate wire (unreadable "
             "or torn); redeploy to reinstall it"
         )
@@ -397,14 +392,7 @@ def check_ring_platform_assets() -> CheckResult:
     passes both; `check_ring_ioplug_provenance` finds it.
     """
     label = "ring platform"
-    # Module-level constants, which tests repoint.
-    presence = ring_assets.ring_asset_presence(
-        plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR,
-        conf_d=_JTS_RING_CONF_D,
-        shm_dir=_JTS_RING_SHM_DIR,
-    )
-    missing = list(presence.missing())
-
+    missing = ring_assets.missing_ring_assets()
     if missing:
         return CheckResult(
             label,
@@ -412,8 +400,8 @@ def check_ring_platform_assets() -> CheckResult:
             "a ring-platform asset is missing: "
             + "; ".join(missing)
             + " — the ring is this box's only transport, so its graph cannot "
-            "resolve the ring devices and nothing carries audio; redeploy "
-            "(bash scripts/deploy-to-pi.sh) to rebuild them.",
+            "resolve the ring devices and nothing carries audio; "
+            + REDEPLOY,
             reason=REASON_RING_ASSET_MISSING,
         )
 
@@ -441,7 +429,7 @@ def check_ring_platform_assets() -> CheckResult:
             + "; ".join(failures)
             + " — a structurally invalid plugin (the -DPIC / arch-mismatch "
             "class) passes a presence check and still cannot carry audio; "
-            "redeploy (bash scripts/deploy-to-pi.sh) to rebuild it.",
+            + REDEPLOY,
             reason=REASON_RING_IOPLUG_UNOPENABLE,
         )
     return CheckResult(
@@ -452,87 +440,44 @@ def check_ring_platform_assets() -> CheckResult:
     )
 
 
-def _resolved_ring_wire():
-    """The ring wire an arm would render, or None when evidence is unavailable."""
-    try:
-        from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
-
-        wire = resolve_ring_wire(evidence.saved_topology_for_wire())
-    except (ImportError, OSError):
-        return None
-    return wire
-
-
 @doctor_check()
 def check_ring_ioplug_provenance() -> CheckResult:
-    """The installed plugin supports the fixed program wire.
+    """The installed plugin is the one that the last good build installed.
 
-    A missing or stale record, or a missing format capability, refuses the arm. If
-    topology evidence cannot be read, the row reports the record alone.
+    An older plugin can refuse the ring definitions of this version. CamillaDSP then
+    cannot open its device, and the speaker is silent.
     """
     label = "ring ioplug provenance"
-    so_path = ring_assets.ring_ioplug_so_path(plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR)
+    so_path = ring_assets.ring_ioplug_so_path()
     if not os.path.exists(so_path):
         return CheckResult(
             label, "skipped", f"{so_path} absent (see 'ring platform')",
             reason=REASON_RING_IOPLUG_ABSENT,
         )
-    wire = _resolved_ring_wire()
-    if wire is not None:
-        support = ring_assets.ring_ioplug_wire_supported(
-            wire, plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR
-        )
-        if not support.ok:
-            return CheckResult(
-                label,
-                "fail",
-                "the ring arm will be REFUSED on this box: "
-                f"{support.detail}. Cost until then: a roleful box's content "
-                "lane parks (ADR-0178), catching what would otherwise be a "
-                "CamillaDSP crash-loop at open(). Command: bash "
-                "scripts/deploy-to-pi.sh",
-                reason=REASON_RING_IOPLUG_WIRE_UNSUPPORTED,
-            )
-    record = ring_assets.read_ring_ioplug_provenance()
-    if not record.recorded:
+    redeploy = (
+        "Look for a jts_ring ioplug WARN in the deploy transcript, "
+        f"then {REDEPLOY} to build the plugin again."
+    )
+    recorded = ring_assets.recorded_ring_ioplug_sha256()
+    if recorded is None:
         return CheckResult(
             label,
-            "ok",
-            f"{so_path} is installed but UNVOUCHED: no usable record at "
-            f"{ring_assets.RING_IOPLUG_PROVENANCE}. Either this box has not been "
-            "redeployed since the installer began recording, or a deploy revoked "
-            "the record because its ioplug build failed — check the deploy "
-            "transcript for a jts_ring ioplug build WARN. Redeploy (bash "
-            "scripts/deploy-to-pi.sh) to rebuild and record.",
+            "fail",
+            f"no usable record at {ring_assets.RING_IOPLUG_PROVENANCE} for the installed "
+            f"{so_path}: its last build failed, so the plugin is an older one. {redeploy}",
             reason=REASON_RING_IOPLUG_UNVOUCHED,
         )
-    installed = ring_assets.ring_ioplug_so_sha256(
-        plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR
-    )
-    if installed is None:
-        return CheckResult(
-            label, "skipped",
-            f"{so_path} could not be read to compare against the record",
-            reason=REASON_RING_IOPLUG_UNREADABLE,
-        )
-    if installed != record.sha256:
+    installed = ring_assets.ring_ioplug_so_sha256()
+    if installed != recorded:
         return CheckResult(
             label,
-            "ok",
-            f"ioplug older than the installed plugin: {so_path} hashes "
-            f"{installed[:12]}… but the installer recorded {record.sha256[:12]}…, "
-            "so the plugin on disk is not the one "
-            "the last successful install produced. The ioplug build degrades to a "
-            "WARN and leaves the previous .so in place — redeploy and check the "
-            "transcript for a jts_ring ioplug build failure.",
+            "fail",
+            f"{so_path} hashes {(installed or 'unreadable')[:12]} but the installer recorded "
+            f"{recorded[:12]}, so the plugin is not the one of the last good build. {redeploy}",
             reason=REASON_RING_IOPLUG_STALE,
         )
-    caps = ", ".join(sorted(record.caps)) or "none"
     return CheckResult(
-        label,
-        "ok",
-        f"{so_path} matches the installer's record (sha {record.sha256[:12]}…); "
-        f"conf.d fields it can parse: [{caps}]",
+        label, "ok", f"{so_path} matches the installer's record (sha {recorded[:12]})"
     )
 
 
@@ -649,13 +594,13 @@ def check_ring_geometry_coherence() -> CheckResult:
     """
     label = "ring geometry"
     conf_slots = ring_conf.ring_conf_n_slots(
-        ring_conf.RING_A_CONF_PCM, _JTS_RING_CONF_D
+        ring_conf.RING_A_CONF_PCM, ring_assets.RING_CONF_D
     )
-    conf_period = ring_conf.ring_conf_period_frames(_JTS_RING_CONF_D)
+    conf_period = ring_conf.ring_conf_period_frames(ring_assets.RING_CONF_D)
     if conf_slots is None or conf_period is None:
         return CheckResult(
             label, "warn",
-            f"conf.d ({_JTS_RING_CONF_D}) has no single n_slots for "
+            f"conf.d ({ring_assets.RING_CONF_D}) has no single n_slots for "
             f"pcm.{ring_conf.RING_A_CONF_PCM} or no single period_frames; the ring "
             "geometry is indeterminate — redeploy to reinstall the ring conf.d.",
             reason=REASON_RING_CONF_INDETERMINATE,
@@ -663,11 +608,10 @@ def check_ring_geometry_coherence() -> CheckResult:
     if (conf_period, conf_slots) != (RING_SLOT_FRAMES, DEFAULT_FANIN_RING_SLOTS):
         return CheckResult(
             label, "fail",
-            f"{_JTS_RING_CONF_D} pins period_frames={conf_period} and "
+            f"{ring_assets.RING_CONF_D} pins period_frames={conf_period} and "
             f"pcm.{ring_conf.RING_A_CONF_PCM} n_slots={conf_slots}, but fan-in builds "
             f"{RING_SLOT_FRAMES} and {DEFAULT_FANIN_RING_SLOTS}, so CamillaDSP cannot "
-            "attach. Run: bash scripts/deploy-to-pi.sh (it reinstalls and renders "
-            "the conf.d).",
+            f"attach; {REDEPLOY}",
             reason=REASON_RING_CONF_OFF_GEOMETRY,
         )
 
@@ -686,7 +630,6 @@ def check_ring_geometry_coherence() -> CheckResult:
     verdict = ring_assets.ring_header_matches_conf(
         ring_assets.RING_A_PROGRAM_FILE,
         ring_conf.RING_A_CONF_PCM,
-        conf_d=_JTS_RING_CONF_D,
     )
     if not verdict.ok:
         return CheckResult(
@@ -715,8 +658,8 @@ def check_ring_transport_park() -> CheckResult:
     ``jasper.control.transport_eligibility``.
 
     Three shapes there are operator signals and not parks: the ADR-0184 coverage
-    seam, a converge refusal, and ADR-0189's mirror of the seam. Each is an ``ok``
-    carrying its reason. ``unclassified`` is a ``warn``: the ring cannot serve that
+    seam, a graph off its armed endpoint, and ADR-0189's mirror of the seam. Each is
+    an ``ok`` carrying its reason. ``unclassified`` is a ``warn``: the ring cannot serve that
     box.
     """
     label = "ring transport parks"
@@ -755,10 +698,9 @@ def check_ring_transport_park() -> CheckResult:
             return CheckResult(
                 label,
                 "ok",
-                f"the ring can serve this box, but {refusal}. Not parked — the "
+                f"the ring can serve this box, but {refusal}. Not parked: the "
                 "graph it already had keeps playing, so nothing is claimed to "
-                "the household. Re-emit the active-speaker baseline onto the "
-                "ring endpoint if sound is missing.",
+                "the household.",
                 reason=REASON_TRANSPORT_CONVERGE_REFUSED,
             )
         if state.get("endpoint_armed_without_active_modes"):

@@ -183,8 +183,7 @@ def loaded_graph(monkeypatch):
 
 
 def test_an_armed_endpoint_whose_graph_never_moved_names_itself(monkeypatch, loaded_graph):
-    """The converge pass refuses such a box each time and keeps nothing. The
-    graph it has still plays, so this is no park."""
+    """The graph it has still plays, so this is no park."""
     loaded_graph()
     state = transport_eligibility.snapshot(ACTIVE, ARMED)
     assert (state["status"], state["parked"], state["parks"], state[UNPROVEN]) == ("ok", False, [], False)

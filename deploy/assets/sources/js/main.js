@@ -6,7 +6,7 @@ import { getJSON, jsonHeaders, postJSON, startPolling } from "/assets/shared/js/
 import { jtsAlert, jtsConfirm } from "/assets/shared/js/dialog.js";
 
 const POLL_MS = 4000;
-const SOURCES = ["airplay", "bluetooth", "spotify_connect", "usbsink"];
+const SOURCES = ["airplay", "bluetooth", "spotify", "usbsink"];
 const dirty = {};
 let ignorePollUntil = 0;
 let latestState = {};
@@ -35,64 +35,14 @@ function applyState(state) {
     input.disabled =
       postInFlight || parked || (s.available === false && !s.enabled);
     const note = el(name + "-unavailable-note");
-    if (note) {
-      const unavailable = s.available === false;
-      const degraded =
-        typeof s.degradedReason === "string" && !!s.degradedReason;
-      note.hidden = !(unavailable || degraded);
-      if (degraded) {
-        note.textContent = s.degradedReason;
-      } else if (
-        unavailable &&
-        typeof s.unavailableReason === "string" &&
-        s.unavailableReason
-      ) {
-        note.textContent = s.unavailableReason;
-      }
-    }
+    note.textContent = s.degradedReason || s.unavailableReason || "";
+    note.hidden = !note.textContent;
   }
+  // A warning takes the place of the ordinary "plug a computer in" note.
+  el("usbsink-note").hidden = !el("usbsink-unavailable-note").hidden;
   const airplay = state.airplay || {};
   el("airplay-reset").disabled = postInFlight || parked ||
     !airplay.enabled || airplay.available === false;
-  const bt = state.bluetooth || {};
-  const btUnavailable = bt.available === false;
-  const btDegraded =
-    typeof bt.degradedReason === "string" && !!bt.degradedReason;
-  if (el("bt-note")) {
-    el("bt-note").hidden = !(btUnavailable || btDegraded);
-    if (btDegraded) {
-      el("bt-note").textContent = bt.degradedReason;
-    } else if (
-      btUnavailable &&
-      typeof bt.unavailableReason === "string" &&
-      bt.unavailableReason
-    ) {
-      el("bt-note").textContent = bt.unavailableReason;
-    }
-  }
-  // Unavailable means the toggle cannot work; degraded means the host-visible gadget is up but
-  // its audio lane is not healthy yet. Both hide the ordinary "plug a computer in" note.
-  const usb = state.usbsink || {};
-  const usbUnavailable = usb.available === false;
-  const usbDegraded =
-    typeof usb.degradedReason === "string" && usb.degradedReason;
-  const usbWarning = usbUnavailable || usbDegraded;
-  const usbUnavailableNote = el("usbsink-unavailable-note");
-  if (usbUnavailableNote) {
-    usbUnavailableNote.hidden = !usbWarning;
-    if (usbDegraded) {
-      usbUnavailableNote.textContent = usb.degradedReason;
-    } else if (
-      usbUnavailable &&
-      typeof usb.unavailableReason === "string" &&
-      usb.unavailableReason
-    ) {
-      usbUnavailableNote.textContent = usb.unavailableReason;
-    }
-  }
-  if (el("usbsink-note")) {
-    el("usbsink-note").hidden = usbWarning;
-  }
 }
 
 function disableControls() {

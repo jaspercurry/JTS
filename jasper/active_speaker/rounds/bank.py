@@ -25,17 +25,17 @@ import logging
 import os
 import re
 import shutil
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
 
 from jasper.active_speaker.refusals import exception_detail
 from jasper.active_speaker.state_paths import sessions_dir
-from jasper.active_speaker.takes.bundle import _UNFINISHED_STATES, list_bundles
+from jasper.active_speaker.takes.bundle import STATE_OPEN, list_bundles
 from jasper.active_speaker.tune.bank import _directories, campaign_root as candidate_campaign_root
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, unavailable
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
 from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
+from jasper.platform.json_fields import utc_now_iso
 from jasper.platform.log_event import log_event
 
 # The first-char class excludes ".", so it rejects ".", ".." and any
@@ -175,7 +175,7 @@ def bank_round(
 ) -> BankedRound:
     """Bank one live session bundle and its SSOT documents into the campaign home.
 
-    A banked round is never overwritten, and an ``open``/``proposal_ready`` session is refused: banking it would claim
+    A banked round is never overwritten, and an ``open`` session is refused: banking it would claim
     its round id mid-flight. An absent SSOT document is not banked: a partially banked round is a normal thing to
     read. A filesystem failure is not a refusal: the :class:`OSError` propagates.
     """
@@ -192,7 +192,7 @@ def bank_round(
         raise RoundBankError(
             REASON_NOT_A_BUNDLE, f"{session_dir}: info.json is not a JSON object"
         )
-    if info.get("state") in _UNFINISHED_STATES:
+    if info.get("state") == STATE_OPEN:
         raise RoundBankError(
             REASON_SESSION_UNFINISHED,
             f"{session_dir}: session state is {info.get('state')!r}; "
@@ -241,9 +241,7 @@ def bank_round(
 
         write_round_packet(target, manifest, views)
         provenance: dict[str, Any] = {
-            "banked_at_utc": datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            ),
+            "banked_at_utc": utc_now_iso(),
             "session_id": session_id,
             "views": views,
         }

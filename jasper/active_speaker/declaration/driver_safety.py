@@ -214,20 +214,14 @@ def normalise_driver_safety_fields(
         value.get("recommended_highpass_hz"),
         f"{field_name}.recommended_highpass_hz",
     )
-    low_limit_slope = _positive_float(
-        value.get("recommended_highpass_slope_db_per_octave"),
-        f"{field_name}.recommended_highpass_slope_db_per_octave",
-    )
+    slope_field = f"{field_name}.recommended_highpass_slope_db_per_octave"
+    low_limit_slope = _positive_float(value.get("recommended_highpass_slope_db_per_octave"), slope_field)
     if low_limit_slope is not None:
         if low_limit_hz is None:
             raise DriverSafetyProfileError(
-                f"{field_name}.recommended_highpass_slope_db_per_octave has no "
-                "recommended_highpass_hz to condition"
-            )
+                f"{slope_field} needs the {MINIMUM_CROSSOVER_LABEL}", code="field_required", field=slope_field)
         if low_limit_slope > 96:
-            raise DriverSafetyProfileError(
-                f"{field_name}.recommended_highpass_slope_db_per_octave must be <= 96"
-            )
+            raise DriverSafetyProfileError(f"{slope_field} must be 96 or less", field=slope_field)
     if low_limit_hz is not None:
         out["recommended_highpass_hz"] = low_limit_hz
     if low_limit_slope is not None:
@@ -252,7 +246,7 @@ def normalise_driver_safety_fields(
             raise DriverSafetyProfileError(
                 f"{field_name}.recommended_highpass_hz is missing for "
                 f"{value.get('target_id') or value.get('role') or 'a driver'}, which declares a protective high-pass{fix}",
-                code="recommended_highpass_missing",
+                code="recommended_highpass_missing", field=f"{field_name}.recommended_highpass_hz",
             )
     if "fit_budget" in value:
         try:
@@ -281,12 +275,17 @@ def normalise_driver_safety_fields(
     return out
 
 
+def _model_key(model: str) -> str:
+    return " ".join(model.split()).casefold()
+
+
 def build_driver_research_context(
     topology: OutputTopology,
     operator_inputs: Mapping[str, Any],
     manual_settings: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The installed hardware, without prior tuning or protection limits."""
+    """The installed hardware, without prior tuning or protection limits: one target for each different driver, with
+    every output that it is installed on."""
 
     channels = _driver_research_channels(topology)
     role_counts: dict[str, int] = {}
@@ -294,69 +293,69 @@ def build_driver_research_context(
         role_counts[channel.role] = role_counts.get(channel.role, 0) + 1
     target_models = operator_inputs.get("target_models")
     target_models = target_models if isinstance(target_models, Mapping) else {}
-    targets: list[dict[str, Any]] = []
+    declared = drivers_by_target(manual_settings)
+    targets: dict[str, dict[str, Any]] = {}
     for group, channel in channels:
         target_id = channel.target_id(group.id)
-        role = channel.role
         model = target_models.get(target_id)
-        if model in (None, "") and role_counts[role] == 1:
-            model = operator_inputs.get(role)
-        targets.append({
-            "target_id": target_id,
-            "role": role,
+        if model in (None, "") and role_counts[channel.role] == 1:
+            model = operator_inputs.get(channel.role)
+        row = declared.get(target_id, {})
+        physical = {key: row[key] for key in ("pad", "installation") if row.get(key)}
+        physical["pad"] = physical.get("pad", {"kind": "none"})
+        enclosure = (row.get("cabinet") or {}).get("enclosure_kind")
+        if enclosure:
+            physical["enclosure_kind"] = enclosure
+        driver: dict[str, Any] = {
+            "role": channel.role,
             "driver_style": channel.driver_style or "unspecified",
             "manufacturer_and_model": _text(
                 model, f"operator_inputs.target_models.{target_id}", required=True, max_chars=160,
             ),
-        })
-    declared = drivers_by_target(manual_settings)
-    for target in targets:
-        driver = declared.get(target["target_id"], {})
-        physical = {key: driver[key] for key in ("pad", "installation") if driver.get(key)}
-        physical["pad"] = physical.get("pad", {"kind": "none"})
-        enclosure = (driver.get("cabinet") or {}).get("enclosure_kind")
-        if enclosure:
-            physical["enclosure_kind"] = enclosure
-        target["installation"] = physical
+            "installation": physical,
+        }
+        same = json.dumps({**driver, "manufacturer_and_model": _model_key(driver["manufacturer_and_model"])}, sort_keys=True)
+        targets.setdefault(same, {"target_id": target_id, **driver, "outputs": []})["outputs"].append(target_id)
     return {
-        "targets": targets,
+        "targets": list(targets.values()),
         "build_notes": _text(
             operator_inputs.get("notes"), "operator_inputs.notes", max_chars=1000,
         ),
     }
 
 
+def _targets_by_output(context: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    return {output: target for target in context["targets"] for output in target["outputs"]}
+
+
+def _driver_key(target: Mapping[str, Any]) -> tuple[str, str]:
+    return target["role"], _model_key(target["manufacturer_and_model"])
+
+
 def validate_research_result_binding(
     result: Mapping[str, Any],
     context: Mapping[str, Any],
 ) -> None:
-    """Require every current target with its model, ignoring case and spacing."""
+    """Require every current driver with its model, ignoring case and spacing."""
 
-    expected = {
-        target["target_id"]: target["manufacturer_and_model"]
-        for target in context["targets"]
-    }
-    seen = set()
+    targets = _targets_by_output(context)
+    missing = {_driver_key(target): target["target_id"] for target in context["targets"]}
     for driver in result.get("drivers", []):
         target_id = driver.get("target_id")
-        if target_id not in expected:
+        if target_id not in targets:
             raise DriverSafetyProfileError(
                 f"driver_research names unknown target_id {target_id!r}", code="research_target_unknown"
             )
-        models = [
-            " ".join(model.split()).casefold()
-            for model in (driver["model"], expected[target_id])
-        ]
-        if models[0] != models[1]:
+        expected = targets[target_id]["manufacturer_and_model"]
+        if _model_key(driver["model"]) != _model_key(expected):
             raise DriverSafetyProfileError(
                 f"driver_research target {target_id!r} has model {driver['model']!r}; "
-                f"the current model is {expected[target_id]!r}", code="research_model_mismatch"
+                f"the current model is {expected!r}", code="research_model_mismatch"
             )
-        seen.add(target_id)
-    missing = expected.keys() - seen
+        missing.pop(_driver_key(targets[target_id]), None)
     if missing:
         raise DriverSafetyProfileError(
-            "driver_research is missing target_ids: " + ", ".join(sorted(missing)), code="research_targets_missing"
+            "driver_research is missing target_ids: " + ", ".join(sorted(missing.values())), code="research_targets_missing"
         )
 
 
@@ -375,11 +374,7 @@ def validate_research_low_limit_plausibility(
 ) -> None:
     """The REFUSING arm of the author split above: it reads the pasted packet, never a saved declaration."""
 
-    targets = {
-        str(target.get("target_id") or ""): target
-        for target in expected_request.get("targets", [])
-        if isinstance(target, Mapping)
-    }
+    targets = _targets_by_output(expected_request)
     for driver in result.get("drivers", []):
         if not isinstance(driver, Mapping):
             continue
@@ -406,9 +401,20 @@ def finalise_research_result(
     result: Mapping[str, Any],
     expected_request: Mapping[str, Any],
 ) -> dict[str, Any]:
+    """The checked reply with one row for each output: its own answer unchanged, else the answer for the same driver.
+    No number is merged from two answers: a session refuses outputs that differ (ADR-0477)."""
+
     validate_research_result_binding(result, expected_request)
-    validate_research_low_limit_plausibility(result, expected_request)
-    return dict(result)
+    targets, answers = _targets_by_output(expected_request), drivers_by_target(result)
+    rows = []
+    for output, target in targets.items():
+        # A pad or an enclosure can change after the prompt was copied, so an equal installation is only preferred (ADR-0323 §1).
+        source = min((other for other in answers if _driver_key(targets[other]) == _driver_key(target)),
+                     key=lambda other: (other != output, targets[other] is not target))
+        rows.append({**answers[source], "target_id": output})
+    filled = {**result, "drivers": rows}
+    validate_research_low_limit_plausibility(filled, expected_request)
+    return filled
 
 
 # What a refused manual row lists, in declaration order; the stamps no driver card enters are left out.
@@ -613,7 +619,7 @@ _ISSUE_MESSAGES = {
     "measurement_band_missing": "Set the driver's measurement frequency range.",
     "level_duration_limits_missing": "Set the driver's maximum sweep duration.",
     "max_sweep_duration_s_missing": "Set the driver's maximum sweep duration.",
-    "measurement_band_outside_hard_band": "Keep the measurement range inside the hard excitation range.",
+    "measurement_band_outside_hard_band": "Make the measurement range and the hard excitation range overlap.",
     "required_highpass_missing": f"Type the {{role}}'s {_MINIMUM_CROSSOVER_FIELD}.",
     "required_lowpass_missing": "Declare the {role}'s protective low-pass frequency.",
     "highpass_cutoff_outside_hard_band": "Keep the high-pass frequency inside the hard excitation range.",
@@ -645,6 +651,10 @@ def compute_driver_safety_profile(
         style = driver_styles.get(target_id) or "unspecified"
         low_limit = resolve_driver_low_limit(visible, role=role, driver_style=style)
         derived = apply_driver_low_limit(visible, role=role, driver_style=style)
+        hard, window = derived.get("hard_excitation_band_hz"), derived.get("measurement_band_hz")
+        if hard and window and max(hard[0], window[0]) < min(hard[1], window[1]):
+            # The maker's response range is wider than the allowed band; only the part inside it is analysed.
+            window = [max(hard[0], window[0]), min(hard[1], window[1])]
         declared_limit = (
             low_limit
             if low_limit is not None and low_limit.provenance == LOW_LIMIT_DECLARED
@@ -672,11 +682,11 @@ def compute_driver_safety_profile(
                 if declared_limit is not None
                 else None
             ),
-            "hard_excitation_band_hz": derived.get("hard_excitation_band_hz"),
+            "hard_excitation_band_hz": hard,
             "required_protection_filters": derived.get(
                 "required_protection_filters", []
             ),
-            "measurement_band_hz": derived.get("measurement_band_hz"),
+            "measurement_band_hz": window,
             "level_duration_limits": visible.get("level_duration_limits", {}),
             "effective_sensitivity_db_2v83_1m": effective_sensitivity_db(
                 finite_float(visible.get("sensitivity_db_2v83_1m")), visible.get("pad"),

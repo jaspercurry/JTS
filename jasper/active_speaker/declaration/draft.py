@@ -259,7 +259,7 @@ def _normalise_manual_driver(raw: Any, prefix: str) -> dict[str, Any]:
     target_id = _text(raw.get("target_id"), f"{prefix}.target_id", max_chars=160)
     if target_id:
         driver["target_id"] = target_id
-    installation = normalise_installation(raw.get("installation"))
+    installation = normalise_installation(raw.get("installation"), f"{prefix}.installation")
     if installation:
         driver["installation"] = installation
     return driver
@@ -354,7 +354,7 @@ def normalise_driver_research(
         return None
     raw = _mapping(raw, "driver_research")
     research_schema_version = raw.get("artifact_schema_version")
-    if type(research_schema_version) is not int or research_schema_version != DRIVER_RESEARCH_RESULT_SCHEMA_VERSION:  # noqa: E721
+    if type(research_schema_version) is not int or research_schema_version != DRIVER_RESEARCH_RESULT_SCHEMA_VERSION:
         raise ActiveSpeakerDesignDraftError(
             f"driver_research.artifact_schema_version must be {DRIVER_RESEARCH_RESULT_SCHEMA_VERSION}{REIMPORT_RESEARCH}",
             code="research_version_unsupported",
@@ -596,7 +596,7 @@ def build_design_draft(
     research = normalise_driver_research(driver_research)
     if research:
         research = finalise_research_result(
-            research, build_driver_research_context(topology, inputs),
+            research, build_driver_research_context(topology, inputs, manual),
         )
     evaluation = topology.evaluation()
     summary = _summary(topology, research, manual)
@@ -739,7 +739,7 @@ def _read_design_draft(target: Path) -> dict[str, Any]:
         )]
         return out
     if (
-        type(raw.get("artifact_schema_version")) is not int  # noqa: E721
+        type(raw.get("artifact_schema_version")) is not int
         or raw.get("artifact_schema_version") != SCHEMA_VERSION
         or raw.get("kind") != DESIGN_DRAFT_KIND
     ):

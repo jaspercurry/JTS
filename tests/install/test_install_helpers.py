@@ -570,8 +570,6 @@ def _run_install_jasper_on_a_streambox(
     *,
     stubs: tuple[str, ...] = ("install",),
     state_dir_mode: int | None = None,
-    env_file_text: str | None = None,
-    epilogue: str = "",
     checkout: str | None = _MANIFEST,
     pip_rc: int = 0,
     failed_staged_entries: tuple[str, ...] = (),
@@ -610,10 +608,6 @@ def _run_install_jasper_on_a_streambox(
         encoding="utf-8",
     )
     pip.chmod(0o755)
-    if env_file_text is not None:
-        env_file = paths["env"] / "jasper.env"
-        env_file.write_text(env_file_text, encoding="utf-8")
-        env_file.chmod(0o600)
     (venv_bin / "python").symlink_to(sys.executable)
     if orphaned_done_tree:
         truncated = paths["install"] / ".staging.done/jasper.prev"
@@ -681,13 +675,15 @@ def _run_install_jasper_on_a_streambox(
         f"STATE_DIR={shlex.quote(str(paths['state']))}",
         f"ENV_DIR={shlex.quote(str(paths['env']))}",
         f"INSTALL_DIR={shlex.quote(str(paths['install']))}",
+        # `-m venv` would put a real pip over the stub.
+        'python3() { case "$2" in'
+        ' venv) mkdir -p "$3/lib/python3.13/site-packages" ;;'
+        ' *) command python3 "$@" ;; esac; }',
+        "ensure_secrets_dir() { :; }; ensure_intsecrets_dir() { :; }",
         "trap '_call_if_defined remove_staged_install_tree' EXIT",
     ]
-    run = "install_jasper streambox >/dev/null"
-    if epilogue:
-        run = f'{run}; rc=$?; {epilogue}; exit "$rc"'
     result = run_bash(
-        ["-c", " && ".join(steps) + "\n" + run],
+        ["-c", " && ".join(steps) + "\ninstall_jasper streambox >/dev/null"],
         timeout=60,
         env=env,
     )
@@ -739,25 +735,6 @@ install_jasper {profile}
     assert result.returncode == 23
     assert stat.S_IMODE(env_dir.stat().st_mode) == 0o755
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o640
-
-
-def test_streambox_env_refresh_writes_the_profile_through_the_shared_lib(tmp_path):
-    """systemd reads jasper.env through EnvironmentFile=, so the key must never be
-    absent from it."""
-    result, paths = _run_install_jasper_on_a_streambox(
-        tmp_path,
-        env_file_text="JASPER_HOSTNAME=jts.local\nJASPER_INSTALL_PROFILE=full\n",
-        epilogue=(
-            'source "$ENV_DIR/jasper.env" && '
-            'printf "%s|%s" "$JASPER_INSTALL_PROFILE" "$JASPER_HOSTNAME"'
-        ),
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == "streambox|jts.local"
-    env_file = paths["env"] / "jasper.env"
-    assert stat.S_IMODE(env_file.stat().st_mode) == 0o640
-    assert not list(paths["env"].glob(".JASPER_INSTALL_PROFILE.*"))
 
 
 @pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
@@ -1091,6 +1068,7 @@ _CAMILLA_SITE = """
 source "$REPO_DIR/deploy/lib/install/deps.sh"
 CAMILLA_DIR="$ROOT/opt/camilladsp"
 CAMILLA_CONF="$ROOT/etc/camilladsp"
+CAMILLA_CONFIGS_DIR="$ROOT/var/lib/camilladsp/configs"
 CAMILLA_VERSION=v0 CAMILLA_TARBALL=c.tar.gz CAMILLA_URL=unused CAMILLA_SHA256=0
 ensure_state_dir() { :; }
 curl() { : > "${@: -2:1}"; }
@@ -1129,6 +1107,10 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
         directory.mkdir(parents=True, exist_ok=True)
     target.write_text("old generation\n", encoding="utf-8")
     target.chmod(0o600)
+    asound = root / "etc/asound.conf"
+    if lib == "alsa.sh":
+        asound.parent.mkdir(exist_ok=True)
+        asound.write_text("made by a person\n", encoding="utf-8")
     text = re.sub(
         "/(etc|usr/local|var)/",
         lambda m: f"{root}{m.group(0)}",
@@ -1178,6 +1160,11 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
 
     assert target.read_text(encoding="utf-8") != "old generation\n"
     assert target.stat().st_mode & 0o777 == mode
+    if lib == "alsa.sh":
+        assert asound.readlink() == root / "var/lib/jasper-asound/asound.conf"
+        assert "made by a person\n" in {
+            path.read_text(encoding="utf-8") for path in asound.parent.glob("asound.conf.pre-jasper.*")
+        }
 
 
 @pytest.mark.parametrize(
@@ -1193,7 +1180,7 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
 def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fetches):
     camilla = tmp_path / "opt/camilladsp/camilladsp"
     camilla.parent.mkdir(parents=True)
-    # Only render_flat_cutover_configs writes it: the muted output of a mono layout.
+    # Only render_flat_cutover_config writes it: the muted output of a mono layout.
     graph = tmp_path / "etc/camilladsp/outputd-cutover.yml"
     graph.parent.mkdir(parents=True)
     graph.write_text("rendered\n", encoding="utf-8")
@@ -1457,11 +1444,15 @@ def _run_reconcile_headless_boot_config(cfg_path: Path) -> None:
     result = run_bash(
         [
             "-c",
-            f"source {_RENDERERS_LIB} >/dev/null 2>&1; "
+            f"source {_INSTALL_SH} >/dev/null 2>&1; "
             "reconcile_headless_boot_config",
         ],
         timeout=15,
-        env={**os.environ, "JTS_BOOT_CONFIG_FILE": str(cfg_path)},
+        env={
+            **os.environ,
+            "JTS_BOOT_CONFIG_FILE": str(cfg_path),
+            "JTS_REBOOT_REQUIRED_MARKER": str(cfg_path.with_name("reboot_required")),
+        },
     )
     assert result.returncode == 0, result.stderr
 
@@ -2220,7 +2211,8 @@ done
 @pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
 def test_pip_runs_only_for_a_new_input_or_a_damaged_venv(tmp_path):
     """`reverted`: a failed run changed the venv, so the stamp of the old lock is
-    not true any more."""
+    not true any more. A run with no stamp makes pip again and installs each package
+    again: after a power cut, pip takes empty files for installed."""
     (tmp_path / "repo/jasper").mkdir(parents=True)
     (tmp_path / "repo/deploy").mkdir()
     # An install that stopped while it made the venv.
@@ -2231,6 +2223,7 @@ def test_pip_runs_only_for_a_new_input_or_a_damaged_venv(tmp_path):
 site="$ROOT/opt/.venv/lib/python3.13/site-packages"
 case "$*" in
     --version) exit ;;
+    *--force-reinstall*" -r "*) echo "event locked_again"; mkdir -p "$site/dep-1.dist-info" ;;
     *" -r "*) echo "event locked"; mkdir -p "$site/dep-1.dist-info" ;;
     *" -e "*) echo "event editable"; [[ ! -e "$ROOT/fail" ]] || exit 1
               touch "$ROOT/opt/.venv/bin/jasper-voice" ;;
@@ -2253,7 +2246,8 @@ python3() {{
 }}
 park_units_before_build() {{ echo "event park"; }}
 JASPER_RETIRED_PYTHON_PACKAGES=(old "old-*.dist-info")
-mkdir -p "$venv"/lib/python3.13/site-packages/{{old,old-1.dist-info}}
+mkdir -p "$venv"/lib/python3.13/site-packages/{{old,old-1.dist-info,cut-1.dist-info}}
+echo old >"$venv/lib/python3.13/site-packages/old-1.dist-info/RECORD"
 for pass in first unchanged source lock pyproject tools wakeword package script failed reverted; do
     echo "event $pass"
     case $pass in
@@ -2282,7 +2276,7 @@ ls "$venv/lib/python3.13/site-packages" | sed 's/^/event /'
     ]
     ran = ["park", "locked", "editable"]
     assert events == [
-        "first", "park", "venv", "locked", "editable",
+        "first", "park", "venv", "locked_again", "editable",
         "unchanged",
         "source",
         "lock", *ran,
@@ -2292,7 +2286,7 @@ ls "$venv/lib/python3.13/site-packages" | sed 's/^/event /'
         "package", *ran,
         "script", *ran,
         "failed", *ran, "rc=1",
-        "reverted", *ran,
+        "reverted", "park", "venv", "locked_again", "editable",
         "dep-1.dist-info",
     ]
 
@@ -2366,6 +2360,7 @@ make() {{
 
 def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
     result = _run_install_renderers(tmp_path, """
+systemctl() { [[ "$*" != "disable --now raspotify.service" ]] || echo "event raspotify off"; }
 for pass in first current unstamped repinned; do
     echo "event $pass"
     [[ $pass != unstamped ]] || rm "$ROOT"/usr/bin/*.jts-key "$ROOT"/usr/local/bin/*.jts-key
@@ -2376,7 +2371,7 @@ done
 
     assert result.returncode == 0, result.stderr
     pinned = [
-        "fetch librespot", "fetch nqptp", "park", "build nqptp",
+        "fetch librespot", "raspotify off", "fetch nqptp", "park", "build nqptp",
         "fetch shairport-sync", "park", "build shairport-sync",
     ]
     assert [
@@ -2384,7 +2379,8 @@ done
         for line in result.stdout.splitlines()
         if line.startswith("event ")
     ] == [
-        "first", *pinned, "current", "unstamped", "repinned", *pinned,
+        "first", *pinned, "current", "raspotify off", "unstamped", "raspotify off",
+        "repinned", *pinned,
     ]
 
 

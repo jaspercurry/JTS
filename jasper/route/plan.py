@@ -20,11 +20,9 @@ from jasper.route.runtime_overrides import (
 from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     BASE_ENV_PROCESS_FALLBACK_KEYS,
-    ROUTE_CONFIG_HASH_SCHEMA_VERSION,
     ROUTE_CORRECTED_48K,
     ROUTE_USB_LOW_LATENCY_48K,
     RouteMode,
-    UAC2_LOW_LATENCY_EXPECTED_ATTRS,
     USB_LOW_LATENCY_SOURCE_ID,
     VALID_AUDIO_ROUTE_PROFILES,
     VALID_ROUTE_MODES,
@@ -75,7 +73,6 @@ from jasper.fanin.coupling import (
 )
 from jasper.grouping import config as grouping_config
 from jasper.output.classify import load_state as load_output_hardware_state
-from jasper.platform.json_fields import json_fingerprint, sha256_file
 from jasper.route.transport_coherence import (
     transport_coherence_errors,
     transport_topology_for_coupling,
@@ -173,8 +170,6 @@ class AudioRuntimePlan:
     settings: tuple[RuntimeSetting, ...]
     transport_topology: TransportTopology
     route_profile: AudioRouteProfile
-    route_config_hash: str
-    camilla_config_hash: str
     #: jasper-outputd's env as its unit layers it, so a consumer that needs the
     #: running transport's markers reads what the plan read instead of merging
     #: the two files again. Inputs, not decisions: deliberately not in
@@ -214,30 +209,16 @@ class AudioRuntimePlan:
             "settings": [setting.to_dict() for setting in self.settings],
             "transport_topology": self.transport_topology.to_dict(),
             "route_profile": self.route_profile.to_dict(),
-            "route_config_hash": self.route_config_hash,
-            "camilla_config_hash": self.camilla_config_hash,
             "camilla_emitted": (
                 self.camilla_emitted.to_dict()
                 if self.camilla_emitted is not None
                 else None
             ),
-            "route_latency_identity": self.route_latency_identity(),
             "route_policy_errors": list(self.route_policy_errors),
             "route_policy_reason_codes": list(self.route_policy_reason_codes),
             "warnings": list(self.warnings),
             "errors": list(self.errors),
         }
-
-    def route_latency_identity(self) -> dict[str, Any]:
-        """The identity this route declares, for a live comparison (ADR-0185)."""
-
-        return route_latency_identity_for_plan(
-            route=self.route_profile,
-            settings=self.settings,
-            route_config_hash=self.route_config_hash,
-            camilla_config_hash=self.camilla_config_hash,
-            dac_profile_id=None if self.profile_id == "unknown" else self.profile_id,
-        )
 
 
 def route_mode_from_grouping_config(cfg: Any) -> RouteMode:
@@ -340,53 +321,16 @@ def route_owned_env_actions(
     )
 
 
-def camilla_config_hash_for_path(path: str | None) -> str:
-    """Return a stable short content hash for the active Camilla config."""
-
-    if not path:
-        return ""
-    try:
-        return sha256_file(path)[:16]
-    except FileNotFoundError:
-        return "missing"
-    except OSError:
-        return "unreadable"
-
-
-def _route_action_values(route: AudioRouteProfile) -> dict[str, str]:
-    return {
-        action.key: action.value
-        for action in route_owned_env_actions(route)
-        if action.action == "set"
-    }
-
-
-def _int_like(value: str | int) -> int | str:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return str(value)
-
-
 def fanin_resampler_config_for_route(route: AudioRouteProfile) -> dict[str, Any]:
-    """Route-owned fan-in resampler config expected for latency evidence."""
+    """Route-owned resampler geometry expected in fan-in STATUS."""
 
     if not route.fanin_input_resampler_required:
         return {}
-    values = _route_action_values(route)
     return {
         "enabled": True,
         "lane": USB_LOW_LATENCY_SOURCE_ID,
-        "target_frames": _int_like(
-            values.get(FANIN_INPUT_RESAMPLER_TARGET_KEY, ""),
-        ),
-        "max_adjust_ppm": _int_like(
-            values.get(FANIN_INPUT_RESAMPLER_MAX_ADJUST_KEY, ""),
-        ),
-        "warmup_cushion_frames": _int_like(
-            values.get(FANIN_INPUT_RESAMPLER_CUSHION_KEY, ""),
-        ),
-        "ring_frames": _int_like(values.get(FANIN_INPUT_RESAMPLER_RING_KEY, "")),
+        "target_frames": DEFAULT_USB_LOW_LATENCY_RESAMPLER_TARGET_FRAMES,
+        "warmup_cushion_frames": DEFAULT_USB_LOW_LATENCY_RESAMPLER_CUSHION_FRAMES,
     }
 
 
@@ -423,71 +367,6 @@ def fanin_direct_config_for_route(
         "min_buffer_frames": _fanin_direct_min_buffer_frames(period_frames),
         "buffer_period_aligned": True,
     }
-
-
-def outputd_config_for_settings(
-    settings: tuple[RuntimeSetting, ...],
-) -> dict[str, Any]:
-    """Output/Camilla buffering knobs that are part of latency identity."""
-
-    keys = set(OUTPUTD_LATENCY_KEYS)
-    return {setting.key: setting.value for setting in settings if setting.key in keys}
-
-
-def route_latency_identity_for_plan(
-    *,
-    route: AudioRouteProfile,
-    settings: tuple[RuntimeSetting, ...],
-    route_config_hash: str,
-    camilla_config_hash: str,
-    dac_profile_id: str | None = None,
-) -> dict[str, Any]:
-    """The identity live fan-in must be running for this route to be real."""
-
-    return {
-        "route_id": route.route_id,
-        "source_id": route.source_id,
-        "dac_profile_id": dac_profile_id or "",
-        "route_config_hash": route_config_hash,
-        "camilla_config_hash": camilla_config_hash,
-        "fanin_direct_config": fanin_direct_config_for_route(route, settings),
-        "fanin_resampler_config": fanin_resampler_config_for_route(route),
-        "outputd_config": outputd_config_for_settings(settings),
-        "uac2_gadget_attrs": (
-            dict(UAC2_LOW_LATENCY_EXPECTED_ATTRS)
-            if route.route_id == ROUTE_USB_LOW_LATENCY_48K
-            else {}
-        ),
-    }
-
-
-def route_config_hash_for_plan(
-    *,
-    route: AudioRouteProfile,
-    settings: tuple[RuntimeSetting, ...],
-    camilla_config_hash: str = "",
-) -> str:
-    """Stable short fingerprint of everything this plan resolved.
-
-    Published on ``/state`` and by doctor so a config change is visible as a
-    changed hash; nothing grades against it.
-    """
-
-    payload = {
-        "schema_version": ROUTE_CONFIG_HASH_SCHEMA_VERSION,
-        "route": route.to_dict(),
-        "route_env_actions": [
-            action.to_dict() for action in route_owned_env_actions(route)
-        ],
-        "settings": [setting.to_dict() for setting in settings],
-        "camilla_config_hash": camilla_config_hash,
-        "uac2_gadget_attrs": (
-            dict(UAC2_LOW_LATENCY_EXPECTED_ATTRS)
-            if route.route_id == ROUTE_USB_LOW_LATENCY_48K
-            else {}
-        ),
-    }
-    return json_fingerprint(payload)[:16]
 
 
 #: Stable reason tokens for the route-policy refusals, published beside their
@@ -695,12 +574,6 @@ def build_audio_runtime_plan(
         outputd_env=outputd_layered,
         read_saved_topology=read_saved_topology,
     )
-    camilla_config_hash = camilla_config_hash_for_path(correction_config_path)
-    route_hash = route_config_hash_for_plan(
-        route=route_profile,
-        settings=tuple(settings),
-        camilla_config_hash=camilla_config_hash,
-    )
     combined_plan_warnings = tuple(plan_warnings) + route_profile.warnings
     route_policy = _route_policy_errors(
         route=route_profile,
@@ -715,8 +588,6 @@ def build_audio_runtime_plan(
         settings=tuple(settings),
         transport_topology=topology,
         route_profile=route_profile,
-        route_config_hash=route_hash,
-        camilla_config_hash=camilla_config_hash,
         outputd_env=outputd_layered,
         route_policy_errors=tuple(m for _c, m in route_policy),
         route_policy_reason_codes=tuple(c for c, _m in route_policy),

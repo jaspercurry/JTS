@@ -149,7 +149,7 @@ JASPER_UNIT_FILE_ROWS=(
     "both 0644 deploy/systemd/bluetooth.service.d/jts-timeout.conf ${SYSTEMD_DIR}/bluetooth.service.d/jts-timeout.conf"
     "both 0644 deploy/systemd/jts-audio.slice ${SYSTEMD_DIR}/jts-audio.slice"
     "both 0644 deploy/systemd/ssh.service.d/oom-protection.conf ${SYSTEMD_DIR}/ssh.service.d/oom-protection.conf"
-    "both 0644 deploy/systemd/nginx.service.d/jts-recovery.conf ${SYSTEMD_DIR}/nginx.service.d/jts-recovery.conf"
+    "both 0644 deploy/systemd/nginx.service ${SYSTEMD_DIR}/nginx.service"
     "full 0644 deploy/systemd/jts-mic.slice ${SYSTEMD_DIR}/jts-mic.slice"
 )
 
@@ -167,12 +167,14 @@ _stage_unit_files() {
         failed=1
     done
     (( failed == 0 )) || return 1
-    # Names an apt binary that JTS does not build.
-    local stale="${SYSTEMD_DIR}/shairport-sync.service.d/jts-output.conf"
-    if [[ -e "${stale}" ]]; then
+    # Drop-ins of units that the rows above ship whole.
+    local stale
+    for stale in "${SYSTEMD_DIR}/shairport-sync.service.d/jts-output.conf" \
+                 "${SYSTEMD_DIR}/nginx.service.d/jts-recovery.conf"; do
+        [[ -e "${stale}" ]] || continue
         _snapshot_unit_install_destination "${stale}"
         rm -f "${stale}"
-    fi
+    done
     install_usb_network_files
 }
 
@@ -377,11 +379,6 @@ enable_usbmic_relay() {
 
 activate_staged_unit_files() {
     local distro_unit
-    systemctl disable --now jasper-wiim-remote-mic.service \
-        >/dev/null 2>&1 || true
-    rm -f "${SYSTEMD_DIR}/jasper-wiim-remote-mic.service" \
-          "${SYSTEMD_DIR}/multi-user.target.wants/jasper-wiim-remote-mic.service"
-    rm -f "${LOCAL_SBIN_DIR}/jasper-outputd-unpark"
     # Distro Snapcast competes with the JTS-owned server on port 1704.
     for distro_unit in snapserver.service snapclient.service; do
         if systemctl list-unit-files "${distro_unit}" 2>/dev/null \

@@ -102,7 +102,6 @@ def test_ring_geometry_coherence_verdicts(
         paths["program.ring"].write_bytes(struct.pack("<7I", *words).ljust(384, b"\0"))
     for target, name in (
             ("jasper.route.ring_assets.RING_CONF_D", "ring.conf"),
-            ("jasper.cli.doctor.audio_runtime_ring._JTS_RING_CONF_D", "ring.conf"),
             ("jasper.route.ring_assets.RING_A_PROGRAM_FILE", "program.ring")):
         monkeypatch.setattr(target, str(paths[name]))
 
@@ -146,9 +145,9 @@ class _Platform:
 def platform(monkeypatch, tmp_path) -> _Platform:
     """fan-in is stopped, so the check may open the rings."""
     fake = _Platform(tmp_path)
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_ALSA_PLUGIN_DIR", str(tmp_path))
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(fake.conf))
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_SHM_DIR", str(fake.shm))
+    monkeypatch.setattr(ring_assets, "RING_ALSA_PLUGIN_DIR", str(tmp_path))
+    monkeypatch.setattr(ring_assets, "RING_CONF_D", str(fake.conf))
+    monkeypatch.setattr(ring_assets, "RING_SHM_DIR", str(fake.shm))
     monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda tool: f"/usr/bin/{tool}")
     monkeypatch.setattr(audio_runtime_ring, "run", fake.run)
     _seed_units(active="inactive")

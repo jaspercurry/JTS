@@ -229,8 +229,8 @@ class Pass:
     def saved_topology(self) -> Any | None:
         """The saved output topology, parsed at most once per pass and shared.
 
-        ``None`` when the strict load raised: a consumer then loads the path
-        itself and gives its own fail-closed reason.
+        ``None`` when the strict load raised: each consumer then fails closed in
+        its own way, and not every one loads the path again.
         """
         if not self._topology_read:
             self._topology_read = True
@@ -238,7 +238,7 @@ class Pass:
                 self._topology = load_output_topology_strict(
                     self.output_topology_path
                 )
-            # noqa reason: a topology this pass cannot read is the consumer's own
+            # a topology this pass cannot read is the consumer's own
             # fail-closed case to report, not a reason to abort here.
             except Exception:  # noqa: BLE001
                 self._topology = None
@@ -263,7 +263,7 @@ class Pass:
                 topology=self.saved_topology(),
                 topology_path=self.output_topology_path,
             )
-        # noqa reason: named in the reason token, so an operator reads WHICH
+        # named in the reason token, so an operator reads WHICH
         # contract failure kept the box passive rather than an unhelpful `unknown`.
         except Exception as exc:  # noqa: BLE001
             self.mark_degraded()

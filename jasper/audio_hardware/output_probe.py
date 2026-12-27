@@ -96,7 +96,7 @@ def observe(
         hat_eeprom=hat,
         usb_data_role=resolve_system_usb_port_role(
             observed_output_profile_id=state.profile_id,
-        ),
+        ).to_dict(),
     )
     record_changed = False
     if write:

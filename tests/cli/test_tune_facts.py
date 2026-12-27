@@ -60,7 +60,7 @@ def speaker(speaker_round, tmp_path) -> Path:
             group["capture_basis"]["graph_scope"] = "timing"
         groups.append(group)
     write_manifest(root, groups=groups)
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     return bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", view_runner=run_bookkeeping).path
 
 
@@ -79,7 +79,7 @@ def in_room(request, tmp_path) -> Path:
         records.append((record_id, json.loads(take_artifact_path(session, record_id).read_text())))
     write_manifest(session, program="room/seat",
                    groups=[{**manifest_set(records, set_id="base", cleared_layers=cleared), "base": True}])
-    mark_state(session, "applied")
+    mark_state(session, "closed")
     return bank_round(session, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping).path
 
 
@@ -111,7 +111,7 @@ def test_each_stage_answers_short_with_units_and_calls_that_parse(request, stage
     assert {"round", "applied", "sets", "stage", "facts", "missing", "next"} <= answer.keys()
     assert answer["stage"] == stage and answer["round"]["banked_at"] == "2001-09-09T01:46:40Z"
     assert all(len(row["id"]) <= SHORT_ID_CHARS for row in answer["sets"])
-    assert len(answer["next"]) <= 3
+    assert len(answer["next"]) <= 4
     for call in [*(entry["call"] for entry in answer["next"]), *(entry["call"] for entry in answer["missing"])]:
         _parses(call)
     facts = answer["facts"]
@@ -300,11 +300,12 @@ def test_the_cli_reads_the_box_from_the_rounds_banked_declaration(in_room, capsy
     assert json.loads(capsys.readouterr().out)["facts"]["alignment"]["enclosure_kind"] == {"woofer": "vented"}
 
 
-@pytest.mark.parametrize("stage", ["rear", "room"])
-def test_a_round_that_banked_nothing_for_its_stage_calls_no_view_and_no_room_fit(request, stage):
+@pytest.mark.parametrize("stage, calls", [("rear", [["schema", "rear_calibration"]]),
+                                          ("room", [["fit", "bass"], ["schema", "room"]])])
+def test_a_round_that_banked_nothing_for_its_stage_calls_no_view_and_no_room_fit(request, stage, calls):
     packet = {**_stored(request.getfixturevalue(_ROUND_OF[stage])), stage: []}
-    answer = round_facts(packet, banked_at=None, stage=stage, fit_stages=("room",))
-    assert [entry["call"].split()[2] for entry in answer["next"]] == ["schema"]
+    answer = round_facts(packet, banked_at=None, stage=stage)
+    assert [entry["call"].split()[2:4] for entry in answer["next"]] == calls
     assert [entry["call"].split()[2] for entry in answer["missing"]] == ["plan"]
 
 

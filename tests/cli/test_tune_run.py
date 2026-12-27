@@ -51,7 +51,7 @@ from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRI
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.web import correction_capture, correction_crossover_v2 as v2host, correction_handlers, correction_runtime
 from jasper.web import correction_crossover_backend
-from jasper.web import correction_crossover_v2_evidence as v2evidence, correction_crossover_v2_volume as v2volume
+from jasper.web import correction_crossover_v2_volume as v2volume
 from jasper.web.correction_runtime import refusal_envelope
 from tests.active_speaker_fixtures import (
     _active_topology, _candidate, deny_reading, isolated_candidate_bank as isolated_candidate_bank,
@@ -221,7 +221,7 @@ def door(monkeypatch):
          lambda plan, *, context=None, **kw: tune_run.read_preflight_facts(plan, **kw)),
         (v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False)),
         (v2volume, "v2_volume_recovery_active", lambda: False),
-        (v2evidence, "open_v2_evidence_store", lambda _topology: (store, store.session_id)),
+        (v2host, "create_evidence_store", lambda _topology: store),
         (correction_crossover_backend, "status_payload", dict),
         (correction_runtime, "read_json_body", lambda handler: handler.body),
     ):
@@ -928,7 +928,7 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
     monkeypatch.setattr(v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False))
     store = _RecordingCheckStore()
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _topology: (store, store.session_id))
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda _topology: store)
 
     v2host.prepare_v2_session(body, status={}, camilla_factory=None)
 
@@ -970,7 +970,7 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
     monkeypatch.setattr(v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False))
     store = _RecordingCheckStore()
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _topology: (store, store.session_id))
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda _topology: store)
 
     session = v2host.prepare_v2_session(body, status={}, camilla_factory=None)
 
@@ -1106,6 +1106,27 @@ def test_a_plan_naming_no_banked_candidate_leads_to_the_ids_status_prints(monkey
     code, body = _tune(["plan", "--program", "speaker", "--candidates", "base,abc123"], _opener(), monkeypatch, capsys)
     assert (code, body["code"]) == (EXIT_REFUSED, "not_found")
     assert _calls(body) == [tune_call("status", installed=True)]
+
+
+@pytest.mark.parametrize("argv,changes,code", [
+    (["--program", "nearfield/each"], {"near_field_drivers": {"": ()}}, "measurement_program_not_offered"),
+    (["--program", "speaker", "--repeats", "600"], {}, "walk_over_capture_capacity"),
+])
+def test_a_plan_this_speaker_cannot_run_leads_to_the_list_of_runs(monkeypatch, capsys, argv, changes, code):
+    """The same words are refused again, whatever the person does."""
+    monkeypatch.setattr(tune_run, "load_output_topology", mono_output_topology)
+    monkeypatch.setattr(tune_run, "read_preflight_facts", lambda plan, **kw: ready_facts(plan, **kw, **changes))
+    exit_code, body = _tune(["plan", *argv], _opener(), monkeypatch, capsys)
+    assert (exit_code, body["code"]) == (EXIT_REFUSED, code)
+    assert _calls(body) == [tune_call("plan", installed=True)] and "person" not in body["next"][0]
+
+
+def test_a_measure_refused_by_a_live_run_leads_to_that_run(preflight_ready, monkeypatch, capsys):
+    busy = json.dumps(refusal_envelope(code="capture_slot_busy")).encode()
+    refusal = urllib.error.HTTPError("http://127.0.0.1", 409, "Conflict", {}, io.BytesIO(busy))
+    code, body = _tune(["measure", "--program", "room"], _opener(raises={wc.SESSION_PATH: refusal}), monkeypatch, capsys)
+    assert (code, body["code"]) == (EXIT_REFUSED, "capture_slot_busy")
+    assert _calls(body) == [tune_call("wait", "--timeout", "0", installed=True)]
 
 
 @pytest.mark.parametrize("state", ["awaiting_join", "starting", "awaiting_capture", "stopping"])
@@ -1289,8 +1310,8 @@ def test_run_refusals_keep_their_exit_and_code(
     attest = action == "attest_rig_clear"
     assert _calls(body) == [tune_call("measure" if attest else "plan", *words, *(["--attest-rig-clear"] if attest else []),
                                       installed=True)]
-    # The flag states the person's word; a speaker setup is the person's to finish.
-    assert bool(body["next"][0].get("person")) == (action in {"attest_rig_clear", "speaker_setup"})
+    # The flag states the person's word; the microphone, the arm, the volume and the setup are the person's to put right.
+    assert bool(body["next"][0].get("person")) == (action != "review_plan")
     assert verb != "plan" or body["evidence"]["issues"][0]["code"] == reason
     assert (len(opener.posts()), opener.staged) == (int(verb == "measure"), [])
     assert not arm_runtime.mover.moves and not arm_runtime.threads

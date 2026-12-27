@@ -91,13 +91,13 @@ async def isolation_hold(
         body_error: BaseException | None = None
         try:
             yield IsolationHold(graph, claim, plan, volume_door)
-        except BaseException as exc:  # noqa: BLE001 - preserve cancellation through cleanup
+        except BaseException as exc:  # preserve cancellation through cleanup
             body_error = exc
             raise
         finally:
             try:
                 await resilient_restore(graph.restore())
-            except BaseException as exc:  # noqa: BLE001 - keep the original failure
+            except BaseException as exc:  # keep the original failure
                 if body_error is None:
                     raise
                 if body_error.__context__ is None:
@@ -134,7 +134,7 @@ async def level_window(
         log_event(logger, "active_speaker.measurement_door", action="open",
                   fingerprint=fingerprint, measurement_volume_db=level_db)
         yield OpenMeasurementDoor(graph, claim, level_db, spl_monitor)
-    except BaseException as raised:  # noqa: BLE001 - preserve cancellation through cleanup
+    except BaseException as raised:  # preserve cancellation through cleanup
         body_error = raised
         raise
     finally:
