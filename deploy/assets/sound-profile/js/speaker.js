@@ -50,9 +50,12 @@ async function run(operation, success = '') {
   if (busy) return;
   busy = true;
   message('Working…');
+  const step = view?.issues[0]?.message;
   try {
     const response = await holdInput(root, operation);
     if (response.setup) adopt(response.setup);
+    // The button can be far below the line that says the next step.
+    if (view.issues.length && view.issues[0].message !== step) window.scrollTo(0, 0);
     const outcome = response.result?.save || response.result?.reset;
     message(outcome?.message || success, outcome?.status === 'needs_attention');
     return response;
@@ -224,7 +227,6 @@ function layoutCard() {
   const choices = layout.choices;
   layoutEditor = textEditor(LAYOUT, layoutText(), 'Custom output layout');
   return section('1. Speaker layout', view.stage === 'layout' || typed.has(OUTPUTS) || typed.has(LAYOUT),
-    view.stage === 'layout' && issueLines(),
     field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
       { value: 'passive', label: 'Normal speaker — a finished speaker, passive or powered. JTS sends it the whole signal.' },
       { value: 'active', label: 'Active speaker — JTS is the crossover. One amplifier channel for each driver.' }] }),
@@ -340,9 +342,9 @@ const cabinetCard = () => h('fieldset', {}, h('legend', {}, 'Cabinet'),
   h('p.form-hint', {}, 'JTS computes the cardioid from the outside sizes. No microphone is necessary. ' + TOE_IN),
   geometryFields(view.geometry.cabinet_fields));
 
-const issueLines = () => view.issues.map(issue => h('p.form-hint', {}, issue.message));
-// In use, the issues are what a measurement run refuses; its refusal links to this card.
-const detailsIssues = () => ['details', 'tune'].includes(view.stage);
+// The first issue is the step to do now: the page says it at the top and opens its card.
+const opens = (...cards) => cards.includes(view.issues[0]?.card);
+const blocked = () => view.issues[0]?.severity === 'blocker';
 
 async function postDetails(custom) {
   const sizes = geometryEdits(view.geometry.cabinet_fields);
@@ -358,8 +360,7 @@ async function postDetails(custom) {
 function detailsCard() {
   const cabinet = view.geometry.cabinet_fields;
   const card = section('2. Driver details',
-    globalThis.location?.hash === '#driver-safety-issues' || view.stage === 'details' || (detailsIssues() && view.issues.length > 0) || view.draft.targets.some(target => target.note),
-    detailsIssues() && issueLines(),
+    opens('details') || view.stage === 'details' || (globalThis.location?.hash === '#driver-safety-issues' && !view.issues.length) || view.draft.targets.some(target => target.note),
     view.draft.targets.filter(target => !target.same_as).map(driverCard),
     field(view.draft.labels.driver_spacing_mm, manual.driver_spacing_mm,
       value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
@@ -430,7 +431,7 @@ function cardioidLine() {
 function crossoverLines() {
   return new Set(view.base_preview.crossovers.flatMap(c => [
     `${(c.between_roles || []).join(' / ')}: ${c.proposed_frequency_hz ?? '—'} Hz`,
-    ...c.issues.filter(issue => issue.code !== 'crossover_candidate_low_confidence').map(issue => issue.message)]));
+    ...c.issues.filter(issue => issue.code !== 'crossover_candidate_low_confidence' && !view.issues.some(({ message }) => message === issue.message)).map(issue => issue.message)]));
 }
 
 function baseSummary() {
@@ -456,11 +457,10 @@ function advancedSettings() {
 }
 
 function startingCard() {
-  return section('3. Starting configuration', ['research', 'apply'].includes(view.stage) || typed.has(RESEARCH),
+  return section('3. Starting configuration', ['research', 'apply'].includes(view.stage) || typed.has(RESEARCH) || opens('research', 'starting'),
     !view.draft.prompt ? h('p', {}, 'Save the driver model names to prepare the research prompt.') :
-      view.stage === 'research' ? researchForm() : h('details', { open: typed.has(RESEARCH) }, h('summary', {}, 'Research driver values'), researchForm()),
+      view.stage === 'research' ? researchForm() : h('details', { open: typed.has(RESEARCH) || opens('research') }, h('summary', {}, 'Research driver values'), researchForm()),
     ['apply', 'tune'].includes(view.stage) && baseSummary(),
-    !detailsIssues() && issueLines(),
     advancedSettings(),
     ['apply', 'tune'].includes(view.stage) && button('Save to speaker', () =>
       applySetup('Save to speaker', 'Base setup is active.', () => ' The speaker then uses the starting values on this page.' + (
@@ -512,7 +512,7 @@ function placementForm() {
 }
 
 function tuningCard() {
-  return section(view.kind === 'normal' ? '2. Tuning' : '4. Tuning', view.stage === 'tune', placementForm(),
+  return section(view.kind === 'normal' ? '2. Tuning' : '4. Tuning', view.stage === 'tune' && !blocked(), placementForm(),
     h('div', {}, h('h3', {}, 'Tune with an AI assistant'),
       h('p', {}, 'Connect to this Pi from an AI coding assistant such as Claude or Codex. Copy a program’s prompt into that session. The assistant will guide you and provide a link to take measurements.')),
     // The measurement page measures an active crossover: a normal speaker has no speaker program.
@@ -528,7 +528,8 @@ function tuningCard() {
 
 function render(keepOpen = true) {
   redraw(root, () => root.replaceChildren(...[
-    h('p', {}, view.kind === 'normal' ? 'This is a normal speaker. JTS needs no driver data for it. Tuning is optional.' :
+    view.issues.length > 0 && h(`p.banner.banner--${blocked() ? 'warn' : 'info'}`, {}, view.issues[0].message),
+    !blocked() && h('p', {}, view.kind === 'normal' ? 'This is a normal speaker. JTS needs no driver data for it. Tuning is optional.' :
       view.stage === 'tune' ? `Speaker setup is active. ${view.programs.length ? 'Tuning is optional.' : 'The speaker plays on its declared crossover. Tuning is not built yet.'}` : 'Set up the speaker, load starting values, then save.'),
     view.stage === 'tune' && view.cardioid && h('p', {}, cardioidLine()),
     layoutCard(),

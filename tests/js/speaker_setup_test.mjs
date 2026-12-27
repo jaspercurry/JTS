@@ -11,7 +11,7 @@ const text = node => nodes(node).map(n => n.textContent || '').join('');
 const visible = node => (node.tag === 'details' && !node.open
   ? (node.children || []).filter(n => n.tag === 'summary') : node.children || []).map(visible).join('') + (node.textContent || '');
 let focused, scrolled;
-globalThis.window = {scrollBy: (_x, y) => { scrolled = y; }};
+globalThis.window = {scrollBy: (_x, y) => { scrolled = y; }, scrollTo: (_x, y) => { scrolled = y; }};
 const make = tag => {
   const node = element(tag), listen = node.addEventListener;
   Object.defineProperties(node, {firstChild: {get: () => node.children[0]},
@@ -304,18 +304,35 @@ test('a layout that cannot be read shows its issue in the open layout card', asy
   assert.ok(visible(ui.root).includes(initial.issues[0].message));
 });
 
-for (const [stage, issue] of [
-  ['details', {severity: 'blocker', code: 'manual_target_unknown', message: 'Enter this driver in its card.'}],
-  ['tune', {severity: 'blocker', code: 'driver_sensitivity_undeclared', message: 'Declare the sensitivity of the tweeter.'}],
-]) test(`the ${stage} stage shows its issue once, in the open driver details card`, async () => {
+for (const [stage, issue, ...open] of [
+  ['details', {code: 'manual_target_unknown', card: 'details'}, 'details'],
+  ['tune', {code: 'driver_sensitivity_undeclared', card: 'details'}, 'details'],
+  ['tune', {code: 'tweeter:frequency_limits_missing', card: 'research'}, 'starting', 'research'],
+  ['apply', {code: 'crossover_candidate_missing', card: 'details'}, 'details', 'starting'],
+]) test(`the ${stage} stage says the first step once, at the top, and opens its card: ${issue.code}`, async () => {
   const initial = state(stage);
-  initial.issues = [issue];
+  initial.programs = [{id: 'room', title: 'Room', description: ''}];
+  initial.issues = [issue, {code: 'other', card: 'layout'}].map((each, index) => ({severity: 'blocker', message: `Step ${index + 1}.`, ...each}));
+  initial.base_preview.crossovers[0].issues = initial.issues.slice(0, 1);
   const ui = setup(initial);
   await flush();
-  const card = nodes(ui.root).find(n => n.id === 'driver-safety-issues');
-  assert.equal(card.open, true);
-  assert.ok(visible(card).includes(issue.message));
-  assert.equal(nodes(ui.root).filter(n => n.tag === 'p' && text(n) === issue.message).length, 1);
+  assert.equal(text(ui.root.children[0]), 'Step 1.');
+  assert.equal(nodes(ui.root).filter(n => n.tag === 'p' && text(n).includes('Step ')).length, 1);
+  const cards = {layout: '1. Speaker layout', details: '2. Driver details', starting: '3. Starting configuration',
+    research: 'Research driver values', tuning: '4. Tuning'};
+  const isOpen = title => nodes(ui.root).find(n => n.tag === 'details' && text(n.children[0]) === title)?.open ?? false;
+  assert.deepEqual(Object.keys(cards).filter(card => isOpen(cards[card])), open);
+});
+
+test('a save that brings a new step scrolls to the line that says it; the same step does not', async () => {
+  const answers = ['First.', 'First.'].map(message => ({setup: {...state('tune'), issues: [{severity: 'blocker', code: 'a', card: 'details', message}]}}));
+  const ui = setup(state('tune'), async () => answers.shift());
+  await flush();
+  for (const expected of [0, undefined]) {
+    scrolled = undefined;
+    await ui.button('Save details').on.click();
+    assert.equal(scrolled, expected);
+  }
 });
 
 for (const [stage, programs, offered] of [

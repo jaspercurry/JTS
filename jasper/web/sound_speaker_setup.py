@@ -94,6 +94,8 @@ GEOMETRY_FIELDS = {
     "ceiling_height_m": "Ceiling height (m)",
     "side_wall_m": "Nearest side wall (m)",
 }
+#: The card that a driver issue opens, for each one that no field of the driver details solves.
+ISSUE_CARDS = {"frequency_limits_missing": "research", "required_lowpass_missing": "research", "model_missing": "starting"}
 MILLIMETRE_FIELDS = ("cabinet_back_wall_m", "cabinet_depth_m", "cabinet_width_m", "cabinet_height_m")
 
 
@@ -163,6 +165,11 @@ def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any
     }
 
 
+def _shown_card(cards: Mapping[str, Mapping[str, Any]], target_id: str) -> Mapping[str, Any]:
+    card = cards[target_id]
+    return cards.get(card.get("same_as"), card)
+
+
 def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, Any]) -> None:
     """One card holds both sides of a pair while nothing that a person typed differs (ADR-0477): the right side names
     the card of the left one, which says if the research gave the two sides different values. A rear woofer names
@@ -206,12 +213,26 @@ def _layout_issues(topology) -> list[dict[str, Any]]:
 
 
 def _run_refusals(topology) -> list[dict[str, Any]]:
-    """What the run door refuses in this declaration, each refusal before the driver issues it lists."""
+    """What the run door refuses in this declaration: the driver issues that a refusal lists, else its own words."""
     from jasper.active_speaker.plan.speaker_inputs import declaration_refusals  # lazy: import cost
 
     profile = declaration_draft.load_design_draft(topology=topology).get("driver_safety_profile") or {}
     return [entry for refusal in declaration_refusals(profile)
-            for entry in (issue("blocker", refusal.code, str(refusal)), *refusal.issues)]
+            for entry in refusal.issues or [issue("blocker", refusal.code, str(refusal))]]
+
+
+def _page_issues(issues: list[dict[str, Any]], cards: Mapping[str, Mapping[str, Any]], opens: str) -> list[dict[str, Any]]:
+    """``issues`` in the words of the page, blockers first: a driver by the label of its card, each text once, and
+    the card where a person solves it (``opens`` for most). The page shows the first one."""
+    said: dict[str, tuple[dict[str, Any], list[str]]] = {}
+    for entry in sorted(issues, key=lambda entry: entry["severity"] != "blocker"):
+        target_id = next((one for one in cards if entry["message"].startswith(f"{one}: ")), None)
+        labels = said.setdefault(entry["message"].removeprefix(f"{target_id}: "), (entry, []))[1]
+        if target_id:
+            labels.append(_shown_card(cards, target_id)["label"])
+    return [{"card": ISSUE_CARDS.get(entry["code"].rpartition(":")[2], opens), **entry,
+             "message": f"{', '.join(dict.fromkeys(labels))}: {text}" if labels else text}
+            for text, (entry, labels) in said.items()]
 
 
 def _programs(topology, layers, next_program: str | None) -> list[dict[str, Any]]:
@@ -291,14 +312,16 @@ def load_setup_view() -> SpeakerSetupView:
     drivers = preview.get("drivers") or {}
     gains, provenance, _, _ = declared_driver_gains(tuple(drivers), drivers)
     crossovers = [crossover for group in preview.get("groups", []) for crossover in group["crossovers"]]
-    issues = refused or [
-        *(coordinator["review"]["issues"] if stage == "apply" else ()),
-        *(_run_refusals(topology) if stage in ("apply", "tune") and not untuned else ())]
-    # The page shows the crossover's own issue, which says what is missing or too low.
-    if any(crossover["status"] == "blocked" for crossover in crossovers):
-        issues = [entry for entry in issues if entry["code"] != "crossover_preview_not_ready"]
-    if any(entry["code"] == CROSSOVER_BELOW_DECLARED_FLOOR for crossover in crossovers for entry in crossover["issues"]):
-        issues = [entry for entry in issues if entry["code"] != "compose_refused"]
+    issues = _layout_issues(topology) if stage == "layout" else refused
+    if stage in ("apply", "tune"):
+        # A save refuses each of these. The crossover's own issue says what is missing or too low, so it replaces the
+        # general one.
+        own = [{**entry, "severity": "blocker"} for crossover in crossovers for entry in crossover["issues"]
+               if entry["severity"] == "blocker" or entry["code"] == CROSSOVER_BELOW_DECLARED_FLOOR]
+        runs = [] if untuned else _run_refusals(topology)
+        issues = [*runs, *own] if stage == "tune" else [
+            *(entry for entry in coordinator["review"]["issues"]
+              if not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused")), *own, *runs]
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
@@ -314,8 +337,8 @@ def load_setup_view() -> SpeakerSetupView:
         "applied": {**applied, "layers": layers},
         "programs": [] if untuned else _programs(topology, layers, coordinator.get("next_action", {}).get("program")),
         "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
-        # The save and the measurement door name one fact in the same words: a person reads it once.
-        "issues": _layout_issues(topology) if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),
+        "issues": _page_issues(issues, {target["target_id"]: target for target in targets},
+                               "details" if stage in ("apply", "tune") else stage),
     }
 
 
@@ -328,7 +351,7 @@ def _page_label(path: str, raw: Mapping[str, Any]) -> str:
     card = cards.get(target_id)
     key = path.rpartition(".")[2] if row or not card else "model"
     label = FIELD_LABELS.get(key, key)
-    return f"{cards.get(card.get('same_as'), card)['label']}: {label}" if card else label
+    return f"{_shown_card(cards, target_id)['label']}: {label}" if card else label
 
 
 def save_details(raw: Mapping[str, Any]) -> dict[str, Any]:

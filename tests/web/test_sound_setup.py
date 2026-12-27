@@ -3942,8 +3942,8 @@ def test_details_can_be_saved_after_a_change_to_a_layout_with_fewer_drivers(tmp_
     assert (saved['driver_research'], saved['operator_inputs']['target_models']) == (None, models)
 
 
-@pytest.mark.parametrize('fix,then', [('import', 'apply'), ('save', 'research')])
-def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, fix, then):
+@pytest.mark.parametrize('fix,then,left', [('import', 'apply', ['crossover_candidate_missing']), ('save', 'research', [])])
+def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, fix, then, left):
     setup, _topology, inputs, research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
     _store(path, stale_research=True)
 
@@ -3954,7 +3954,7 @@ def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, f
     with sound_server(tmp_path) as base:
         route = '/setup/research' if fix == 'import' else '/setup/details'
         fixed = json.loads(json_post_with_csrf(base, route, body).read())['setup']
-    assert (fixed['stage'], fixed['issues']) == (then, [])
+    assert (fixed['stage'], [issue['code'] for issue in fixed['issues']]) == (then, left)
 
 
 @pytest.mark.parametrize('stereo,row,code,cards', [
@@ -3978,7 +3978,7 @@ def test_setup_shows_the_values_of_a_row_it_cannot_place(tmp_path, monkeypatch, 
     roles = {target['target_id']: target['role'] for target in refused['draft']['targets']}
     typed = [{'target_id': target_id, 'role': roles[target_id], **declared} for target_id in cards]
     setup.save_details({'operator_inputs': inputs, 'manual_settings': {'drivers': typed}})
-    assert setup.load_setup_view()['issues'] == []
+    assert [issue['code'] for issue in setup.load_setup_view()['issues']] == ['crossover_candidate_missing']
     saved = {saved_row['target_id']: saved_row for saved_row in load_design_draft(topology=topology)['manual_settings']['drivers']}
     assert all(saved[target_id][key] == value for target_id in cards for key, value in declared.items())
 
@@ -4134,7 +4134,7 @@ def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, 
     assert [row['target_id'] for row in manual['drivers']] == ['mono:tweeter']
     manual['drivers'][0]['recommended_highpass_hz'] = 5000.0
     setup.save_details({'operator_inputs': inputs, 'manual_settings': manual})
-    assert setup.load_setup_view()['issues'] == []
+    assert [issue['code'] for issue in setup.load_setup_view()['issues']] == ['crossover_candidate_missing']
 
 
 def test_setup_saves_details_on_a_layout_with_a_subwoofer(tmp_path, monkeypatch):
@@ -4189,14 +4189,14 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
     assert [p['id'] for p in view['programs']] == ['speaker', 'bass', 'room']
 
 
-@pytest.mark.parametrize('shape,rear_woofer_db', [
-    (dict(tweeter_peak=None, sensitivities={'woofer': 84.0}), None),
-    (dict(tweeter_peak=None, sensitivities={'woofer': 84.0, 'tweeter': 100.0}), 85.0),
-    (dict(declared=False), None),
+@pytest.mark.parametrize('shape,rear_woofer_db,steps', [
+    (dict(tweeter_peak=None, sensitivities={'woofer': 84.0}), None, [('driver_sensitivity_undeclared', 'details')]),
+    (dict(tweeter_peak=None, sensitivities={'woofer': 84.0, 'tweeter': 100.0}), 85.0,
+     [('driver_sensitivity_undeclared', 'details')]),
+    (dict(declared=False), None, [('woofer:frequency_limits_missing', 'research'), ('tweeter:required_highpass_missing', 'details')]),
 ], ids=['tweeter_sensitivity_undeclared', 'woofer_outputs_disagree', 'frequency_limits_missing'])
-def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, rear_woofer_db):
-    """The run door's own refusal comes first, so that it is fixed before a run opens
-    (ADR-0323 §2, ADR-0382)."""
+def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, rear_woofer_db, steps):
+    """Each step once, with the card that solves it, before a run opens (ADR-0323 §2, ADR-0382)."""
     topology, profile, _targets = _profile_and_targets(rear=True, **shape)
     if rear_woofer_db is not None:
         next(t for t in profile['targets'] if t['target_id'].endswith(':rear'))['effective_sensitivity_db_2v83_1m'] = rear_woofer_db
@@ -4214,16 +4214,19 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
         'driver_values': {'complete': True}, 'review': {'issues': []}, 'next_action': {'program': 'rear'}})
     view = sound_speaker_setup.load_setup_view()
     assert [program['id'] for program in view['programs'] if program['next']] == ['rear']
-    listed = [issue for issue in profile['issues'] if issue['severity'] == 'blocker']
-    assert (view['stage'], view['issues']) == (
-        'tune', [{'severity': 'blocker', 'code': refused.value.code, 'message': str(refused.value)}, *listed])
+    assert (view['stage'], [(issue['code'], issue['card']) for issue in view['issues']]) == ('tune', steps)
+    if refused.value.issues:
+        assert all(target['label'] in view['issues'][0]['message'] for target in view['draft']['targets'])
+        assert not [entry for entry in view['issues'] for target in profile['targets'] if target['target_id'] in entry['message']]
+    else:
+        assert view['issues'][0]['message'] == str(refused.value)
 
 
-@pytest.mark.parametrize('lacks,tweeters,crossover_codes', [
-    ('minimum', ['left:tweeter', 'right:tweeter'], set()), ('crossover', [], {'crossover_candidate_missing'}),
-    ('margin', [], {'crossover_below_declared_protection_floor'}),
+@pytest.mark.parametrize('lacks,blocker', [
+    ('minimum', 'tweeter:required_highpass_missing'), ('crossover', 'crossover_candidate_missing'),
+    ('margin', 'crossover_below_declared_protection_floor'),
 ])
-def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, tweeters, crossover_codes):
+def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, blocker):
     from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
     from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment
 
@@ -4244,11 +4247,9 @@ def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_pa
     assert [row['frequency_hz'] for row in view['draft']['researched_crossovers']] == [
         row['frequency_hz'] for row in research['crossover_candidates']]
     assert view['draft']['labels']['frequency_hz']
-    assert [issue['target_id'] for issue in view['issues'] if issue['code'] == 'tweeter:required_highpass_missing'] == tweeters
-    assert not {'crossover_preview_not_ready', 'compose_refused'} & {issue['code'] for issue in view['issues']}
-    for crossover in view['base_preview']['crossovers']:
-        assert {issue['code'] for issue in crossover['issues']
-                if issue['severity'] == 'blocker' or issue['code'] in crossover_codes} == crossover_codes
+    # What the save refuses comes before what a measurement lacks.
+    assert [(issue['code'], issue['card'], issue['severity']) for issue in view['issues']] == [
+        (blocker, 'details', 'blocker'), ('woofer:frequency_limits_missing', 'research', 'blocker')]
 
 
 def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monkeypatch):
