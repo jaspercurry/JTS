@@ -112,6 +112,12 @@ def test_nyc_bus_provider_metadata():
     assert p.credentials[0].env_key == "JASPER_MTA_BUSTIME_KEY"
 
 
+def test_nyc_bus_client_needs_a_stop_and_a_key():
+    stop, key = {"JASPER_BUS_STOPS": "MTA_1|9 Av"}, {"JASPER_MTA_BUSTIME_KEY": "k"}
+    clients = [nyc_bus.PROVIDER.build_client(env) for env in (stop, key, stop | key)]
+    assert [client is not None for client in clients] == [False, False, True]
+
+
 def test_nyc_bus_find_stops_requires_key():
     with pytest.raises(base.TransitError, match="API key"):
         nyc_bus.PROVIDER.find_stops_near(40.76, -73.99, credentials={})

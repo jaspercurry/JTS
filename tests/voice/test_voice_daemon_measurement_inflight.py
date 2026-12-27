@@ -729,23 +729,21 @@ async def test_lease_refresh_joins_stale_auto_clear_before_return(monkeypatch) -
 
 
 async def test_renewal_timeout_releases_lock_for_auto_clear(monkeypatch, caplog) -> None:
-    clock = FakeClock()
-    monkeypatch.setattr(measurement_hold_mod, "measurement_monotonic", clock.monotonic)
+    monkeypatch.setattr(measurement_hold_mod, "MEASUREMENT_PAUSE_SETUP_DRAIN_TIMEOUT_SEC", 0.05)
     safety_sleep = _Hold("renewed measurement lease expiry")
     monkeypatch.setattr(measurement_hold_mod, "_measurement_safety_sleep", safety_sleep)
+    stuck = _Hold("volume guard")
 
-    async def expiring_guard(active: bool) -> None:
+    async def stuck_guard(active: bool) -> None:
         if active:
-            clock.now += MEASUREMENT_PAUSE_SETUP_DRAIN_TIMEOUT_SEC
-            raise TimeoutError("volume setup exhausted aggregate budget")
+            await stuck()
 
-    wl = wake_loop_for_tests(volume_coordinator=_Volume(expiring_guard))
+    wl = wake_loop_for_tests(volume_coordinator=_Volume(stuck_guard))
     await wl._output_gate.pause_admission()
     wl.measurement_hold._set_active_local(True, trigger="test")
 
     with pytest.raises(TimeoutError):
         await wl.measurement_hold.pause_response()
-    # The stub's own TimeoutError satisfies `raises`; only the wrapper logs this.
     assert event_fields(caplog, "measurement.pause_timeout")["phase"] == "volume_guard"
     safety = wl.measurement_hold._safety_task
     assert safety is not None
