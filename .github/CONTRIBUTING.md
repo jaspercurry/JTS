@@ -66,9 +66,10 @@ I/O, network calls, and systemd surfaces are mocked in the default suite.
 Before publishing substantial work, run `scripts/test-merge` — see
 [Tests](#tests) below for what it runs.
 
-The Ubuntu CI path also installs `portaudio19-dev`, then replays the
-committed lock with
+CI on Ubuntu replays the committed lock with
 `uv sync --locked --extra full --group dev --group openwakeword-onnx`.
+Without a cache it installs `libasound2-dev` first, because `pyalsaaudio` is
+built from source.
 The `openwakeword-onnx` group lock-covers the ONNX-only openWakeWord helper packages
 (`requests`, `tqdm`). After the exact sync, CI installs
 only `openwakeword==0.6.0` itself with `--no-deps`, mirroring the Pi

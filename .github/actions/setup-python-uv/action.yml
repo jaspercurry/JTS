@@ -1,5 +1,5 @@
 name: Set up Python and uv
-description: Install the pinned Python + uv toolchain, PortAudio and the full locked JTS runtime for the tests workflow's Python jobs. Run after actions/checkout.
+description: Install the pinned Python + uv toolchain and the full locked JTS runtime for the tests workflow's Python jobs. Run after actions/checkout.
 
 inputs:
   python-version:
@@ -15,6 +15,7 @@ runs:
         python-version: ${{ inputs.python-version }}
 
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      id: uv
       with:
         # Pin uv itself so dependency installation is reproducible for the
         # same reason `uv sync --locked` is.
@@ -22,11 +23,13 @@ runs:
         python-version: ${{ inputs.python-version }}
         enable-cache: true
 
-    - name: System deps for sounddevice (portaudio)
+    - name: ALSA headers for pyalsaaudio
+      # It has no wheel, so a run without the uv cache builds it from source.
+      if: steps.uv.outputs.cache-hit != 'true'
       # Bounded against apt-mirror hangs (#2727); the helper's retry budget
       # fits inside the 360 s cap.
       shell: bash
-      run: timeout -k 10 360 scripts/ci-apt-install.sh portaudio19-dev
+      run: timeout -k 10 360 scripts/ci-apt-install.sh libasound2-dev
 
     - name: Install JTS from committed uv lock
       shell: bash
