@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from jasper.active_speaker import refusals
-from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.active_speaker.run import state as run_state
 from jasper.web import measurement_volume
 from jasper.active_speaker.capture import session_volume
@@ -34,7 +33,6 @@ from jasper.platform.atomic_io import env_lock_path, flock_held
 from jasper.active_speaker.capture.door import IsolationHold, level_window
 from jasper.active_speaker.capture.session_volume import SessionVolumeOpenResult, SessionVolumeRestoreResult
 from jasper.active_speaker.run.capture_source import refusal_envelope
-from jasper.web import correction_crossover_v2_wired as wired
 from tests.web.test_correction_crossover_wired import _device
 from tests.active_speaker_fixtures import mono_output_topology, research_design_draft, _room_correction
 from jasper.audio_measurement.mic.calibration import CalibrationCurve
@@ -50,7 +48,7 @@ from jasper.active_speaker.run.request import RunRequest, resolve_plan
 from jasper.active_speaker.run import capture_analysis, mover_screens as v2projection, runner
 from jasper.active_speaker.tune import applied as tune_applied
 
-from jasper.web import correction_crossover_v2 as v2host
+from jasper.active_speaker.run import host
 from jasper.web import correction_crossover_backend, correction_runtime, correction_setup
 from jasper.active_speaker.tune.apply import candidate as candidate_apply
 from jasper.active_speaker.plan.speaker_inputs import ensure_crossover_preview_ready
@@ -283,7 +281,7 @@ def test_prepare_refuses_when_volume_needs_recovery(monkeypatch):
 
     monkeypatch.setattr(session_volume, "_process_plan", _NeedsRecovery())
     with pytest.raises(refusals.CrossoverV2Refused) as excinfo:
-        v2host.prepare_v2_session(
+        host.prepare(
             _inline_body(), status={}, camilla_factory=None
         )
     assert excinfo.value.code == refusals.REASON_VOLUME_UNRESOLVED
@@ -294,7 +292,7 @@ def test_prepare_refuses_when_volume_needs_recovery(monkeypatch):
                                   {"request": {"layouts": "seat_cloud"}}, {"request": {}, "plan": {}}])
 def test_session_requires_a_request(body):
     with pytest.raises(refusals.CrossoverV2Refused) as caught:
-        v2host.prepare_v2_session(body, status={}, camilla_factory=None)
+        host.prepare(body, status={}, camilla_factory=None)
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == "program_plan_shape_invalid"
     assert envelope["next_action"]
@@ -306,14 +304,14 @@ def test_session_open_refuses_the_preflight_candidate_code(monkeypatch):
     from tests.active_speaker.run.test_preflight import ready_facts
 
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
-    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: SimpleNamespace(
+    monkeypatch.setattr(host, "resolve_conductor_context", lambda _: SimpleNamespace(
         safety_profile={"targets": []}, role_targets={}, preset=_preset(), topology=mono_output_topology(),
     ))
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda *_: pytest.fail("bundle opened before preflight"))
-    monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", lambda: object())
+    monkeypatch.setattr(host, "create_evidence_store", lambda *_: pytest.fail("bundle opened before preflight"))
+    monkeypatch.setattr(host, "_wired_mic", lambda _session_id: object())
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kwargs: ready_facts(plan))
     with pytest.raises(refusals.CrossoverV2Refused) as exc:
-        v2host.prepare_v2_session({"request": {"program": "room", "candidates": ["unbanked"]}},
+        host.prepare({"request": {"program": "room", "candidates": ["unbanked"]}},
                                   status={}, camilla_factory=None)
     assert exc.value.code == "not_found"
     assert refusal_copy_for(exc.value.code)[1]
@@ -332,12 +330,12 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
 
     _ready_inline(monkeypatch)
     monkeypatch.setattr(session_volume, "_process_plan", _Ready())
-    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: _inline_context(mono_output_topology()))
+    monkeypatch.setattr(host, "resolve_conductor_context", lambda _status: _inline_context(mono_output_topology()))
     monkeypatch.setattr(branch_chain, "confirmed_protection_sections", _unrepresentable)
-    monkeypatch.setattr(v2host, "create_evidence_store",
+    monkeypatch.setattr(host, "create_evidence_store",
                         lambda *_: pytest.fail("bundle opened before protection preflight"))
     with pytest.raises(refusals.CrossoverV2Refused) as refused:
-        v2host.prepare_v2_session(_inline_body(), status={}, camilla_factory=None)
+        host.prepare(_inline_body(), status={}, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
     assert refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
 
@@ -351,9 +349,9 @@ def test_prepare_refuses_two_sides_with_different_floors_before_bundle(monkeypat
     monkeypatch.setattr(session_volume, "_process_plan", _Ready())
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
     monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: view)
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda *_: pytest.fail("bundle opened"))
+    monkeypatch.setattr(host, "create_evidence_store", lambda *_: pytest.fail("bundle opened"))
     with pytest.raises(refusals.CrossoverV2Refused) as refused:
-        v2host.prepare_v2_session(_inline_body(), status=status, camilla_factory=None)
+        host.prepare(_inline_body(), status=status, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
     assert refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
 
@@ -703,18 +701,15 @@ def _seed_household_mic(tmp_path, monkeypatch):
 
 
 def test_a_take_carries_the_household_microphones_calibration_reference(tmp_path, monkeypatch):
-    reference = v2host._wired_stimulus_capture(
-        None, SimpleNamespace(bundle_dir=tmp_path), spl_monitor=None,
-    ).setup_reference
-    assert reference() is None
+    assert host.household_setup_reference() is None
 
     record = _seed_household_mic(tmp_path, monkeypatch)
-    assert reference() == {
+    assert host.household_setup_reference() == {
         "calibration": {"mode": "stored", "calibration_id": record.calibration_id, "model": "minidsp_umik2"},
     }
 
     Path(record.metadata_path).unlink()
-    assert reference() is None
+    assert host.household_setup_reference() is None
 
 
 def test_plan_flow_stored_calibration_lands_in_the_analyze_call_and_evidence(
@@ -914,7 +909,7 @@ def test_recover_session_volume_routes_to_the_plan(monkeypatch):
 
 
 def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch, tmp_path):
-    from jasper.active_speaker.capture import wiring as capture_wiring, door
+    from jasper.active_speaker.capture import wiring as capture_wiring
 
     bound = {}
     graph = SimpleNamespace(installed_graph_yaml=lambda: "graph", level_reference_yaml="graph")
@@ -924,17 +919,16 @@ def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch,
     def bind_compose(**kwargs):
         bound["composer"] = kwargs
         return "composer"
-    monkeypatch.setattr(door, "bind_measurement_graph", bind_graph)
+    monkeypatch.setattr(host, "bind_measurement_graph", bind_graph)
     monkeypatch.setattr(capture_wiring, "bind_program_composer", bind_compose)
     protection = {"woofer": (), "tweeter": ()}
-    play = v2evidence.bind_production_play(
-        program_for_spec=lambda spec, level: spec, camilla_factory=lambda: None,
-        evidence_store=SimpleNamespace(bundle_dir=tmp_path), capture_session_id="capture",
-        topology=None, preset=None, role_channels={"woofer": 0, "tweeter": 1},
-        playback_device="null", safety_profile={}, role_targets={},
-        protection_sections_by_role=protection, roles=(),
+    play = host.bind_production_play(
+        SimpleNamespace(topology=None, preset=None, role_channels={"woofer": 0, "tweeter": 1}, playback_device="null",
+                        safety_profile={}, role_targets={}, roles_bands=()),
+        protection=protection, evidence_store=SimpleNamespace(bundle_dir=tmp_path), session_id="capture",
+        provenance=None, program_for_spec=lambda spec, level: spec, camilla_factory=lambda: None,
     )
-    assert play.graph is graph and play.compose == "composer"
+    assert play == (graph, "composer")
     assert bound["profile"].protection_sections_by_role is protection
     assert bound["composer"]["graph_yaml"]() == "graph"
 
@@ -955,7 +949,7 @@ class _FakeApplyCam:
 
 def _seed_baseline_apply_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
-    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda status: object())
+    monkeypatch.setattr(host, "resolve_conductor_context", lambda status: object())
     from jasper.active_speaker.declaration.preset_binding import compile_preset_from_crossover_preview
 
     from tests.active_speaker.tune.test_baseline_profile import _draft, _dac8x_topology
@@ -1663,7 +1657,7 @@ def _inline_body():
 @pytest.mark.parametrize(("body", "code"), [
     ({"request": {**_inline_body()["request"], "repeats": 0}}, "walk_level_policy_invalid")], ids=["no takes"])
 def test_a_session_request_its_door_refuses_answers_its_code(monkeypatch, body, code):
-    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
+    monkeypatch.setattr(host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _: body)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {})
@@ -1711,11 +1705,11 @@ def _inline_context(topology: Any = None) -> V2ConductorContext:
 
 def _inline_prepared(monkeypatch, tmp_path, body=None):
     _ready_inline(monkeypatch)
-    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
+    monkeypatch.setattr(host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
     store = _bundle_store(tmp_path)
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda _: store)
-    return v2host.prepare_v2_session(body or _inline_body(), status={}, camilla_factory=None), store
+    monkeypatch.setattr(host, "create_evidence_store", lambda _: store)
+    return host.prepare(body or _inline_body(), status={}, camilla_factory=None), store
 
 
 def test_a_branch_pair_this_box_never_declared_refuses_by_name(monkeypatch, tmp_path):
@@ -1750,18 +1744,18 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
     context = _inline_context()
     context = replace(context, topology=mono_output_topology(),
                       driver_bands={role.role: role.band for role in context.roles_bands})
-    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: context)
+    monkeypatch.setattr(host, "resolve_conductor_context", lambda _: context)
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
     store, opened = _bundle_store(tmp_path), []
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda _: opened.append(True) or store)
+    monkeypatch.setattr(host, "create_evidence_store", lambda _: opened.append(True) or store)
     body = {"request": {"program": "room/seat", "layout": "room_quick"}, **word}
 
     if code is None:
-        prepared = v2host.prepare_v2_session(body, status={}, camilla_factory=None)
-        assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION and opened
+        prepared = host.prepare(body, status={}, camilla_factory=None)
+        assert prepared.session_id and opened
         return
     with pytest.raises(refusals.CrossoverV2Refused) as exc:
-        v2host.prepare_v2_session(body, status={}, camilla_factory=None)
+        host.prepare(body, status={}, camilla_factory=None)
     assert (exc.value.code, exc.value.next_action) == (code, REASON_REGISTRY[code].next_action)
     assert not opened
 
@@ -1787,13 +1781,13 @@ def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monke
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
         plan, declared_target_ids=tuple(kwargs["context"].role_targets), roles_bands=kwargs["context"].roles_bands,
         candidates={declared.fingerprint: declared.candidate}))
-    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
+    monkeypatch.setattr(host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
     store = _bundle_store(tmp_path / "bundle")
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda _: store)
+    monkeypatch.setattr(host, "create_evidence_store", lambda _: store)
     with pytest.raises(CandidateBankRefusal):
         find_banked_candidate(declared.fingerprint)
-    v2host.prepare_v2_session({"request": {**_inline_body()["request"], "candidates": ["base", declared.fingerprint]}},
+    host.prepare({"request": {**_inline_body()["request"], "candidates": ["base", declared.fingerprint]}},
                               status={}, camilla_factory=None)
     assert find_banked_candidate(declared.fingerprint).candidate == declared.candidate
 
@@ -1804,14 +1798,14 @@ def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capt
 
     monkeypatch.setattr(correction_capture, "_capture_slot", prior_capture)
     monkeypatch.setattr(correction_capture, "_pending_capture", None)
-    monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", lambda: pytest.fail("live mic admission before join"))
+    monkeypatch.setattr(host, "_wired_mic", lambda _session_id: pytest.fail("live mic admission before join"))
     monkeypatch.setattr("jasper.active_speaker.capture.door._measurement_claim", lambda: pytest.fail("claim before join"))
     before = run_state.load()
     prepared, _ = _inline_prepared(monkeypatch, tmp_path)
     kind = correction_capture.CaptureKind(
-        label=prepared.label, open=prepared.open, run_and_consume=prepared.run_and_consume,
+        label=correction_capture.KIND, open=prepared.open, run_and_consume=lambda walk: walk(),
         position_gate=prepared.position_gate, session_id=prepared.session_id,
-        join_entry=prepared.join_entry,
+        join_entry=prepared.first,
     )
     result = correction_capture._stage_capture(kind, idle_hold=lambda _: pytest.fail("idle hold before join"))
     assert result["url"] == "/sound/speaker/crossover/"
@@ -1840,11 +1834,10 @@ def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capt
 def test_a_placement_prompt_counts_the_measurements_the_schedule_plays_there(monkeypatch, tmp_path):
     prepared, _ = _inline_prepared(monkeypatch, tmp_path)
     per_pose = prepared.position_gate.published()["run"]["measurements_per_pose"]
-    assert (prepared.join_entry.ordinal, prepared.join_entry.batch_size) == (1, per_pose[0])
+    assert (prepared.first.ordinal, prepared.first.batch_size) == (1, per_pose[0])
 
 
 def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, tmp_path):
-    from jasper.web import correction_crossover_v2_wired as wired
     from tests.web.test_correction_crossover_wired import _device
     from tests.active_speaker.run.test_preflight import ready_facts
 
@@ -1853,7 +1846,7 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     from jasper.active_speaker.capture.session_volume import SessionVolumePlan
 
     monkeypatch.setattr(session_volume, "_process_plan", SessionVolumePlan())
-    monkeypatch.setattr(wired, "resolve_v2_wired_mic", _device)
+    monkeypatch.setattr(host, "_wired_mic", lambda _session_id: _device())
     monkeypatch.setattr("jasper.audio_measurement.mic.household.resolved_household_sensitivity",
                         lambda _: ready_facts(SimpleNamespace(mover="human")).mic_sensitivity)
     bound = {}
@@ -1862,9 +1855,9 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
         bound.update(conductor=conductor, **kwargs)
         return None
 
-    monkeypatch.setattr(v2host, "_build_wired_run", build)
-    opened = prepared.open()
-    assert opened.pi_session.session_id == prepared.session_id
+    monkeypatch.setattr(host, "bind_walk", build)
+    prepared.open()
+    assert bound["conductor"].session_id == prepared.session_id
     assert (bound["door"].isolation, bound["door"].ceiling_db_spl) == (None, 85)
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 
@@ -1922,7 +1915,6 @@ def test_concurrent_same_pose_joins_replay_the_accepted_payload(monkeypatch, run
         opens.append(True)
         entered.set()
         assert release.wait(2)
-        return SimpleNamespace(pi_session=None)
     async def run(_):
         pass
     @contextlib.contextmanager
@@ -2243,7 +2235,7 @@ def test_declaration_record_failure_does_not_hide_a_successful_apply(monkeypatch
 async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_path, restore, closed):
     prepared, store = _inline_prepared(monkeypatch, tmp_path)
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(set_wall_clock_ceiling_s=lambda _: None))
-    monkeypatch.setattr(wired, "resolve_v2_wired_mic", _device)
+    monkeypatch.setattr(host, "_wired_mic", lambda _session_id: _device())
     tuning = SimpleNamespace(isolation=None)
 
     async def execute(*args, **kwargs):
@@ -2258,11 +2250,11 @@ async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_pa
         async with level_window(-20, hold=tuning.isolation, spl_monitor=object()):
             pytest.fail("the graph was installed")
 
-    monkeypatch.setattr(v2host, "bind_run_door", lambda **kw: (tuning, None))
+    monkeypatch.setattr(host, "bind_run_door", lambda *a, **kw: (tuning, None))
     monkeypatch.setattr(runner, "run_plan", execute)
-    opened = prepared.open()
+    walk = prepared.open()
     with pytest.raises((refusals.CrossoverV2Refused, RuntimeError)):
-        await prepared.run_and_consume(opened.pi_session)
+        await walk()
     assert run_state.load()["execution"]["volume_restore"] == (restore or "not_opened")
     path = Path(store.bundle_dir) / "info.json"
     assert json.loads(path.read_text())["state"] == ("closed" if closed else "open")

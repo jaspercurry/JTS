@@ -61,10 +61,7 @@ _GRAPH_SWAP_MODULES = {
     # path — that is what makes a restart revert it — so its mutator is
     # `set_active_config_raw` only.
     "jasper/active_speaker/rear/audition.py",
-    # Wave 6b: the measurement swap moved OUT of ``run.analysis_session`` and
-    # into the session graph. Same daemon (jasper-correction-web, entry
-    # ``jasper/web/correction_crossover_v2.py`` below), same registration
-    # requirement — one module swapped for another, not a new host.
+    # Hosted by the jasper-correction-web daemon, whose entry point is above.
     "jasper/active_speaker/capture/session_graph.py",
     "jasper/active_speaker/tune/apply/candidate.py",
     "jasper/active_speaker/tune/apply/converge.py",

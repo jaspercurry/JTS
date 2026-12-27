@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_evidence as v2evidence
+from jasper.active_speaker.run import host
 from jasper.active_speaker.capture import session_volume
 
 import asyncio
@@ -452,7 +452,6 @@ def _drive(
     from jasper.active_speaker.capture import (
         admission as capture_admission, playback as capture_playback, wiring,
     )
-    from jasper.active_speaker.capture import door
     from jasper.active_speaker.plan.spec import MeasureSpec
     from jasper.audio_measurement.stimulus import program as program_mod
 
@@ -476,29 +475,28 @@ def _drive(
             lambda *a, **kw: SimpleNamespace(allowed=True, refusals=()),
         )
     monkeypatch.setattr(
-        door, "bind_measurement_graph",
+        host, "bind_measurement_graph",
         lambda *a, **kw: SimpleNamespace(
             installed_graph_yaml=lambda: "devices: {samplerate: 48000}\n",
             level_reference_yaml="devices: {samplerate: 48000}\n",
         ),
     )
     monkeypatch.setattr(session_volume, "_process_plan", plan)
-    playback = v2evidence.bind_production_play(
+    _graph, compose = host.bind_production_play(
+        SimpleNamespace(
+            topology=object(), preset=object(), role_channels={"woofer": 0, "tweeter": 1}, playback_device="hw:Test",
+            safety_profile={}, role_targets={}, roles_bands=()),
         camilla_factory=lambda: cam,
         evidence_store=SimpleNamespace(
             bundle_dir=tmp_path,
             identify_artifact=lambda rel: SimpleNamespace(fingerprint="f", sha256=hashlib.sha256(b"").hexdigest()),
         ),
-        capture_session_id="drift_probe",
-        topology=object(), preset=object(),
-        role_channels={"woofer": 0, "tweeter": 1},
-        playback_device="hw:Test", safety_profile={}, role_targets={}, roles=(),
-        protection_sections_by_role={},
+        session_id="drift_probe", protection={}, provenance=None,
         program_for_spec=lambda spec, level: _program(spec.program_phase),
     )
 
     async def run():
-        prepared = await playback.compose(spec=MeasureSpec(
+        prepared = await compose(spec=MeasureSpec(
             kind="verify" if phase == PHASE_VERIFY else "candidate",
             graph_scope="candidate" if phase == PHASE_VERIFY else "drivers",
             candidate_id="baseline" if phase == PHASE_VERIFY else "",

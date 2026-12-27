@@ -33,6 +33,7 @@ from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY,
 )
 from jasper.active_speaker.run.capture_source import refusal_envelope
+from jasper.active_speaker.run.runner import RunSignals
 from jasper.platform.systemd import no_hold
 
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_until_sync
@@ -45,10 +46,7 @@ def test_capture_stop_holds_slot_until_owner_cleanup_is_terminal():
     cleanup_started = threading.Event()
     release_cleanup = threading.Event()
 
-    def open_capture():
-        return SimpleNamespace(pi_session=object())
-
-    async def run_and_consume(_pi_session):
+    async def run_and_consume(_walk):
         await asyncio.to_thread(stop_event.wait)
         cleanup_started.set()
         await asyncio.to_thread(release_cleanup.wait)
@@ -58,7 +56,7 @@ def test_capture_stop_holds_slot_until_owner_cleanup_is_terminal():
         correction_capture._run_capture(
             correction_capture.CaptureKind(
                 label="crossover_sweep:driver",
-                open=open_capture,
+                open=lambda: None,
                 run_and_consume=run_and_consume,
                 request_stop=lambda reason: stop_event.set(),
             ),
@@ -114,10 +112,7 @@ def test_capture_holds_the_idle_exit_for_the_whole_background_session():
     release_runner = threading.Event()
     runner_entered = threading.Event()
 
-    def open_capture():
-        return SimpleNamespace(pi_session=object())
-
-    async def run_and_consume(_pi_session):
+    async def run_and_consume(_walk):
         runner_entered.set()
         await asyncio.to_thread(release_runner.wait)
 
@@ -126,7 +121,7 @@ def test_capture_holds_the_idle_exit_for_the_whole_background_session():
         correction_capture._run_capture(
             correction_capture.CaptureKind(
                 label="crossover_v2:session",
-                open=open_capture,
+                open=lambda: None,
                 run_and_consume=run_and_consume,
             ),
             idle_hold=idle_hold,
@@ -160,10 +155,7 @@ def test_capture_holds_the_idle_exit_for_the_whole_background_session():
 def test_capture_releases_the_idle_hold_when_the_runner_fails(exc, code):
     idle_hold = _RecordingIdleHold()
 
-    def open_capture():
-        return SimpleNamespace(pi_session=object())
-
-    async def run_and_consume(_pi_session):
+    async def run_and_consume(_walk):
         raise exc
 
     correction_capture._set_capture_slot(None)
@@ -171,7 +163,7 @@ def test_capture_releases_the_idle_hold_when_the_runner_fails(exc, code):
         correction_capture._run_capture(
             correction_capture.CaptureKind(
                 label="crossover_v2:verify",
-                open=open_capture,
+                open=lambda: None,
                 run_and_consume=run_and_consume,
             ),
             idle_hold=idle_hold,
@@ -206,10 +198,7 @@ def test_capture_releases_the_idle_hold_when_the_runner_fails(exc, code):
 def test_a_refused_capture_logs_its_code_and_only_an_unexpected_one_a_traceback(
     caplog, exc, code,
 ):
-    def open_capture():
-        return SimpleNamespace(pi_session=object())
-
-    async def run_and_consume(_pi_session):
+    async def run_and_consume(_walk):
         raise exc
 
     caplog.set_level(logging.INFO)
@@ -218,7 +207,7 @@ def test_a_refused_capture_logs_its_code_and_only_an_unexpected_one_a_traceback(
         correction_capture._run_capture(
             correction_capture.CaptureKind(
                 label="crossover_v2:session",
-                open=open_capture,
+                open=lambda: None,
                 run_and_consume=run_and_consume,
             ),
             idle_hold=no_hold,
@@ -239,10 +228,7 @@ def test_capture_drops_the_idle_hold_when_the_runner_never_spawns(
     """A failed spawn must not leave a hold nobody will ever release."""
     idle_hold = _RecordingIdleHold()
 
-    def open_capture():
-        return SimpleNamespace(pi_session=object())
-
-    async def run_and_consume(_pi_session):
+    async def run_and_consume(_walk):
         raise AssertionError("never scheduled")
 
     def _refuse(coro, _loop):
@@ -258,7 +244,7 @@ def test_capture_drops_the_idle_hold_when_the_runner_never_spawns(
             correction_capture._run_capture(
                 correction_capture.CaptureKind(
                     label="crossover_v2:session",
-                    open=open_capture,
+                    open=lambda: None,
                     run_and_consume=run_and_consume,
                 ),
                 idle_hold=idle_hold,
@@ -282,25 +268,18 @@ def test_the_v2_dispatch_threads_the_idle_hold_into_the_capture_runner(
             "status", "camilla_factory",
         }
         return SimpleNamespace(
-            label="crossover_v2:session",
-            open=lambda *a, **kw: None,
-            run_and_consume=lambda *a, **kw: None,
-            request_stop=lambda reason: None,
-            position_gate=None,
-            request_complete=None,
-            request_retake=None, join_entry=None, session_id="test", staged={},
-        )
+            open=lambda: None, signals=RunSignals(), position_gate=None, first=None, session_id="test", staged={})
 
     def _fake_run_capture(kind, *, idle_hold):
         seen["orchestrator"] = idle_hold
         return {"status": "awaiting_capture"}
 
     from jasper.web import correction_crossover_backend
-    from jasper.web import correction_crossover_v2 as v2host
+    from jasper.active_speaker.run import host
 
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _h: {})
     monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
-    monkeypatch.setattr(v2host, "prepare_v2_session", _fake_prepare)
+    monkeypatch.setattr(host, "prepare", _fake_prepare)
     monkeypatch.setattr(correction_capture, "_run_capture", _fake_run_capture)
     monkeypatch.setattr(correction_capture, "_stage_capture", _fake_run_capture)
 
@@ -309,7 +288,7 @@ def test_the_v2_dispatch_threads_the_idle_hold_into_the_capture_runner(
     )
 
     assert "idle_hold" not in seen["prepare_kwargs"]
-    assert "idle_hold" not in inspect.signature(v2host.prepare_v2_session).parameters
+    assert "idle_hold" not in inspect.signature(host.prepare).parameters
     assert seen["orchestrator"] is idle_hold
 
     from jasper.platform import systemd as _systemd
@@ -327,22 +306,13 @@ def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
     monkeypatch,
 ):
     from jasper.web import correction_crossover_backend
-    from jasper.web import correction_crossover_v2 as v2host
+    from jasper.active_speaker.run import host
 
     seen: dict[str, object] = {}
 
     def _fake_prepare(raw, *, status, camilla_factory):
         return SimpleNamespace(
-            label=(
-                v2host.V2_CAPTURE_KIND_SESSION
-            ),
-            open=lambda *a, **kw: None,
-            run_and_consume=lambda *a, **kw: None,
-            request_stop=lambda reason: None,
-            position_gate=None,
-            request_complete=None,
-            request_retake=None, join_entry=None, session_id="test", staged={},
-        )
+            open=lambda: None, signals=RunSignals(), position_gate=None, first=None, session_id="test", staged={})
 
     def _fake_run_capture(kind, *, idle_hold):
         seen["kind"] = kind
@@ -350,7 +320,7 @@ def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
 
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _h: {})
     monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
-    monkeypatch.setattr(v2host, "prepare_v2_session", _fake_prepare)
+    monkeypatch.setattr(host, "prepare", _fake_prepare)
     monkeypatch.setattr(correction_capture, "_run_capture", _fake_run_capture)
     monkeypatch.setattr(correction_capture, "_stage_capture", _fake_run_capture)
 
@@ -365,11 +335,11 @@ def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
 def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery):
     from jasper.active_speaker.refusals import CrossoverV2Refused
     from jasper.web import correction_crossover_backend
-    from jasper.web import correction_crossover_v2 as v2host
+    from jasper.active_speaker.run import host
 
     plan = SimpleNamespace(needs_recovery=True)
     calls = []
-    real_prepare = v2host.prepare_v2_session
+    real_prepare = host.prepare
     body = {"request": {}}
 
     def recover():
@@ -382,17 +352,7 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
         if plan.needs_recovery:
             return real_prepare(raw, **kwargs)
         return SimpleNamespace(
-            label="crossover_v2:session",
-            open=None,
-            run_and_consume=None,
-            request_stop=None,
-            position_gate=None,
-            request_complete=None,
-            request_retake=None,
-            session_id="test",
-            join_entry=None,
-            staged={},
-        )
+            open=lambda: None, signals=RunSignals(), position_gate=None, first=None, session_id="test", staged={})
 
     def stage(kind, **kwargs):
         calls.append("stage")
@@ -402,7 +362,7 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
     monkeypatch.setattr(measurement_volume, "recover", recover)
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _: body)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
-    monkeypatch.setattr(v2host, "prepare_v2_session", prepare)
+    monkeypatch.setattr(host, "prepare", prepare)
     monkeypatch.setattr(correction_capture, "_stage_capture", stage)
 
     if recovery == "exact_restored":

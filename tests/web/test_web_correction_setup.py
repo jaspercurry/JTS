@@ -747,12 +747,10 @@ def test_crossover_envelope_surfaces_the_v2_capture_slot(monkeypatch):
     copy."""
     import json
 
-    from jasper.web import correction_crossover_v2 as v2host
-
     monkeypatch.setattr(session_volume, "_process_plan", _CleanSessionVolumePlan())
     correction_capture._set_capture_slot({
         "status": "waiting",
-        "kind": v2host.V2_CAPTURE_KIND_SESSION,
+        "kind": correction_capture.KIND,
     })
     try:
         resp = _drive("/crossover/envelope")

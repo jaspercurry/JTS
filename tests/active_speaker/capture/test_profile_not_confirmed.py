@@ -39,7 +39,7 @@ from jasper.active_speaker.capture.admission import (
 from jasper.active_speaker.capture.playback import ProgramPlaybackError, ProgramPlaybackRefused
 from jasper.audio_measurement.stimulus.playback import PlaybackObservation
 from jasper.active_speaker.plan import speaker_inputs as v2ctx
-from jasper.web import correction_crossover_v2 as v2host
+from jasper.active_speaker.run import host
 from jasper.active_speaker.run.capture_source import refusal_envelope
 
 def _admission(*refusals: ProgramAdmissionRefusal) -> ProgramAdmission:
@@ -263,7 +263,7 @@ def session_open(monkeypatch, tmp_path):
 
     def _evidence_store(topo):
         calls["evidence_store"].append(topo)
-        return SimpleNamespace(publish_json_artifact=lambda *a: None, session_id="sess-fake")
+        return SimpleNamespace(publish_json_artifact=lambda *a: None, session_id="sess-fake", bundle_dir=tmp_path)
 
     def _open_capture(*args, **kwargs):
         calls["open_capture"].append(args)
@@ -271,8 +271,8 @@ def session_open(monkeypatch, tmp_path):
             "a refused pre-flight must never reach the wired session mint"
         )
 
-    monkeypatch.setattr(v2host, "create_evidence_store", _evidence_store)
-    monkeypatch.setattr(v2host, "_mint_wired_session", _open_capture)
+    monkeypatch.setattr(host, "create_evidence_store", _evidence_store)
+    monkeypatch.setattr(host, "_wired_mic", _open_capture)
 
     def _install(profile) -> None:
         monkeypatch.setattr(
@@ -320,10 +320,10 @@ def test_a_freshly_edited_and_saved_profile_still_mints_a_session(session_open, 
     assert profile["issues"] == []
     env.install(profile)
 
-    prepared = v2host.prepare_v2_session(
+    prepared = host.prepare(
         _inline_body(), status=env.status, camilla_factory=None
     )
-    assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION
+    assert prepared.session_id
     assert env.calls["evidence_store"] != []
 
 
@@ -346,7 +346,7 @@ def test_missing_measurement_inputs_refuse_before_capture(session_open, missing)
     profile = compute_driver_safety_profile(env.topology, manual, None)
     env.install(profile)
     with pytest.raises(active_speaker_refusals.CrossoverV2Refused) as refused:
-        v2host.prepare_v2_session(_inline_body(), status=env.status, camilla_factory=None)
+        host.prepare(_inline_body(), status=env.status, camilla_factory=None)
     assert refused.value.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
     assert env.calls["evidence_store"] == []
     assert env.calls["open_capture"] == []

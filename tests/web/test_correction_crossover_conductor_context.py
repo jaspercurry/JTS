@@ -34,7 +34,7 @@ from jasper.output.topology import (
     crossover_speaker_groups,
 )
 from jasper.active_speaker.plan import speaker_inputs as v2ctx
-from jasper.web import correction_crossover_v2 as v2host
+from jasper.active_speaker.run import host
 from tests._log_events import event_fields
 from tests.measurement_session_fixtures import fake_measurement_mic
 from tests.active_speaker_fixtures import (
@@ -528,16 +528,16 @@ def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch
     _patch_topology(monkeypatch, topo)
     # No machine that runs this suite has a microphone.
     monkeypatch.setattr(
-        v2host, "_resolve_prepare_wired_mic", fake_measurement_mic,
+        host, "_wired_mic", lambda _session_id: fake_measurement_mic(),
     )
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda topology: SimpleNamespace(
-        publish_json_artifact=lambda *a: None, session_id="sess-fake"))
+    monkeypatch.setattr(host, "create_evidence_store", lambda topology: SimpleNamespace(
+        publish_json_artifact=lambda *a: None, session_id="sess-fake", bundle_dir="/bundle"))
 
-    prepared = v2host.prepare_v2_session(
+    prepared = host.prepare(
         _inline_body(), status=_status(), camilla_factory=None
     )
 
-    assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION
+    assert prepared.session_id.startswith("wired-")
 
 
 def test_a_run_needs_no_saved_level(monkeypatch):

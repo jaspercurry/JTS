@@ -15,7 +15,7 @@ from jasper.active_speaker.run import runner as run_runner
 from jasper.active_speaker.run.capture_source import CaptureStopped
 from jasper.active_speaker.run.position_gate import PositionGate
 from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
-from jasper.web.correction_crossover_v2_wired import build_v2_wired_run_and_consume
+from jasper.active_speaker.run.host import bind_walk
 from tests._async_wait import wait_signalled
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import event_field_maps
@@ -42,16 +42,16 @@ async def test_terminal_restore_replaces_the_previous_run(monkeypatch, tmp_path,
             raise failure()
         return SimpleNamespace(reason="", cancelled=False)
     monkeypatch.setattr(run_runner, "run_plan", execute)
-    runner = build_v2_wired_run_and_consume(
-        SimpleNamespace(), door=door,
+    runner = bind_walk(
+        SimpleNamespace(session_id="run"), door=door,
         signals=run_runner.RunSignals(), ceiling_s=30,
         manifest=None, request=None, captures=None, grade=None, position_gate=PositionGate(),
     )
     if failure:
         with pytest.raises(failure):
-            await runner(SimpleNamespace(session_id="run"))
+            await runner()
     else:
-        await runner(SimpleNamespace(session_id="run"))
+        await runner()
     assert saved == [{"volume_restore": restore.value if restore else "not_opened"}]
 
 
@@ -65,14 +65,14 @@ async def test_a_cancelled_run_stays_cancelled_when_its_terminal_persists_time_o
         started.set()
         await asyncio.Event().wait()
     monkeypatch.setattr(run_runner, "run_plan", execute)
-    runner = build_v2_wired_run_and_consume(
-        SimpleNamespace(), door=SimpleNamespace(isolation=None),
+    runner = bind_walk(
+        SimpleNamespace(session_id="run"), door=SimpleNamespace(isolation=None),
         signals=run_runner.RunSignals(), ceiling_s=30,
         manifest=None, request=None, captures=None, grade=None, position_gate=PositionGate(),
     )
 
     with spawn_lock_holder(tmp_path / "state.json", hold_seconds=60):
-        run = asyncio.ensure_future(runner(SimpleNamespace(session_id="run")))
+        run = asyncio.ensure_future(runner())
         await wait_signalled(started, "the run's plan start", producer=run)
         run.cancel()
         with pytest.raises(asyncio.CancelledError):

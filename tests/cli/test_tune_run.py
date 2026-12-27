@@ -49,8 +49,9 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, LOCAL_STATE_PATHS
 from jasper.output.speaker_layout import measurement_target_id
-from jasper.web import correction_capture, correction_crossover_v2 as v2host, correction_handlers, correction_runtime
+from jasper.web import correction_capture, correction_handlers, correction_runtime
 from jasper.web import correction_crossover_backend
+from jasper.active_speaker.run import host
 from jasper.active_speaker.capture import session_volume
 from jasper.active_speaker.run.capture_source import refusal_envelope
 from tests.active_speaker_fixtures import (
@@ -216,11 +217,11 @@ def door(monkeypatch):
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
     store = _RecordingCheckStore()
     for target, name, value in (
-        (v2host, "resolve_conductor_context", lambda _status: context),
+        (host, "resolve_conductor_context", lambda _status: context),
         (preflight_facts, "read_preflight_facts",
          lambda plan, *, context=None, **kw: tune_run.read_preflight_facts(plan, **kw)),
         (session_volume, "_process_plan", SimpleNamespace(needs_recovery=False)),
-        (v2host, "create_evidence_store", lambda _topology: store),
+        (host, "create_evidence_store", lambda _topology: store),
         (correction_crossover_backend, "status_payload", dict),
         (correction_runtime, "read_json_body", lambda handler: handler.body),
     ):
@@ -922,14 +923,14 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
     _, asked = tune_run.read_request(tune.build_parser().parse_args(["measure", "--request", json.dumps(body["request"])]))
     by_cli = tune_run.preflight_run(asked)
     admitted: list = []
-    monkeypatch.setattr(v2host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])
-    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: context)
+    monkeypatch.setattr(host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])
+    monkeypatch.setattr(host, "resolve_conductor_context", lambda _status: context)
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
     store = _RecordingCheckStore()
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda _topology: store)
+    monkeypatch.setattr(host, "create_evidence_store", lambda _topology: store)
 
-    v2host.prepare_v2_session(body, status={}, camilla_factory=None)
+    host.prepare(body, status={}, camilla_factory=None)
 
     by_door, = admitted
     assert by_door.plan == by_cli.plan
@@ -965,13 +966,13 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
     assert page["measurements_per_pose"] == one["measurements_per_pose"]
     assert page["estimated_seconds"] == pytest.approx(one["estimated_seconds"])
 
-    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: context)
+    monkeypatch.setattr(host, "resolve_conductor_context", lambda _status: context)
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
     store = _RecordingCheckStore()
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda _topology: store)
+    monkeypatch.setattr(host, "create_evidence_store", lambda _topology: store)
 
-    session = v2host.prepare_v2_session(body, status={}, camilla_factory=None)
+    session = host.prepare(body, status={}, camilla_factory=None)
 
     published = session.position_gate.published()["run"]
     assert published["measurements"] == sum(page["measurements_per_pose"]) == takes
@@ -1296,11 +1297,11 @@ def test_run_refusals_keep_their_exit_and_code(
     opener = door(_opener())
     if context == "real":  # an empty topology store: no active crossover to measure
         monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(tmp_path / "output_topology.json"))
-        monkeypatch.setattr(v2host, "resolve_conductor_context", resolve_conductor_context)
+        monkeypatch.setattr(host, "resolve_conductor_context", resolve_conductor_context)
     elif context is not None:
         def refuse(_status):
             raise CrossoverV2Refused(REASON_REGISTRY[context].message, code=context)
-        monkeypatch.setattr(v2host, "resolve_conductor_context", refuse)
+        monkeypatch.setattr(host, "resolve_conductor_context", refuse)
     words = ["--poses", "0", "--mover", "arm", *(["--attest-rig-clear"] if attested else [])]
     code, body = _tune([verb, *words], opener, monkeypatch, capsys)
     assert code == EXIT_REFUSED

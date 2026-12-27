@@ -112,9 +112,8 @@ def _handle_crossover_v2_capture(
 ) -> dict[str, Any]:
     raw = correction_runtime.read_json_body(handler)
 
-    from . import (  # lazy: import cost
-        correction_crossover_backend, correction_crossover_v2 as v2host, measurement_volume,
-    )
+    from jasper.active_speaker.run import host  # lazy: import cost
+    from . import correction_crossover_backend, measurement_volume  # lazy: import cost
 
     status = correction_crossover_backend.status_payload()
     if measurement_volume.needs_recovery():
@@ -125,21 +124,21 @@ def _handle_crossover_v2_capture(
             succeeded=succeeded,
             recovery=recovery,
         )
-    prepared = v2host.prepare_v2_session(
+    prepared = host.prepare(
         raw,
         status=status,
         camilla_factory=correction_runtime.camilla_controller,
     )
     kind = CaptureKind(
-        label=prepared.label,
+        label=correction_capture.KIND,
         open=prepared.open,
-        run_and_consume=prepared.run_and_consume,
-        request_stop=prepared.request_stop,
+        run_and_consume=lambda walk: walk(),
+        request_stop=prepared.signals.request_stop,
         position_gate=prepared.position_gate,
-        request_complete=prepared.request_complete,
-        request_retake=prepared.request_retake,
+        request_complete=prepared.signals.complete.set,
+        request_retake=prepared.signals.retake.set,
         session_id=prepared.session_id,
-        join_entry=prepared.join_entry,
+        join_entry=prepared.first,
     )
     return {"capture": correction_capture._stage_capture(kind, idle_hold=idle_hold), "staged": prepared.staged}
 

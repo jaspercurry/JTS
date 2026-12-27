@@ -48,6 +48,7 @@ _capture_stop_request: Callable[[str], None] | None = None
 _capture_position_gate: Any | None = None
 _capture_complete_request: Callable[[], None] | None = None
 _capture_retake_request: Callable[[], None] | None = None
+KIND = "crossover_v2:session"  #: On the wire and in the idle hold; clients match it.
 _CAPTURE_STOPPABLE_STATUSES = frozenset({"starting", "awaiting_capture"})
 _CAPTURE_IN_FLIGHT_STATUSES = _CAPTURE_STOPPABLE_STATUSES | {"stopping"}
 
@@ -249,8 +250,7 @@ def _request_capture_stop(kind_prefix: str, reason: str = REASON_USER_STOPPED) -
 class CaptureKind:
     """What one measurement flow plugs into `_run_capture`.
 
-    ``open()`` mints the kind's session; ``run_and_consume(pi_session)`` walks
-    it and feeds each recorded WAV to the kind's analysis seam.
+    ``open()`` binds the hardware and returns the walk; ``run_and_consume`` plays it.
     """
 
     label: str
@@ -367,11 +367,11 @@ def _run_capture(
         if kind.join_entry is not None:
             assert kind.position_gate is not None
             kind.position_gate.join(kind.join_entry)
-        rc = kind.open()
+        walk = kind.open()
 
         async def _run() -> None:
             try:
-                await kind.run_and_consume(rc.pi_session)
+                await kind.run_and_consume(walk)
                 capture = _get_capture_slot()
                 if (
                     capture is not None

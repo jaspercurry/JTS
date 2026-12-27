@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_evidence as v2evidence
+from jasper.active_speaker.run import host
 from jasper.active_speaker.capture import session_volume
 
 import asyncio
@@ -397,7 +397,7 @@ def _drive_one_capture(
 ) -> dict[str, Any] | None:
     """Run the shared session, composer and analyzer with hardware stand-ins."""
     from jasper.camilla import apply as dsp_apply
-    from jasper.active_speaker.capture import admission as capture_admission, door, wiring
+    from jasper.active_speaker.capture import admission as capture_admission, wiring
     from jasper.active_speaker.capture.wiring import bind_engine_seams
     from jasper.active_speaker.plan.spec import MeasureSpec
     from jasper.active_speaker.capture.session import TuningSession
@@ -436,7 +436,7 @@ def _drive_one_capture(
             return "capture.wav"
 
     graph, records = Graph(), FakeRecords()
-    monkeypatch.setattr(door, "bind_measurement_graph", lambda *a, **kw: graph)
+    monkeypatch.setattr(host, "bind_measurement_graph", lambda *a, **kw: graph)
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: _FakeWindow(cam))
     monkeypatch.setattr(wiring, "play_wav_bytes", emit)
     from dataclasses import replace
@@ -455,13 +455,12 @@ def _drive_one_capture(
         monkeypatch.setattr(capture_admission, name, readmit)
     monkeypatch.setattr(session_volume, "_process_plan", plan)
     recorder = CaptureProvenanceRecorder()
-    production = v2evidence.bind_production_play(
-        camilla_factory=lambda: cam,
-        evidence_store=_FakeEvidenceStore(tmp_path),
-        capture_session_id="cap_provenance_probe",
-        topology=object(), preset=object(), role_channels={"woofer": 0, "tweeter": 1},
-        playback_device="hw:Test", safety_profile={}, role_targets={},
-        protection_sections_by_role={}, provenance=recorder, roles=(),
+    session_graph, compose = host.bind_production_play(
+        SimpleNamespace(
+            topology=object(), preset=object(), role_channels={"woofer": 0, "tweeter": 1}, playback_device="hw:Test",
+            safety_profile={}, role_targets={}, roles_bands=()),
+        camilla_factory=lambda: cam, evidence_store=_FakeEvidenceStore(tmp_path), session_id="cap_provenance_probe",
+        protection={}, provenance=recorder,
         program_for_spec=lambda spec, level: program,
     )
     spec = MeasureSpec(
@@ -479,9 +478,9 @@ def _drive_one_capture(
         allocate_take_id=lambda: "provenance_take",
         session_id="cap_provenance_probe", measurement_level_db=-20.0,
         seams=bind_engine_seams(
-            session_graph=production.graph, records=records,
+            session_graph=session_graph, records=records,
             volume_claim=FakeVolume(proven_db=-20.0), session_volume_plan=plan,
-            compose_stimulus=production.compose, capture_stimulus=Capture(),
+            compose_stimulus=compose, capture_stimulus=Capture(),
         ),
     )
 

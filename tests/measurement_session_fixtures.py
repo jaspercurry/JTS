@@ -16,7 +16,7 @@ from jasper.output.topology import (
     OutputTopology,
 )
 from jasper.active_speaker.plan import speaker_inputs as v2ctx
-from jasper.web import correction_crossover_v2 as v2host
+from jasper.active_speaker.run import host
 
 from tests.run_manifest_fixture import write_manifest
 from tests.program_baseline_fixtures import fake_program_baselines
@@ -40,7 +40,6 @@ from jasper.active_speaker.takes.impulses import IMPULSES_KEY, write_take_impuls
 from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE
 from jasper.active_speaker.run.analysis_session import CrossoverV2Session
 from jasper.active_speaker.plan.spec import MeasureSpec
-from jasper.web import correction_run_host
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.stimulus.program import RoleBand
@@ -780,9 +779,9 @@ def _production_host_seams(monkeypatch, tmp_path):
 
     fake_program_baselines(monkeypatch)
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
-    monkeypatch.setattr(v2host, "secrets", SimpleNamespace(
-        token_hex=lambda _: "minted_by_this_stage", token_urlsafe=v2host.secrets.token_urlsafe))
-    monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", fake_measurement_mic)
+    monkeypatch.setattr(host, "secrets", SimpleNamespace(
+        token_hex=lambda _: "minted_by_this_stage", token_urlsafe=host.secrets.token_urlsafe))
+    monkeypatch.setattr(host, "_wired_mic", lambda _session_id: fake_measurement_mic())
     from jasper.active_speaker.capture.session_volume import SessionVolumePlan
 
     preset = epique_preset()
@@ -839,10 +838,8 @@ def _production_host_seams(monkeypatch, tmp_path):
         "effective_sweep_duration_limit_s",
         lambda safety_profile, fingerprint: 6.0,
     )
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda topology: _AcceptingStore(tmp_path / "bundle"))
-    monkeypatch.setattr(session_volume, "_process_plan", 
-        SessionVolumePlan(state_path=tmp_path / "session_volume.json")
-    )
+    monkeypatch.setattr(host, "create_evidence_store", lambda topology: _AcceptingStore(tmp_path / "bundle"))
+    monkeypatch.setattr(session_volume, "_process_plan", SessionVolumePlan(state_path=tmp_path / "session_volume.json"))
     yield
     for _symbol, _original in _originals.items():
         for _module in _jasper_modules_binding(_symbol, _fakes[_symbol]):
@@ -855,24 +852,15 @@ _MINTED_CAPTURE_SESSION_ID = "wired-minted_by_this_stage"
 def _open_prepared(monkeypatch, prepared: Any, run=None) -> tuple[Any, dict[str, Any]]:
     captured: dict[str, Any] = {}
 
-    def _fake_mint(device, session_id):
-        from jasper.web.correction_crossover_v2_wired import WiredOpened, WiredCaptureSession
-        return WiredOpened(WiredCaptureSession(session_id, device))
-
-    def _fake_runner(conductor, **_kwargs):
+    def _fake_walk(conductor, **_kwargs):
         captured["conductor"] = conductor
+        return run
 
-        async def _run(_client, _pi_session):
-            return None
+    monkeypatch.setattr(host, "bind_walk", _fake_walk)
 
-        return run or _run
+    captured["walk"] = prepared.open()
 
-    monkeypatch.setattr(v2host, "_mint_wired_session", _fake_mint)
-    monkeypatch.setattr(v2host, "_build_wired_run", _fake_runner)
-
-    prepared.open()
-
-    return captured["conductor"], (run_state.load() or {})
+    return captured, (run_state.load() or {})
 
 
 def _inline_body():
@@ -881,10 +869,11 @@ def _inline_body():
 
 
 def _stage_1(monkeypatch) -> tuple[Any, dict[str, Any]]:
-    prepared = v2host.prepare_v2_session(
+    prepared = host.prepare(
         _inline_body(), status=_status(), camilla_factory=None
     )
-    return _open_prepared(monkeypatch, prepared)
+    opened, state = _open_prepared(monkeypatch, prepared)
+    return opened["conductor"], state
 
 
 class _AcceptingStore:
@@ -923,17 +912,17 @@ def _session_from_real_open(monkeypatch, fakes) -> Any:
     from jasper.audio_measurement.mic.wired_capture import WiredSplMonitor
 
     captured = {}
-    real_bind = v2host.bind_run_door
+    real_bind = host.bind_run_door
     def seams(**kwargs):
         captured["records"] = kwargs["records"]
         return fakes.seams()
-    monkeypatch.setattr(correction_run_host, "bind_engine_seams", seams)
-    def bind(**kwargs):
-        binding, grade = real_bind(**kwargs)
+    monkeypatch.setattr(host.capture_wiring, "bind_engine_seams", seams)
+    def bind(context, conductor, manifest, **kwargs):
+        binding, grade = real_bind(context, conductor, manifest, **kwargs)
         monitor = WiredSplMonitor(binding.sensitivity, binding.ceiling_db_spl, 0)
         door = OpenMeasurementDoor(fakes.graph, fakes.volume, SESSION_VOLUME_DB, monitor)
-        captured["tuning"] = binding.build_session(door, kwargs["manifest"].allocate_take_id)
+        captured["tuning"] = binding.build_session(door, manifest.allocate_take_id)
         return binding, grade
-    monkeypatch.setattr(v2host, "bind_run_door", bind)
+    monkeypatch.setattr(host, "bind_run_door", bind)
     captured["conductor"], _state = _stage_1(monkeypatch)
     return captured
