@@ -939,7 +939,7 @@ def test_below_floor_in_service_box_refuses_eq_save_by_type_not_by_500(tmp_path,
 async def active_sound_box(tmp_path, monkeypatch):
     import asyncio
     from jasper.active_speaker.run import state as run_state
-    from tests.web.test_correction_crossover_endpoints import (
+    from tests.web.test_measurement_endpoints import (
         _seed_baseline_apply_environment, _run6_measured_candidate, _FakeApplyCam, _apply,
     )
     from tests.sound_camilla_fixtures import FakeCamilla

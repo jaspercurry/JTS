@@ -65,8 +65,8 @@ from tests.slot_fixtures import post, prepared_run, slot as slot
 from tests.active_speaker.run.test_arm_walk import (
     FakeMover, FakeSession, FakeWalkClock, LiveThen, _COMPLETE, _STOPPED, _IN_FLIGHT_QUIET, _RecordingTrail, _own_signals,
 )
-from tests.web.test_correction_crossover_endpoints import _inline_context
-from tests.web.test_correction_crossover_conductor_context import stereo_declaration
+from tests.web.test_measurement_endpoints import _inline_context
+from tests.active_speaker.plan.test_conductor_context import stereo_declaration
 from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.output import topology_store as output_topology_store
 from tests.active_speaker.tune.test_tuning_scope import tuning_profile as tuning_profile, _room_candidate

@@ -33,7 +33,7 @@ from jasper.active_speaker.capture.play_context import CaptureProvenance
 from jasper.active_speaker.tune import bank as tune_bank
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.run import plan_choices
-from jasper.active_speaker.plan import speaker_inputs as v2ctx
+from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
 from jasper.active_speaker.run import host
@@ -185,7 +185,7 @@ def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeyp
     monkeypatch.setattr(setup_steps, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": (), "next_action": {"program": "rear"}})
     resolve = host.resolve_conductor_context
-    for owner in (v2ctx, host):
+    for owner in (speaker_inputs, host):
         monkeypatch.setattr(owner, "resolve_conductor_context",
                             lambda status, **kwargs: with_rear_target(resolve(status, **kwargs)))
     choice = next(c for c in plan_choices.round_choices(_status(), "rear/pair") if c["id"] == "rear/pair")

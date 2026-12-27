@@ -33,17 +33,17 @@ from jasper.platform.atomic_io import env_lock_path, flock_held
 from jasper.active_speaker.capture.door import IsolationHold, level_window
 from jasper.active_speaker.capture.session_volume import SessionVolumeOpenResult, SessionVolumeRestoreResult
 from jasper.active_speaker.run.capture_source import refusal_envelope
-from tests.web.test_correction_crossover_wired import _device
+from tests.active_speaker.run.test_host import _device
 from tests.active_speaker_fixtures import mono_output_topology, research_design_draft, _room_correction
 from jasper.audio_measurement.mic.calibration import CalibrationCurve
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.plan.speaker_inputs import V2ConductorContext
 from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.output import topology_store as output_topology_store
-from tests.web.test_correction_crossover_conductor_context import stereo_declaration
+from tests.active_speaker.plan.test_conductor_context import stereo_declaration
 from jasper.active_speaker.plan.phases import PHASE_VERIFY
 from jasper.active_speaker.run.request import RunRequest, resolve_plan
-from jasper.active_speaker.run import capture_analysis, mover_screens as v2projection, runner
+from jasper.active_speaker.run import capture_analysis, mover_screens, runner
 from jasper.active_speaker.tune import applied as tune_applied
 
 from jasper.active_speaker.run import host
@@ -1784,7 +1784,7 @@ def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, slot, prio
     assert staged["run"]["poses"] == 2
     assert staged["run"]["sweeps_per_pose"] == [6, 3]
     assert staged["run"]["sweeps"] == 9
-    env = v2projection.build_crossover_envelope_v2({
+    env = mover_screens.build_crossover_envelope_v2({
         "active": True, "setup": {"active": True, "status": "ready"}, "capture": staged,
     })
     assert env["round_lines"]
@@ -1802,7 +1802,7 @@ def test_a_placement_prompt_counts_the_measurements_the_schedule_plays_there(mon
 
 
 def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, tmp_path):
-    from tests.web.test_correction_crossover_wired import _device
+    from tests.active_speaker.run.test_host import _device
     from tests.active_speaker.run.test_preflight import ready_facts
 
     prepared, _ = _inline_prepared(monkeypatch, tmp_path)

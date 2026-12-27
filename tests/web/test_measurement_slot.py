@@ -198,7 +198,7 @@ def test_a_status_poll_names_the_applied_tune_and_its_round_and_compiles_no_grap
     from jasper.active_speaker.tune import compile as tune_compile
     from jasper.active_speaker.declaration.draft import load_design_draft
     from tests.apply_fixtures import prepare_candidate
-    from tests.web.test_correction_crossover_endpoints import _run6_measured_candidate, _seed_baseline_apply_environment
+    from tests.web.test_measurement_endpoints import _run6_measured_candidate, _seed_baseline_apply_environment
 
     topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")

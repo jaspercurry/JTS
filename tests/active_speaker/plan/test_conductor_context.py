@@ -33,7 +33,7 @@ from jasper.output.topology import (
     OutputTopology,
     crossover_speaker_groups,
 )
-from jasper.active_speaker.plan import speaker_inputs as v2ctx
+from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.run import host
 from tests._log_events import event_fields
 from tests.measurement_session_fixtures import fake_measurement_mic
@@ -114,7 +114,7 @@ def _stub_non_topology_inputs(monkeypatch):
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
     monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: _stub_draft(_status()["targets"]["drivers"]))
     # The real step reads the saved topology and draft of this machine.
-    monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda design_draft=None: None)
     monkeypatch.setattr(
         excitation_safety_plan_mod,
         "resolve_driver_excitation_ceilings",
@@ -151,11 +151,11 @@ def _passive_topology(monkeypatch) -> OutputTopology:
 def test_a_subless_passive_speaker_opens_a_session(monkeypatch, _passive_topology):
     # A passive box has no crossover preview, so asking for one would refuse it.
     monkeypatch.setattr(
-        v2ctx, "ensure_crossover_preview_ready",
+        speaker_inputs, "ensure_crossover_preview_ready",
         lambda design_draft=None: pytest.fail("a passive topology must not need a crossover preview"),
     )
 
-    context = v2ctx.resolve_conductor_context(_passive_status(_passive_topology))
+    context = speaker_inputs.resolve_conductor_context(_passive_status(_passive_topology))
 
     assert context.preset.way_count == 1
     assert context.preset.crossover_regions == ()
@@ -202,7 +202,7 @@ def test_the_session_refuses_by_a_registered_code(
         status["targets"] = {"drivers": []}
 
     with pytest.raises(CrossoverV2Refused) as excinfo:
-        v2ctx.resolve_conductor_context(status)
+        speaker_inputs.resolve_conductor_context(status)
 
     assert excinfo.value.code == expected_code
 
@@ -214,7 +214,7 @@ def test_cardioid_opens_a_session(monkeypatch, layout):
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
     monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: _stub_draft(status["targets"]["drivers"]))
 
-    context = v2ctx.resolve_conductor_context(status, topology=topology)
+    context = speaker_inputs.resolve_conductor_context(status, topology=topology)
 
     assert tuple(rb.role for rb in context.roles_bands) == DRIVER_ROLES_BY_WAY[2]
     assert set(context.role_targets) == {"woofer", "woofer:rear", "tweeter"}
@@ -227,10 +227,10 @@ def test_resolves_real_playback_device_from_a_verified_topology(monkeypatch):
              "driver_research": current_research(topo, preview_research())[0]}
     draft["driver_research"]["crossover_candidates"][0]["frequency_hz"] = 3200
     preview = build_crossover_preview(draft)
-    monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: preview)
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda design_draft=None: preview)
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
 
-    context = v2ctx.resolve_conductor_context(_status())
+    context = speaker_inputs.resolve_conductor_context(_status())
 
     assert context.preset.crossover_regions[0].fc_hz == 3200
     assert context.playback_device
@@ -256,7 +256,7 @@ def test_a_stale_baseline_topology_opens_the_session_and_says_so(
     }
 
     with caplog.at_level(logging.WARNING):
-        context = v2ctx.resolve_conductor_context(status)
+        context = speaker_inputs.resolve_conductor_context(status)
 
     assert context.topology is topo
     fields = event_fields(caplog, "correction.crossover_v2_baseline_topology_stale")
@@ -269,7 +269,7 @@ def test_refuses_when_the_layout_has_no_resolvable_playback_route(monkeypatch):
     _patch_topology(monkeypatch, topo)
 
     with pytest.raises(CrossoverV2Refused) as excinfo:
-        v2ctx.resolve_conductor_context(_status())
+        speaker_inputs.resolve_conductor_context(_status())
 
     assert excinfo.value.code == "measure_box_not_ready"
 
@@ -279,7 +279,7 @@ def test_driver_spacing_m_resolver_default_pins_todays_unknown_behavior(monkeypa
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
 
-    context = v2ctx.resolve_conductor_context(_status())
+    context = speaker_inputs.resolve_conductor_context(_status())
 
     assert context.driver_spacing_m is None
     assert context.driver_spacing_source == "unknown"
@@ -311,7 +311,7 @@ def test_declared_driver_spacing_reaches_the_conductor_context(monkeypatch):
     }
     monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: draft)
 
-    context = v2ctx.resolve_conductor_context(_status())
+    context = speaker_inputs.resolve_conductor_context(_status())
 
     assert context.driver_spacing_m == pytest.approx(0.15)
     assert context.driver_spacing_source == "declared"
@@ -394,7 +394,7 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
         _REAL_SWEEP_DURATION_LIMIT,
     )
 
-    context = v2ctx.resolve_conductor_context(status)
+    context = speaker_inputs.resolve_conductor_context(status)
 
     # -8 dBFS less the 25.2 dB difference in sensitivity.
     assert context.driver_caps_dbfs == {
@@ -430,7 +430,7 @@ def test_a_role_with_no_resolvable_measurement_band_is_simply_absent(monkeypatch
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
 
-    context = v2ctx.resolve_conductor_context(_status())
+    context = speaker_inputs.resolve_conductor_context(_status())
 
     assert "tweeter" not in context.measurement_band_hz_by_role
 
@@ -505,7 +505,7 @@ def test_a_declared_pad_and_diameter_reach_the_conductor_context(monkeypatch):
         _REAL_SWEEP_DURATION_LIMIT,
     )
 
-    context = v2ctx.resolve_conductor_context(status)
+    context = speaker_inputs.resolve_conductor_context(status)
 
     assert context.radiating_diameter_mm_by_target == {"woofer": 132, "tweeter": 25}
     # 108.5 less the 14.4 dB pad is 94.1, which is 10.8 dB over the woofer. So -8 - 10.8.
@@ -544,7 +544,7 @@ def test_a_run_needs_no_saved_level(monkeypatch):
     """See ADR-0403 §4-§5."""
     topology = _topology(HIFIBERRY_DAC8X.id, 8)
 
-    context = v2ctx.resolve_conductor_context(_status(), topology=topology)
+    context = speaker_inputs.resolve_conductor_context(_status(), topology=topology)
 
     assert set(context.driver_caps_dbfs) == {"woofer", "tweeter"}
 
@@ -554,7 +554,7 @@ def _open_with_real_readers(monkeypatch, topology, view, status):
     monkeypatch.setattr(excitation_safety_plan_mod, "effective_sweep_duration_limit_s", _REAL_SWEEP_DURATION_LIMIT)
     monkeypatch.setattr(declaration_draft, "load_design_draft",
                         _REAL_LOAD_DESIGN_DRAFT if view is None else lambda **kw: view)
-    return v2ctx.resolve_conductor_context(status, topology=topology)
+    return speaker_inputs.resolve_conductor_context(status, topology=topology)
 
 
 def _lr4(fc_hz: float) -> list[dict[str, Any]]:
@@ -603,7 +603,7 @@ def test_every_output_of_a_role_is_judged_not_the_first_and_last_alone(monkeypat
                                                                     -40.0 if fingerprint == "fp-a" else -30.0))
 
     with pytest.raises(CrossoverV2Refused) as refused:
-        v2ctx.resolve_conductor_context(status, topology=_topology(HIFIBERRY_DAC8X.id, 8))
+        speaker_inputs.resolve_conductor_context(status, topology=_topology(HIFIBERRY_DAC8X.id, 8))
 
     assert refused.value.evidence["outputs"] == {"fp-tweeter": -30.0, "a:tweeter": -40.0, "b:tweeter": -30.0}
 
@@ -612,7 +612,7 @@ def test_the_session_map_of_a_two_sided_speaker_admits_a_whole_speaker_take(monk
     """See ADR-0478."""
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     topology, view, status = stereo_declaration()
-    monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", build_crossover_preview)
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", build_crossover_preview)
     context = _open_with_real_readers(monkeypatch, topology, view, status)
     profile = MeasurementGraphProfile(context.preset, topology, context.role_channels, context.playback_device,
                                       confirmed_protection_sections(context.safety_profile, context.role_targets))

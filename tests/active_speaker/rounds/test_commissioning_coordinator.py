@@ -21,7 +21,7 @@ from jasper.cli.doctor import active_speaker as doctor
 from jasper.platform.doctor_contract import check_row
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.web import sound_active_speaker
-from tests.web.test_correction_crossover_endpoints import _inline_context, _seed_baseline_apply_environment
+from tests.web.test_measurement_endpoints import _inline_context, _seed_baseline_apply_environment
 
 import pytest
 

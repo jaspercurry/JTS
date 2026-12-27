@@ -32,7 +32,7 @@ from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, speaker_url
 from jasper.active_speaker.run import state as run_state
 from jasper.active_speaker.run import host
 from tests.active_speaker_fixtures import _full_range_stereo, mono_output_topology, standard_design_draft
-from tests.web.test_correction_crossover_endpoints import _FakeApplyCam
+from tests.web.test_measurement_endpoints import _FakeApplyCam
 from tests.active_speaker.tune.test_tune_apply import _apply, _refusing
 from tests.active_speaker.tune.test_tune_fit import _FEATURED, _bank_room_round
 from tests.active_speaker.drivers.test_tune_fit_driver import SHAPES, _driver_round

@@ -778,7 +778,7 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
 
 def test_apply_bank_refusal_returns_a_refusal_envelope(monkeypatch, tmp_path):
     from jasper.active_speaker.tune.bank import CandidateBankRefusal
-    from tests.web.test_correction_crossover_endpoints import _bank_for_apply, _seed_alternative_apply
+    from tests.web.test_measurement_endpoints import _bank_for_apply, _seed_alternative_apply
 
     monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
     candidate = _seed_alternative_apply(monkeypatch, tmp_path)

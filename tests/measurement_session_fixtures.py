@@ -15,7 +15,7 @@ from jasper.active_speaker.declaration import excitation_limits as excitation_sa
 from jasper.output.topology import (
     OutputTopology,
 )
-from jasper.active_speaker.plan import speaker_inputs as v2ctx
+from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.run import host
 
 from tests.run_manifest_fixture import write_manifest
@@ -832,7 +832,7 @@ def _production_host_seams(monkeypatch, tmp_path):
     for _symbol, _original in _originals.items():
         for _module in _jasper_modules_binding(_symbol, _original):
             monkeypatch.setattr(_module, _symbol, _fakes[_symbol])
-    monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda design_draft=None: None)
     monkeypatch.setattr(
         excitation_safety_plan_mod,
         "effective_sweep_duration_limit_s",

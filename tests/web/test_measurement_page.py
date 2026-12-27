@@ -67,7 +67,7 @@ def test_choices_use_registry_and_engine_counts(monkeypatch):
 def test_an_arm_plan_reads_its_arm_and_asks_before_it_starts(monkeypatch, selected, arm, code, asks, reads):
     """The plan answer reads the arm the way the CLI does, for an arm plan only, and
     once for the page's repeated asks."""
-    from tests.web.test_correction_crossover_endpoints import _inline_context  # lazy: the endpoint suite is heavy
+    from tests.web.test_measurement_endpoints import _inline_context  # lazy: the endpoint suite is heavy
 
     context = _inline_context()
     context = replace(context, driver_bands={role.role: role.band for role in context.roles_bands})

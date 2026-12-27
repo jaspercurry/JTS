@@ -38,7 +38,7 @@ from jasper.active_speaker.capture.admission import (
 )
 from jasper.active_speaker.capture.playback import ProgramPlaybackError, ProgramPlaybackRefused
 from jasper.audio_measurement.stimulus.playback import PlaybackObservation
-from jasper.active_speaker.plan import speaker_inputs as v2ctx
+from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.run import host
 from jasper.active_speaker.run.capture_source import refusal_envelope
 
@@ -257,7 +257,7 @@ def session_open(monkeypatch, tmp_path):
     monkeypatch.setattr(
         commission_preset, "resolve_commission_preset", lambda topo, preview: preset
     )
-    monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda design_draft=None: None)
 
     calls: dict[str, list[Any]] = {"evidence_store": [], "open_capture": []}
 

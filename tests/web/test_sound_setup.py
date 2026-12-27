@@ -1714,7 +1714,7 @@ async def test_active_speaker_baseline_apply_converges_route_before_source_auto(
 async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch, tmp_path):
     from jasper.active_speaker.tune.base import candidate_from_design_draft
     from jasper.active_speaker.tune.apply import candidate as candidate_apply
-    from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
+    from tests.web.test_measurement_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     monkeypatch.setattr("jasper.sound.settings.saved_sound_layers", lambda: ([], 0.0))
@@ -3908,7 +3908,7 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
 ], ids=['nothing_typed', 'equal', 'left_only', 'right_only'])
 def test_a_pair_shares_a_card_while_its_typed_values_are_equal(tmp_path, monkeypatch, rows, own_cards):
     from tests.active_speaker_fixtures import standard_design_draft
-    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+    from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=3, cardioid=True))
@@ -3926,7 +3926,7 @@ def test_a_pair_shares_a_card_while_its_typed_values_are_equal(tmp_path, monkeyp
 
 def test_a_shared_card_says_that_the_research_differs_until_a_new_import_makes_it_one_set(tmp_path, monkeypatch):
     from tests.active_speaker_fixtures import standard_design_draft
-    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+    from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
@@ -3961,7 +3961,7 @@ def test_a_shared_card_says_that_the_research_differs_until_a_new_import_makes_i
 ], ids=lambda value: value if isinstance(value, str) else '')
 def test_a_refused_value_is_named_by_its_card_and_label_and_nothing_is_stored(tmp_path, monkeypatch, typed, key, code):
     from tests.active_speaker_fixtures import standard_design_draft
-    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+    from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
@@ -4087,7 +4087,7 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
 ])
 def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, tweeters, crossover_codes):
     from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
-    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+    from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
@@ -4115,7 +4115,7 @@ def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_pa
 
 def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monkeypatch):
     from jasper.web import sound_speaker_setup as setup
-    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+    from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     seen = []
@@ -4204,7 +4204,7 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
     """Save is never refused for the cabinet, and the page says what plays (ADR-0509)."""
     from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
     from tests.active_speaker_fixtures import standard_design_draft
-    from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
+    from tests.web.test_measurement_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     topology = _cardioid_layout()

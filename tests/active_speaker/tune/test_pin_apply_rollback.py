@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from jasper.active_speaker.run import state as run_state
-from tests.web.test_correction_crossover_endpoints import (
+from tests.web.test_measurement_endpoints import (
     _seed_baseline_apply_environment, _apply, _FakeApplyAndVolumeCam,
     _boosting_candidate,
 )
