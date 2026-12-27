@@ -343,9 +343,12 @@ def save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
 def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     topology = load_output_topology()
     prior = declaration_draft.load_design_draft(computed=False)
+    # The page posts the crossovers only when a person changed them: a tune can store one while the page is open.
+    manual = {"crossover_candidates": (prior.get("manual_settings") or {}).get("crossover_candidates") or [],
+              **(raw.get("manual_settings") or {})}
     # Built before the driver type is stored, so that a refused value stores nothing.
     typed = declaration_draft.build_design_draft(
-        topology, manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))
+        topology, manual_settings=manual, operator_inputs=raw.get("operator_inputs"))
     styles, other_type = raw.get("driver_styles") or {}, False
     changed = topology.to_dict()
     for group, group_data in zip(topology.speaker_groups, changed["speaker_groups"]):
@@ -360,7 +363,7 @@ def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     # The research stays while the new details accept it, but not through a change to another type of driver.
     research = None if other_type else prior.get("driver_research")
     try:
-        declaration_draft.build_design_draft(topology, driver_research=research, manual_settings=raw.get("manual_settings"),
+        declaration_draft.build_design_draft(topology, driver_research=research, manual_settings=manual,
                                              operator_inputs=raw.get("operator_inputs"))
     except CodedFieldError:
         research = None

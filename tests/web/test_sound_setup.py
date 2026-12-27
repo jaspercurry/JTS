@@ -3814,6 +3814,20 @@ def _active_setup(tmp_path, monkeypatch, shape):
     return topology, {channel.target_id(group.id): channel.role for group in topology.speaker_groups for channel in group.channels}
 
 
+def test_a_save_without_the_crossover_list_keeps_the_one_that_a_tune_stored(tmp_path, monkeypatch):
+    topology, outputs = _active_setup(tmp_path, monkeypatch, TWO_WAY)
+    row = {'between_roles': ['woofer', 'tweeter'], 'frequency_hz': 3200, 'filter_type': 'Linkwitz-Riley', 'slope_db_per_octave': 24}
+
+    def save(tweeter, **crossovers):
+        sound_speaker_setup.save_details({'manual_settings': crossovers, 'operator_inputs': {
+            'target_models': {output: tweeter if role == 'tweeter' else 'Old' for output, role in outputs.items()}}})
+        stored = load_design_draft(topology=topology)['manual_settings'] or {}
+        return [candidate['frequency_hz'] for candidate in stored.get('crossover_candidates', [])]
+
+    assert [save('Old', crossover_candidates=[row]), save('Old'), save('New')] == [[3200], [3200], []]
+    assert [save('New', crossover_candidates=[row]), save('New', crossover_candidates=[])] == [[3200], []]
+
+
 _OF_THE_CABINET = {'cabinet': {'enclosure_kind': 'sealed'}, 'installation': {'horn_model': 'H1'}}
 _OLD_VALUES = {
     'recommended_highpass_hz': 2000, 'recommended_highpass_slope_db_per_octave': 24, 'sensitivity_db_2v83_1m': 95,

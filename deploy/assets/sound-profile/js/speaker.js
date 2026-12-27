@@ -12,15 +12,15 @@ const root = document.getElementById('view-body');
 const status = document.getElementById('status');
 let view, layout, inputs, manual, driverStyles, geometry, layoutEditor, customEditor, customFrom, loaded, busy = false;
 const LAYOUT = 'Save custom layout', OUTPUTS = 'Save layout', RESEARCH = 'Load values', SETTINGS = 'Save custom settings';
+const CROSSOVER = 'crossover';
 // What a person typed into an editor or chose on the layout card, by the button that stores it. It stays until
 // that button did.
 const typed = new Map();
 
-function adopt(next) {
+// The issues and the notes of an answer show in a card that can be closed.
+function adopt(next, keepOpen = view?.stage === next.stage && !next.issues.length && !next.draft.targets.some(target => target.note)) {
   const placement = view ? openEdits(placementKeys()) : {};
   const chosen = typed.has(OUTPUTS) && layout;
-  // The issues and the notes of the answer show in a card that can be closed.
-  const keepOpen = view?.stage === next.stage && !next.issues.length && !next.draft.targets.some(target => target.note);
   view = next;
   layout = structuredClone(view.layout);
   inputs = structuredClone(view.draft.operator_inputs);
@@ -36,6 +36,7 @@ function adopt(next) {
   view.draft.targets.forEach(driverEdits);
   loaded = cardDetails();
   typed.delete(SETTINGS);
+  typed.delete(CROSSOVER);
   geometry = { ...shownGeometry(), ...placement };
   render(keepOpen);
 }
@@ -298,6 +299,7 @@ function crossoverFields() {
     return field(`${labels.frequency_hz}: ${name}`, find(manual.crossover_candidates)?.frequency_hz, value => {
       manual.crossover_candidates = [...manual.crossover_candidates.filter(row => !sameRoles(row, between_roles)),
         ...(value === '' ? [] : [{ between_roles, ...find(resolved.crossover_candidates), filter_type, slope_db_per_octave, frequency_hz: value }])];
+      typed.set(CROSSOVER, true);
     }, { type: 'number', placeholder: hz == null ? 'Not specified' : `Researched: ${hz}` });
   });
 }
@@ -334,7 +336,12 @@ const detailsIssues = () => ['details', 'tune'].includes(view.stage);
 async function postDetails(custom) {
   const sizes = geometryEdits(view.geometry.cabinet_fields);
   if (Object.keys(sizes).length) await postJSON('./setup/geometry', sizes);
-  return postJSON('./setup/details', driverDetails(custom));
+  const details = driverDetails(custom), settings = details.manual_settings;
+  settings.crossover_candidates ||= [];
+  // Without the list the speaker keeps its own. A list that was sent goes again until an answer comes.
+  if (!same(settings.crossover_candidates, loaded.manual_settings.crossover_candidates)) typed.set(CROSSOVER, true);
+  if (!typed.has(CROSSOVER)) delete settings.crossover_candidates;
+  return postJSON('./setup/details', details);
 }
 
 function detailsCard() {
@@ -465,18 +472,21 @@ function startingCard() {
     !detailsIssues() && issueLines(),
     advancedSettings(),
     ['apply', 'tune'].includes(view.stage) && button('Save to speaker', () =>
-      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.' + (
+      applySetup('Save to speaker', 'Base setup is active.', () => ' The speaker then uses the starting values on this page.' + (
         driverDetails().manual_settings.crossover_candidates.some(row => view.base_preview.crossovers.some(shown => sameRoles(row, shown.between_roles)))
-        ? ` The crossover in “${view.draft.labels.frequency_hz}” stays. To use a researched one, first clear that field in “2. Driver details”.` : ''),
-      'Base setup is active.'), true));
+        ? ` The crossover in “${view.draft.labels.frequency_hz}” stays. To use a researched one, first clear that field in “2. Driver details”.` : '')), true));
 }
 
-async function applySetup(label, after, done) {
+async function applySetup(label, done, after = () => '') {
   if (customSettingsWait()) return;
   // An apply plays the stored layout, so the page must not show another one.
   if (typed.has(OUTPUTS)) return message('The speaker layout has changes. Press “Save layout” first, or load this page again to drop them.', true);
+  // The question is about what the speaker plays now: a tune can come while the page is open.
+  const now = await run(() => getJSON('./setup'));
+  if (!now) return;
+  if (!detailsChanged()) adopt(now, true);
   // setup/apply rebuilds the declared base without its measured layers (#5925).
-  if (view.stage === 'tune' && !await jtsConfirm(`This removes all corrections that came from your measurements.${after}`,
+  if (now.stage === 'tune' && !await jtsConfirm(`This removes all corrections that came from your measurements.${after()}`,
     { title: `${label}?`, confirmLabel: label, danger: true })) return;
   return run(async () => {
     const saved = await storeEdits();
@@ -525,7 +535,7 @@ function tuningCard() {
         program.applied && h('p.form-hint', {}, 'Correction applied'),
         promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))),
     view.kind === 'normal' && view.applied.has_previous && button('Undo the last tune', () => location.assign('crossover/')),
-    view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', () => applySetup('Remove tuning', '', 'Tuning removed.')));
+    view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', () => applySetup('Remove tuning', 'Tuning removed.')));
 }
 
 function render(keepOpen = true) {
