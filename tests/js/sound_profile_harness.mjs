@@ -986,7 +986,19 @@ async function testCardioidCompareStaysMountedAcrossTabs() {
   return {cardioidCompareStaysMountedAcrossTabs: true};
 }
 
+async function testTheGraphFollowsTheWidthOfItsCard() {
+  const harness = setupHarness(baseFetch(), {mode: 'eq'});
+  const plot = harness.elements.get('plot');
+  plot.clientWidth = 318;
+  await harness.flush(); await harness.flush();
+  assert.equal(plot.attrs.viewBox, '0 0 318 200');
+  plot.clientWidth = 664;
+  for (const listener of globalThis.window._listeners.resize) listener();
+  assert.equal(plot.attrs.viewBox, '0 0 664 200');
+}
+
 const results = [];
+await testTheGraphFollowsTheWidthOfItsCard();
 results.push(await testCardioidCompareStaysMountedAcrossTabs());
 const liveTabResult = await testLiveTabReplay();
 results.push(liveTabResult);

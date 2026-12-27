@@ -71,7 +71,7 @@ def test_a_page_with_background_work_gets_the_trackers_hold(monkeypatch):
 _WAKE_PATHS = frozenset({"/assistant/wake/"})
 _EVERY_TIER_PATHS = frozenset({
     "/spotify/", "/sources/", "/bluetooth/", "/wifi/", "/speaker/", "/system/",
-    "/sound/", "/sound/eq/", "/sound/speaker/", "/sound/output/", "/sound/pair/",
+    "/sound/eq/", "/sound/speaker/", "/sound/output/", "/sound/pair/",
     "/assistant/voice/", "/assistant/tools/", "/assistant/chat/",
     "/assistant/google/", "/assistant/ha/", "/assistant/transit/",
     "/assistant/weather/",

@@ -115,8 +115,7 @@ _NOW_PLAYING = """  <section class="now-playing" id="now-playing" hidden>
       <span class="now-playing__label" id="live-label"></span>
     </div>
     <div class="graph-card">
-      <svg class="eq-graph" id="plot" viewBox="0 0 620 200" preserveAspectRatio="none"
-           role="img" aria-label="EQ response preview"></svg>
+      <svg class="eq-graph" id="plot" role="img" aria-label="EQ response preview"></svg>
     </div>
     <div class="sr-only" id="plot-summary" aria-live="polite"></div>
   </section>"""
@@ -170,10 +169,7 @@ def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
 
 
 def _page_mode(handler: WizardHandler) -> str:
-    """Which split page a request is for. `/sound/` itself answers as EQ."""
-    return next(
-        (mode for mode, path in _PAGE_PATHS.items() if path == handler.mount), "eq",
-    )
+    return next(mode for mode, path in _PAGE_PATHS.items() if path == handler.mount)
 
 
 def _error_body(exc: BaseException) -> dict[str, Any]:

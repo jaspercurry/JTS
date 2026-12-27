@@ -108,7 +108,7 @@ def test_transit_page_honors_safe_back_href():
 
 def test_transit_page_loads_es_module_not_inline_script():
     out = _render(NYC_STATE)
-    assert '<script type="module" src="/assets/transit/js/main.js">' in out
+    assert '<script type="module" src="/assets/shared/js/confirm-page.js">' in out
     assert "<script>" not in out
     assert "jtsConfirmSubmit" not in out  # legacy inline confirm gone
 

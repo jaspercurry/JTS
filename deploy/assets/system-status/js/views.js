@@ -59,7 +59,7 @@ export function buildSystemPanel(handlers) {
       "Power off before unplugging or changing cables; it stays off until power is re-plugged."),
   );
 
-  const diagOutput = h("div.diag-output", { style: { display: "none" } });
+  const diagOutput = h("div.diag-output", { hidden: true });
   const diagButton = actionButton("Run diagnostics now", {
     variant: "default", onClick: () => handlers.runDiagnostics(diagButton, diagOutput),
   });

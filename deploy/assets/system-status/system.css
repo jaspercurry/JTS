@@ -19,8 +19,6 @@ code {
   padding: 1px 4px;
   border-radius: 4px;
 }
-a.link { color: var(--primary); }
-a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
 
 /* app.css spaces a card's blocks with `.info-card > * + *`, which
    `.deflist { margin: 0 }` cancels at equal specificity, so a list placed AFTER a note
@@ -249,7 +247,7 @@ a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
   color: var(--text);
 }
 .incident-row:first-child { border-top: 0; }
-.incident-row > summary { list-style: none; cursor: pointer; }
+.incident-row > summary { list-style: none; cursor: pointer; padding-block: 0; }
 .incident-row > summary::-webkit-details-marker { display: none; }
 .incident-row__summary {
   display: grid;

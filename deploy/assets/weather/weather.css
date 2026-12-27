@@ -17,9 +17,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.form-hint a,
-.info-card__hint a { color: var(--primary); }
-
 .manual-coords { margin: 0.5rem 0 0; }
 
 .clear-form { margin-top: 2rem; }

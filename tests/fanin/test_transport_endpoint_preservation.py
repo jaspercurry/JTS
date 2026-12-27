@@ -95,7 +95,7 @@ def _preference_filters(profile_path: Path):
 
 
 # --------------------------------------------------------------------------
-# 2. #2339 / #2337 — the deploy reconcile and the /sound/ + /sound/eq/ save.
+# 2. #2339 / #2337 — the deploy reconcile and the /sound/eq/ save.
 # --------------------------------------------------------------------------
 
 

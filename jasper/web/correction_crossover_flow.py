@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import html
 import logging
 from http import HTTPStatus
 from typing import Any, Mapping
@@ -20,16 +19,15 @@ from .chrome import canonical_page
 logger = logging.getLogger(__name__)
 
 
-def render_page(hostname: str, csrf_token: str = "") -> bytes:
-    speaker_href = f"http://{html.escape(hostname, quote=True)}/sound/speaker/"
-    body = f"""  <section class="info-card info-card--accent">
+def render_page(csrf_token: str = "") -> bytes:
+    body = """  <section class="info-card info-card--accent">
     <p class="eyebrow" data-active-only hidden>Speaker layer</p>
     <h2 class="section__title" data-active-only hidden>Calibrate the active crossover</h2>
     <p id="crossover-verdict" class="form-hint">Checking the speaker…</p>
     <span id="crossover-applied" class="badge badge--idle" hidden></span>
     <div class="crossover-card__footer">
       <p class="form-hint">
-        <a href="{speaker_href}">Back to the speaker page</a>
+        <a href="/sound/speaker/">Back to the speaker page</a>
       </p>
     </div>
   </section>
@@ -83,7 +81,7 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
         body,
         csrf_token=csrf_token,
         page_css_href="/assets/correction/crossover.css",
-        back_href=speaker_href,
+        back_href="/sound/speaker/",
         back_label="Speaker setup",
         main_class="page correction-measurement",
         module="/assets/correction/js/crossover/main.js",

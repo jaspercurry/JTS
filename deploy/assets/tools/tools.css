@@ -219,6 +219,7 @@
   color: var(--muted);
 }
 .tool-row__summary {
+  padding-block: 0;
   cursor: pointer;
   color: var(--text);
 }

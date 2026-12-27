@@ -82,7 +82,7 @@ document.querySelectorAll(".add-playlist-btn").forEach((button) => {
     const target = document.getElementById(button.dataset.target);
     if (!target) return;
     target.hidden = false;
-    button.style.display = "none";
+    button.hidden = true;
     const field = target.querySelector(".pl-input");
     if (field) field.focus();
   });

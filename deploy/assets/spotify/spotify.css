@@ -15,7 +15,6 @@
 .page p { line-height: 1.55; }
 
 .advanced-note { --tone: var(--status-ok); }
-.advanced-note a { color: var(--primary); font-weight: 600; }
 
 /* Bounce / manual OAuth mode picker. */
 .mode-picker { display: flex; flex-direction: column; gap: 10px; }

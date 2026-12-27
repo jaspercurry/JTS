@@ -139,11 +139,11 @@ export function temperatureDisplay(tempC, throttledNow, throttledHistory) {
 
 // Pi 5 pwm-fan cooling levels.
 export const FAN_STEPS = [
-  { pwm: 0,   label: "Off",    range: "below 50°C" },
-  { pwm: 75,  label: "Low",    range: "50–60°C" },
-  { pwm: 125, label: "Medium", range: "60–67.5°C" },
-  { pwm: 175, label: "High",   range: "67.5–75°C" },
-  { pwm: 250, label: "Max",    range: "above 75°C" },
+  { pwm: 0,   label: "Off" },
+  { pwm: 75,  label: "Low" },
+  { pwm: 125, label: "Medium" },
+  { pwm: 175, label: "High" },
+  { pwm: 250, label: "Max" },
 ];
 
 // The closest known step tolerates kernel/DTB drift; in practice the read is exact.

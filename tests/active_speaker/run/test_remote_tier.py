@@ -363,7 +363,7 @@ def _serving():
         correction_setup,
     )
 
-    server = correction_setup.make_server(("127.0.0.1", 0), hostname="jts.local")
+    server = correction_setup.make_server(("127.0.0.1", 0))
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
