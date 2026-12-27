@@ -45,7 +45,7 @@ from jasper.active_speaker.plan.phases import PHASE_VERIFY
 from jasper.active_speaker.plan.programs import Pose
 from jasper.active_speaker.run.walk import placement
 from jasper.active_speaker.run.request import RunRequest, resolve_plan
-from jasper.active_speaker.run import mover_screens as v2projection, runner
+from jasper.active_speaker.run import capture_analysis, mover_screens as v2projection, runner
 from jasper.active_speaker.tune import applied as tune_applied
 
 from jasper.web import correction_crossover_v2 as v2host
@@ -313,7 +313,7 @@ def test_session_open_refuses_the_preflight_candidate_code(monkeypatch):
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: SimpleNamespace(
         safety_profile={"targets": []}, role_targets={}, preset=_preset(), topology=mono_output_topology(),
     ))
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda *_: pytest.fail("bundle opened before preflight"))
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda *_: pytest.fail("bundle opened before preflight"))
     monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", lambda: object())
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kwargs: ready_facts(plan))
     with pytest.raises(refusals.CrossoverV2Refused) as exc:
@@ -338,10 +338,8 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
     v2volume.set_volume_plan_for_tests(_Ready())
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: _inline_context(mono_output_topology()))
     monkeypatch.setattr(branch_chain, "confirmed_protection_sections", _unrepresentable)
-    monkeypatch.setattr(
-        v2evidence, "open_v2_evidence_store",
-        lambda *_: pytest.fail("bundle opened before protection preflight"),
-    )
+    monkeypatch.setattr(v2host, "create_evidence_store",
+                        lambda *_: pytest.fail("bundle opened before protection preflight"))
     with pytest.raises(refusals.CrossoverV2Refused) as refused:
         v2host.prepare_v2_session(_inline_body(), status={}, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
@@ -357,7 +355,7 @@ def test_prepare_refuses_two_sides_with_different_floors_before_bundle(monkeypat
     v2volume.set_volume_plan_for_tests(_Ready())
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
     monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: view)
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda *_: pytest.fail("bundle opened"))
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda *_: pytest.fail("bundle opened"))
     with pytest.raises(refusals.CrossoverV2Refused) as refused:
         v2host.prepare_v2_session(_inline_body(), status=status, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
@@ -409,7 +407,7 @@ def test_production_analyze_threads_geometry_and_resolved_calibration(monkeypatc
         return "analysis"
 
     monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
 
     curve_sentinel = CalibrationCurve([20.0, 20000.0], [0.0, 1.0])
 
@@ -424,7 +422,7 @@ def test_production_analyze_threads_geometry_and_resolved_calibration(monkeypatc
         return _Record()
 
     meta: dict[str, Any] = {}
-    analyze = v2evidence.bind_production_analyze(
+    analyze = capture_analysis.bind_production_analyze(
         resolve_calibration=resolver, meta=meta,
     )
     program = build_verify_program(FC_HZ, sweep_s=0.5)
@@ -461,10 +459,10 @@ def test_production_analyze_threads_the_pages_frame_report(monkeypatch):
         return "analysis"
 
     monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
 
     report = {"capture_gaps": 0, "capture_gap_frames": 0}
-    analyze = v2evidence.bind_production_analyze(
+    analyze = capture_analysis.bind_production_analyze(
         resolve_calibration=lambda setup, device: None, meta={},
     )
     analyze(
@@ -502,13 +500,13 @@ def test_production_analyze_annotates_uncalibrated_when_none_resolves(monkeypatc
         return "analysis"
 
     monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
     meta: dict[str, Any] = {}
-    analyze = v2evidence.bind_production_analyze(
+    analyze = capture_analysis.bind_production_analyze(
         resolve_calibration=lambda setup, device: None, meta=meta
     )
     program = build_verify_program(FC_HZ, sweep_s=0.5)
-    with caplog.at_level(_logging.WARNING, logger="jasper.web.correction_crossover_v2_evidence"):
+    with caplog.at_level(_logging.WARNING, logger=capture_analysis.logger.name):
         analyze(
             program, _FakeResult(), MeasurementPriors(crossover_fc_hz=FC_HZ),
             MeasurementGeometry(),
@@ -533,14 +531,14 @@ def test_production_analyze_threads_mic_tier_from_resolved_calibration(monkeypat
         return "analysis"
 
     monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
 
     class _Record:
         curve = CalibrationCurve([20.0, 20000.0], [0.0, 1.0])
         calibration_id = "cal-umik2"
         model = "minidsp_umik2"
 
-    analyze = v2evidence.bind_production_analyze(
+    analyze = capture_analysis.bind_production_analyze(
         resolve_calibration=lambda setup, device: _Record(), meta={},
     )
     program = build_verify_program(FC_HZ, sweep_s=0.5)
@@ -572,8 +570,8 @@ def test_production_analyze_mic_tier_defaults_to_phone_when_no_calibration_resol
         return "analysis"
 
     monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
-    analyze = v2evidence.bind_production_analyze(
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
+    analyze = capture_analysis.bind_production_analyze(
         resolve_calibration=lambda setup, device: None, meta={},
     )
     program = build_verify_program(FC_HZ, sweep_s=0.5)
@@ -600,11 +598,11 @@ def test_production_analyze_mic_tier_handles_a_bare_calibration_curve_record(mon
         return "analysis"
 
     monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
     bare_curve = CalibrationCurve(
         freqs_hz=[20.0, 20000.0], correction_db=[0.0, 0.0],
     )
-    analyze = v2evidence.bind_production_analyze(
+    analyze = capture_analysis.bind_production_analyze(
         resolve_calibration=lambda setup, device: bare_curve, meta={},
     )
     program = build_verify_program(FC_HZ, sweep_s=0.5)
@@ -633,8 +631,8 @@ def test_uncalibrated_warn_reports_the_setup_the_phone_actually_sent(
     monkeypatch.setattr(
         pa_mod_dispatch, "analyze_program_capture", lambda *a, **k: "analysis"
     )
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
-    analyze = v2evidence.bind_production_analyze(
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
+    analyze = capture_analysis.bind_production_analyze(
         resolve_calibration=lambda setup, device: None, meta={}
     )
     program = build_verify_program(FC_HZ, sweep_s=0.5)
@@ -648,7 +646,7 @@ def test_uncalibrated_warn_reports_the_setup_the_phone_actually_sent(
             },
         },
     )
-    with caplog.at_level(_logging.WARNING, logger="jasper.web.correction_crossover_v2_evidence"):
+    with caplog.at_level(_logging.WARNING, logger=capture_analysis.logger.name):
         analyze(
             program, result, MeasurementPriors(crossover_fc_hz=FC_HZ),
             MeasurementGeometry(),
@@ -661,22 +659,22 @@ def test_uncalibrated_warn_reports_the_setup_the_phone_actually_sent(
 
 
 def test_setup_calibration_observation_is_redacted_safe():
-    assert v2evidence._setup_calibration_observation(None) == ("absent", "")
-    assert v2evidence._setup_calibration_observation({}) == ("absent", "")
-    assert v2evidence._setup_calibration_observation(
+    assert capture_analysis._setup_calibration_observation(None) == ("absent", "")
+    assert capture_analysis._setup_calibration_observation({}) == ("absent", "")
+    assert capture_analysis._setup_calibration_observation(
         {"calibration": {"mode": "none"}}
     ) == ("none", "")
-    assert v2evidence._setup_calibration_observation(
+    assert capture_analysis._setup_calibration_observation(
         {"calibration": {"mode": "stored", "calibration_id": "cal-1"}}
     ) == ("stored", "cal-1")
-    assert v2evidence._setup_calibration_observation(
+    assert capture_analysis._setup_calibration_observation(
         {"calibration": {"mode": "serial", "serial": "000-0001"}}
     ) == ("serial", "")
 
 
 def test_production_analyze_default_resolver_is_the_household_mic_owner():
-    assert v2evidence.resolve_setup_calibration(None, None) is None
-    assert v2evidence.resolve_setup_calibration({"calibration": {"mode": "none"}}, None) is None
+    assert capture_analysis.resolve_setup_calibration(None, None) is None
+    assert capture_analysis.resolve_setup_calibration({"calibration": {"mode": "none"}}, None) is None
 
 
 def _seed_household_mic(tmp_path, monkeypatch):
@@ -744,10 +742,10 @@ def test_plan_flow_stored_calibration_lands_in_the_analyze_call_and_evidence(
         return "analysis"
 
     monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
 
     meta: dict[str, Any] = {}
-    analyze = v2evidence.bind_production_analyze(meta=meta)
+    analyze = capture_analysis.bind_production_analyze(meta=meta)
     program = build_verify_program(FC_HZ, sweep_s=0.5)
     result = _FakeResult(
         setup={
@@ -759,7 +757,7 @@ def test_plan_flow_stored_calibration_lands_in_the_analyze_call_and_evidence(
         },
         device={"label": "UMIK-2"},
     )
-    with caplog.at_level(_logging.WARNING, logger="jasper.web.correction_crossover_v2_evidence"):
+    with caplog.at_level(_logging.WARNING, logger=capture_analysis.logger.name):
         out = analyze(
             program, result, MeasurementPriors(crossover_fc_hz=FC_HZ),
             MeasurementGeometry(),
@@ -796,10 +794,10 @@ def test_plan_flow_stored_calibration_refuses_on_device_mismatch(
         return "analysis"
 
     monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
 
     meta: dict[str, Any] = {}
-    analyze = v2evidence.bind_production_analyze(meta=meta)
+    analyze = capture_analysis.bind_production_analyze(meta=meta)
     program = build_verify_program(FC_HZ, sweep_s=0.5)
     result = _FakeResult(
         setup={
@@ -1765,7 +1763,7 @@ def _inline_prepared(monkeypatch, tmp_path, body=None):
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
     v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
     store = _bundle_store(tmp_path)
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _: (store, store.session_id))
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda _: store)
     return v2host.prepare_v2_session(body or _inline_body(), status={}, camilla_factory=None), store
 
 
@@ -1804,7 +1802,7 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: context)
     v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
     store, opened = _bundle_store(tmp_path), []
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _: (opened.append(True), (store, store.session_id))[1])
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda _: opened.append(True) or store)
     body = {"request": {"program": "room/seat", "layout": "room_quick"}, **word}
 
     if code is None:
@@ -1841,7 +1839,7 @@ def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monke
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
     v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
     store = _bundle_store(tmp_path / "bundle")
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _: (store, store.session_id))
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda _: store)
     with pytest.raises(CandidateBankRefusal):
         find_banked_candidate(declared.fingerprint)
     v2host.prepare_v2_session({"request": {**_inline_body()["request"], "candidates": ["base", declared.fingerprint]}},
@@ -2311,7 +2309,7 @@ async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_pa
         async with level_window(-20, hold=tuning.isolation, spl_monitor=object()):
             pytest.fail("the graph was installed")
 
-    monkeypatch.setattr(v2host, "bind_run_door", lambda **kw: (tuning, None, None))
+    monkeypatch.setattr(v2host, "bind_run_door", lambda **kw: (tuning, None))
     monkeypatch.setattr(runner, "run_plan", execute)
     opened = prepared.open()
     with pytest.raises((refusals.CrossoverV2Refused, RuntimeError)):

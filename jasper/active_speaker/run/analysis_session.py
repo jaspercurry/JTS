@@ -120,7 +120,6 @@ class CrossoverV2Session:
             sweep_duration_limits_s=self._sweep_duration_limits_s,
             target_bands=target_bands or {},
         )
-        self._check_program: ExcitationProgram | None = None
         self._timing_prior: str | None = None
 
     @property
@@ -144,10 +143,6 @@ class CrossoverV2Session:
         return self._preset.safety.max_commissioning_level_db_spl
 
     @property
-    def gain_plan_db(self) -> Mapping[str, float] | None:
-        return self._gain_plan_db
-
-    @property
     def measure_gain_ceiling_db(self) -> Mapping[str, float]:
         return self._measure_gain_ceiling_db
 
@@ -165,9 +160,8 @@ class CrossoverV2Session:
             cached = self._summed_alignment_reference_cache = (take_id, reference)
         return cached[1]
 
-    def set_program(self, phase: str, program: ExcitationProgram) -> None:
-        if phase == PHASE_CHECK:
-            self._check_program = program
+    def compose_program(self, spec: MeasureSpec, stimulus_dbfs: float | None) -> ExcitationProgram:
+        return _programs.program_for_spec(spec, self._excitation, self._gain_plan_db, stimulus_dbfs)
 
     def set_excitation(self, excitation: _programs.SessionExcitation) -> None:
         self._excitation = excitation
@@ -232,9 +226,9 @@ class CrossoverV2Session:
         return replace(self._geometry, position_deg=spec.position_deg if spec else 0,
                        vertical_deg=spec.vertical_deg if spec else 0)
 
-    def check_verdict(self, analysis: ProgramAnalysis) -> TakeVerdict:
+    def check_verdict(self, analysis: ProgramAnalysis, program: ExcitationProgram) -> TakeVerdict:
         gain_plan = analysis.gain_plan
-        verdict = _dispatch.assess(analysis, phase=PHASE_CHECK, program=self._check_program)
+        verdict = _dispatch.assess(analysis, phase=PHASE_CHECK, program=program)
         # A take whose fault stops the run can still be readable (a channel-map mismatch): it is not accepted.
         verdict = replace(verdict, ok=verdict.ok and verdict.fault is None and verdict.next == "accept")
         if not verdict.ok:

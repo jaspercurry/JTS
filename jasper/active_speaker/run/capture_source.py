@@ -55,7 +55,7 @@ class CaptureAnswer(Protocol):
 
     #: WHICH calibration applies (mode, calibration id, model): a reference, resolved
     #: into a stored record by
-    #: ``jasper.web.correction_crossover_v2_evidence.bind_production_analyze``.
+    #: ``jasper.active_speaker.run.capture_analysis.bind_production_analyze``.
     setup: Mapping[str, Any] | None
 
     #: The source's own account of the recording, with the loss counters

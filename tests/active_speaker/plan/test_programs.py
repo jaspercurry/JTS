@@ -10,7 +10,6 @@ import math
 import random
 from dataclasses import replace
 from itertools import product
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -49,7 +48,6 @@ from jasper.audio_measurement.stimulus.ramp import MAX_STEP_DB
 from jasper.active_speaker.capture.wiring import bass_reserve_db
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
 from jasper.output.speaker_layout import measurement_target_id
-from jasper.web.correction_run_host import compose_plan_program
 from tests.active_speaker_fixtures import mono_output_topology, _rear_pair
 from tests.active_speaker.run.test_preflight import _boost
 from tests.active_speaker.rear.test_audition import ACTIVE_PCM
@@ -361,12 +359,11 @@ def test_prepared_summed_captures_name_no_band_of_their_purpose(purpose, poses):
         for channel, (role, fingerprint) in enumerate(targets.items()))
     captures = prepare_plan_captures(request, roles_bands=roles)
     excitation = replace(_excitation(CAPS, {"woofer": 4.0, "tweeter": 4.0}), roles=roles)
-    host = SimpleNamespace(excitation=excitation, set_program=lambda *args: None)
     for capture in captures:
         spec = capture.spec
         if spec.graph_scope == "drivers":
             continue
-        program = compose_plan_program(host, spec, None)
+        program = program_for_spec(spec, excitation, None, None)
         sweeps = [s for s in program.stimulus_segments() if s.kind == "summed_sweep"]
         stop_purpose = capture.stop.purpose or purpose
         expected = {"speaker": (20, 20000), "room": (20, 20000)}[stop_purpose]
@@ -377,7 +374,7 @@ def test_prepared_summed_captures_name_no_band_of_their_purpose(purpose, poses):
 
 @pytest.mark.parametrize("row", ["branches", "front_rear"])
 def test_a_branch_take_the_plan_host_composes_is_admitted(tmp_path, row):
-    """The PRODUCTION composer: ``compose_plan_program`` is what ``bind_production_play`` plays, and
+    """The PRODUCTION composer: ``program_for_spec`` is what ``bind_production_play`` plays, and
     admission has to accept it."""
     from jasper.active_speaker.capture.admission import readmit_summed_program_from_wav
     from jasper.audio_measurement.stimulus.program import write_program_wav
@@ -396,9 +393,7 @@ def test_a_branch_take_the_plan_host_composes_is_admitted(tmp_path, row):
                 if capture.spec.graph_scope == "candidate_branches"]
     assert captures
     assert captures[0].spec.branch_target_ids == tuple(take)
-    program = compose_plan_program(
-        SimpleNamespace(excitation=excitation, gain_plan_db=None, set_program=lambda *args: None),
-        captures[0].spec, None)
+    program = program_for_spec(captures[0].spec, excitation, None, None)
     assert program.channels == 2
     assert {s.role for s in program.stimulus_segments() if s.role} == set(take)
 

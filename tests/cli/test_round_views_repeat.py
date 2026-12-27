@@ -11,7 +11,6 @@ import pytest
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED
 from jasper.cli import tune
 from jasper.audio_measurement.evidence_reasons import REASON_NO_SHARED_MARK_TAKES, REASON_REFUSED
-from jasper.active_speaker.run import runner
 from jasper.active_speaker.run.analysis_provenance import analysis_blocks
 from jasper.active_speaker.takes.round_inputs import take_artifact_path
 from jasper.active_speaker.takes.round_inputs import round_inputs
@@ -21,7 +20,6 @@ from jasper.audio_measurement.stimulus.program import build_measure_program, Rol
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from tests.measurement_session_fixtures import _measure_analysis
 from tests.engine_twin import FakeSeams, FakeRecords
-from tests.engine_twin import AnsweredGate
 from tests.active_speaker.run.test_plan_run import _run_gated, _walk
 from tests.banked_round import bank_measure_round
 from tests.run_manifest_fixture import write_manifest
@@ -91,7 +89,7 @@ def test_repeat_refuses_unusable_takes_by_code(repeated_round, bad, capsys):
     assert (result["status"], result["code"]) == ("refused", REASON_REFUSED)
 
 
-def test_executor_keeps_each_takes_scalar_analysis(monkeypatch, tmp_path, capsys):
+def test_executor_keeps_each_takes_scalar_analysis(tmp_path, capsys):
     program = build_measure_program({"woofer": -20, "tweeter": -20}, [
         RoleBand("woofer", 0, FrequencyBand(200, 4000)), RoleBand("tweeter", 1, FrequencyBand(1000, 20000))])
     def stand_in(record):
@@ -101,14 +99,13 @@ def test_executor_keeps_each_takes_scalar_analysis(monkeypatch, tmp_path, capsys
             # What the capture host banks on the take (ADR-0383).
             record.update(program=program.to_dict(), **analysis_blocks(stand_in(record), program, None))
             return await super().bank(record)
-    monkeypatch.setattr(runner, "assess", lambda *a, **k: TakeVerdict(True))
     expected = []
     def analyze(record):
         analysis = stand_in(record)
         expected.append({**analysis_json(analysis), "bass": None, "distortion": None})
         return analysis
-    result, fakes = asyncio.run(_run_gated(_walk([0], repeats=2), analyze=analyze,
-                                           seams=FakeSeams(records=Records()), gate=AnsweredGate()))
+    result, fakes = asyncio.run(_run_gated(_walk([0], repeats=2), seams=FakeSeams(records=Records()),
+                                           analyze=analyze, assessor=lambda *a, **k: TakeVerdict(True)))
     assert result.status == "complete"
     assert len(expected) == 2
     for group in result.joined()["sets"]:
