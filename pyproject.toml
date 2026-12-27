@@ -128,6 +128,9 @@ testpaths = ["tests"]
 # Paid suite: collected only when named on the command line (AGENTS.md rule 7).
 norecursedirs = ["voice_eval", "*.egg", ".*", "build", "dist", "node_modules", "venv", ".venv"]
 python_files = ["test_*.py"]
+# The default keeps all files of the last three runs, up to 1.4 GB for each run.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 # `auto` mode applies @pytest.mark.asyncio implicitly to every async
 # def test, so we don't have to repeat the marker on every test.
 # Required by tests/voice/test_gemini_session.py and tests/voice/test_gemini_connection.py.
