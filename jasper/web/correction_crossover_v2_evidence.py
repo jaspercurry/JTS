@@ -12,12 +12,12 @@ from typing import Any, Callable, Mapping, Sequence
 
 from jasper.active_speaker.capture import door as capture_door, wiring as capture_wiring
 from jasper.active_speaker.capture.play_context import CaptureProvenanceRecorder, record_capture_provenance
+from jasper.active_speaker.capture.session_volume import session_volume_plan
 from jasper.active_speaker.capture.volume_claim import camilla_fader_reader
 from jasper.active_speaker.takes.store import BankedRecordStore
 from jasper.active_speaker.tune import compile as tune_compile
 from jasper.audio_measurement.mic.household import stored_setup_reference
 from jasper.platform.log_event import log_event
-from jasper.web import correction_crossover_v2_volume as v2volume
 
 logger = logging.getLogger(__name__)
 
@@ -78,14 +78,14 @@ def bind_production_play(
     )
 
     async def _before_play(spec: Any, program: Any, artifact: Any, phase: str) -> None:
-        await v2volume.session_volume_plan().hold_measurement_volume(
+        await session_volume_plan().hold_measurement_volume(
             camilla_fader_reader(camilla_factory), context=f"capture:{phase}",
         )
         await record_capture_provenance(
             provenance, open_cam=camilla_factory,
             graph_kind="tuning_measurement", program=program,
             phase=phase, artifact=artifact,
-            read_volume_plan=v2volume.session_volume_plan,
+            read_volume_plan=session_volume_plan,
         )
 
     compose = capture_wiring.bind_program_composer(

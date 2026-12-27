@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from jasper.web import correction_crossover_v2_evidence as v2evidence
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.active_speaker.capture import session_volume
 
 import asyncio
 import hashlib
@@ -453,7 +453,7 @@ def _drive_one_capture(
         return SimpleNamespace(allowed=True)
     for name in ("readmit_program_from_wav", "readmit_summed_program_from_wav"):
         monkeypatch.setattr(capture_admission, name, readmit)
-    v2volume.set_volume_plan_for_tests(plan)
+    monkeypatch.setattr(session_volume, "_process_plan", plan)
     recorder = CaptureProvenanceRecorder()
     production = v2evidence.bind_production_play(
         camilla_factory=lambda: cam,
@@ -495,12 +495,6 @@ def _drive_one_capture(
     )
     carried = recorder.take()
     return carried.to_dict() if carried is not None else None
-
-
-@pytest.fixture(autouse=True)
-def _reset_volume_plan():
-    yield
-    v2volume.set_volume_plan_for_tests(None)
 
 
 def test_a_household_capture_carries_provenance_with_nothing_to_arm(

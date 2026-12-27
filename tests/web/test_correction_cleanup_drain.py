@@ -4,7 +4,7 @@
 """The host persists this run's restore fact on every terminal arm."""
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 import asyncio
 from types import SimpleNamespace
@@ -27,14 +27,14 @@ async def test_terminal_restore_replaces_the_previous_run(monkeypatch, tmp_path,
     state = {"session_id": "run", "execution": {"volume_restore": "stale"}}
     saved = []
     door = SimpleNamespace(isolation=None)
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
-    monkeypatch.setattr(v2state, "load_v2_state", lambda: state)
-    monkeypatch.setattr(v2state, "save_v2_state", lambda value, **kw: saved.append(value["execution"].copy()))
-    monkeypatch.setattr(v2state, "persist_terminal_failure", lambda *a, **kw: None)
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(run_state, "load", lambda: state)
+    monkeypatch.setattr(run_state, "save", lambda value, **kw: saved.append(value["execution"].copy()))
+    monkeypatch.setattr(run_state, "persist_terminal_failure", lambda *a, **kw: None)
     def persist(*args, **kwargs):
         if failure is OSError:
             raise OSError(28, "disk full")
-    monkeypatch.setattr(v2state, "persist_conductor_state", persist)
+    monkeypatch.setattr(run_state, "persist_failure", persist)
 
     async def execute(*args, **kwargs):
         door.isolation = SimpleNamespace(restore_result=restore)
@@ -56,9 +56,9 @@ async def test_terminal_restore_replaces_the_previous_run(monkeypatch, tmp_path,
 
 
 async def test_a_cancelled_run_stays_cancelled_when_its_terminal_persists_time_out(monkeypatch, tmp_path, caplog):
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
-    monkeypatch.setattr(v2state, "STATE_LOCK_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(v2state, "POST_COMMIT_STATE_LOCK_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(run_state, "STATE_LOCK_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(run_state, "POST_COMMIT_STATE_LOCK_TIMEOUT_S", 0.05)
     started = asyncio.Event()
 
     async def execute(*args, **kwargs):

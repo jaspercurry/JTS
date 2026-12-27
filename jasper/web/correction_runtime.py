@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The measurement daemon's runtime floor: its one background asyncio loop and the
-sync-to-async bridge onto it, and the request-body and refusal shapes. jasper-web
-runs the volume-floor tone on a loop of its own from here.
+sync-to-async bridge onto it, and the request-body shape. jasper-web runs the
+volume-floor tone on a loop of its own from here.
 
 It imports none of the daemon's other modules, which keeps them acyclic.
 """
@@ -14,7 +14,6 @@ import asyncio
 import concurrent.futures
 import logging
 import threading
-from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
@@ -41,32 +40,6 @@ RUN_ASYNC_CANCEL_DRAIN_TIMEOUT_S = CROSSOVER_VOLUME_RECOVERY_TIMEOUT_S
 
 class BadRequest(ValueError):
     """Client supplied an invalid request body."""
-
-
-def refusal_envelope(
-    exc: BaseException | None = None, *, code: str | None = None, message: str | None = None,
-) -> dict[str, Any]:
-    from jasper.active_speaker.refusals import CrossoverV2Refused, refusal_copy_for  # lazy: import cost
-    from jasper.active_speaker.capture.failures import classify_program_failure  # lazy: import cost
-
-    if exc is not None:
-        code = getattr(exc, "code", None) or getattr(exc, "reason", None)
-        if not code:
-            classified = classify_program_failure(exc)
-            code = classified[0] if classified else None
-        if isinstance(exc, CrossoverV2Refused) or not code:
-            message = str(exc)
-    copy, action = refusal_copy_for(code)
-    envelope: dict[str, Any] = {
-        "ok": False, "code": code, "next_action": getattr(exc, "next_action", None) or action,
-        "error": message if message is not None else copy,
-    }
-    # A bare code cannot say WHICH door refused. Other raisers carry plain strings
-    # under the same attribute name.
-    issues = [dict(issue) for issue in getattr(exc, "issues", ()) if isinstance(issue, Mapping)]
-    if issues:
-        envelope["issues"] = issues
-    return envelope
 
 
 #: Set while a needed startup temporary-graph restore has not succeeded (owner: correction_setup).

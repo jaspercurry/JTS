@@ -5,7 +5,7 @@
 """A document is judged and proved as one candidate before the bank is written."""
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 import argparse
 import json
@@ -72,7 +72,7 @@ from jasper.cli._refusal import EXIT_REFUSED, speaker_refused, tune_answers
 from jasper.active_speaker.declaration.crossover import CrossoverBelowDeclaredFloor, assert_crossover_honours_declared_floor
 from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.web.correction_runtime import refusal_envelope
+from jasper.active_speaker.run.capture_source import refusal_envelope
 from tests.active_speaker.declaration.test_crossover_declaration import _preset as _floor_preset, _region as _floor_region
 from tests.active_speaker_fixtures import (
     bank_applied_fixture, _candidate, empty_protection, mono_output_topology, _rear_document,
@@ -939,7 +939,7 @@ def saved_tune(bank):
 @pytest.mark.parametrize("base_kind", ["saved", "banked"])
 def test_bass_compose_uses_saved_layers_without_reviving_old_candidate(bank, saved_tune, tmp_path, monkeypatch, capsys, bass_round, bass_packet, base_kind):
 
-    v2state.set_state_path_for_tests(tmp_path / "v2_state.json")
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
     topology, applied = saved_tune
     original = deepcopy(applied)
     monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
@@ -968,8 +968,7 @@ def test_bass_compose_uses_saved_layers_without_reviving_old_candidate(bank, sav
     proposed = yaml.safe_load(compile_tuning_graph(profile, scope="candidate", candidate=child))
     assert validated_base_graph(proposed, child.bass_extension, (0,)) == baseline
     assert applied == original
-    assert v2state.load_v2_state() is None
-    v2state.set_state_path_for_tests(None)
+    assert run_state.load() is None
 
 
 @pytest.mark.parametrize("change", [None, "bass_off", "speaker", "room"])

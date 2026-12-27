@@ -406,7 +406,7 @@ async def _active_speaker_baseline_profile_apply_payload(
 ) -> dict[str, Any]:
     """Apply the active-speaker baseline profile through DSP apply."""
 
-    from .correction_crossover_v2_apply import apply_candidate  # lazy: import cost
+    from jasper.active_speaker.tune.apply.candidate import apply_candidate  # lazy: import cost
 
     payload = await apply_candidate(
         candidate,

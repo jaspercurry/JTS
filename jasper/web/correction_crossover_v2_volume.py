@@ -6,17 +6,15 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.capture import session_volume
 from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.active_speaker.capture.volume_claim import OwnerVolumeDoor, camilla_fader_reader
 
 
 import concurrent.futures
 import logging
-import threading
 from typing import TYPE_CHECKING, Any
 
-from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult, session_volume_plan
 from jasper.camilla.volume_owner import volume_owner
 from jasper.platform.log_event import log_event
 
@@ -24,28 +22,6 @@ if TYPE_CHECKING:
     from jasper.active_speaker.capture.session_volume import VolumeDoor
 
 logger = logging.getLogger(__name__)
-
-_volume_plan_lock = threading.Lock()
-_volume_plan: Any = None
-
-
-def session_volume_plan() -> Any:
-    """The one durable-state-backed SessionVolumePlan this process owns."""
-    global _volume_plan
-
-    with _volume_plan_lock:
-        if _volume_plan is None:
-            _volume_plan = session_volume.SessionVolumePlan(
-                state_path=session_volume.DEFAULT_SESSION_VOLUME_STATE_PATH
-            )
-        return _volume_plan
-
-
-def set_volume_plan_for_tests(plan: Any) -> None:
-    global _volume_plan
-    with _volume_plan_lock:
-        _volume_plan = plan
-
 
 # CamillaDSP set-and-confirm takes a few RPCs; bound each recovery drain.
 _SESSION_VOLUME_DRAIN_TIMEOUT_S = 15.0

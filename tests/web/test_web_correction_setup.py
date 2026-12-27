@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 from jasper.active_speaker import refusals
+from jasper.active_speaker.capture import session_volume
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from jasper.web import correction_crossover_v2_volume as v2volume
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 import io
 import json
@@ -16,6 +17,7 @@ import logging
 import re
 from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -386,11 +388,11 @@ def test_a_start_time_refusal_is_a_clean_400_not_a_500(monkeypatch, caplog):
 
 @pytest.mark.parametrize("status,code", [("apply_failed", "apply_failed")])
 def test_apply_blocked_status_maps_to_409_with_named_issue(monkeypatch, status, code):
-    from jasper.web import correction_crossover_v2_apply as apply_host
+    from jasper.active_speaker.tune.apply import candidate as candidate_apply
 
     issue = {"code": code, "message": "The config was not loaded."}
     monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
-    monkeypatch.setattr(apply_host, "handle_v2_apply", lambda *args: {"status": status, "issue": issue})
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(return_value={"status": status, "issue": issue}))
     resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
     assert b"409" in resp.split(b"\r\n", 1)[0]
     assert json.loads(resp.split(b"\r\n\r\n", 1)[1])["issue"] == issue
@@ -398,18 +400,12 @@ def test_apply_blocked_status_maps_to_409_with_named_issue(monkeypatch, status, 
 
 def test_apply_applied_status_still_maps_to_200(monkeypatch):
     """The 409 mapping depends on the status content."""
-    from jasper.web import correction_crossover_v2_apply as v2host_mod
+    from jasper.active_speaker.tune.apply import candidate as candidate_apply
 
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
-    monkeypatch.setattr(
-        v2host_mod,
-        "handle_v2_apply",
-        lambda raw, run_async, camilla_factory: {
-            "status": "applied", "profile": {},
-        },
-    )
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(return_value={"status": "applied", "profile": {}}))
 
     resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
 
@@ -420,22 +416,17 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     monkeypatch, caplog,
 ):
     """#2839"""
-    from jasper.web import correction_crossover_v2_apply as v2host_mod
+    from jasper.active_speaker.tune.apply import candidate as candidate_apply
 
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
 
-    def _raise(exc):
-        def _handler(raw, run_async, camilla_factory):
-            raise exc
-        return _handler
-
     def _levels(event: str) -> list[str]:
         return [r.levelname for r in event_records(caplog, event)]
 
     # The fault: json's non-finite refusal is a bare ValueError.
-    monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(side_effect=
         ValueError("Out of range float values are not JSON compliant: nan")
     ))
     caplog.clear()
@@ -449,7 +440,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
 
     # The refusal: the same 400, one level down.
     caplog.clear()
-    monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(side_effect=
         refusals.CrossoverV2Refused("nothing to apply")
     ))
     with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
@@ -463,7 +454,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
 
     # A malformed body is a refusal too.
     caplog.clear()
-    monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(side_effect=
         correction_runtime.BadRequest("apply body must be an object")
     ))
     with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
@@ -649,13 +640,10 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
         resp = _drive(path, method="POST", body=b"{}")
         return int(resp.split(b" ", 2)[1]), json.loads(resp.split(b"\r\n\r\n", 1)[1])
 
-    v2volume.set_volume_plan_for_tests(_CleanSessionVolumePlan())
-    try:
-        code, body = post("/crossover/recover-volume")
-        # The page shows `error`; without it the person reads "HTTP 409".
-        assert (code, body["reason"], bool(body["error"])) == (409, "crossover_volume_recovery_not_required", True)
-    finally:
-        v2volume.set_volume_plan_for_tests(None)
+    monkeypatch.setattr(session_volume, "_process_plan", _CleanSessionVolumePlan())
+    code, body = post("/crossover/recover-volume")
+    # The page shows `error`; without it the person reads "HTTP 409".
+    assert (code, body["reason"], bool(body["error"])) == (409, "crossover_volume_recovery_not_required", True)
     assert post("/crossover/capture-cancel") == (200, {"status": "stopping"})
     assert post("/crossover/reset") == (200, {"status": "cleared"})
     code, body = post("/crossover/v2/session")
@@ -684,8 +672,7 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     """A kill skips the run's ``finally``; the next start restores the level."""
     import asyncio
 
-    from jasper.active_speaker.capture import session_volume as volume_plan
-
+    
     fader = {"db": -27.0}
     writes: list[float] = []
 
@@ -700,12 +687,12 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     state = tmp_path / "session_volume.json"
 
     def crash_a_run_at_minus_20_db():
-        run = volume_plan.SessionVolumePlan(state_path=state)
+        run = session_volume.SessionVolumePlan(state_path=state)
         door = owner_door(set_fader, get_fader)
-        assert asyncio.run(run.open(-20.0, door)) is volume_plan.SessionVolumeOpenResult.OPENED
+        assert asyncio.run(run.open(-20.0, door)) is session_volume.SessionVolumeOpenResult.OPENED
         writes.clear()
 
-    monkeypatch.setattr(volume_plan, "DEFAULT_SESSION_VOLUME_STATE_PATH", state)
+    monkeypatch.setattr(session_volume, "DEFAULT_SESSION_VOLUME_STATE_PATH", state)
     monkeypatch.setattr(correction_setup, "read_measurement_hold", lambda: hold)
     seat_process_volume_owner(monkeypatch, set_fader, get_fader)
     monkeypatch.setattr(
@@ -721,16 +708,13 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     )
     if crashed == "before_start":
         crash_a_run_at_minus_20_db()
-    v2volume.set_volume_plan_for_tests(None)
-    try:
-        with caplog.at_level(logging.INFO, logger=correction_setup.logger.name):
-            correction_setup._recover_crossover_state()
-        if crashed == "after_start":
-            crash_a_run_at_minus_20_db()
-        assert writes == restored_to
-        assert v2volume.v2_volume_recovery_active() is (not restored_to)
-    finally:
-        v2volume.set_volume_plan_for_tests(None)
+    monkeypatch.setattr(session_volume, "_process_plan", None)
+    with caplog.at_level(logging.INFO, logger=correction_setup.logger.name):
+        correction_setup._recover_crossover_state()
+    if crashed == "after_start":
+        crash_a_run_at_minus_20_db()
+    assert writes == restored_to
+    assert v2volume.v2_volume_recovery_active() is (not restored_to)
     assert [
         fields["result"]
         for fields in event_field_maps(caplog, "correction.crossover_v2_volume_startup_recovery")
@@ -765,7 +749,7 @@ def test_crossover_envelope_surfaces_the_v2_capture_slot(monkeypatch):
 
     from jasper.web import correction_crossover_v2 as v2host
 
-    v2volume.set_volume_plan_for_tests(_CleanSessionVolumePlan())
+    monkeypatch.setattr(session_volume, "_process_plan", _CleanSessionVolumePlan())
     correction_capture._set_capture_slot({
         "status": "waiting",
         "kind": v2host.V2_CAPTURE_KIND_SESSION,
@@ -779,7 +763,6 @@ def test_crossover_envelope_surfaces_the_v2_capture_slot(monkeypatch):
         assert body["capture"]["kind"] == "crossover_v2:session"
     finally:
         correction_capture._set_capture_slot(None)
-        v2volume.set_volume_plan_for_tests(None)
 
 
 def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
@@ -803,7 +786,7 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
             drained.append(True)
             return SessionVolumeRestoreResult.EXACT_RESTORED
 
-    v2volume.set_volume_plan_for_tests(_V2Plan())
+    monkeypatch.setattr(session_volume, "_process_plan", _V2Plan())
 
     class _Cam:
         async def set_volume_db(self, db, best_effort=False):
@@ -820,29 +803,26 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
         lambda db: _owned.set_volume_db(db, best_effort=True),
         lambda: _owned.get_volume_db(best_effort=True),
     )
-    try:
-        resp = _drive("/crossover/recover-volume", method="POST", body=b"{}")
-        assert b"200" in resp.split(b"\r\n", 1)[0]
-        body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
-        assert body["status"] == "recovered"
-        assert body["recovery"] == "exact_restored"
-        assert drained == [True]
-    finally:
-        v2volume.set_volume_plan_for_tests(None)
+    resp = _drive("/crossover/recover-volume", method="POST", body=b"{}")
+    assert b"200" in resp.split(b"\r\n", 1)[0]
+    body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
+    assert body["status"] == "recovered"
+    assert body["recovery"] == "exact_restored"
+    assert drained == [True]
 
 
 def test_apply_bank_refusal_returns_a_refusal_envelope(monkeypatch, tmp_path):
     import asyncio
-    from jasper.web import correction_crossover_v2_apply as apply_host
+    from jasper.active_speaker.tune.apply import candidate as candidate_apply
     from jasper.active_speaker.tune.bank import CandidateBankRefusal
     from tests.web.test_correction_crossover_endpoints import _bank_for_apply, _seed_alternative_apply
 
-    monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
     candidate = _seed_alternative_apply(monkeypatch, tmp_path)
     _bank_for_apply({"candidate": candidate.to_dict()})
     def refused(*args, **kwargs):
         raise CandidateBankRefusal("ambiguous", "multiple banked candidates")
-    monkeypatch.setattr(apply_host, "find_banked_candidate", refused)
+    monkeypatch.setattr(candidate_apply, "find_banked_candidate", refused)
     monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
     monkeypatch.setattr(correction_runtime, "run_async", asyncio.run)
     monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: pytest.fail("bank checks precede the DSP load"))

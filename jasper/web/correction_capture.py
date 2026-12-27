@@ -22,7 +22,7 @@ from typing import Any
 
 
 from jasper.active_speaker.run.capture_source import (
-    CAPTURE_COMPLETE, CAPTURE_FAILED, CAPTURE_STOPPED, SESSION_ENDED_STATUSES, CaptureStopped,
+    CAPTURE_COMPLETE, CAPTURE_FAILED, CAPTURE_STOPPED, SESSION_ENDED_STATUSES, CaptureStopped, refusal_envelope,
 )
 from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY, REASON_USER_STOPPED,
@@ -30,7 +30,7 @@ from jasper.active_speaker.refusals import (
 from jasper.platform.log_event import log_event
 
 from . import correction_runtime
-from .correction_runtime import logger, refusal_envelope
+from .correction_runtime import logger
 
 
 # A pending plan holds no resources; only the active slot owns hardware and signals.

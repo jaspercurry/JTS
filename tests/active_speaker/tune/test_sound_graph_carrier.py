@@ -938,20 +938,20 @@ def test_below_floor_in_service_box_refuses_eq_save_by_type_not_by_500(tmp_path,
 @pytest.fixture
 async def active_sound_box(tmp_path, monkeypatch):
     import asyncio
-    from jasper.web import correction_crossover_v2_state as v2state
+    from jasper.active_speaker.run import state as run_state
     from tests.web.test_correction_crossover_endpoints import (
-        _seed_baseline_apply_environment, _run6_measured_candidate, _FakeApplyCam, _apply, _bg_run_async,
+        _seed_baseline_apply_environment, _run6_measured_candidate, _FakeApplyCam, _apply,
     )
     from tests.sound_camilla_fixtures import FakeCamilla
 
-    monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2.json")
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2.json")
     topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(tmp_path / "sound.json"))
     candidate = _run6_measured_candidate(preset)
     initial = _FakeApplyCam()
     await asyncio.to_thread(_apply, {"expected_candidate_fingerprint": candidate.fingerprint,
-                                    "candidate": candidate.to_dict()}, _bg_run_async, lambda: initial)
+                                    "candidate": candidate.to_dict()}, lambda: initial)
     return topology, candidate, FakeCamilla(initial.path), Path(initial.path).parent
 
 

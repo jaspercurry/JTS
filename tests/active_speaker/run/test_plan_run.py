@@ -446,10 +446,9 @@ def test_timing_excludes_placement_and_all_exits_publish_terminal_state(monkeypa
 
 @pytest.mark.parametrize("action", ["accept", "retake_same", "stop", "complete", "cancel"])
 def test_run_never_applies_a_tune(monkeypatch, action):
-    from jasper.web import correction_crossover_v2_apply
+    from jasper.active_speaker.tune.apply import candidate
     apply = Mock(side_effect=AssertionError("apply called"))
-    monkeypatch.setattr(correction_crossover_v2_apply, "apply_candidate", apply)
-    monkeypatch.setattr(correction_crossover_v2_apply, "handle_v2_apply", apply)
+    monkeypatch.setattr(candidate, "apply_candidate", apply)
     signals = runner.RunSignals()
     calls = 0
     def analyze(record):

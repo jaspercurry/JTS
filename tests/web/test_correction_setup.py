@@ -31,7 +31,7 @@ from jasper.active_speaker.run.capture_analysis import resolve_setup_calibration
 from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY,
 )
-from jasper.web.correction_runtime import refusal_envelope
+from jasper.active_speaker.run.capture_source import refusal_envelope
 from jasper.platform.systemd import no_hold
 
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_until_sync
@@ -889,8 +889,7 @@ def test_refusal_envelope_preserves_codes_and_classifies_at_most_once(code, expl
     exc = ValueError("request")
     if code is not None:
         exc.code = code
-    body = (refusal_envelope(code=code, message="request") if explicit
-            else refusal_envelope(exc))
+    body = refusal_envelope(code=code) if explicit else refusal_envelope(exc)
     assert len(classified) == (0 if explicit or code else 1)
     assert body["ok"] is False
     assert body["code"] == code

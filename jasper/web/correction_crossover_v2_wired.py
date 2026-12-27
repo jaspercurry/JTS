@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 import asyncio
 import logging
@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Iterator
 
-from jasper.active_speaker.run.capture_source import CaptureBeginRefused, CaptureStopped
+from jasper.active_speaker.run.capture_source import CaptureBeginRefused, CaptureStopped, refusal_envelope
 from jasper.audio_measurement.mic.wired_capture import WiredMicDevice, require_wired_mic
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.run import runner
@@ -26,7 +26,6 @@ from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_COMPLETE_REQUESTED, REASON_REGISTRY, exception_detail,
     failure_message,
 )
-from jasper.web.correction_runtime import refusal_envelope
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +123,7 @@ def build_v2_wired_run_and_consume(
 
         def record_restore() -> None:
             restore = door.isolation.restore_result if door.isolation else None
-            v2state.persist_execution_result(session_id, volume_restore=restore or "not_opened")
+            run_state.persist_execution_result(session_id, volume_restore=restore or "not_opened")
 
         result = None
         try:
@@ -148,15 +147,14 @@ def build_v2_wired_run_and_consume(
             code = publish_failure(exc)
             detail = result.detail if result is not None else ""
             with _terminal_persist(exc, persist="terminal_failure", session_id=session_id):
-                v2state.persist_terminal_failure(conductor, code, detail=detail or exception_detail(exc),
-                                                 failed_roles=result.failed_roles if result is not None else ())
+                run_state.persist_terminal_failure(session_id, code, detail=detail or exception_detail(exc),
+                                                   failed_roles=result.failed_roles if result is not None else ())
             raise
         else:
             try:
                 fault = unfinished_fault(position_gate.published().get("run") or {})
-                v2state.persist_conductor_state(
-                    conductor, failure_code=fault or None,
-                    failure_detail=result.detail if fault else "", failure_roles=result.failed_roles if fault else ())
+                run_state.persist_failure(session_id, fault or None, detail=result.detail if fault else "",
+                                          failed_roles=result.failed_roles if fault else ())
             except BaseException as exc:  # publish persistence faults
                 publish_failure(exc)
                 raise

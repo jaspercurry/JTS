@@ -11,6 +11,7 @@ import re
 from typing import Any, Callable, Mapping, TypedDict
 
 from jasper.active_speaker.rounds import setup_steps
+from jasper.active_speaker.run import state as run_state
 from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.declaration.crossover import CROSSOVER_BELOW_DECLARED_FLOOR
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
@@ -32,7 +33,6 @@ from jasper.output.topology_store import load_output_topology, load_output_topol
 from jasper.active_speaker.declaration.layout import NO_OUTPUT_DEVICE, build_speaker_layout, layout_choices
 from jasper.audio_measurement.geometry import rig
 from jasper.platform.json_fields import CodedFieldError, issue
-from jasper.web.correction_crossover_v2_state import reset_v2_journey_state
 
 from . import sound_active_speaker
 
@@ -412,5 +412,5 @@ def apply_draft(camilla_factory: Callable[[], Any]) -> dict[str, Any]:
 def reset(raw: Mapping[str, Any]) -> dict[str, Any]:
     result = sound_active_speaker._reset_output_topology_payload(raw)
     # Else the measure page shows the old run's failure until a new run is staged.
-    reset_v2_journey_state()
+    run_state.reset()
     return result

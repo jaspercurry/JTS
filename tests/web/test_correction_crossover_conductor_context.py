@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 from jasper.output import topology_store as output_topology_mod
-from jasper.web import correction_crossover_v2_state as v2state
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.active_speaker.run import state as run_state
+from jasper.active_speaker.capture import session_volume
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -514,11 +514,8 @@ def test_a_declared_pad_and_diameter_reach_the_conductor_context(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _isolated_v2_state(tmp_path, monkeypatch):
-
-    v2state.set_state_path_for_tests(tmp_path / "v2_state.json")
-    yield
-    v2state.set_state_path_for_tests(None)
-    v2volume.set_volume_plan_for_tests(None)
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
+    monkeypatch.setattr(session_volume, "_process_plan", None)
 
 
 def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch):

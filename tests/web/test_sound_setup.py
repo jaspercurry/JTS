@@ -39,11 +39,12 @@ from jasper.active_speaker.graph import output_route
 from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
-from jasper.active_speaker.declaration.draft import declared_driver_spacing_m, load_design_draft
+from jasper.active_speaker.declaration.draft import declared_driver_spacing_m, load_design_draft, save_design_draft
 from jasper.active_speaker.declaration.draft_inputs import resolve_design_inputs
 from jasper.active_speaker.declaration.layout import build_speaker_layout, layout_choices
 from jasper.audio_measurement.geometry import rig as geometry_rig
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
+from jasper.active_speaker.tune.apply import candidate as candidate_apply
 from jasper.active_speaker.tune.apply.converge import PARK_SKIPPED, park_and_commit_topology
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_UNCONFIGURED
 from jasper.output.dac import (
@@ -98,7 +99,6 @@ from jasper.web import (
     _common,
     nav,
     sound_active_speaker,
-    sound_design_draft,
     sound_profile_apply,
     sound_setup,
     sound_speaker_setup,
@@ -1347,10 +1347,8 @@ def test_driver_spacing_draft_save_reaches_geometry(monkeypatch, tmp_path, spaci
         rear = replace(group.channels[0], output_variant="rear", physical_output_index=2)
         topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, rear)),))
     monkeypatch.setattr(sound_active_speaker, "load_output_topology", lambda: topology)
-    monkeypatch.setattr(sound_design_draft, "load_output_topology", lambda: topology)
-    saved = sound_design_draft._active_speaker_design_draft_save_payload({
-        "manual_settings": {"drivers": [{"role": "woofer", "target_id": "mono:woofer", "model": "Test woofer"}], **spacing},
-    })
+    saved = save_design_draft(topology, manual_settings={
+        "drivers": [{"role": "woofer", "target_id": "mono:woofer", "model": "Test woofer"}], **spacing})
     loaded = load_design_draft(topology=topology, path=paths["JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"])
     expected = spacing.get("driver_spacing_mm")
     geometry = MeasurementGeometry(driver_spacing_m=declared_driver_spacing_m(loaded) or 0.0, mic_distance_m=1.0)
@@ -1358,22 +1356,6 @@ def test_driver_spacing_draft_save_reaches_geometry(monkeypatch, tmp_path, spaci
     for reader in (saved["manual_settings"], loaded["manual_settings"],
                    resolve_design_inputs(topology, loaded["manual_settings"], None)):
         assert reader["driver_spacing_mm"] == expected
-
-
-@pytest.mark.parametrize("field", ["confirm_safety_profile", "typo"])
-def test_design_draft_save_payload_refuses_unknown_fields(field) -> None:
-    with pytest.raises(ValueError):
-        sound_design_draft._active_speaker_design_draft_save_payload({field: True})
-
-
-def test_design_draft_save_without_expected_revision_succeeds(monkeypatch, tmp_path: Path) -> None:
-    paths = _set_active_speaker_state_paths(monkeypatch, tmp_path)
-    topology = mono_output_topology(card_id=None)
-    monkeypatch.setattr(sound_active_speaker, "load_output_topology", lambda: topology)
-    monkeypatch.setattr(sound_design_draft, "load_output_topology", lambda: topology)
-    saved = sound_design_draft._active_speaker_design_draft_save_payload({"operator_inputs": {"notes": "current"}})
-    assert saved["revision"] == 1
-    assert json.loads(paths["JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"].read_text())["operator_inputs"] == {"notes": "current"}
 
 
 def _declared_candidate_box(
@@ -1390,7 +1372,7 @@ def _declared_candidate_box(
 
     save_output_topology(topology)
     monkeypatch.setattr(sound_active_speaker, "load_output_topology", lambda: topology)
-    monkeypatch.setattr(sound_design_draft, "load_output_topology", lambda: topology)
+    monkeypatch.setattr(candidate_apply, "load_output_topology", lambda: topology)
     candidate = {
         "between_roles": ["woofer", "tweeter"],
         "frequency_hz": 5500,
@@ -1404,10 +1386,7 @@ def _declared_candidate_box(
 
     fsync_calls: list[int] = []
     monkeypatch.setattr(os, "fsync", lambda fd: fsync_calls.append(fd))
-    saved = sound_design_draft._active_speaker_design_draft_save_payload({
-        "manual_settings": manual,
-        "operator_inputs": operator_inputs or {},
-    })
+    saved = save_design_draft(topology, manual_settings=manual, operator_inputs=operator_inputs or {})
     assert fsync_calls == []  # no fsync in an ordinary wizard save
     assert saved["driver_safety_profile"]["issues"] == []
     return fsync_calls
@@ -1430,7 +1409,7 @@ def test_measured_fc_saves_the_declaration_and_leaves_the_loop_open(
         monkeypatch, tmp_path, operator_inputs={"notes": "keep this"}
     )
 
-    saved = sound_design_draft.apply_measured_crossover_geometry(
+    saved = candidate_apply.apply_measured_crossover_geometry(
         between_roles=("woofer", "tweeter"),
         configured=_geometry(5500, 24),
         selected=_geometry(5750, 24),
@@ -1459,7 +1438,7 @@ def test_apply_measured_crossover_geometry_writes_the_measured_declaration(
 ) -> None:
     fsync_calls = _declared_candidate_box(monkeypatch, tmp_path)
 
-    saved = sound_design_draft.apply_measured_crossover_geometry(
+    saved = candidate_apply.apply_measured_crossover_geometry(
         between_roles=("woofer", "tweeter"),
         configured=_geometry(5500, 24),
         selected=_geometry(selected_fc_hz, selected_slope),
@@ -1490,7 +1469,7 @@ def test_apply_measured_crossover_geometry_refuses_an_unreconcilable_declaration
     with pytest.raises(
         ValueError, match="Sound changed since this measurement; review afresh"
     ):
-        sound_design_draft.apply_measured_crossover_geometry(
+        candidate_apply.apply_measured_crossover_geometry(
             between_roles=("woofer", "tweeter"),
             configured=_geometry(5500, 48),
             selected=_geometry(5500, 24),
@@ -1552,12 +1531,12 @@ def test_without_an_output_device_the_page_opens_with_the_words_that_refuse_a_la
 @pytest.mark.parametrize("path", ["/setup/save-layout", "/setup/reset"])
 def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch, tmp_path: Path, path):
     """Audio always stops first: nothing says what the old layout plays."""
-    from jasper.web import correction_crossover_v2_state as v2state
+    from jasper.active_speaker.run import state as run_state
 
     layout = _passive_left_topology_payload()
     (tmp_path / "output_topology.json").write_text("{not json")
     _record_dac8x()
-    monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
     replaced = []
 
     def park_and_commit(_topology, commit, *, replacement=None, **_kwargs):
@@ -1698,7 +1677,7 @@ def _stub_baseline_apply(monkeypatch, *, applied_profile: bool = True):
         }
 
     monkeypatch.setattr(
-        "jasper.web.correction_crossover_v2_apply.apply_candidate",
+        "jasper.active_speaker.tune.apply.candidate.apply_candidate",
         fake_apply_candidate,
     )
     monkeypatch.setattr(
@@ -1734,7 +1713,7 @@ async def test_active_speaker_baseline_apply_converges_route_before_source_auto(
 
 async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch, tmp_path):
     from jasper.active_speaker.tune.base import candidate_from_design_draft
-    from jasper.web import correction_crossover_v2_apply as apply_host
+    from jasper.active_speaker.tune.apply import candidate as candidate_apply
     from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
@@ -1754,7 +1733,7 @@ async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch,
             events.append("loaded")
             return True
 
-    monkeypatch.setattr(apply_host, "validate_camilla_config", invalid)
+    monkeypatch.setattr(candidate_apply, "validate_camilla_config", invalid)
     cam = RecordingCam()
     candidate = candidate_from_design_draft(topology, load_design_draft(topology=topology))
 
@@ -4160,7 +4139,8 @@ def test_speaker_setup_browser_contract():
                                       ('/setup/reset', '_reset_output_topology_payload')])
 def test_setup_routes_call_the_existing_sync_topology_writer(tmp_path, monkeypatch, path, writer):
     """Only the reset forgets the stored run, whose failure the measure page shows."""
-    from jasper.web import correction_crossover_v2_state as v2state, sound_speaker_setup as setup
+    from jasper.active_speaker.run import state as run_state
+    from jasper.web import sound_speaker_setup as setup
 
     async def audio_operation():
         return {'status': 'saved'}
@@ -4168,13 +4148,13 @@ def test_setup_routes_call_the_existing_sync_topology_writer(tmp_path, monkeypat
         return asyncio.run(audio_operation())
     monkeypatch.setattr(sound_active_speaker, writer, save)
     monkeypatch.setattr(setup, 'load_setup_view', lambda: {'stage': 'details'})
-    monkeypatch.setattr(v2state, '_state_path_override', tmp_path / 'v2_state.json')
-    v2state.save_v2_state({'session_id': 'old-speaker', 'failure': {'code': 'capture_timeout'}})
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / 'v2_state.json')
+    run_state.save({'session_id': 'old-speaker', 'failure': {'code': 'capture_timeout'}})
     with sound_server(tmp_path) as base:
         response = json.loads(json_post_with_csrf(base, path, {}).read())
     assert response['result']['status'] == 'saved'
     assert response['setup']['stage'] == 'details'
-    assert (v2state.load_v2_state() is None) is (path == '/setup/reset')
+    assert (run_state.load() is None) is (path == '/setup/reset')
 
 
 def test_a_refused_layout_save_reaches_the_page_with_its_code(monkeypatch, tmp_path: Path):
@@ -4194,16 +4174,17 @@ def test_a_refused_layout_save_reaches_the_page_with_its_code(monkeypatch, tmp_p
 
 def test_a_refused_reset_keeps_the_stored_run(tmp_path, monkeypatch):
     """A reset that fails before it clears anything (audio could not stop) keeps the run."""
-    from jasper.web import correction_crossover_v2_state as v2state, sound_speaker_setup as setup
+    from jasper.active_speaker.run import state as run_state
+    from jasper.web import sound_speaker_setup as setup
 
     def refuse(raw):
         raise RuntimeError("audio stop failed")
     monkeypatch.setattr(sound_active_speaker, '_reset_output_topology_payload', refuse)
-    monkeypatch.setattr(v2state, '_state_path_override', tmp_path / 'v2_state.json')
-    v2state.save_v2_state({'session_id': 'old-speaker', 'failure': {'code': 'capture_timeout'}})
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / 'v2_state.json')
+    run_state.save({'session_id': 'old-speaker', 'failure': {'code': 'capture_timeout'}})
     with pytest.raises(RuntimeError):
         setup.reset({})
-    assert v2state.load_v2_state() is not None
+    assert run_state.load() is not None
 
 
 def _cardioid_layout():
@@ -4232,7 +4213,7 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
     monkeypatch.setattr(geometry_rig, 'DEFAULT_PATH', str(tmp_path / 'geometry.json'))
     if stored is not None:
         (tmp_path / 'geometry.json').write_text(stored)
-    monkeypatch.setattr('jasper.web.correction_crossover_v2_apply.validate_camilla_config',
+    monkeypatch.setattr('jasper.active_speaker.tune.apply.candidate.validate_camilla_config',
                         lambda path: CamillaConfigValidationResult(ValidationStatus.VALID, str(path)))
     monkeypatch.setattr('jasper.sound.settings.saved_sound_layers', lambda: ([], 0.0))
     monkeypatch.setattr(sound_active_speaker, 'trigger_reconcile', lambda **_kwargs: {'ok': True})

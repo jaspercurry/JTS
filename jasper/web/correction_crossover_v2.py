@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from jasper.active_speaker.refusals import CrossoverV2Refused, REASON_VOLUME_UNRESOLVED
 from jasper.web import correction_crossover_v2_evidence as v2evidence
-from jasper.web import correction_crossover_v2_state as v2state
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.active_speaker.run import state as run_state
 from jasper.fanin.route_health import snapshot_route_health
 
 from jasper.active_speaker.run.position_gate import PositionGate
@@ -38,7 +37,7 @@ from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.takes.manifest import RunManifest, incumbent_fingerprints
 from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.takes.evidence_store import create_evidence_store
-from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult, session_volume_plan
 from jasper.active_speaker.capture.play_context import CaptureProvenanceRecorder
 from jasper.active_speaker.capture.wired_stimulus import WiredStimulusCapture
 from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
@@ -115,7 +114,7 @@ def prepare_v2_session(
         source = RunRequest.from_mapping(raw["request"])
     except ValueError as exc:
         raise _refused(exc) from exc
-    if v2volume.session_volume_plan().needs_recovery:
+    if session_volume_plan().needs_recovery:
         raise CrossoverV2Refused(
             "the measurement volume needs recovery; recover it before starting "
             "a new session", code=REASON_VOLUME_UNRESOLVED,
@@ -167,7 +166,7 @@ def prepare_v2_session(
         assert device is not None
         ceiling_s = wall_clock_ceiling_s(len(placements))
         rc = _mint_wired_session(device, session_id)
-        v2volume.session_volume_plan().set_wall_clock_ceiling_s(ceiling_s)
+        session_volume_plan().set_wall_clock_ceiling_s(ceiling_s)
         refs: dict[str, Any] = {}
         capture_provenance = CaptureProvenanceRecorder()
         production_play = v2evidence.bind_production_play(
@@ -202,7 +201,7 @@ def prepare_v2_session(
             measure_specs_by_index=engine_measure_specs,
             measurement_protection_sections_by_role=protection_sections,
         )
-        v2state.persist_conductor_state(conductor, failure_code=None)
+        run_state.persist_failure(session_id, None)
         manifest = RunManifest(session_id, v2evidence._record_store(evidence_store, session_id),
                                incumbent=incumbent_fingerprints(load_applied_baseline_profile_state()))
         door, grade = bind_run_door(
@@ -232,7 +231,7 @@ def prepare_v2_session(
             await source_run(pi_session)
             completed = True
         finally:
-            state = v2state.load_v2_state() or {}
+            state = run_state.load() or {}
             restored = (state.get("execution") or {}).get("volume_restore")
             if (
                 state.get("session_id") == pi_session.session_id

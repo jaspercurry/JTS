@@ -38,8 +38,9 @@ from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE
 from jasper.platform.id_prefix import ID_AMBIGUOUS
-from jasper.web import correction_crossover_backend, correction_crossover_v2_apply as v2apply
-from jasper.web.correction_runtime import refusal_envelope
+from jasper.active_speaker.tune.apply import candidate as candidate_apply
+from jasper.web import correction_crossover_backend, correction_handlers, correction_runtime
+from jasper.active_speaker.run.capture_source import refusal_envelope
 from tests.active_speaker_fixtures import (
     _candidate, isolated_candidate_bank as isolated_candidate_bank, _rear_document, _rear_pair,
     _room_correction,
@@ -287,7 +288,7 @@ def two_tunes(monkeypatch, tmp_path, isolated_candidate_bank):
 
 
 def _apply(cam, fingerprint="", *, undo=False):
-    return asyncio.run(v2apply.apply_candidate(fingerprint, camilla_factory=lambda: cam, undo=undo))
+    return asyncio.run(candidate_apply.apply_candidate(fingerprint, camilla_factory=lambda: cam, undo=undo))
 
 
 def test_undo_restores_the_previous_tune_on_its_own_timing(two_tunes):
@@ -326,15 +327,17 @@ def test_undo_restores_the_previous_tune_on_its_own_timing(two_tunes):
     assert third["recomposition_snapshot"] == first["recomposition_snapshot"]
 
 
-def test_the_measurement_page_puts_back_the_tune_its_undo_names(two_tunes):
+def test_the_measurement_page_puts_back_the_tune_its_undo_names(two_tunes, monkeypatch):
     a, b = (banked.fingerprint for banked in two_tunes)
     cam = _FakeApplyCam()
     _apply(cam, a)
     _apply(cam, b)
+    monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: cam)
     for comes_back in (a, b):
         [undo] = build_crossover_envelope_v2(correction_crossover_backend.status_payload())["alternate_actions"]
         assert comes_back[:12] in undo["label"]
-        v2apply.handle_v2_apply(undo["body"], asyncio.run, lambda: cam)
+        monkeypatch.setattr(correction_runtime, "read_json_body", lambda handler: undo["body"])
+        assert correction_handlers._handle_crossover_v2_apply(None)["status"] == "applied"
         assert tune_applied.load_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == comes_back
 
 
@@ -410,7 +413,7 @@ def test_undo_refuses_when_the_previous_tune_no_longer_loads(two_tunes, monkeypa
 def test_apply_document_timing_reaches_record_and_loaded_graph(monkeypatch, tmp_path, capsys, source):
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     seconds = iter(range(10, 60))  # every clock read is a new second
-    for module, clock in ((apply_load, "_utc_now"), (applied_record, "_utc_now"), (v2apply, "utc_now_iso")):
+    for module, clock in ((apply_load, "_utc_now"), (applied_record, "_utc_now"), (candidate_apply, "utc_now_iso")):
         monkeypatch.setattr(module, clock, lambda: f"2026-12-10T00:00:{next(seconds)}Z")
     base = publish_authored_candidate(candidate_from_design_draft(topology, load_design_draft(topology=topology)))
     saved = {"delay_us": 22, "polarity": "inverted", "provenance": "measured", "measured": {

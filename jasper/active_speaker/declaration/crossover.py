@@ -8,7 +8,7 @@ measured candidate's :class:`~jasper.active_speaker.declaration.preset.Crossover
 included, with the preset recompiled *now* from the saved declaration. So a candidate measured at a crossover the
 declaration does not carry can be applied only after the declaration carries it. The change is derived from the
 candidate, never from a recommendation about it, so the declaration and the emitted graph cannot disagree. Nothing
-here writes: ``jasper.web.sound_design_draft.apply_measured_crossover_geometry`` does.
+here writes: ``tune.apply.candidate.apply_measured_crossover_geometry`` does.
 """
 
 from __future__ import annotations

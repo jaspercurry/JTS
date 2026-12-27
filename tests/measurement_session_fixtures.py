@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from jasper.output import topology_store as output_topology_mod
 
-from jasper.web import correction_crossover_v2_state as v2state
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.active_speaker.run import state as run_state
+from jasper.active_speaker.capture import session_volume
 import sys
 import pytest
 from jasper.active_speaker.declaration import commission_preset
@@ -759,11 +759,9 @@ def _status() -> dict[str, Any]:
 
 
 @pytest.fixture(autouse=True)
-def _isolated_v2_state(tmp_path):
-    v2state.set_state_path_for_tests(tmp_path / "v2_state.json")
-    yield
-    v2state.set_state_path_for_tests(None)
-    v2volume.set_volume_plan_for_tests(None)
+def _isolated_v2_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
+    monkeypatch.setattr(session_volume, "_process_plan", None)
 
 
 def _jasper_modules_binding(symbol: str, value: Any):
@@ -842,7 +840,7 @@ def _production_host_seams(monkeypatch, tmp_path):
         lambda safety_profile, fingerprint: 6.0,
     )
     monkeypatch.setattr(v2host, "create_evidence_store", lambda topology: _AcceptingStore(tmp_path / "bundle"))
-    v2volume.set_volume_plan_for_tests(
+    monkeypatch.setattr(session_volume, "_process_plan", 
         SessionVolumePlan(state_path=tmp_path / "session_volume.json")
     )
     yield
@@ -874,7 +872,7 @@ def _open_prepared(monkeypatch, prepared: Any, run=None) -> tuple[Any, dict[str,
 
     prepared.open()
 
-    return captured["conductor"], (v2state.load_v2_state() or {})
+    return captured["conductor"], (run_state.load() or {})
 
 
 def _inline_body():

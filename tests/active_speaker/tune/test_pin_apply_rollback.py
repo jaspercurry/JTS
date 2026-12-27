@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 from tests.web.test_correction_crossover_endpoints import (
-    _seed_baseline_apply_environment, _bg_run_async, _apply, _FakeApplyAndVolumeCam,
+    _seed_baseline_apply_environment, _apply, _FakeApplyAndVolumeCam,
     _boosting_candidate,
 )
 
@@ -20,10 +20,8 @@ import yaml
 
 
 @pytest.fixture(autouse=True)
-def _isolated_v2_state(tmp_path):
-    v2state.set_state_path_for_tests(tmp_path / "v2_state.json")
-    yield
-    v2state.set_state_path_for_tests(None)
+def _isolated_v2_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
 
 
 _DISPLACED_GAIN = "    type: Gain\n    parameters: { gain: -2.5000, inverted: false, mute: false }\n"
@@ -53,7 +51,7 @@ def test_the_declared_offset_is_the_move_of_the_two_graphs_written_charges(
     candidate = _boosting_candidate(preset, boost_db=6.0)
 
     payload = _apply({"expected_candidate_fingerprint": candidate.fingerprint, "candidate": candidate.to_dict()},
-                     _bg_run_async, _FakeApplyAndVolumeCam)
+                     _FakeApplyAndVolumeCam)
 
     assert payload["status"] == "applied", payload.get("issues")
     new_path = tune_applied.load_applied_baseline_profile_state()["config"]["path"]

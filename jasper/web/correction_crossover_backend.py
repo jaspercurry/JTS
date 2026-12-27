@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from jasper.active_speaker.capture.session_volume import session_volume_plan
 from jasper.active_speaker.tune.applied_identity import applied_identity
 from jasper.active_speaker.tune.applied import (
     applied_previous, load_applied_baseline_profile_state, load_baseline_profile_state,
@@ -20,8 +21,7 @@ from jasper.active_speaker.crossover.timing_status import timing_status_lines
 from jasper.active_speaker.declaration.draft import load_design_draft
 from jasper.output.topology import topology_config_fingerprint
 from jasper.output.topology_store import load_output_topology
-from jasper.web import correction_crossover_v2_state as v2state
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.active_speaker.run import state as run_state
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +30,9 @@ def crossover_v2_status_block() -> dict[str, Any]:
     """The stored run failure, and whether the session volume needs recovery. Key on
     ``needs_recovery``, never ``unresolved_volume_safety`` alone: a crash-hydrated active
     plan surfaces no unresolved payload but still needs draining before a new session."""
-    state = v2state.load_v2_state()
+    state = run_state.load()
     try:
-        needs_recovery = bool(v2volume.session_volume_plan().needs_recovery)
+        needs_recovery = bool(session_volume_plan().needs_recovery)
     except (OSError, RuntimeError, ValueError):
         needs_recovery = True  # unreadable volume state fails closed
     return {

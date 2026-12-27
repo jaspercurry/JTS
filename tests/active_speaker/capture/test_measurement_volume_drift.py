@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from jasper.web import correction_crossover_v2_evidence as v2evidence
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.active_speaker.capture import session_volume
 
 import asyncio
 import hashlib
@@ -442,12 +442,6 @@ def _program(phase: str) -> Any:
     )
 
 
-@pytest.fixture(autouse=True)
-def _reset_volume_plan():
-    yield
-    v2volume.set_volume_plan_for_tests(None)
-
-
 def _drive(
     monkeypatch, tmp_path, *, phase: str, cam: _StubCam, plan: Any,
     played: list[str] | None = None,
@@ -488,7 +482,7 @@ def _drive(
             level_reference_yaml="devices: {samplerate: 48000}\n",
         ),
     )
-    v2volume.set_volume_plan_for_tests(plan)
+    monkeypatch.setattr(session_volume, "_process_plan", plan)
     playback = v2evidence.bind_production_play(
         camilla_factory=lambda: cam,
         evidence_store=SimpleNamespace(

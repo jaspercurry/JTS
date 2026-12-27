@@ -20,7 +20,7 @@ from tests.measurement_session_fixtures import (
     with_rear_target,
 )
 
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 
 import json
@@ -73,7 +73,7 @@ def test_an_ordinary_conductor_persist_is_not_fsynced(monkeypatch):
     conductor, _state = _stage_1(monkeypatch)
     calls = _recorded_write_calls(monkeypatch)
 
-    v2state.persist_conductor_state(conductor, failure_code=None)
+    run_state.persist_failure(conductor.session_id, None)
 
     assert calls == ["chmod", "replace"]
 
@@ -110,7 +110,7 @@ async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
         artifacts.append(store.publish_json_artifact("completed_take.json", {"accepted": True}))
         cleanup_started.set()
         await cleanup_finished.wait()
-        v2state.persist_execution_result(session.session_id, volume_restore=restore)
+        run_state.persist_execution_result(session.session_id, volume_restore=restore)
         if error is not None:
             raise error
 

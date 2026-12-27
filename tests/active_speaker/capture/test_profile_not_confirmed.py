@@ -9,7 +9,7 @@ from __future__ import annotations
 from jasper.output import topology_store as output_topology_mod
 from jasper.active_speaker import refusals as active_speaker_refusals
 from jasper.active_speaker.capture.failures import classify_program_failure
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 from tests.measurement_session_fixtures import _inline_body
 
@@ -40,7 +40,7 @@ from jasper.active_speaker.capture.playback import ProgramPlaybackError, Program
 from jasper.audio_measurement.stimulus.playback import PlaybackObservation
 from jasper.active_speaker.plan import speaker_inputs as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
-from jasper.web.correction_runtime import refusal_envelope
+from jasper.active_speaker.run.capture_source import refusal_envelope
 
 def _admission(*refusals: ProgramAdmissionRefusal) -> ProgramAdmission:
     return ProgramAdmission(
@@ -242,7 +242,7 @@ def session_open(monkeypatch, tmp_path):
     """Drive the REAL session-open path with real driver-safety evaluation."""
     from jasper.active_speaker.run import preflight_facts
     from tests.active_speaker.run.test_preflight import ready_facts
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "v2_state.json")
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
     from jasper.active_speaker.declaration import (
         commission_preset, draft as design_draft,

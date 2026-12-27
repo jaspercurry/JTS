@@ -147,13 +147,13 @@ def _handle_crossover_v2_capture(
 
 
 def _handle_crossover_v2_apply(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
-    from .correction_crossover_v2_apply import handle_v2_apply  # lazy: import cost
+    from jasper.active_speaker.tune.apply.candidate import apply_candidate  # lazy: import cost
 
-    return handle_v2_apply(
-        correction_runtime.read_json_body(handler),
-        correction_runtime.run_async,
-        correction_runtime.camilla_controller,
-    )
+    raw = correction_runtime.read_json_body(handler)
+    return correction_runtime.run_async(apply_candidate(
+        str(raw.get("expected_candidate_fingerprint") or "").strip(),
+        camilla_factory=correction_runtime.camilla_controller, undo=raw.get("undo") is True,
+    ))
 
 
 def _handle_crossover_reset() -> tuple[dict[str, Any], HTTPStatus]:

@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, urlparse
 
 from jasper.active_speaker.capture import session_volume as volume_plan
 from jasper.active_speaker.refusals import CrossoverV2Refused, REASON_GRAPH_RESTORE_FAILED
+from jasper.active_speaker.run.capture_source import refusal_envelope
 from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT
 from jasper.camilla.client import CamillaUnavailable
 from jasper.volume.volume_process import install_env_canonical_target_provider
@@ -52,7 +53,6 @@ from . import _wizard_cli, correction_capture, correction_crossover_flow, correc
 from .correction_runtime import (
     BadRequest,
     logger,
-    refusal_envelope,
 )
 from jasper.active_speaker import state_paths
 from jasper.camilla import apply as dsp_apply

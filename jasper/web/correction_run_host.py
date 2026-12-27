@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from jasper.active_speaker.capture.door import isolation_hold
 from jasper.active_speaker.capture.session import TuningSession
+from jasper.active_speaker.capture.session_volume import session_volume_plan
 from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore
 from jasper.active_speaker.capture.wiring import bind_engine_seams
 from jasper.active_speaker.plan.programs import SPOT_LEVEL
@@ -22,7 +23,6 @@ from jasper.active_speaker.run.take_binding import TakeBinding
 from jasper.audio_measurement.mic.household import resolved_household_sensitivity
 from jasper.audio_measurement.program_analysis.model import SWEEP_PEAK_TO_RMS_DB
 from jasper.platform.log_event import log_event
-from jasper.web import correction_crossover_v2_volume as v2volume
 
 logger = logging.getLogger(__name__)
 
@@ -51,13 +51,13 @@ def bind_run_door(*, stimulus_capture: Callable[..., Any], device: Any, evidence
             manifest.run_id, bind_engine_seams(
                 session_graph=door.graph, compose_stimulus=production.compose,
                 capture_stimulus=capture, records=records, volume_claim=door.claim,
-                session_volume_plan=v2volume.session_volume_plan(),
+                session_volume_plan=session_volume_plan(),
             ), door.measurement_volume_db, allocate_take_id,
         )
 
     door = RunDoor(
         isolation_hold(graph=production.graph, camilla_factory=camilla_factory,
-                       action="measuring", plan=v2volume.session_volume_plan(), wall_clock_ceiling_s=ceiling_s),
+                       action="measuring", plan=session_volume_plan(), wall_clock_ceiling_s=ceiling_s),
         build, sensitivity, device, ceiling_db_spl, conductor.caps_dbfs,
         program_for_spec=predictive_program_for_spec(context),
     )

@@ -52,7 +52,7 @@ from jasper.output.speaker_layout import measurement_target_id
 from jasper.web import correction_capture, correction_crossover_v2 as v2host, correction_handlers, correction_runtime
 from jasper.web import correction_crossover_backend
 from jasper.web import correction_crossover_v2_volume as v2volume
-from jasper.web.correction_runtime import refusal_envelope
+from jasper.active_speaker.run.capture_source import refusal_envelope
 from tests.active_speaker_fixtures import (
     _active_topology, _candidate, deny_reading, isolated_candidate_bank as isolated_candidate_bank,
     _rear_document, _rear_pair,

@@ -29,7 +29,8 @@ from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.output.topology_store import save_output_topology
 from jasper.cli import tune, tune_apply, tune_fit
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, speaker_url
-from jasper.web import correction_crossover_v2 as v2host, correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
+from jasper.web import correction_crossover_v2 as v2host
 from tests.active_speaker_fixtures import _full_range_stereo, mono_output_topology, standard_design_draft
 from tests.web.test_correction_crossover_endpoints import _FakeApplyCam
 from tests.active_speaker.tune.test_tune_apply import _apply, _refusing
@@ -168,7 +169,7 @@ def test_a_walk_by_the_first_next_call_never_meets_a_call_two_times(topology, ba
 
 def _daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The speaker's apply route, served by the real apply owner on a fake DSP."""
-    monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda status: object())
     for name, file in (("JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH", "baseline.yml"),
                        ("JASPER_DSP_APPLY_STATE_PATH", "dsp_apply_state.json")):

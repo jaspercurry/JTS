@@ -11,9 +11,10 @@ from http import HTTPStatus
 from typing import Any, Mapping
 
 from jasper.platform.log_event import log_event
+from jasper.active_speaker.run import state as run_state
 from jasper.active_speaker.run.capture_source import SESSION_ENDED_STATUSES
 from jasper.active_speaker.refusals import FAILURE_SCOPE_DAEMON, REASON_GRAPH_RESTORE_FAILED
-from . import correction_capture, correction_crossover_v2_state, correction_runtime
+from . import correction_capture, correction_runtime
 from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
@@ -142,7 +143,7 @@ def handle_reset(
     screen. Driver research and the applied crossover are untouched. The caller has
     already asked a running capture to stop; ``capture`` is only the snapshot for the
     response."""
-    correction_crossover_v2_state.reset_v2_journey_state()
+    run_state.reset()
 
     status, _ = handle_status(capture=capture)
     envelope = _build_envelope_logged(status)

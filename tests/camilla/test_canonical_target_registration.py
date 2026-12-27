@@ -66,6 +66,7 @@ _GRAPH_SWAP_MODULES = {
     # ``jasper/web/correction_crossover_v2.py`` below), same registration
     # requirement — one module swapped for another, not a new host.
     "jasper/active_speaker/capture/session_graph.py",
+    "jasper/active_speaker/tune/apply/candidate.py",
     "jasper/active_speaker/tune/apply/converge.py",
     "jasper/camilla/client.py",
     "jasper/multiroom/active_leader_config.py",
@@ -73,7 +74,6 @@ _GRAPH_SWAP_MODULES = {
     "jasper/multiroom/leader_config.py",
     "jasper/multiroom/runtime_balance.py",
     "jasper/active_speaker/tune/apply/preference_eq.py",
-    "jasper/web/correction_crossover_v2_state.py",
     "jasper/web/correction_setup.py",
     "jasper/web/sound_profile_apply.py",
 }

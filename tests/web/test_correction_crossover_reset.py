@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 import pytest
 
@@ -24,25 +24,22 @@ def test_handle_reset_clears_stale_v2_state_under_v2_flow(monkeypatch, tmp_path)
     """W6.10 fold-in: Start-over must clear the durable v2 conductor state so the
     next envelope serves the clean start screen."""
 
-    v2state.set_state_path_for_tests(tmp_path / "v2_state.json")
-    try:
-        v2state.save_v2_state({
-            "session_id": "cap_x",
-            "candidate": {"fingerprint": "fp"},
-            "failure": {"code": "position_hold_expired"},
-        })
-        assert v2state.load_v2_state() is not None
-        _reset_scaffold(monkeypatch)
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
+    run_state.save({
+        "session_id": "cap_x",
+        "candidate": {"fingerprint": "fp"},
+        "failure": {"code": "position_hold_expired"},
+    })
+    assert run_state.load() is not None
+    _reset_scaffold(monkeypatch)
 
-        payload, status = flow.handle_reset()
+    payload, status = flow.handle_reset()
 
-        assert status == 200
-        assert payload["screen"] == "start"
-        # The durable v2 state is gone — a fresh journey starts at the
-        # microphone check, not the stale failure screen.
-        assert v2state.load_v2_state() is None
-    finally:
-        v2state.set_state_path_for_tests(None)
+    assert status == 200
+    assert payload["screen"] == "start"
+    # The durable v2 state is gone — a fresh journey starts at the
+    # microphone check, not the stale failure screen.
+    assert run_state.load() is None
 
 
 @pytest.mark.parametrize("terminal", ["complete", "stopped", "failed"])
@@ -51,7 +48,7 @@ def test_reset_clears_the_terminal_capture_from_the_page(monkeypatch, terminal):
     from jasper.web import correction_capture, correction_handlers
 
     _reset_scaffold(monkeypatch)
-    monkeypatch.setattr(v2state, "reset_v2_journey_state", lambda: None)
+    monkeypatch.setattr(run_state, "reset", lambda: None)
     monkeypatch.setattr(correction_capture, "_pending_capture", None)
     monkeypatch.setattr(correction_capture, "_capture_slot", {
         "kind": "crossover_v2:session", "status": terminal,
