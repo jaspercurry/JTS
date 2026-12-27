@@ -5,7 +5,7 @@
 // /assistant/tools/pack/<id>/. The server passes only the requested pack id, in a JSON data
 // island; the rest comes from the list page's catalog JSON.
 
-import { getJSON, postJSON } from "/assets/shared/js/http.js";
+import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsAlert } from "/assets/shared/js/dialog.js";
 import { escapeHtml } from "/assets/shared/js/escape.js";
 import { createToolActions } from "./actions.js";
@@ -195,4 +195,9 @@ mount.addEventListener("change", onToggle);
 mount.addEventListener("click", onPromptClick);
 mount.addEventListener("input", onPromptInput);
 applyBtn.addEventListener("click", onApply);
-load();
+
+// The assistant writes the catalog when it starts.
+const stopWaiting = startPolling(async () => {
+  await load();
+  if (!catalog.unavailable) stopWaiting();
+}, { intervalMs: 3000 });
