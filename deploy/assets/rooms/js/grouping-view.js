@@ -72,8 +72,8 @@ export function snapcastProvisionRow(g) {
       tone: "danger",
       label: "Snapcast install failed",
       note:
-        "Check this speaker's internet connection, then save the group again. "
-        + "The speaker then tries the install again.",
+        "Check this speaker's internet connection. Then press Dissolve group and "
+        + "create the pair again.",
     };
   }
   return null;
