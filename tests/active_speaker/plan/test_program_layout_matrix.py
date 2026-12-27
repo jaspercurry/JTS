@@ -241,10 +241,11 @@ def test_a_take_of_one_side_plays_the_topologys_cabinet_whatever_the_preset_call
 @pytest.mark.parametrize('speaker', ['cardioid-stereo'], indirect=True)
 @pytest.mark.parametrize('program', ['rear/pair', 'nearfield/each'])
 @pytest.mark.parametrize('sides,code', [(('left', 'right'), 'program_graph_not_proven'),
+                                        (('', 'left'), 'program_graph_not_proven'),
                                         (('center', 'center'), 'program_target_not_mapped')])
 def test_the_admission_refuses_a_take_whose_graph_does_not_play_its_side(speaker, program, sides, code):
-    """ADR-0484: a graph that plays the other cabinet is not proven for the take, and a side the
-    topology lacks maps no target, on the drivers and on the branches path."""
+    """ADR-0484: a graph that plays the other cabinet, alone or too, is not proven for the take, and a side
+    the topology lacks maps no target, on the drivers and on the branches path."""
     fresh = SimpleNamespace(**{**vars(speaker), 'graphs': {}, 'admitted': {}})
     fingerprint = speaker.candidate.fingerprint
     outcome = _outcome(fresh, run_preset(program), (fingerprint,) if program == 'rear/pair' else (),
