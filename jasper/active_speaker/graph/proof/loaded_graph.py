@@ -17,7 +17,7 @@ import yaml
 
 from jasper.active_speaker.graph.emit.devices import forbidden_playback_token
 from jasper.active_speaker.graph.emit.flat import SOUND_CONFIG_SOURCE
-from jasper.active_speaker.graph.emit.parked import ACTIVE_PARKED_SOURCE
+from jasper.active_speaker.graph.emit.parked import PARKED_SILENCE_MIXER
 from jasper.active_speaker.graph.emit.program_bake import ACTIVE_PROGRAM_BAKE_SOURCE
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.camilla.apply import CamillaConfigValidationResult, validate_camilla_config
@@ -265,7 +265,7 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
     if split["present"]:
         classification = "active_startup_candidate"
         label = "JTS active-speaker startup candidate"
-    elif source == ACTIVE_PARKED_SOURCE:
+    elif PARKED_SILENCE_MIXER in text:
         classification = CAMILLA_CLASS_ACTIVE_PARKED
         label = "JTS active-speaker parked (all outputs muted)"
     elif source == ACTIVE_PROGRAM_BAKE_SOURCE:
@@ -377,10 +377,10 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
 
 
 def camilla_config_is_parked(text: str | None) -> bool:
-    """True when ``text`` is the parked graph.
+    """True when ``text``, a config file or CamillaDSP's readback, is the parked graph.
 
-    Keyed on the emitted ``# Source:`` marker, not on the filename: a renamed or hand-copied file must not claim or
-    disclaim parked status. Fail-soft: False on no text or a parse problem. Callers that need SAFETY use
+    Keyed on the mixer's name: a readback keeps no ``# Source:`` comment, and a renamed or hand-copied file must not
+    claim or disclaim parked status. Fail-soft: False on no text or a parse problem. Callers that need SAFETY use
     ``classify_camilla_graph``: this proves nothing about the graph's contents.
     """
 

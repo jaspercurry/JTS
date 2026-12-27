@@ -1163,8 +1163,13 @@ def test_topology_save_parks_before_replacing_saved_layout(
     assert saved["output_topology"]["name"] != original.name
 
 
-@pytest.mark.parametrize("applied", [False, True])
-def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog, applied):
+@pytest.mark.parametrize("applied, reconcile, loads, status", [
+    (True, {"ok": True}, 1, "saved"),
+    (False, {"ok": True}, 2, "needs_attention"),  # tried once more after the reconciler's pass
+    (False, RECONCILE_STILL_CONVERGING, 1, "converging"),
+])
+def test_topology_resave_converges_without_parking(
+        monkeypatch, tmp_path, caplog, applied, reconcile, loads, status):
     raw = _active_speaker_mono_topology_payload()
     save_output_topology(OutputTopology.from_mapping(raw))
     prior_path = str(tmp_path / "baseline.yml")
@@ -1180,21 +1185,20 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
         "jasper.active_speaker.tune.apply.converge.park_and_commit_topology",
         park_and_commit_topology,
     )
-    _stub_reconcile(monkeypatch, {"ok": True})
+    _stub_reconcile(monkeypatch, reconcile)
     caplog.set_level(logging.INFO, logger=sound_active_speaker.logger.name)
 
     result = sound_active_speaker._save_output_topology_payload({"output_topology": raw})
 
     assert manage_units.mock_calls == []
-    # A failed load is tried once more after the reconciler's pass.
     assert controller.mock_calls == [
         call.get_config_file_path(best_effort=True),
         call.set_config_file_path(prior_path, best_effort=True),
-    ] * (1 if applied else 2)
+    ] * loads
     assert PARK_SKIPPED.to_dict() == {
         "ok": False, "decision": None, "live_applied": False, "error": None,
     }
-    assert result["save"]["status"] == ("saved" if applied else "needs_attention")
+    assert result["save"]["status"] == status
     assert result["runtime_convergence"]["ok"] is applied
     assert result["runtime_convergence"]["live_applied"] is applied
     assert result["runtime_convergence"]["decision"]["status"] == "preserve_current"

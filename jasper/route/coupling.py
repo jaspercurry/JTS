@@ -113,8 +113,8 @@ def _reconcile_camilla(
         return True, str(status)
     refusal = str(payload.get("reason") or "")
     if status == "skipped" and refusal == SPEAKER_PARKED_REFUSAL:
-        # A layout that was saved but did not load leaves the parked graph in the daemon
-        # and another graph in the statefile. That box is stuck silent.
+        # The reconcile leaves a stale park only for a graph that proves for the saved
+        # layout. With another graph in the statefile the box is stuck silent.
         intended = read_camilla_statefile_config_path()
         parked = active_graph_is_parked(intended)
         log_event(

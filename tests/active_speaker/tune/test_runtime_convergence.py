@@ -23,13 +23,19 @@ from jasper.active_speaker.tune.bank import publish_authored_candidate
 from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
 from tests.active_speaker_fixtures import (
     _full_range_mono,
+    _full_range_stereo,
     declared_graph_fixture,
     mono_output_topology,
     standard_design_draft,
 )
 
+from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
+from jasper.active_speaker.graph.emit.parked import emit_active_speaker_parked_config
+from jasper.active_speaker.graph.emit.program_bake import emit_active_speaker_program_bake_config
 from jasper.active_speaker.tune.apply import converge as apply_converge
+from jasper.active_speaker.tune.apply.preference_eq import reconcile_current_dsp
 from jasper.active_speaker.tune.apply.select import parked_safe_graph_decision
+from jasper.sound.profile import SoundProfile
 from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import (
     read_topology_fingerprint_stamp,
@@ -43,6 +49,7 @@ from tests.active_speaker.graph.test_runtime_contract import (
     _flat_yaml, _under_charged_boosted_baseline, _unproved_split_yaml,
 )
 from tests.active_speaker_fixtures import _topology
+from tests.sound_camilla_fixtures import FakeCamilla
 
 
 class _Controller:
@@ -329,6 +336,52 @@ def test_flat_fallback_is_composed_before_load(
     assert calls == [str(flat)]
     assert controller.path_sets == [str(composed)]
     assert str(flat) not in controller.path_sets
+
+
+@pytest.mark.parametrize(("saved", "statefile_graph", "live", "loads"), [
+    pytest.param(_full_range_mono, lambda: emit_flat_outputd_cutover_config(topology=_full_range_mono()), None, True,
+                 id="stale_park"),
+    pytest.param(_full_range_mono, lambda: emit_flat_outputd_cutover_config(topology=_full_range_stereo()), None, False,
+                 id="save_before_the_hardware_pass"),
+    pytest.param(lambda: _topology([], {}), lambda: emit_flat_outputd_cutover_config(topology=_full_range_mono()), None,
+                 False, id="reset"),
+    pytest.param(_full_range_mono, lambda: emit_active_speaker_parked_config(output_count=2), None, False,
+                 id="parked_boot_graph"),
+    pytest.param(mono_output_topology, _unproved_split_yaml, None, False, id="failed_proof"),
+    pytest.param(mono_output_topology, lambda: emit_flat_outputd_cutover_config(topology=_full_range_mono()), None, False,
+                 id="flat_graph_on_an_active_speaker"),
+    pytest.param(_full_range_mono, lambda: emit_active_speaker_program_bake_config(SoundProfile()), None, False,
+                 id="pair_leader"),
+    pytest.param(_full_range_mono, lambda: emit_active_speaker_parked_config(output_count=2), _unproved_split_yaml, False,
+                 id="measurement_graph"),
+])
+def test_a_reconcile_replaces_a_parked_graph_only_with_the_proved_graph_that_the_statefile_names(
+        monkeypatch, tmp_path, saved, statefile_graph, live, loads):
+    config_dir = tmp_path / "configs"
+    config_dir.mkdir()
+    named = config_dir / "sound_current.yml"
+    named.write_text(statefile_graph(), encoding="utf-8")
+    statefile = tmp_path / "statefile.yml"
+    statefile.write_text(f"config_path: {named}\n", encoding="utf-8")
+    for key, value in (("JASPER_CAMILLA_STATEFILE", statefile), ("JASPER_DSP_APPLY_STATE_PATH", tmp_path / "dsp.json"),
+                       ("JASPER_SOUND_SETTINGS_PATH", tmp_path / "settings.json"),
+                       ("JASPER_OUTPUT_TOPOLOGY_PATH", tmp_path / "topology.json")):
+        monkeypatch.setenv(key, str(value))
+    save_output_topology(saved())
+    camilla = FakeCamilla(str(named))
+    # As CamillaDSP answers it: the readback keeps no comment, so no source marker.
+    camilla.running = camilla._normalized((live or (lambda: emit_active_speaker_parked_config(output_count=2)))())
+
+    payload = asyncio.run(reconcile_current_dsp(
+        profile_path=tmp_path / "profile.json", config_dir=config_dir, camilla_factory=lambda: camilla))
+
+    assert camilla.active_raw_values == []
+    if loads:
+        assert camilla.set_calls[0] == str(named)
+        assert payload["status"] in ("unchanged", "reconciled")
+    else:
+        assert camilla.set_calls == []
+        assert (payload["status"], payload["reason"]) == ("skipped", "speaker_parked")
 
 
 def _boot_convergence_paths(tmp_path: Path) -> dict[str, Path]:

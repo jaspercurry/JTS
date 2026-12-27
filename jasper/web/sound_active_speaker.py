@@ -278,18 +278,8 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
         reconcile_ok=reconcile.get("ok"),
         reconcile_converging=reconcile.get("converging"),
     )
-    needs_attention_save = {
-        "status": "needs_attention",
-        "message": (
-            "Speaker layout was saved, but audio remains off. "
-            "Open Status before continuing."
-        ),
-    }
-    if not convergence.ok:
-        save = needs_attention_save
-    elif reconcile.get("converging"):
-        # The reconciler is still running past trigger_reconcile's own wait budget
-        # (#3094): not a failure.
+    if reconcile.get("converging"):
+        # The reconciler outlived trigger_reconcile's wait (#3094). The coupling pass after it loads the graph.
         save = {
             "status": "converging",
             "message": (
@@ -297,8 +287,14 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
                 "Check Status in a moment."
             ),
         }
-    elif not reconcile.get("ok"):
-        save = needs_attention_save
+    elif not convergence.ok or not reconcile.get("ok"):
+        save = {
+            "status": "needs_attention",
+            "message": (
+                "Speaker layout was saved, but audio remains off. "
+                "Open Status before continuing."
+            ),
+        }
     else:
         save = {"status": "saved", "message": "Saved speaker layout."}
     return {

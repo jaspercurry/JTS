@@ -355,7 +355,7 @@ class _UnknownCarrier:
         )
 
 
-class _ParkedCarrier(_UnknownCarrier):
+class ParkedCarrier(_UnknownCarrier):
     """The all-muted PARKED graph. It hosts no EQ and feeds no ring, so a
     reconcile has nothing to re-emit."""
 
@@ -450,7 +450,7 @@ def carrier_for_loaded_config(current_path, *, config_dir):
         )
 
         if summary.get("classification") == CAMILLA_CLASS_ACTIVE_PARKED:
-            return _ParkedCarrier(current_path)
+            return ParkedCarrier(current_path)
         if summary.get("classification") == CAMILLA_CLASS_PROGRAM_BAKE:
             return _ProgramBakeCarrier(current_path)
     if is_jts_generated_config(current_path, config_dir=config_dir):
