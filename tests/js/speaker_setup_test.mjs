@@ -362,19 +362,26 @@ for (const [kind, tuned, cards, applies, links] of [
 for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', true, 1, 1], ['apply', false, 0, 1]]) test(
   `save to speaker in the ${stage} stage asks ${asked} time(s) and applies ${applied} time(s)`, async () => {
     let asks = 0;
-    const ui = setup(state(stage), async () => ({result: {status: 'applied'}, setup: state('tune')}), undefined,
-      async () => { asks += 1; return answer; });
+    const initial = state(stage), stored = answer ? [{between_roles: ['woofer', 'tweeter'], frequency_hz: 2750}] : [];
+    initial.draft.manual_settings.crossover_candidates = stored;
+    const ui = setup(initial, async () => ({result: {status: 'applied'}, setup: state('tune')}), undefined,
+      async message => {
+        asks += 1;
+        assert.equal(message.includes(initial.draft.labels.frequency_hz), stored.length > 0);
+        return answer;
+      });
     await flush();
     await ui.button('Save to speaker').click();
     assert.equal(asks, asked);
     assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/apply'] : []);
   });
 
-test('a change on a driver card keeps the focus, its place on the screen and the open sections', async () => {
+test('a change on a driver card and a save keep the focus, the place and the open sections, and a note opens its card', async () => {
   const initial = state('tune'), tweeter = side => ({target_id: `${side}:tweeter`, role: 'tweeter', label: side, model: 'T1', values: {}});
   initial.draft.targets = [tweeter('left'), tweeter('right')];
   initial.layout.driver_styles = [{value: 'dome_tweeter', label: 'Dome tweeter'}];
-  const ui = setup(initial);
+  const answer = structuredClone(initial);
+  const ui = setup(initial, async () => ({setup: structuredClone(answer)}));
   await flush();
   const folds = () => nodes(ui.root).filter(n => n.tag === 'details');
   const types = () => nodes(ui.root).filter(n => n.tag === 'select' && text(n).startsWith('Choose a type'));
@@ -385,6 +392,13 @@ test('a change on a driver card keeps the focus, its place on the screen and the
   before.on.change({target: {value: 'dome_tweeter'}});
   assert.notEqual(types()[1], before);
   assert.deepEqual([focused === types()[1], scrolled, folds().every(fold => fold.open)], [true, 40, true]);
+  await ui.button('Save details').click();
+  assert.equal(folds().every(fold => fold.open), true);
+  const details = () => nodes(ui.root).find(n => n.id === 'driver-safety-issues');
+  details().open = false;
+  answer.draft.targets[0].note = 'The two sides differ.';
+  await ui.button('Save details').click();
+  assert.equal(details().open, true);
 });
 
 test('a save takes no input, and a refusal gives the focus back', async () => {

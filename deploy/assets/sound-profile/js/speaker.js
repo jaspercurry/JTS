@@ -19,8 +19,8 @@ const typed = new Map();
 function adopt(next) {
   const placement = view ? openEdits(placementKeys()) : {};
   const chosen = typed.has(OUTPUTS) && layout;
-  // The issues of the answer show in a card that can be closed.
-  const keepOpen = view?.stage === next.stage && !next.issues.length;
+  // The issues and the notes of the answer show in a card that can be closed.
+  const keepOpen = view?.stage === next.stage && !next.issues.length && !next.draft.targets.some(target => target.note);
   view = next;
   layout = structuredClone(view.layout);
   inputs = structuredClone(view.draft.operator_inputs);
@@ -418,7 +418,9 @@ function startingCard() {
     !detailsIssues() && issueLines(),
     advancedSettings(),
     ['apply', 'tune'].includes(view.stage) && button('Save to speaker', () =>
-      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.', 'Base setup is active.'), true));
+      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.' + (manual.crossover_candidates.length
+        ? ` The crossover in “${view.draft.labels.frequency_hz}” stays. To use a researched one, first clear that field in “2. Driver details”.` : ''),
+      'Base setup is active.'), true));
 }
 
 async function applySetup(label, after, done) {
