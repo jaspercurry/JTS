@@ -63,6 +63,7 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper/rate-storms"
     "/var/lib/jasper/aec_mode.env"
     "/var/lib/jasper/.aec_mode.env.lock"
+    /var/lib/jasper/{,outputd_}assistant_volume_reference.json
     "/var/lib/jasper/audio_quality.env"
     "/var/lib/jasper/.audio_quality.env.lock"
     "/usr/local/sbin/jasper-render-asound-conf"

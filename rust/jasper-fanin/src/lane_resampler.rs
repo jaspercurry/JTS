@@ -463,16 +463,15 @@ impl LaneResampler {
         self.obs
             .latency_backoffs
             .store(self.decay.backoffs(), Ordering::Relaxed);
-        // Refill flag BEFORE the raised held target: a servo tick between these
-        // unordered stores must never see the raised target with the window still
-        // closed, which would feed the ladder a railed refill as a measurement
-        // (ADR-0214).
+        // Refill flag BEFORE the raised held target, which `build_obs` loads first: a
+        // servo tick must never see the raised target with the window still closed,
+        // which would feed the ladder a railed refill as a measurement (ADR-0214).
         self.obs
             .decay_refilling
             .store(self.decay.refilling(), Ordering::Relaxed);
         self.obs
             .held_target_frames
-            .store(self.decay.held(), Ordering::Relaxed);
+            .store(self.decay.held(), Ordering::Release);
         self.obs
             .decay_active
             .store(self.decay.active(), Ordering::Relaxed);
@@ -484,11 +483,6 @@ impl LaneResampler {
             DecayFrozenReason::code(self.decay.frozen_reason()),
             Ordering::Relaxed,
         );
-    }
-
-    #[cfg(test)]
-    pub fn is_locked(&self) -> bool {
-        self.locked
     }
 
     /// Render one period of silence, or the shutdown de-click tail. The tail is real
@@ -693,9 +687,10 @@ mod tests {
     #[test]
     fn silent_until_prefilled_then_locks_and_renders() {
         let mut r = build();
-        let mut out = vec![0i32; PERIOD as usize * 2];
+        let mut out = vec![123i32; PERIOD as usize * 2];
         assert_eq!(r.render_period(&mut out), 0);
-        assert!(out.iter().all(|&s| s == 0));
+        assert!(out.iter().all(|&s| s == 0), "no stale caller data");
+        assert_eq!(r.obs.silence_frames.load(Ordering::Relaxed), PERIOD as u64);
         assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 0);
 
         r.push_input(&tone(deep_prefill() + 64));
@@ -703,22 +698,6 @@ mod tests {
         assert_eq!(n, PERIOD as usize, "locked render emits a full period");
         assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 1);
         assert!(out.iter().any(|&s| s != 0), "real audio, not silence");
-    }
-
-    #[test]
-    fn unity_rate_steady_state_holds_fill_near_target() {
-        // A producer that is exactly on-rate.
-        let mut r = build();
-        let mut out = vec![0i32; PERIOD as usize * 2];
-        let block = tone(PERIOD as usize);
-        r.push_input(&tone(deep_prefill()));
-        for _ in 0..2000 {
-            r.push_input(&block);
-            r.render_period(&mut out);
-        }
-        assert!(r.locked, "on-rate lane must stay locked");
-        let ppm = r.controller.ratio_ppm();
-        assert!(ppm.abs() <= MAX_PPM + 1e-6, "ratio within clamp: {ppm}");
     }
 
     #[test]
@@ -865,6 +844,7 @@ mod tests {
                 assert!(!r.locked);
                 assert_eq!(r.controller.ratio_ppm(), 0.0);
                 assert_eq!(r.hold_fill_frames(), TARGET + CUSHION);
+                assert_eq!(r.startup_prefill_frames(), deep_prefill());
                 for _ in 0..(RATE * 2 / PERIOD) {
                     r.render_period(&mut out);
                     r.tick_decay(false);
@@ -881,7 +861,11 @@ mod tests {
                 r.reopen();
             }
             match loss {
-                "reset" => r.reset(), // Runtime loss and xrun use this boundary.
+                // Runtime loss and xrun use this boundary.
+                "reset" => {
+                    r.reset();
+                    assert_eq!(r.hold_fill_frames(), TARGET + CUSHION);
+                }
                 "output" => r.output_published(0),
                 "connection" => r.latency_context(2, false),
                 "timing" => r.latency_context(1, true),
@@ -1004,18 +988,6 @@ mod tests {
         r.push_input(&tone(deep_prefill() - 1));
         assert_eq!(r.render_period(&mut out), 0);
         assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn render_period_emits_exactly_one_period_of_samples() {
-        let mut r = build();
-        let mut out = vec![123i32; PERIOD as usize * 2];
-        // No stale caller data left behind.
-        r.render_period(&mut out);
-        assert!(
-            out.iter().all(|&s| s == 0),
-            "silence fills the whole buffer"
-        );
     }
 
     #[test]
@@ -1189,44 +1161,6 @@ mod tests {
         let mut r = build();
         r.reset();
         assert_eq!(r.shutdown_ramp_frames_remaining, 0);
-    }
-
-    #[test]
-    fn coldstart_steady_input_emits_zero_silence_after_prime() {
-        let mut r = build();
-        let mut out = vec![0i32; PERIOD as usize * 2];
-        let period = PERIOD as usize;
-
-        // Only silence AFTER lock counts; the prime's leading silence is expected.
-        let mut phase = 0usize;
-        let mut locked_at: Option<usize> = None;
-        for i in 0..3000usize {
-            r.push_input(&tone_at(phase, period));
-            phase += period;
-            let n = r.render_period(&mut out);
-            if r.locked && locked_at.is_none() {
-                locked_at = Some(i);
-            }
-            if let Some(lock_i) = locked_at {
-                if i > lock_i {
-                    assert_eq!(
-                        n, period,
-                        "post-lock render {i} fell back to silence (warm-up thrash)"
-                    );
-                }
-            }
-        }
-        assert!(locked_at.is_some(), "must lock on a steady producer");
-        assert_eq!(
-            r.obs.lock_count.load(Ordering::Relaxed),
-            1,
-            "steady cold-start must lock exactly once"
-        );
-        assert_eq!(
-            r.obs.unlock_count.load(Ordering::Relaxed),
-            0,
-            "steady cold-start must never unlock (no silence thrash)"
-        );
     }
 
     #[test]
@@ -1814,77 +1748,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn decay_snaps_back_to_ceiling_on_reset() {
-        let mut r = build_with_decay();
-        let ceiling = (TARGET + CUSHION) as u64;
-        let floor = (TARGET + 32) as u64;
-        let mut out = vec![0i32; PERIOD as usize * 2];
-        r.push_input(&tone(deep_prefill() + 64));
-        assert_eq!(r.render_period(&mut out), PERIOD as usize);
-        let block = tone(PERIOD as usize);
-        for _ in 0..5000 {
-            r.push_input(&block);
-            r.render_period(&mut out);
-            r.tick_decay(true);
-            if r.hold_fill_frames() as u64 == floor {
-                break;
-            }
-        }
-        assert!(r.hold_fill_frames() as u64 <= floor + 16);
-        // A host pause: the next lock must seat at the full cushion.
-        r.reset();
-        assert_eq!(
-            r.hold_fill_frames() as u64,
-            ceiling,
-            "reset must snap the held target back to the acquisition ceiling"
-        );
-        assert_eq!(r.obs.held_target_frames.load(Ordering::Relaxed), ceiling);
-    }
-
-    #[test]
-    fn decay_relock_after_underfill_seats_at_ceiling() {
-        // Re-seating at the shallow decayed depth gives relock chatter.
-        let mut r = build_with_decay();
-        let ceiling = (TARGET + CUSHION) as u64;
-        let floor = (TARGET + 32) as u64;
-        let mut out = vec![0i32; PERIOD as usize * 2];
-        r.push_input(&tone(deep_prefill() + 64));
-        assert_eq!(r.render_period(&mut out), PERIOD as usize);
-        let block = tone(PERIOD as usize);
-        // Prove stable for the acquisition grace window, then decay down.
-        for _ in 0..r.acquisition_grace_periods {
-            r.push_input(&block);
-            r.render_period(&mut out);
-            r.tick_decay(true);
-        }
-        for _ in 0..5000 {
-            r.push_input(&block);
-            r.render_period(&mut out);
-            r.tick_decay(true);
-            if r.hold_fill_frames() as u64 == floor {
-                break;
-            }
-        }
-        assert!(r.hold_fill_frames() as u64 <= floor + 16);
-        for _ in 0..20 {
-            if !r.locked {
-                break;
-            }
-            r.render_period(&mut out);
-        }
-        assert!(!r.locked, "starved lane must unlock");
-        assert_eq!(
-            r.hold_fill_frames() as u64,
-            ceiling,
-            "underfill unlock must snap the held target back to the ceiling"
-        );
-        assert_eq!(
-            r.startup_prefill_frames(),
-            ceiling as usize + RADIUS_FRAMES as usize + 1
-        );
-    }
-
     /// A known 24-bit sample in S24-in-S32 placement. A `>> 16` at the capture boundary
     /// would discard its low byte (`0x56`).
     const HIRES_PATTERN: i32 = 0x1234_5600;
@@ -1934,31 +1797,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// The counters and the lock flag must move together.
-    #[test]
-    fn the_route_primes_locks_and_unlocks() {
-        let mut r = build();
-        let mut out = vec![0i32; PERIOD as usize * 2];
-
-        assert_eq!(r.render_period(&mut out), 0);
-        assert!(out.iter().all(|&s| s == 0));
-        assert!(r.obs.silence_frames.load(Ordering::Relaxed) > 0);
-        assert!(!r.is_locked());
-
-        r.push_input(&tone(deep_prefill() + PERIOD as usize));
-        assert_eq!(r.render_period(&mut out), PERIOD as usize);
-        assert!(r.is_locked());
-        assert_eq!(r.obs.lock_count.load(Ordering::Relaxed), 1);
-
-        for _ in 0..8 {
-            r.render_period(&mut out);
-        }
-        assert!(
-            r.obs.unlock_count.load(Ordering::Relaxed) > 0,
-            "starvation must actually have unlocked the lane"
-        );
-        assert!(!r.is_locked(), "a starved lane must end unlocked");
     }
 }

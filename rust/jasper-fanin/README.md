@@ -41,6 +41,8 @@ prepared the volume.
 ## Run manually (for local dev)
 
 ```sh
+# systemd removes this folder when the unit stops.
+sudo mkdir -p /run/jasper-fanin
 cargo run --release
 
 # With debug logging:

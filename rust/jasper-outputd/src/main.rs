@@ -15,17 +15,18 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use jasper_daemon::uds::UdsCommandServer;
 use jasper_daemon::{config_class_exit_code, ConfigClassError, NotifyState, EXIT_CONFIG};
 use jasper_outputd::alsa_backend::{prime_periods, AlsaBackend, IoCounters};
 use jasper_outputd::config::{
-    BackendMode, Config, ContentSource, ASSISTANT_REFERENCE_PATH, CONTENT_FORMAT,
-    DAC_CONTENT_RING_SLOTS, DEFAULT_DAC_CONTENT_RING_PATH,
+    BackendMode, Config, ContentSource, CONTENT_FORMAT, DAC_CONTENT_RING_SLOTS,
+    DEFAULT_DAC_CONTENT_RING_PATH,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
 use jasper_outputd::dac_content::DacContentSource;
 use jasper_outputd::reference::ReferenceSideOutputs;
 use jasper_outputd::shm_ring_source::ShmRingSource;
-use jasper_outputd::state::{OutputdState, StateServer};
+use jasper_outputd::state::{OutputdState, COMMAND_LIMITS};
 use jasper_pcm::{saturate_i64_to_i32, ProgramSample, CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::loudness::{GainRamp, MixStage};
 use jasper_tts_protocol::mixer::{TtsConfig, TtsMixer};
@@ -364,7 +365,6 @@ fn assistant_config<'a>(config: &Config, socket_path: &'a Path) -> TtsConfig<'a>
         period_frames: config.period_frames,
         program_duck_db: config.tts_program_duck_db,
         socket_path,
-        reference_path: Path::new(ASSISTANT_REFERENCE_PATH),
     }
 }
 
@@ -478,11 +478,10 @@ fn spawn_state_server(
     state: Arc<OutputdState>,
     shutdown: Arc<AtomicBool>,
 ) -> Result<()> {
-    let server = StateServer::bind(path, state)?;
+    let socket = UdsCommandServer::bind(path.clone(), EVENT_PREFIX, COMMAND_LIMITS)
+        .with_context(|| format!("binding outputd STATUS socket {}", path.display()))?;
     jasper_daemon::spawn_helper("outputd-state".into(), move || {
-        if let Err(e) = server.run(&shutdown) {
-            log::error!("event=outputd.state_server.failed detail={e:#}");
-        }
+        socket.serve(&shutdown, |command| state.response_for_command(command));
     })
     .context("spawning outputd state thread")?;
     Ok(())

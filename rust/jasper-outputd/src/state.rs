@@ -10,12 +10,11 @@
 #[path = "snapshot.rs"]
 mod snapshot;
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::alsa_backend::{IoCounters, NegotiatedPcm};
 use crate::chip_ref_stats::{ChipRefStats, ChipRefWrite};
@@ -23,39 +22,21 @@ use crate::config::{Config, ContentSource};
 use crate::dac_content::DacContentMetrics;
 use crate::types::SampleFormat;
 use jasper_daemon::json::{round_to, NEVER_MS};
-use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
-use jasper_daemon::Heartbeat;
+use jasper_daemon::uds::CommandLimits;
+use jasper_daemon::{GaugeCell, Heartbeat};
 use jasper_ring::RingMetrics;
 use jasper_tts_protocol::metrics::TtsMetrics;
 use serde_json::json;
 
 /// What one control exchange may cost outputd's single server thread. The longest
 /// production command is a short trim update.
-const COMMAND_LIMITS: CommandLimits = CommandLimits {
+pub const COMMAND_LIMITS: CommandLimits = CommandLimits {
     max_command_bytes: 256,
     read_timeout: Duration::from_secs(2),
 };
 pub(crate) const OPTIONAL_U64_NONE: u64 = u64::MAX;
 const DAC_CONTENT_TRIM_DB_MIN_TENTHS: i32 = -240;
 const DAC_CONTENT_TRIM_DB_MAX_TENTHS: i32 = 0;
-
-/// A gauge block the audio thread publishes once per period. It only ever
-/// `try_lock`s: a publish that meets a STATUS read is dropped, and the next
-/// period carries the same cumulative counters.
-#[derive(Default)]
-struct GaugeCell<T>(Mutex<T>);
-
-impl<T: Copy> GaugeCell<T> {
-    fn publish(&self, update: impl FnOnce(&mut T)) {
-        if let Ok(mut held) = self.0.try_lock() {
-            update(&mut held);
-        }
-    }
-
-    fn read(&self) -> T {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
 
 pub struct OutputdState {
     started_at: Instant,
@@ -163,11 +144,11 @@ impl OutputdState {
             dac_period_frames: AtomicU64::new(config.period_frames as u64),
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
             content_source: config.content_source.clone(),
-            shm_ring: GaugeCell(Mutex::new(RingMetrics {
+            shm_ring: GaugeCell::new(RingMetrics {
                 n_slots: jasper_ring::RING_SLOTS,
                 slot_frames: config.period_frames,
                 ..Default::default()
-            })),
+            }),
             shm_ring_wire: OnceLock::new(),
             dac_content_trim_db_tenths: AtomicI32::new(trim_db_tenths(config.dac_content_trim_db)),
             dac_content: GaugeCell::default(),
@@ -317,45 +298,13 @@ impl OutputdState {
             .set((format.as_str(), u64::from(channels)));
     }
 
-    pub fn snapshot_json(&self) -> String {
-        self.snapshot(self.uptime_ms()).to_string()
-    }
-
-    fn uptime_ms(&self) -> u64 {
-        self.started_at.elapsed().as_millis() as u64
-    }
-}
-
-pub struct StateServer {
-    transport: UdsCommandServer,
-    state: Arc<OutputdState>,
-}
-
-impl StateServer {
-    pub fn bind(socket_path: PathBuf, state: Arc<OutputdState>) -> Result<Self> {
-        if let Some(parent) = socket_path.parent() {
-            std::fs::create_dir_all(parent).with_context(|| {
-                format!("creating outputd state socket parent {}", parent.display())
-            })?;
-        }
-        let transport = UdsCommandServer::bind(socket_path.clone(), "outputd", COMMAND_LIMITS)
-            .with_context(|| format!("binding outputd STATUS socket {}", socket_path.display()))?;
-        Ok(Self { transport, state })
-    }
-
-    pub fn run(&self, shutdown: &AtomicBool) -> Result<()> {
-        self.transport
-            .serve(shutdown, |command| self.response_for_command(command));
-        Ok(())
-    }
-
-    fn response_for_command(&self, command: &str) -> String {
+    pub fn response_for_command(&self, command: &str) -> String {
         if command == "STATUS" {
-            self.state.snapshot_json()
+            self.snapshot_json()
         } else if let Some(raw) = command.strip_prefix("SET_DAC_CONTENT_TRIM_DB ") {
             let raw = raw.trim();
             match raw.parse::<f32>() {
-                Ok(trim_db) => match self.state.set_dac_content_trim_db(trim_db) {
+                Ok(trim_db) => match self.set_dac_content_trim_db(trim_db) {
                     Ok(applied) => json!({ "ok": true, "trim_db": round_to(applied.into(), 1) }),
                     Err(e) => json!({ "error": e.to_string() }),
                 },
@@ -365,6 +314,14 @@ impl StateServer {
         } else {
             json!({ "error": "unknown command", "received": command }).to_string()
         }
+    }
+
+    pub fn snapshot_json(&self) -> String {
+        self.snapshot(self.uptime_ms()).to_string()
+    }
+
+    fn uptime_ms(&self) -> u64 {
+        self.started_at.elapsed().as_millis() as u64
     }
 }
 
@@ -412,20 +369,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn test_state_server(state: Arc<OutputdState>) -> StateServer {
-        static NEXT_SOCKET_ID: AtomicU64 = AtomicU64::new(0);
-
-        let id = NEXT_SOCKET_ID.fetch_add(1, Ordering::Relaxed);
-        // Keep the AF_UNIX path short on macOS (sun_path is only 104 bytes).
-        let path = PathBuf::from(format!("/tmp/jts-outputd-{}-{id}.sock", std::process::id()));
-        let server = StateServer::bind(path.clone(), state).expect("bind test state server");
-        // The bound listener stays valid without its path; unlink now so a test panic
-        // leaves no residue.
-        std::fs::remove_file(path).expect("unlink test state socket");
-        server
-    }
-
-    fn exchange_command(server: &StateServer, command: &[u8]) -> String {
+    fn exchange_command(state: &OutputdState, command: &[u8]) -> String {
         use std::io::{Read, Write};
         use std::net::Shutdown;
         use std::os::unix::net::UnixStream;
@@ -436,7 +380,7 @@ pub(crate) mod tests {
             .shutdown(Shutdown::Write)
             .expect("finish command write");
         COMMAND_LIMITS
-            .handle_connection(server_stream, |cmd| server.response_for_command(cmd))
+            .handle_connection(server_stream, |cmd| state.response_for_command(cmd))
             .expect("handle command");
 
         let mut response = String::new();
@@ -547,7 +491,6 @@ pub(crate) mod tests {
                 reference_sequence: 37,
                 underruns: 3,
                 xruns: 5,
-                recoveries: 7,
                 write_failed: false,
             };
             state.chip_ref.mark_write(write, 119_000, 12288, Some(257));
@@ -586,44 +529,28 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_status_read_costs_the_audio_thread_a_dropped_publish_not_a_wait() {
-        let cell = GaugeCell(Mutex::new(1));
-        {
-            let _reader = cell.0.lock().unwrap();
-            cell.publish(|held| *held = 2);
-        }
-        assert_eq!(cell.read(), 1);
-        cell.publish(|held| *held = 3);
-        assert_eq!(cell.read(), 3);
-    }
-
-    #[test]
     fn state_server_wire_contract_returns_valid_json_for_status_trim_and_errors() {
         let cfg = Config {
             content_source: ContentSource::DacContent(ChannelPick::Left),
             ..test_config()
         };
-        let state = Arc::new(OutputdState::new(&cfg));
-        let server = test_state_server(Arc::clone(&state));
+        let state = OutputdState::new(&cfg);
 
-        let status = parse(&exchange_command(&server, b"STATUS\n"));
+        let status = parse(&exchange_command(&state, b"STATUS\n"));
         assert_eq!(status["backend"].as_str(), Some("alsa"));
 
         let applied = parse(&exchange_command(
-            &server,
+            &state,
             b"SET_DAC_CONTENT_TRIM_DB -3.54\n",
         ));
         assert_eq!(applied, json!({ "ok": true, "trim_db": -3.5 }));
         assert_eq!(state.dac_content_trim_db(), -3.5);
 
-        let malformed = parse(&exchange_command(
-            &server,
-            b"SET_DAC_CONTENT_TRIM_DB nope\n",
-        ));
+        let malformed = parse(&exchange_command(&state, b"SET_DAC_CONTENT_TRIM_DB nope\n"));
         assert_eq!(malformed["received"], "nope");
         assert!(malformed["error"].is_string());
 
-        let unknown = parse(&exchange_command(&server, b"NOT_A_COMMAND\n"));
+        let unknown = parse(&exchange_command(&state, b"NOT_A_COMMAND\n"));
         assert_eq!(unknown["error"], "unknown command");
         assert_eq!(unknown["received"], "NOT_A_COMMAND");
     }

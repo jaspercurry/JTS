@@ -164,7 +164,6 @@ class OutputdChipRefWriter(TypedDict):
     snd_pcm_delay_sample_age_ms: float | None
     status: str
     write_error_count: float
-    write_recovery_count: float
     write_underrun_count: float
     write_xrun_count: float
 
@@ -223,7 +222,6 @@ class OutputdStatus(TypedDict):
     dac_content: OutputdDacContent
     mix: dict[str, Any]
     reference_outputs: OutputdReferenceOutputs
-    rt_lock_skips: dict[str, Any]
     sched_policy: str
     shm_ring: dict[str, Any]
     sink_mode: str

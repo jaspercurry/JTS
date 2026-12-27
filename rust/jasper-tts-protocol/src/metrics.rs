@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use jasper_daemon::json::{event_age_ms, NEVER_MS};
+use jasper_daemon::GaugeCell;
 use serde_json::{json, Value};
 
-use crate::loudness::{render_assistant_loudness, LoudnessCell};
+use crate::loudness::{render_assistant_loudness, TtsLoudnessSnapshot};
 use crate::TtsClientSlots;
 
 /// The audio thread and the socket's reader threads write, the state server reads.
@@ -42,7 +43,7 @@ pub struct TtsMetrics {
     pub boundary_gap_runs: AtomicU64,
     pub boundary_gap_frames: AtomicU64,
     pub program_duck_active: AtomicBool,
-    pub loudness: LoudnessCell,
+    pub loudness: GaugeCell<TtsLoudnessSnapshot>,
 }
 
 impl TtsMetrics {

@@ -34,6 +34,8 @@ pub struct HostClockSignals {
 }
 
 pub fn build_obs(signals: &HostClockSignals) -> Obs {
+    // Before the refill flag: `publish_decay_gauges` stores the two in the other order.
+    let held_target_frames = signals.resampler.held_target_frames.load(Ordering::Acquire);
     Obs {
         host_connected: signals.direct.present.load(Ordering::Relaxed),
         playing: signals.resampler.locked.load(Ordering::Relaxed),
@@ -48,7 +50,7 @@ pub fn build_obs(signals: &HostClockSignals) -> Obs {
         // `steady`.
         fill_frames: signals.resampler.fill_frames.load(Ordering::Relaxed) as f64
             + signals.resampler.target_fill_frames as f64
-            - signals.resampler.held_target_frames.load(Ordering::Relaxed) as f64,
+            - held_target_frames as f64,
         // Clock correction only: the cushion decay's buffer motion is applied after it.
         correction_ppm: (signals.resampler.ratio_milli_ppm.load(Ordering::Relaxed) as i64) as f64
             / 1000.0,

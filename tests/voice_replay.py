@@ -46,7 +46,7 @@ class RecordingPlayout(FakeTts):
 
     async def flush(self) -> dict:
         self.flush_ack = {
-            "ok": True, "requests": 1, "pending_frames": 0,
+            "ok": True, "requests": 1,
             "segments": len(self._events), "flushed_frames": 0,
             "max_audio_played_ms": sum(e["drained_frames"] for e in self._events) // 48,
             "events": self._events.copy(),

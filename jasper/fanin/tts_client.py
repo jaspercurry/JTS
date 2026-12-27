@@ -469,7 +469,7 @@ def confirmed_tts_flush(ack: object) -> bool:
     """Validate the shared fan-in/outputd stop and segment ledger reply."""
     if not isinstance(ack, dict) or ack.get("ok") is not True:
         return False
-    for key in ("requests", "pending_frames", "segments", "flushed_frames", "max_audio_played_ms"):
+    for key in ("requests", "segments", "flushed_frames", "max_audio_played_ms"):
         value = ack.get(key)
         if type(value) is not int or value < 0:
             return False
