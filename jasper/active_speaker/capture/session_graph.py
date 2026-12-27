@@ -183,8 +183,8 @@ class MeasurementSessionGraph:
             return _fingerprint(yaml_text)
 
         async with self._writer_lock():
-            # The ENTRY config is captured once and never re-read: after the
-            # first install the box runs OUR graph.
+            # Saved once, at the first install: restore() needs it when the graph
+            # file that CamillaDSP names then cannot be loaded.
             if self._entry_config_path is None:
                 entry = await cam.get_config_file_path(best_effort=False)
                 if not entry:
@@ -270,7 +270,7 @@ class MeasurementSessionGraph:
 
     async def restore(self) -> None:
         """Put back the graph file that CamillaDSP names now: an apply or an EQ save during
-        the run wins. The saved entry text stands in for a file that cannot be loaded."""
+        the run wins. The saved entry text stands in for a file that does not load."""
         # The one restore verdict, shared with the commissioning swap paths; its
         # catch set keeps ``CamillaUnavailable`` (a bare ``Exception``) from
         # escaping as an unlogged raise.
@@ -281,19 +281,25 @@ class MeasurementSessionGraph:
         entry_yaml = self._entry_yaml
         cam = self._cam_factory()
 
+        async def _play(yaml_text: str) -> bool:
+            if not await cam.set_active_config_raw(yaml_text, best_effort=False, duck=False):
+                return False
+            await self._confirm_live(cam, yaml_text)
+            return True
+
+        async def _play_named() -> bool:
+            named = Path(await cam.get_config_file_path(best_effort=False)).read_text(encoding="utf-8")
+            check_volume_limit(named)
+            return await _play(named)
+
         async def _put_back() -> bool:
             async with self._writer_lock():
-                try:
-                    current = Path(await cam.get_config_file_path(best_effort=False)).read_text(encoding="utf-8")
-                    check_volume_limit(current)
-                except (CamillaUnavailable, OSError, TypeError, ValueError):
-                    current = entry_yaml
-                if not await cam.set_active_config_raw(
-                    current, best_effort=False, duck=False,
-                ):
-                    return False
-                await self._confirm_live(cam, current)
-                return True
+                named_plays, error = await attempt_graph_restore(_play_named)
+                if named_plays:
+                    return True
+                log_event(logger, "active_speaker.session_graph", level=logging.WARNING,
+                          action="restore", result="entry_fallback", error=error)
+                return await _play(entry_yaml)
 
         took_effect, raise_message = await attempt_graph_restore(_put_back)
         if not took_effect:

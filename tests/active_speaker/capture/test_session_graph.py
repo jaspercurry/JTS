@@ -11,7 +11,7 @@ import logging
 import json
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import DEFAULT, AsyncMock, Mock
 from pathlib import Path
 
 import pytest
@@ -35,7 +35,7 @@ from jasper.active_speaker.capture.session_graph import (
     temporary_graph_anchor,
 )
 from jasper.active_speaker.capture.standing_graph import COMPARABILITY_BOUNDARY
-from jasper.camilla.client import CamillaUnavailable
+from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable
 from jasper.sound.profile import build_sound_filters
 from tests._log_events import event_fields, event_records, parse_event
 from tests.active_speaker_fixtures import deny_reading, standard_design_draft
@@ -241,8 +241,8 @@ def test_restore_puts_the_entry_graph_back_and_is_a_noop_twice(tmp_path):
     (LIMITED, "applied.yml", None, True), (LIMITED, ENTRY_PATH_NAME, None, True),
     ("saved: graph\n", ENTRY_PATH_NAME, None, False), (LIMITED.replace("0.0", "6.0"), ENTRY_PATH_NAME, None, False),
     (LIMITED, "applied.yml", FileNotFoundError, False), (LIMITED, "applied.yml", PermissionError, False),
-    (LIMITED, "applied.yml", CamillaUnavailable, False),
-], ids=["applied", "saved to the same file", "no limit", "positive limit", "gone", "unreadable", "no answer"])
+    (LIMITED, "applied.yml", CamillaUnavailable, False), (LIMITED, "applied.yml", CamillaConfigRejected, False),
+], ids=["applied", "saved to the same file", "no limit", "positive limit", "gone", "unreadable", "no answer", "refused"])
 def test_a_graph_saved_during_the_hold_stays_when_its_file_can_be_loaded(monkeypatch, tmp_path, text, file, lost, kept):
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
@@ -254,6 +254,9 @@ def test_a_graph_saved_during_the_hold_stays_when_its_file_can_be_loaded(monkeyp
         saved.unlink()
     elif lost is PermissionError:
         deny_reading(monkeypatch, saved)
+    elif lost is CamillaConfigRejected:
+        monkeypatch.setattr(cam, "set_active_config_raw", AsyncMock(
+            wraps=cam.set_active_config_raw, side_effect=[lost("broken filter"), DEFAULT]))
     elif lost:
         monkeypatch.setattr(cam, "get_config_file_path", AsyncMock(side_effect=lost("websocket closed")))
 
