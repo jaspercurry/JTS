@@ -23,6 +23,7 @@ from jasper.active_speaker.declaration.driver_safety import (
 from jasper.active_speaker.declaration.research_prompt import build_driver_research_prompt
 from jasper.active_speaker.declaration.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.declaration.level_trim import declared_driver_gains
+from jasper.active_speaker.declaration.replaced_driver import without_replaced_drivers
 from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, plays_untuned, program_entries, programs_for_topology
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.audio_measurement.evidence_reasons import is_available
@@ -336,34 +337,26 @@ def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     # Built before the driver type is stored, so that a refused value stores nothing.
     typed = declaration_draft.build_design_draft(
         topology, manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))
-    styles = raw.get("driver_styles") or {}
+    styles, other_type = raw.get("driver_styles") or {}, False
     changed = topology.to_dict()
     for group, group_data in zip(topology.speaker_groups, changed["speaker_groups"]):
         for channel, channel_data in zip(group.channels, group_data["channels"]):
             target = channel.target_id(group.id)
             if channel.role == "tweeter" and target in styles and (styles[target] or None) != channel.driver_style:
                 channel_data["driver_style"] = styles[target] or None
+                other_type = other_type or bool(channel.driver_style)
     style_changed = changed != topology.to_dict()
     result = save_layout({"output_topology": changed}) if style_changed else {}
     topology = load_output_topology() if style_changed else topology
-    def models(values):
-        return {(group.id, channel.role, channel.output_variant):
-                (values.get("target_models") or {}).get(channel.target_id(group.id)) or values.get(channel.role)
-                for group in topology.speaker_groups for channel in group.channels}
-    now, inputs = models(typed["operator_inputs"]), prior.get("operator_inputs") or {}
-    same_drivers = not style_changed and now == models(inputs)
-    # Refused research is not in effect, and its refusal already asks for a new import (#2902).
-    research = prior.get("driver_research") if same_drivers and not _research_refuses(prior.get("driver_research")) else None
-    manual = typed["manual_settings"] or {}
-    # A stored crossover belongs to the two front drivers that it was measured or typed for. Another layout gives them
-    # other ids, so a model is looked up by its role.
-    known = [(key.split(":", 1)[-1], model) for key, model in (*inputs.items(), *(inputs.get("target_models") or {}).items())]
-    replaced = {role for (_, role, variant), model in now.items() if variant == "primary" and (role, model) not in known}
-    stored = (prior.get("manual_settings") or {}).get("crossover_candidates") or []
-    crossovers = [row for row in manual.get("crossover_candidates") or []
-                  if row not in stored or replaced.isdisjoint(row["between_roles"])]
-    declaration_draft.save_design_draft(topology, driver_research=research, operator_inputs=raw.get("operator_inputs"),
-                                  manual_settings={**manual, "crossover_candidates": crossovers})
+    details: dict[str, Any] = {"operator_inputs": raw.get("operator_inputs"),
+                               "manual_settings": without_replaced_drivers(topology, prior, typed)}
+    # The research stays while the new details accept it, but not through a change to another type of driver.
+    research = None if other_type else prior.get("driver_research")
+    try:
+        declaration_draft.build_design_draft(topology, driver_research=research, **details)
+    except CodedFieldError:
+        research = None
+    declaration_draft.save_design_draft(topology, driver_research=research, **details)
     return result if (result.get("save") or {}).get("status") == "needs_attention" else {}
 
 

@@ -529,7 +529,30 @@ test('after a refused import the page neither shows nor posts the crossover that
     assert.doesNotMatch(text(ui.root), /2200/);
   }
   assert.deepEqual(JSON.parse(editor(ui, 'Custom driver and crossover settings').value).crossover_candidates, []);
-  assert.deepEqual(ui.requests.flatMap(request => request.body.manual_settings?.crossover_candidates.length ?? []), [1, 0]);
+  assert.deepEqual(ui.requests.flatMap(request => request.body.manual_settings?.crossover_candidates.length ?? []), [0, 0]);
+});
+
+test('a save that is sent again after a lost answer posts no loaded value of the driver that it replaced', async () => {
+  const initial = state('apply'), minimum = 'Minimum crossover (Hz)', old = {recommended_highpass_hz: 2000, sensitivity_db_2v83_1m: 95};
+  const row = role => ({target_id: `main:${role}`, role, cabinet: {enclosure_kind: 'sealed'}, ...old});
+  initial.draft.targets.push({target_id: 'main:tweeter', role: 'tweeter', label: 'Tweeter', model: 'T1', values: {}});
+  initial.draft.driver_fields = {recommended_highpass_hz: minimum};
+  initial.draft.manual_settings = {drivers: [row('woofer'), row('tweeter')],
+    crossover_candidates: [{between_roles: ['woofer', 'tweeter'], frequency_hz: 2200}]};
+  const ui = setup(initial, async () => { throw new Error('The speaker did not answer. Try again.'); });
+  await flush();
+  const tweeter = label => nodes(ui.root).filter(n => n.tag === 'label' && text(n).startsWith(label)).at(-1).children[1];
+  const posted = async () => {
+    await ui.button('Save details').click();
+    const {drivers, crossover_candidates} = ui.requests.pop().body.manual_settings;
+    return [drivers[0].recommended_highpass_hz, Object.keys(drivers[1]).sort(), drivers[1].recommended_highpass_hz, crossover_candidates.length];
+  };
+  type(ui, 'Build notes', 'a sealed box');
+  assert.deepEqual(await posted(), [2000, Object.keys(row('tweeter')).sort(), 2000, 1]);
+  enter(tweeter('Manufacturer and model'), 'T2');
+  for (let sent = 0; sent < 2; sent += 1) assert.deepEqual(await posted(), [2000, ['cabinet', 'role', 'target_id'], undefined, 0]);
+  enter(tweeter(minimum), 3500);
+  assert.deepEqual(await posted(), [2000, ['cabinet', 'recommended_highpass_hz', 'role', 'target_id'], 3500, 0]);
 });
 
 test('a failed layout choice shows the stored choice, and the next one posts it', async () => {

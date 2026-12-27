@@ -275,7 +275,7 @@ def normalise_driver_safety_fields(
     return out
 
 
-def _model_key(model: str) -> str:
+def model_key(model: str) -> str:
     return " ".join(model.split()).casefold()
 
 
@@ -314,7 +314,7 @@ def build_driver_research_context(
             ),
             "installation": physical,
         }
-        same = json.dumps({**driver, "manufacturer_and_model": _model_key(driver["manufacturer_and_model"])}, sort_keys=True)
+        same = json.dumps({**driver, "manufacturer_and_model": model_key(driver["manufacturer_and_model"])}, sort_keys=True)
         targets.setdefault(same, {"target_id": target_id, **driver, "outputs": []})["outputs"].append(target_id)
     return {
         "targets": list(targets.values()),
@@ -329,7 +329,7 @@ def _targets_by_output(context: Mapping[str, Any]) -> dict[str, Mapping[str, Any
 
 
 def _driver_key(target: Mapping[str, Any]) -> tuple[str, str]:
-    return target["role"], _model_key(target["manufacturer_and_model"])
+    return target["role"], model_key(target["manufacturer_and_model"])
 
 
 def validate_research_result_binding(
@@ -347,7 +347,7 @@ def validate_research_result_binding(
                 f"driver_research names unknown target_id {target_id!r}", code="research_target_unknown"
             )
         expected = targets[target_id]["manufacturer_and_model"]
-        if _model_key(driver["model"]) != _model_key(expected):
+        if model_key(driver["model"]) != model_key(expected):
             raise DriverSafetyProfileError(
                 f"driver_research target {target_id!r} has model {driver['model']!r}; "
                 f"the current model is {expected!r}", code="research_model_mismatch"
@@ -389,7 +389,7 @@ def validate_research_low_limit_plausibility(
             continue
         given = f"The research gives the {role} a minimum crossover of {frequency:g} Hz"
         raise DriverSafetyProfileError(
-            f"{given}, and JTS cannot check it without the driver's type. {CHOOSE_TWEETER_TYPE}"
+            f"{given}, and JTS cannot check it without the driver's type. {CHOOSE_TWEETER_TYPE}, then load the result again."
             if style in (None, "", "unspecified") else
             f"{given}, but JTS expects {band[0]:g} to {band[1]:g} Hz for this type. Ask again with the driver's "
             f"datasheet. If you read the figure yourself, type it in {_MINIMUM_CROSSOVER_FIELD}.",
