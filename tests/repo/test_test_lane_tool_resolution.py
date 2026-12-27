@@ -302,6 +302,32 @@ def test_fatal_headline_survives_tail_truncation(
             {"tests/install/test_unrelated.py": "gadget.sh\n"},
             id="installer lib",
         ),
+        pytest.param(
+            "deploy/systemd/jasper-widget.service",
+            {"tests/net/test_gadget_systemd.py": "",
+             "tests/install/test_restart_classes.py": ""},
+            {"tests/net/test_gadget.py": ""},
+            id="systemd unit",
+        ),
+        pytest.param(
+            # In two parts: a file that holds the whole suffix runs for each page script.
+            "deploy/assets/widget/js/main.js",
+            {"tests/web/test_a.py": "widget_test." "mjs\n"},
+            {"tests/web/test_b.py": "widget_test.js\n"},
+            id="page script",
+        ),
+        pytest.param(
+            "deploy/nginx/widget.conf",
+            {"tests/web/test_landing_page_html.py": ""},
+            {},
+            id="nginx site",
+        ),
+        pytest.param(
+            "deploy/polkit/widget.rules",
+            {"tests/platform/test_polkit_rules.py": ""},
+            {},
+            id="polkit rule",
+        ),
     ],
 )
 def test_fast_lane_routes_a_changed_file_to_its_tests(
