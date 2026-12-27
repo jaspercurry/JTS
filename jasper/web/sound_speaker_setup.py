@@ -333,8 +333,8 @@ def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     topology = load_output_topology()
     prior = declaration_draft.load_design_draft(computed=False)
     # Built before the driver type is stored, so that a refused value stores nothing.
-    inputs = declaration_draft.build_design_draft(
-        topology, manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))["operator_inputs"]
+    typed = declaration_draft.build_design_draft(
+        topology, manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))
     styles = raw.get("driver_styles") or {}
     changed = topology.to_dict()
     for group, group_data in zip(topology.speaker_groups, changed["speaker_groups"]):
@@ -349,11 +349,18 @@ def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
         return {(group.id, channel.role, channel.output_variant):
                 (values.get("target_models") or {}).get(channel.target_id(group.id)) or values.get(channel.role)
                 for group in topology.speaker_groups for channel in group.channels}
-    same_drivers = not style_changed and models(inputs) == models(prior.get("operator_inputs") or {})
+    now, before = models(typed["operator_inputs"]), models(prior.get("operator_inputs") or {})
+    replaced = {key[1] for key in now if now[key] != before[key]}
+    same_drivers = not style_changed and not replaced
     # Refused research is not in effect, and its refusal already asks for a new import (#2902).
     research = prior.get("driver_research") if same_drivers and not _research_refuses(prior.get("driver_research")) else None
-    declaration_draft.save_design_draft(topology, driver_research=research,
-                                  manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))
+    manual = typed["manual_settings"] or {}
+    # A stored crossover belongs to the two drivers that it was measured or typed for.
+    stored = (prior.get("manual_settings") or {}).get("crossover_candidates") or []
+    crossovers = [row for row in manual.get("crossover_candidates") or []
+                  if row not in stored or replaced.isdisjoint(row["between_roles"])]
+    declaration_draft.save_design_draft(topology, driver_research=research, operator_inputs=raw.get("operator_inputs"),
+                                  manual_settings={**manual, "crossover_candidates": crossovers})
     return result if (result.get("save") or {}).get("status") == "needs_attention" else {}
 
 
