@@ -11,7 +11,6 @@ take files are the single source of truth.
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Callable, Container
 from dataclasses import dataclass
 from functools import partial
@@ -25,7 +24,7 @@ from jasper.audio_measurement.bundles import read_artifact_manifest, relative_ar
 from jasper.audio_measurement.evidence_identity import ArtifactIdentity
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from jasper.platform.atomic_io import read_json_mapping
-from jasper.platform.json_fields import CodedFieldError, as_mapping
+from jasper.platform.json_fields import CodedFieldError, as_mapping, utc_iso
 
 
 @dataclass(frozen=True)
@@ -114,7 +113,7 @@ def _captured_at(value: Any) -> str | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
-        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(value))
+        return utc_iso(value)
     except (OverflowError, ValueError, OSError):
         # ``json.loads`` accepts a bare NaN, and a number outside the
         # platform's ``time_t`` lands here too.
