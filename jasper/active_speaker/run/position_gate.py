@@ -73,7 +73,7 @@ class PositionGate:
         self._opened_at: float | None = None
         self._progress: dict[str, Any] | None = None
         self._faults: list[str] = []
-        #: On this gate's clock; no take starts after it.
+        #: On this gate's clock; no take starts after it. See ADR-0533.
         self.ends_at = math.inf
         self._last: tuple[int, int, tuple[int, int, int, int]] | None = None
 
