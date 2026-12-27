@@ -1570,6 +1570,24 @@ def test_without_an_output_device_the_page_opens_with_the_words_that_refuse_a_la
     assert sound_speaker_setup.preview_layout(opened["layout"]["choices"])["topology"]["speaker_groups"]
 
 
+@pytest.mark.parametrize("mode,tuned,severity", [
+    ("active_2_way", False, "blocker"), ("full_range_passive", True, "blocker"), ("full_range_passive", False, "warning"),
+])
+def test_another_dac_than_the_one_of_the_layout_is_the_first_step(monkeypatch, mode, tuned, severity):
+    hardware = {"device_id": "apple_usb_c_dongle", "device_label": "Old DAC", "physical_output_count": 2}
+    save_output_topology(OutputTopology.from_mapping({**mono_output_topology(mode=mode).to_dict(), "hardware": hardware}))
+    monkeypatch.setattr("jasper.active_speaker.tune.applied.applied_layers",
+                        lambda profile: dict.fromkeys(("speaker", "rear", "bass", "room"), tuned))
+    monkeypatch.setattr(sound_speaker_setup.setup_steps, "load_commissioning_view", Mock(side_effect=CodedFieldError("x")))
+    assert "reset" not in [issue["card"] for issue in sound_speaker_setup.load_setup_view()["issues"]]
+    _record_dac8x()
+    step = sound_speaker_setup.load_setup_view()["issues"][0]
+    assert (step["severity"], step["code"], step["card"]) == (severity, "output_device_changed", "reset")
+    with pytest.raises(OutputTopologyError) as refused:
+        sound_speaker_setup.preview_layout({"layout": "stereo", "crossover": "active"})
+    assert all(name in str(refused.value) for name in ("Old DAC", "HiFiBerry DAC8x"))
+
+
 @pytest.mark.parametrize("path", ["/setup/save-layout", "/setup/reset"])
 def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch, tmp_path: Path, path):
     """Audio always stops first: nothing says what the old layout plays."""
@@ -3856,6 +3874,20 @@ def _active_setup(tmp_path, monkeypatch, shape):
     return topology, {channel.target_id(group.id): channel.role for group in topology.speaker_groups for channel in group.channels}
 
 
+def test_a_save_without_the_crossover_list_keeps_the_one_that_a_tune_stored(tmp_path, monkeypatch):
+    topology, outputs = _active_setup(tmp_path, monkeypatch, TWO_WAY)
+    row = {'between_roles': ['woofer', 'tweeter'], 'frequency_hz': 3200, 'filter_type': 'Linkwitz-Riley', 'slope_db_per_octave': 24}
+
+    def save(tweeter, **crossovers):
+        sound_speaker_setup.save_details({'manual_settings': crossovers, 'operator_inputs': {
+            'target_models': {output: tweeter if role == 'tweeter' else 'Old' for output, role in outputs.items()}}})
+        stored = load_design_draft(topology=topology)['manual_settings'] or {}
+        return [candidate['frequency_hz'] for candidate in stored.get('crossover_candidates', [])]
+
+    assert [save('Old', crossover_candidates=[row]), save('Old'), save('New')] == [[3200], [3200], []]
+    assert [save('New', crossover_candidates=[row]), save('New', crossover_candidates=[])] == [[3200], []]
+
+
 _OF_THE_CABINET = {'cabinet': {'enclosure_kind': 'sealed'}, 'installation': {'horn_model': 'H1'}}
 _OLD_VALUES = {
     'recommended_highpass_hz': 2000, 'recommended_highpass_slope_db_per_octave': 24, 'sensitivity_db_2v83_1m': 95,
@@ -3970,8 +4002,8 @@ def test_details_can_be_saved_after_a_change_to_a_layout_with_fewer_drivers(tmp_
     assert (saved['driver_research'], saved['operator_inputs']['target_models']) == (None, models)
 
 
-@pytest.mark.parametrize('fix,then', [('import', 'apply'), ('save', 'research')])
-def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, fix, then):
+@pytest.mark.parametrize('fix,then,left', [('import', 'apply', ['crossover_candidate_missing']), ('save', 'research', [])])
+def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, fix, then, left):
     setup, _topology, inputs, research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
     _store(path, stale_research=True)
 
@@ -3982,7 +4014,7 @@ def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, f
     with sound_server(tmp_path) as base:
         route = '/setup/research' if fix == 'import' else '/setup/details'
         fixed = json.loads(json_post_with_csrf(base, route, body).read())['setup']
-    assert (fixed['stage'], fixed['issues']) == (then, [])
+    assert (fixed['stage'], [issue['code'] for issue in fixed['issues']]) == (then, left)
 
 
 @pytest.mark.parametrize('stereo,row,code,cards', [
@@ -4006,7 +4038,7 @@ def test_setup_shows_the_values_of_a_row_it_cannot_place(tmp_path, monkeypatch, 
     roles = {target['target_id']: target['role'] for target in refused['draft']['targets']}
     typed = [{'target_id': target_id, 'role': roles[target_id], **declared} for target_id in cards]
     setup.save_details({'operator_inputs': inputs, 'manual_settings': {'drivers': typed}})
-    assert setup.load_setup_view()['issues'] == []
+    assert [issue['code'] for issue in setup.load_setup_view()['issues']] == ['crossover_candidate_missing']
     saved = {saved_row['target_id']: saved_row for saved_row in load_design_draft(topology=topology)['manual_settings']['drivers']}
     assert all(saved[target_id][key] == value for target_id in cards for key, value in declared.items())
 
@@ -4167,7 +4199,7 @@ def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, 
     assert [row['target_id'] for row in manual['drivers']] == ['mono:tweeter']
     manual['drivers'][0]['recommended_highpass_hz'] = 5000.0
     setup.save_details({'operator_inputs': inputs, 'manual_settings': manual})
-    assert setup.load_setup_view()['issues'] == []
+    assert [issue['code'] for issue in setup.load_setup_view()['issues']] == ['crossover_candidate_missing']
 
 
 def test_setup_saves_details_on_a_layout_with_a_subwoofer(tmp_path, monkeypatch):
@@ -4208,7 +4240,7 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
     monkeypatch.setattr(setup.setup_steps, 'load_commissioning_view', lambda topology: {
         'programs': programs_for_topology(topology),
         'applied_profile': {'stands': False}, 'driver_values': {'complete': False},
-        'review': {'issues': [{'code': 'measurement_band_missing'}]},
+        'review': {'issues': [{'severity': 'blocker', 'code': 'crossover_preview_not_ready', 'message': 'x'}]},
     })
     setup.save_details({
         'operator_inputs': _operator_inputs(), 'manual_settings': {}, 'driver_styles': {target: style},
@@ -4222,14 +4254,14 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
     assert [p['id'] for p in view['programs']] == ['speaker', 'bass', 'room']
 
 
-@pytest.mark.parametrize('shape,rear_woofer_db', [
-    (dict(tweeter_peak=None, sensitivities={'woofer': 84.0}), None),
-    (dict(tweeter_peak=None, sensitivities={'woofer': 84.0, 'tweeter': 100.0}), 85.0),
-    (dict(max_sweep_duration_s=None), None),
-], ids=['tweeter_sensitivity_undeclared', 'woofer_outputs_disagree', 'sweep_duration_missing'])
-def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, rear_woofer_db):
-    """The run door's own refusal comes first, so that it is fixed before a run opens
-    (ADR-0323 §2, ADR-0382)."""
+@pytest.mark.parametrize('shape,rear_woofer_db,steps', [
+    (dict(tweeter_peak=None, sensitivities={'woofer': 84.0}), None, [('driver_sensitivity_undeclared', 'details')]),
+    (dict(tweeter_peak=None, sensitivities={'woofer': 84.0, 'tweeter': 100.0}), 85.0,
+     [('driver_sensitivity_undeclared', 'details')]),
+    (dict(declared=False), None, [('woofer:frequency_limits_missing', 'research'), ('tweeter:required_highpass_missing', 'details')]),
+], ids=['tweeter_sensitivity_undeclared', 'woofer_outputs_disagree', 'frequency_limits_missing'])
+def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, rear_woofer_db, steps):
+    """Each step once, with the card that solves it, before a run opens (ADR-0323 §2, ADR-0382)."""
     topology, profile, _targets = _profile_and_targets(rear=True, **shape)
     if rear_woofer_db is not None:
         next(t for t in profile['targets'] if t['target_id'].endswith(':rear'))['effective_sensitivity_db_2v83_1m'] = rear_woofer_db
@@ -4243,20 +4275,89 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
     monkeypatch.setattr(sound_speaker_setup, 'load_output_topology', lambda: topology)
     monkeypatch.setattr('jasper.active_speaker.tune.applied.load_applied_baseline_profile_state', lambda: None)
     monkeypatch.setattr(sound_speaker_setup.setup_steps, 'load_commissioning_view', lambda topology: {
-        'programs': programs_for_topology(topology), 'applied_profile': {'stands': True},
-        'driver_values': {'complete': True}, 'review': {'issues': []}, 'next_action': {'program': 'rear'}})
+        'programs': programs_for_topology(topology), 'applied_profile': {'stands': True, 'disclosures': []},
+        'driver_values': {'complete': True}, 'review': {'ready': True, 'issues': []}, 'next_action': {'program': 'rear'}})
     view = sound_speaker_setup.load_setup_view()
     assert [program['id'] for program in view['programs'] if program['next']] == ['rear']
-    listed = [issue for issue in profile['issues'] if issue['severity'] == 'blocker']
-    assert (view['stage'], view['issues']) == (
-        'tune', [{'severity': 'blocker', 'code': refused.value.code, 'message': str(refused.value)}, *listed])
+    assert (view['stage'], [(issue['code'], issue['card']) for issue in view['issues']]) == ('tune', steps)
+    if refused.value.issues:
+        assert all(target['label'] in view['issues'][0]['message'] for target in view['draft']['targets'])
+        assert not [entry for entry in view['issues'] for target in profile['targets'] if target['target_id'] in entry['message']]
+    else:
+        assert view['issues'][0]['message'] == str(refused.value)
 
 
-@pytest.mark.parametrize('lacks,tweeters,crossover_codes', [
-    ('minimum', ['left:tweeter', 'right:tweeter'], set()), ('crossover', [], {'crossover_candidate_missing'}),
-    ('margin', [], {'crossover_below_declared_protection_floor'}),
+def _open_with_review(monkeypatch, applied, review, layers=(), rear_source=None):
+    topology, profile, _targets = _profile_and_targets(rear=True)
+    typed = {'operator_inputs': {'target_models': {target['target_id']: 'Model' for target in sound_speaker_setup.driver_research_targets(topology)}}}
+    monkeypatch.setattr('jasper.active_speaker.declaration.draft.load_design_draft',
+                        lambda path=None, *, topology=None, computed=True: {'driver_safety_profile': profile} if computed else typed)
+    monkeypatch.setattr(sound_speaker_setup, 'load_output_topology', lambda: topology)
+    monkeypatch.setattr('jasper.active_speaker.tune.applied.load_applied_baseline_profile_state', lambda: None)
+    monkeypatch.setattr('jasper.active_speaker.tune.applied.applied_layers',
+                        lambda profile: {name: name in layers for name in ('speaker', 'rear', 'bass', 'room')})
+    monkeypatch.setattr(sound_speaker_setup, '_cardioid_view', lambda topology, profile: {'applied': {'source': rear_source}})
+    monkeypatch.setattr(sound_speaker_setup.setup_steps, 'load_commissioning_view', lambda topology: {
+        'applied_profile': applied, 'driver_values': {'complete': True}, 'review': review})
+    view = sound_speaker_setup.load_setup_view()
+    return view['stage'], [(issue['code'], issue['card']) for issue in view['issues']]
+
+
+@pytest.mark.parametrize('ready,changed,layers,rear_source,asks', [
+    (True, False, [], None, False), (False, True, ['speaker', 'room'], None, True), (True, True, [], None, True),
+    # A save removes a measured layer, so a small change does not ask for one.
+    (True, True, ['room'], None, False), (True, True, ['rear'], 'measured', False), (True, True, ['rear'], 'geometry', True),
 ])
-def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, tweeters, crossover_codes):
+def test_a_speaker_that_plays_its_earlier_setup_asks_for_a_save(monkeypatch, ready, changed, layers, rear_source, asks):
+    assert _open_with_review(
+        monkeypatch, {'stands': True, 'disclosures': [{'code': 'changed'}] * changed}, {'ready': ready, 'issues': []}, layers, rear_source,
+    ) == ('tune', [('earlier_setup_plays', 'starting')] * asks)
+
+
+@pytest.mark.parametrize('shape,research', [(TWO_WAY, ['woofer:frequency_limits_missing']), (THREE_WAY, [])], ids=['two_way', 'three_way'])
+def test_the_typed_values_of_a_new_driver_ask_for_the_save_before_the_research(tmp_path, monkeypatch, shape, research):
+    """The speaker plays the old crossover until the save, also below the minimum of the new driver."""
+    from tests.web.test_measurement_endpoints import _FakeApplyCam
+
+    monkeypatch.setattr(sound_active_speaker, 'trigger_reconcile', lambda **_: {'ok': True})
+    _topology, outputs = _active_setup(tmp_path, monkeypatch, shape)
+    roles = list(outputs.values())
+
+    def steps(tweeter, minimum_hz=None, hz=None):
+        values = {'mid': {'recommended_highpass_hz': 300, 'required_protection_filters': [
+            {'kind': 'lowpass', 'cutoff_hz': 5000, 'minimum_slope_db_per_octave': 24}]}, 'tweeter': {'recommended_highpass_hz': minimum_hz}}
+        sound_speaker_setup.save_details({
+            'operator_inputs': {'target_models': {output: tweeter if role == 'tweeter' else 'Old' for output, role in outputs.items()}},
+            'manual_settings': {
+                'drivers': [{'target_id': output, 'role': role, **values.get(role, {})} for output, role in outputs.items()],
+                'crossover_candidates': [
+                    {'between_roles': list(pair), 'frequency_hz': fc, 'filter_type': 'Linkwitz-Riley', 'slope_db_per_octave': 24}
+                    for pair in zip(roles, roles[1:]) if (fc := 500 if pair[1] == 'mid' else hz)]}})
+        view = sound_speaker_setup.load_setup_view()
+        return view['stage'], [issue['code'] for issue in view['issues']]
+
+    assert steps('Old', 2000, 2500) == ('apply', research)
+    assert sound_speaker_setup.apply_draft(_FakeApplyCam)['status'] == 'applied'
+    assert steps('Old', 2000, 2500) == ('tune', research)
+    for typed, lacks in [((), ['tweeter:required_highpass_missing', 'crossover_candidate_missing']),
+                         ((None, 4000), ['tweeter:required_highpass_missing']),
+                         ((3500, 2500), ['crossover_below_declared_protection_floor'])]:
+        assert steps('New', *typed) == ('tune', [*research, *lacks, 'earlier_setup_plays'])
+    assert steps('New', 3500, 4000) == ('tune', ['earlier_setup_plays', *research])
+
+
+@pytest.mark.parametrize('on_record', [True, False])
+def test_the_apply_stage_does_not_judge_a_tune_that_the_save_replaces(monkeypatch, on_record):
+    refusal = {'severity': 'blocker', 'code': 'measurement_candidate_speaker_mismatch', 'message': 'x'}
+    assert _open_with_review(monkeypatch, {'stands': False, 'exists': on_record}, {'ready': False, 'issues': [refusal]}) == (
+        'apply', [] if on_record else [(refusal['code'], 'details')])
+
+
+@pytest.mark.parametrize('lacks,blocker', [
+    ('minimum', 'tweeter:required_highpass_missing'), ('crossover', 'crossover_candidate_missing'),
+    ('margin', 'crossover_below_declared_protection_floor'),
+])
+def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, blocker):
     from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
     from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment
 
@@ -4277,11 +4378,9 @@ def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_pa
     assert [row['frequency_hz'] for row in view['draft']['researched_crossovers']] == [
         row['frequency_hz'] for row in research['crossover_candidates']]
     assert view['draft']['labels']['frequency_hz']
-    assert [issue['target_id'] for issue in view['issues'] if issue['code'] == 'tweeter:required_highpass_missing'] == tweeters
-    assert not {'crossover_preview_not_ready', 'compose_refused'} & {issue['code'] for issue in view['issues']}
-    for crossover in view['base_preview']['crossovers']:
-        assert {issue['code'] for issue in crossover['issues']
-                if issue['severity'] == 'blocker' or issue['code'] in crossover_codes} == crossover_codes
+    # What the save refuses comes before what a measurement lacks.
+    assert [(issue['code'], issue['card'], issue['severity']) for issue in view['issues']] == [
+        (blocker, 'details', 'blocker'), ('woofer:frequency_limits_missing', 'research', 'blocker')]
 
 
 def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monkeypatch):

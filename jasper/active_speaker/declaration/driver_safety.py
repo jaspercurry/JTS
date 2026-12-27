@@ -180,6 +180,9 @@ def _normalise_level_duration_limits(
         return None
     if not isinstance(value, Mapping):
         raise DriverSafetyProfileError(f"{field_name} must be an object")
+    # Stored drafts hold the last two keys; a read accepts them and drops them.
+    _reject_unknown_keys(value, field_name, {"max_effective_peak_dbfs", "max_sweep_duration_s", "max_repeat_count",
+                                             "minimum_cooldown_s"}, "; JTS reads max_effective_peak_dbfs and max_sweep_duration_s")
     peak = _finite_float(
         value.get("max_effective_peak_dbfs"),
         f"{field_name}.max_effective_peak_dbfs",
@@ -557,27 +560,14 @@ def _band_subset(inner: Sequence[float], outer: Sequence[float]) -> bool:
 def _target_issues(target: Mapping[str, Any]) -> list[str]:
     reasons: list[str] = []
     role = str(target.get("role") or "driver")
-    target_id = str(target.get("target_id") or role)
     hard = target.get("hard_excitation_band_hz")
     measurement = target.get("measurement_band_hz")
     # A full-range target declares nothing it does not want to (ADR-0485).
     if role not in FULL_RANGE_ROLES:
-        if target.get("target_values_binding") == "missing":
-            reasons.append(f"{target_id}:target_specific_values_missing")
-        if not target.get("model"):
+        if not isinstance(hard, list) or not isinstance(measurement, list):
+            reasons.append(f"{role}:frequency_limits_missing")
+        elif not target.get("model"):
             reasons.append(f"{role}:model_missing")
-        if not isinstance(hard, list):
-            reasons.append(f"{role}:hard_excitation_band_missing")
-        if not isinstance(measurement, list):
-            reasons.append(f"{role}:measurement_band_missing")
-        limits = target.get("level_duration_limits")
-        # ``max_effective_peak_dbfs`` is deliberately NOT required: most makers publish no level limit, and
-        # ``resolve_driver_excitation_ceilings`` reads its ABSENCE as the delegation the sensitivity derivation
-        # answers.
-        if not isinstance(limits, Mapping):
-            reasons.append(f"{role}:level_duration_limits_missing")
-        elif limits.get("max_sweep_duration_s") is None:
-            reasons.append(f"{role}:max_sweep_duration_s_missing")
     if isinstance(hard, list) and isinstance(measurement, list):
         if not _band_subset(measurement, hard):
             reasons.append(f"{role}:measurement_band_outside_hard_band")
@@ -621,16 +611,15 @@ def _usual_minimum(role: str, style: str) -> str:
         f"{format_protection_hz(usual_hz)} is the usual figure for this type.")
 
 
+_LOAD_RESEARCH = ('In "3. Starting configuration", press "Copy prompt" and give the prompt to your research assistant. '
+                  'Then paste its result and press "Load values".')
 _ISSUE_MESSAGES = {
-    "target_specific_values_missing": "Enter the driver values for this output.",
-    "model_missing": "Enter the driver's model.",
-    "hard_excitation_band_missing": "Set the driver's hard excitation frequency range.",
-    "measurement_band_missing": "Set the driver's measurement frequency range.",
-    "level_duration_limits_missing": "Set the driver's maximum sweep duration.",
-    "max_sweep_duration_s_missing": "Set the driver's maximum sweep duration.",
+    "frequency_limits_missing": "Frequency limits are missing, so JTS cannot measure. " + _LOAD_RESEARCH,
+    "model_missing": 'Write the "model" beside the frequency limits in "Details and custom settings", then press '
+                     '"Save custom settings".',
     "measurement_band_outside_hard_band": "Make the measurement range and the hard excitation range overlap.",
     "required_highpass_missing": f"Type the {{role}}'s {_MINIMUM_CROSSOVER_FIELD}.{{usual}}",
-    "required_lowpass_missing": "Declare the {role}'s protective low-pass frequency.",
+    "required_lowpass_missing": "The {role} has no protective low-pass frequency. " + _LOAD_RESEARCH,
     "highpass_cutoff_outside_hard_band": "Keep the high-pass frequency inside the hard excitation range.",
     "lowpass_cutoff_outside_hard_band": "Keep the low-pass frequency inside the hard excitation range.",
     "low_limit_implausible_for_style": "Check the minimum crossover frequency and driver type against the datasheet.",
@@ -676,7 +665,6 @@ def compute_driver_safety_profile(
             "speaker_group_mode": str(physical["speaker_group_mode"]),
             "role": role,
             "driver_style": style,
-            "target_values_binding": "explicit_target" if target_id in manual_by_target else "missing",
             "physical_output_index": physical.get("output_index"),
             "model": visible.get("model"),
             "manufacturer": visible.get("manufacturer"),

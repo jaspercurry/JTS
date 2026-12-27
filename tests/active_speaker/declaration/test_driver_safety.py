@@ -45,7 +45,6 @@ from jasper.active_speaker.declaration.driver_targets import active_driver_targe
 from jasper.active_speaker.declaration.layout import build_speaker_layout
 from jasper.active_speaker.tune.compile import load_tuning_declaration
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
-from jasper.active_speaker.declaration.sweep_bounds import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.output_topology_fixtures import saved_group, saved_topology
@@ -54,6 +53,7 @@ from tests.output_topology_fixtures import saved_group, saved_topology
 _RETIRED_CABINET_FIELDS = {
     "radiator_count": 2, "baffle_width_mm": 210, "lf_reconstruction_capability": "refused_geometry_incomplete",
 }
+_RETIRED_LIMIT_FIELDS = {"max_repeat_count": 3, "minimum_cooldown_s": 2}
 _RETIRED_ROW_FIELDS = {
     "do_not_test_below_hz": 1200, "unknowns": ["thermal limit not published"],
     "field_provenance": {"cabinet": {"confidence": "low", "basis": "estimated", "sources": []}},
@@ -219,20 +219,6 @@ def _prompt_result_shape(prompt: str) -> str:
     return block
 
 
-@pytest.mark.parametrize("role", [*DRIVER_SWEEP_DURATIONS_S, "full_range"])
-def test_prompt_recommends_the_roles_protocol_sweep_ceiling(role) -> None:
-    request = build_driver_research_context(
-        mono_output_topology(card_id=None), _operator_inputs(),
-    )
-    request["targets"] = [{**request["targets"][0], "role": role}]
-    prompt = build_driver_research_prompt(request)
-    ceilings = {name: float(seconds) for name, seconds in re.findall(r"(\w+) (\d+(?:\.\d+)?) s", prompt)}
-    expected = DRIVER_SWEEP_DURATIONS_S.get(role, DEFAULT_DRIVER_SWEEP_DURATION_S)
-    assert ceilings[role if role in DRIVER_SWEEP_DURATIONS_S else "roles"] == expected
-    example = json.loads(_prompt_result_shape(prompt))["drivers"][0]
-    assert example["level_duration_limits"] == {"max_sweep_duration_s": expected}
-
-
 def test_prompt_contains_drivers_and_build_notes_without_typed_limits() -> None:
     topology = mono_output_topology(card_id=None)
     manual = _manual_settings()
@@ -299,8 +285,11 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         "gain_offset_db",
         # A reply that still carries it is refused (#2902).
         "horn_coverage_deg",
+        # JTS knows its own sweep time.
+        "max_sweep_duration_s",
         *_RETIRED_ROW_FIELDS,
         *_RETIRED_CABINET_FIELDS,
+        *_RETIRED_LIMIT_FIELDS,
         # The operator declares the enclosure; a researched one is not read.
         '"cabinet"',
     ):
@@ -318,17 +307,15 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         "recommended_highpass_slope_db_per_octave",
         "hard_excitation_band_hz",
         "measurement_band_hz",
-        "level_duration_limits",
         "driver_class",
         "radiating_diameter_mm",
         "notes",
         "sources",
     ):
         assert f'"{kept}"' in result_shape
-    assert "max_sweep_duration_s" in result_shape
     # A level in the shape teaches the assistant to send it, and a level in a reply
     # reads as a declaration.
-    assert "max_effective_peak_dbfs" not in result_shape
+    assert "level_duration_limits" not in result_shape
     # The operator wired the pad's resistors, so research can never discover it.
     assert '"pad"' not in result_shape
     for candidate_key in (
@@ -437,6 +424,7 @@ def test_a_declaration_that_holds_retired_fields_is_read_as_if_it_did_not() -> N
     for driver in (*old_manual["drivers"], *old_research["drivers"]):
         driver.update(_RETIRED_ROW_FIELDS)
         driver["cabinet"].update(_RETIRED_CABINET_FIELDS)
+        driver["level_duration_limits"].update(_RETIRED_LIMIT_FIELDS)
 
     assert build_design_draft(topology, driver_research=old_research, manual_settings=old_manual,
                               operator_inputs=_operator_inputs(), created_at="2026-07-13T12:00:00Z") == draft
@@ -510,20 +498,6 @@ def test_a_missing_minimum_crossover_names_the_usual_figure_and_stores_none(styl
     assert "recommended_highpass_hz" not in saved["targets"][1]
     assert saved["targets"][1]["required_protection_filters"] == []
 
-
-def test_a_missing_duration_is_a_computed_issue() -> None:
-    topology = mono_output_topology(card_id=None)
-    missing_duration = _manual_settings()
-    missing_duration["drivers"][0]["level_duration_limits"].pop("max_sweep_duration_s")
-    partial = compute_driver_safety_profile(
-        topology,
-        manual_settings=missing_duration,
-        driver_research=None,
-    )
-    assert any(i["severity"] == "blocker" for i in partial["issues"])
-    assert any(
-        "max_sweep_duration_s_missing" in issue["code"] for issue in partial["issues"]
-    )
 
 @pytest.mark.parametrize("patch,code", [
     ({"artifact_schema_version": True}, "research_version_unsupported"),
@@ -612,12 +586,9 @@ def test_stereo_targets_preserve_their_asymmetry() -> None:
 
     manual["drivers"] = [driver for driver in manual["drivers"] if driver["target_id"].startswith("left:")]
     left_only = compute_driver_safety_profile(topology, manual_settings=manual, driver_research=None)
-    assert {target["target_id"]: target["target_values_binding"] for target in left_only["targets"]} == {
-        "left:woofer": "explicit_target", "left:tweeter": "explicit_target",
-        "right:woofer": "missing", "right:tweeter": "missing",
-    }
-    assert {"right:woofer:target_specific_values_missing", "right:tweeter:target_specific_values_missing"} <= {
-        issue["code"] for issue in left_only["issues"] if issue["severity"] == "blocker"}
+    assert [(issue["target_id"], issue["code"]) for issue in left_only["issues"] if issue["severity"] == "blocker"] == [
+        ("right:woofer", "woofer:frequency_limits_missing"), ("right:tweeter", "tweeter:frequency_limits_missing"),
+        ("right:tweeter", "tweeter:required_highpass_missing")]
 
 
 def test_stereo_research_request_uses_exact_target_models() -> None:
@@ -1112,7 +1083,6 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
                 "recommended_highpass_slope_db_per_octave"
             ],
             "measurement_band_hz": driver["measurement_band_hz"],
-            "level_duration_limits": driver["level_duration_limits"],
         },
     ]
     manual = normalise_manual_settings(
@@ -1138,9 +1108,6 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
         if item["kind"] == "highpass"
     )
     assert highpass["cutoff_hz"] == float(driver["recommended_highpass_hz"])
-    # A level limit is asked for only where a maker publishes one.
-    assert driver["level_duration_limits"].get("max_sweep_duration_s") is not None
-    assert "max_effective_peak_dbfs" not in driver["level_duration_limits"]
 
 
 def test_prompt_asks_for_one_entry_per_target() -> None:
@@ -1378,12 +1345,7 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
     from jasper.active_speaker.declaration.driver_protection import driver_protection_profile
 
     policy = driver_protection_profile("tweeter", driver_style="dome_tweeter")
-    prompt = _mono_prompt()
-
-    assert (
-        "max_effective_peak_dbfs"
-        not in _prompt_json_example(prompt)["drivers"][0]["level_duration_limits"]
-    )
+    assert "level_duration_limits" not in _prompt_json_example(_mono_prompt())["drivers"][0]
 
     # Absence delegates, through the real resolver.
     undeclared = _cx120_profile(tweeter_peak_dbfs=None)
@@ -1411,31 +1373,7 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
         assert literal == pytest.approx(declared)
 
 
-@pytest.mark.parametrize(
-    "field,mutation,expected_code",
-    [
-        # A class figure may not refuse a declaration, so no low limit and no peak is
-        # a case here. The one bound on a declared peak is digital full scale,
-        # refused at the parse. The protocol number stays mandatory.
-        (
-            "level_duration_limits",
-            {"max_effective_peak_dbfs": -20},
-            "tweeter:max_sweep_duration_s_missing",
-        ),
-        # A window that only reaches outside the hard excitation band is clamped;
-        # one that does not touch it leaves nothing to analyse.
-        (
-            "measurement_band_hz",
-            [21000, 25000],
-            "tweeter:measurement_band_outside_hard_band",
-        ),
-    ],
-)
-def test_estimate_provenance_never_buys_past_a_code_policy_clamp(
-    field: str,
-    mutation: object,
-    expected_code: str,
-) -> None:
+def test_estimate_provenance_never_buys_past_a_code_policy_clamp() -> None:
     """An estimate must still clear the code-policy bound."""
 
     topology = _topology_with_tweeter_style("dome_tweeter")
@@ -1449,7 +1387,9 @@ def test_estimate_provenance_never_buys_past_a_code_policy_clamp(
         for role in ("woofer", "tweeter")
     ]
     tweeter_raw = next(d for d in raw_drivers if d["role"] == "tweeter")
-    tweeter_raw[field] = mutation
+    # A window that only reaches outside the hard excitation band is clamped; one that does not touch it leaves
+    # nothing to analyse.
+    tweeter_raw["measurement_band_hz"] = [21000, 25000]
     manual = normalise_manual_settings(
         {"drivers": raw_drivers, "crossover_candidates": []}
     )
@@ -1461,11 +1401,11 @@ def test_estimate_provenance_never_buys_past_a_code_policy_clamp(
         driver_research=None,
     )
     codes = [issue["code"] for issue in profile["issues"]]
-    assert expected_code in codes, codes
+    assert "tweeter:measurement_band_outside_hard_band" in codes, codes
     assert any(i["severity"] == "blocker" for i in profile["issues"])
 
     # The refused value is still exactly what was entered.
-    assert next(t for t in profile["targets"] if t["role"] == "tweeter")[field] == mutation
+    assert next(t for t in profile["targets"] if t["role"] == "tweeter")["measurement_band_hz"] == [21000, 25000]
 
 
 @pytest.mark.parametrize("role,published,window", [
@@ -1514,8 +1454,11 @@ def test_declared_target_fit_budget_round_trip_and_refusal(budget, accepted):
     assert profile["targets"][0].get("fit_budget", {}) == budget
 
 
-@pytest.mark.parametrize("missing", ["level_duration_limits", "measurement_band_hz", "hard_excitation_band_hz"])
-def test_apply_requires_only_the_floor_but_measurement_requires_its_inputs(missing):
+@pytest.mark.parametrize("missing,code", [
+    ("model", "tweeter:model_missing"), ("measurement_band_hz", "tweeter:frequency_limits_missing"),
+    ("hard_excitation_band_hz", "tweeter:frequency_limits_missing"),
+])
+def test_apply_requires_only_the_floor_but_measurement_requires_its_inputs(missing, code):
     topology = mono_output_topology(card_id=None)
     manual = _manual_settings()
     manual["crossover_candidates"] = [{"between_roles": ["woofer", "tweeter"],
@@ -1539,7 +1482,7 @@ def test_apply_requires_only_the_floor_but_measurement_requires_its_inputs(missi
         driver_excitation_limits(topology, profile, tweeter["target_fingerprint"], target_id="tweeter")
     assert refused_measurement.value.code == ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
     assert refused_measurement.value.detail["target_id"] == "mono:tweeter"
-    assert refused_measurement.value.detail["code"] == "tweeter:" + missing.replace("_hz", "") + "_missing"
+    assert refused_measurement.value.detail["code"] == code
 
 
 @pytest.mark.parametrize("missing", ["highpass", "lowpass"])

@@ -359,7 +359,12 @@ def test_a_stale_draft_loads_and_a_resave_writes_none_of_its_old_keys(tmp_path: 
      "unknown_driver_fields"),
     (lambda draft: draft["manual_settings"]["drivers"][0]["cabinet"], {"radiator_diameter_mm": 132},
      "unknown_driver_fields"),
-], ids=["horn", "search-band", "fingerprint", "version", "research-cabinet", "manual-cabinet"])
+    # A level limit under another name would let a run play louder than the declared limit.
+    (lambda draft: draft["driver_research"]["drivers"][0]["level_duration_limits"], {"max_peak_dbfs": -30},
+     "unknown_driver_fields"),
+    (lambda draft: draft["manual_settings"]["drivers"][0]["level_duration_limits"], {"max_peak_dbfs": -30},
+     "unknown_driver_fields"),
+], ids=["horn", "search-band", "fingerprint", "version", "research-cabinet", "manual-cabinet", "research-level", "manual-level"])
 def test_a_stored_key_the_reader_does_not_know_refuses_on_load(tmp_path: Path, node, update, code) -> None:
     """Refused by its name, never dropped unseen."""
     path = tmp_path / "draft.json"
@@ -491,8 +496,7 @@ def test_extra_manual_keys_are_ignored(tmp_path):
     manual = {
         "typo": True,
         "drivers": [{"role": "woofer", "target_id": "mono:woofer", "model": "A", "typo": True,
-                     "cabinet": {"enclosure_kind": "sealed"},
-                     "level_duration_limits": {"max_sweep_duration_s": 4, "typo": True}}],
+                     "cabinet": {"enclosure_kind": "sealed"}}],
         "crossover_candidates": [{"between_roles": ["woofer", "tweeter"],
                                   "frequency_hz": 2500, "typo": True}],
     }

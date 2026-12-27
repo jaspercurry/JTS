@@ -28,6 +28,7 @@ from ._health_sources import SOURCE_LABELS
 from .transport_eligibility import (
     PARK_MONO_FULL_RANGE,
     PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED,
+    SAVED_DAC_NOT_ATTACHED_REMEDY,
 )
 
 
@@ -406,14 +407,14 @@ def undeclared_hardware_signal(
 
     if not detected_hardware_adoption_precondition(output_hardware)["allowed"]:
         return None
+    remedy = "finish the setup at /sound/speaker/"
     if output_topology_snapshot.revision != "missing":
         if declared_hardware_mismatch(
             output_topology_snapshot.topology, output_hardware
         ) is None:
             return None
+        remedy = SAVED_DAC_NOT_ATTACHED_REMEDY
     return path_signal(
         "undeclared_hardware",
-        f"{output_hardware.profile_label} is connected and detected, but "
-        "hasn't been set as the speaker's active output yet. Finish setup "
-        "at /sound/speaker/.",
+        f"{output_hardware.profile_label} is connected. To hear the speaker, {remedy}.",
     )

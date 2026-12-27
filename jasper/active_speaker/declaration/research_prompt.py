@@ -14,7 +14,6 @@ from jasper.active_speaker.declaration.driver_protection import (
     driver_low_limit_plausibility_band_hz, driver_protection_profile,
 )
 from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
-from jasper.active_speaker.declaration.sweep_bounds import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.active_speaker.declaration.vocabulary import (
     supported_declaration_filter_types, supported_declaration_slopes_db_per_octave,
 )
@@ -117,10 +116,6 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
     # The example's numbers are legal for THIS request's drivers.
     hp = int(_prompt_example_highpass_hz(request))
     hard_low = hp - 500
-    sweep_durations = ", ".join(f"{role} {seconds:g} s" for role, seconds in DRIVER_SWEEP_DURATIONS_S.items())
-    example_duration = min((DRIVER_SWEEP_DURATIONS_S.get(str(target.get("role")), DEFAULT_DRIVER_SWEEP_DURATION_S)
-                            for target in request.get("targets", []) if isinstance(target, Mapping)),
-                           default=DEFAULT_DRIVER_SWEEP_DURATION_S)
     # Not asked for, though accepted in a reply: ``manufacturer`` and ``recommended_lowpass_hz`` have no computational
     # consumer, and ``gain_offset_db`` is a guess, where two declared sensitivities give the trim.
     return "\n".join(
@@ -158,8 +153,7 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             'A mid therefore adds exactly one entry, in this shape: "required_protection_filters": [{"kind":"lowpass","cutoff_hz":3000,"minimum_slope_db_per_octave":24,"family_or_equivalent":"equivalent_or_steeper"}]. No other role sends this key.',
             "hard_excitation_band_hz: the published usable range when there is one, otherwise the range typical for that type, tightened at both ends. Its LOWER edge is derived from recommended_highpass_hz, so what matters here is the upper edge.",
             "measurement_band_hz is the driver's published frequency-response range — for example a compression driver rated 1.0-18.0 kHz sends [1000, 18000]. Send the published range even when it reaches outside hard_excitation_band_hz; this build clamps the analysis window into the allowed band itself.",
-            f"level_duration_limits: measurement-protocol discipline, not datasheet facts. Send max_sweep_duration_s at the role's protocol ceiling ({sweep_durations}; other roles {DEFAULT_DRIVER_SWEEP_DURATION_S:g} s) unless a datasheet says stricter.",
-            "max_effective_peak_dbfs is the one key in that object that IS a datasheet fact, so send it ONLY when the manufacturer publishes a level limit for this driver — a maximum input level, or a power rating stated as a limit you can convert. Omit the key entirely when they publish none; that is the ordinary answer and it is not a gap to record in notes. Never estimate it, and never send a protocol default in its place: this build chooses the measurement level from the driver's declared sensitivity against its low-frequency sibling's own limit, and a made-up number here would override that with a guess.",
+            "level_duration_limits is an object with one number, max_effective_peak_dbfs (0 or less). Send it ONLY when the manufacturer publishes a level limit for this driver — a maximum input level, or a power rating stated as a limit you can convert. Omit the key entirely when they publish none; that is the ordinary answer and it is not a gap to record in notes. Never estimate it, and never send a protocol default in its place: this build chooses the measurement level from the driver's declared sensitivity against its low-frequency sibling's own limit, and a made-up number here would override that with a guess.",
             "",
             *_driver_research_prompt_limits(request),
             "RESULT SHAPE",
@@ -178,7 +172,6 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             '    "recommended_highpass_slope_db_per_octave": 12,',
             f'    "hard_excitation_band_hz": [{hard_low}, 20000],',
             f'    "measurement_band_hz": [{hp - 1000}, 18000],',
-            f'    "level_duration_limits": {{"max_sweep_duration_s":{example_duration:g}}},',
             f'    "driver_class": "{"|".join(DRIVER_CLASSES)}",',
             '    "radiating_diameter_mm": 25,',
             '    "notes": "estimated keys, missing facts, source conflicts",',
@@ -191,7 +184,7 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             f"Return exactly {target_count} {entries} in drivers[] — one per target above, in the same order. Copy target_id and model verbatim.",
             "",
             "KEY GUIDE",
-            "- Every numeric key names its own unit (_hz, _ohm, _db, _mm, _s, _dbfs).",
+            "- Every numeric key names its own unit (_hz, _ohm, _db, _mm, _dbfs).",
             "- All numbers are bare JSON numbers. No units, no comments, no text after a value.",
             "- sources: at most 3 URLs you actually consulted for that driver.",
             "- notes: 60 words or fewer: the estimated keys, the missing facts and the source conflicts.",

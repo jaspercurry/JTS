@@ -317,7 +317,7 @@ def test_graph_refusal_retains_its_classifier_code():
     assert classify_program_failure(exc) == (exc.reason, ())
 
 
-@pytest.mark.parametrize("missing", ["level_duration_limits", "measurement_band_hz", "hard_excitation_band_hz", "recommended_highpass_hz"])
+@pytest.mark.parametrize("missing", ["model", "measurement_band_hz", "hard_excitation_band_hz", "recommended_highpass_hz"])
 def test_missing_measurement_inputs_refuse_before_capture(session_open, missing):
     from tests.active_speaker.declaration.test_driver_safety import _manual_settings
 
