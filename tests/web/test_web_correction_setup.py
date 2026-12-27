@@ -652,7 +652,8 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
     v2volume.set_volume_plan_for_tests(_CleanSessionVolumePlan())
     try:
         code, body = post("/crossover/recover-volume")
-        assert (code, body["reason"]) == (409, "crossover_volume_recovery_not_required")
+        # The page shows `error`; without it the person reads "HTTP 409".
+        assert (code, body["reason"], bool(body["error"])) == (409, "crossover_volume_recovery_not_required", True)
     finally:
         v2volume.set_volume_plan_for_tests(None)
     assert post("/crossover/capture-cancel") == (200, {"status": "stopping"})
