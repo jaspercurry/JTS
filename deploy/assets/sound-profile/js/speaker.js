@@ -194,8 +194,18 @@ const detailsChanged = () => !same(cardDetails(), loaded) || edited(view.geometr
 
 // An import and an apply use the stored details, so what a person typed is stored first. A page without an edit
 // posts nothing: a tune can store a measured crossover while the page is open.
-const storeEdits = async () => detailsChanged() ? postDetails() : null;
-const needsAttention = response => response?.result?.save?.status === 'needs_attention';
+const afterEdits = async work => {
+  const saved = detailsChanged() ? await postDetails() : null;
+  if (saved) adopt(saved.setup);
+  return saved?.result?.save?.status === 'needs_attention' ? saved : work();
+};
+
+function typedObject(editor) {
+  let value;
+  try { value = JSON.parse(editor.value); } catch { /* The message below. */ }
+  if (value?.constructor === Object) return value;
+  throw new Error('This is not valid JSON. Correct the text and try again.');
+}
 
 async function saveLayout(label, operation) {
   if (customSettingsWait()) return;
@@ -233,9 +243,10 @@ function layoutCard() {
           channel.physical_output_index, value => {
             channel.physical_output_index = Number(value);
             typed.set(OUTPUTS, true);
+            if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
           }, { options: layout.outputs }))))),
     h('details', { open: typed.has(LAYOUT) }, h('summary', {}, 'Custom output layout'), layoutEditor,
-      button(LAYOUT, () => saveLayout(LAYOUT, () => storeText(LAYOUT, './setup/save-layout', { output_topology: JSON.parse(layoutEditor.value) })))),
+      button(LAYOUT, () => saveLayout(LAYOUT, () => storeText(LAYOUT, './setup/save-layout', { output_topology: typedObject(layoutEditor) })))),
     button(OUTPUTS, () => saveLayout(OUTPUTS, async () => {
       if (!layout.topology.speaker_groups.length) {
         const response = await postJSON('./setup/layout', layout.choices);
@@ -393,28 +404,8 @@ function researchForm() {
   const input = Object.assign(textEditor(RESEARCH, '', 'Paste research result', 6), { placeholder: 'Paste the JSON result here' });
   return h('div', {}, h('p', {}, 'Copy the prompt into your research assistant, then paste its result below.'),
     promptCopy(() => ({ prompt: view.draft.prompt })), input,
-    button(RESEARCH, async () => {
-      if (customSettingsWait()) return;
-      const replaced = newDrivers().length > 0;
-      let saved;
-      const answer = await run(async () => {
-        saved = await storeEdits();
-        if (needsAttention(saved)) return saved;
-        if (saved && !replaced) {
-          // Without a new render: a refused import leaves the pasted text where it is.
-          const { prompt, resolved, researched_crossovers } = saved.setup.draft;
-          Object.assign(view.draft, { prompt, resolved, researched_crossovers });
-          view.geometry = saved.setup.geometry;
-          view.base_preview = saved.setup.base_preview;
-          loaded = cardDetails();
-          layoutDriverTypes(loaded.driver_styles);
-          if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
-        }
-        return storeText(RESEARCH, './setup/research', { text: input.value });
-      }, 'Starting values loaded.');
-      // The fields must not show the values of a driver that is gone.
-      if (saved && replaced && !answer) adopt(saved.setup);
-    }, true));
+    button(RESEARCH, () => customSettingsWait() || run(() => afterEdits(() =>
+      storeText(RESEARCH, './setup/research', { text: input.value })), 'Starting values loaded.'), true));
 }
 
 function cardioidLine() {
@@ -460,7 +451,7 @@ function advancedSettings() {
     customEditor, button(SETTINGS, async () => {
       if (typed.has(SETTINGS) && manualText() !== customFrom && !await jtsConfirm('The driver cards changed after you started to type here. This save removes those changes.',
         { title: `${SETTINGS}?`, confirmLabel: SETTINGS, danger: true })) return;
-      return run(() => postDetails(JSON.parse(customEditor.value)), 'Custom settings saved.');
+      return run(() => postDetails(typedObject(customEditor)), 'Custom settings saved.');
     }));
 }
 
@@ -488,10 +479,7 @@ async function applySetup(label, done, after = () => '') {
   // setup/apply rebuilds the declared base without its measured layers (#5925).
   if (now.stage === 'tune' && !await jtsConfirm(`This removes all corrections that came from your measurements.${after()}`,
     { title: `${label}?`, confirmLabel: label, danger: true })) return;
-  return run(async () => {
-    const saved = await storeEdits();
-    if (saved) adopt(saved.setup);
-    if (needsAttention(saved)) return saved;
+  return run(() => afterEdits(async () => {
     const response = await postJSON('./setup/apply', {});
     if (response.result?.status !== 'applied') {
       if (response.setup) adopt(response.setup);
@@ -500,7 +488,7 @@ async function applySetup(label, done, after = () => '') {
         'The configuration could not be applied. Check the details and try again.');
     }
     return response;
-  }, done);
+  }), done);
 }
 
 function placementForm() {

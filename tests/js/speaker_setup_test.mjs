@@ -500,11 +500,11 @@ for (const stage of ['research', 'apply', 'tune']) test(`in the ${stage} stage a
   type(ui, 'Build notes', 'a sealed box');
   control(ui, 'High-frequency driver type', 'select').on.change({target: {value: 'dome_tweeter'}});
   typeText(ui, pasted, 'the complete reply');
-  const form = editor(ui, pasted);
+  ui.button('Load values').focus();
   await ui.button('Load values').click();
   assert.equal(ui.status.textContent, 'Wrong driver target');
   assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', 'the complete reply']);
-  assert.equal(editor(ui, pasted), form, 'a refused import does not draw the page again');
+  assert.equal(focused, ui.button('Load values'));
   const customLayout = JSON.parse(editor(ui, 'Custom output layout').value);
   await ui.button('Copy prompt').click();
   assert.deepEqual(ui.copies, ['Research with a sealed box']);
@@ -675,6 +675,21 @@ test('a save of one card keeps or asks about the text that a person typed in ano
   assert.notEqual(editor(ui, topology).value, '{"speaker_groups": []}');
 });
 
+test('a custom box with text that is no JSON object posts nothing, keeps the text and gives one answer', async () => {
+  const answers = new Set();
+  for (const [box, save] of [['Custom output layout', 'Save custom layout'], ['Custom driver and crossover settings', 'Save custom settings']]) {
+    for (const words of ['{x', '5', 'null']) {
+      const ui = setup(state('apply'));
+      await flush();
+      typeText(ui, box, words);
+      await ui.button(save).click();
+      assert.deepEqual([ui.requests, editor(ui, box).value], [[], words]);
+      answers.add(ui.status.textContent);
+    }
+  }
+  assert.equal(answers.size, 1);
+});
+
 test('failed apply never reports an active setup', async () => {
   const failed = setup(state('apply'), async () => ({result: {status: 'blocked'}, setup: state('apply')}));
   await flush();
@@ -727,6 +742,7 @@ test('an output that a person chose stays through a save of another card until â
   const choose = (label, value) => control(ui, label, 'select').on.change({target: {value}});
   const shown = () => nodes(control(ui, 'tweeter output', 'select')).find(n => n.selected).value;
   choose('tweeter output', '0');
+  assert.equal(JSON.parse(editor(ui, 'Custom output layout').value).speaker_groups[0].channels[0].physical_output_index, 0);
   choose('High-frequency driver type', 'dome_tweeter');
   await ui.button('Save details').click();
   await ui.button('Save to speaker').click();
