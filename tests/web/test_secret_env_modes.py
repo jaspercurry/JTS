@@ -26,7 +26,7 @@ def test_secret_env_mode_is_group_readable_0640():
 def test_write_env_file_secret_mode_is_group_readable(tmp_path):
     """Behavioural: a file written with SECRET_ENV_MODE is group-readable."""
     p = tmp_path / "secret.env"
-    write_env_file(str(p), {"K": "v"}, mode=_common.SECRET_ENV_MODE)
+    write_env_file(str(p), {"K": "v"}, mode=_common.SECRET_ENV_MODE, owner="a test")
     mode = stat.S_IMODE(os.stat(p).st_mode)
     assert mode == 0o640, f"expected 0640, got {oct(mode)}"
     assert mode & stat.S_IRGRP, "group must be able to read the secret env file"

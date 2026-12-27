@@ -436,6 +436,7 @@ def test_post_save_blank_routes_key_preserves_existing_secret(tmp_path, monkeypa
         str(tmp_path / "google_routes.env"),
         {"GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Keep_Key"},
         mode=transit_setup.SECRET_ENV_MODE,
+        owner="a test",
     )
     token = "z" * 64
     body = urllib.parse.urlencode({
@@ -457,6 +458,7 @@ def test_post_clear_removes_routes_secret_file(tmp_path, monkeypatch):
         str(tmp_path / "google_routes.env"),
         {"GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Clear_Key"},
         mode=transit_setup.SECRET_ENV_MODE,
+        owner="a test",
     )
     token = "z" * 64
     body = ("csrf_token=" + token).encode()
@@ -475,11 +477,12 @@ def test_a_refused_save_shows_the_form_as_posted_but_no_key(
     )
     monkeypatch.setattr(nyc_bus.PROVIDER, "find_stops_near", lambda *_a, **_k: [NEAR_BUS_STOP])
     monkeypatch.setattr(nyc_bus.PROVIDER, "enumerate_live_routes", lambda *_a, **_k: ())
-    atomic_io.write_env_file(str(tmp_path / "weather.env"), NYC_STATE, mode=0o640)
-    atomic_io.write_env_file(str(tmp_path / "transit.env"), SAVED_STOPS, mode=0o640)
+    atomic_io.write_env_file(str(tmp_path / "weather.env"), NYC_STATE, mode=0o640, owner="a test")
+    atomic_io.write_env_file(str(tmp_path / "transit.env"), SAVED_STOPS, mode=0o640, owner="a test")
     atomic_io.write_env_file(
         str(tmp_path / "google_routes.env"),
         {"GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Kept_Key"}, mode=0o640,
+        owner="a test",
     )
 
     def page(method, path, body=b""):
@@ -525,8 +528,8 @@ def test_a_refused_save_calls_only_saved_stops_configured(
     monkeypatch.setattr(
         nyc_bus.PROVIDER, "validate_credentials", lambda _creds: {"KEY": "rejected"},
     )
-    atomic_io.write_env_file(str(tmp_path / "weather.env"), NYC_STATE, mode=0o640)
-    atomic_io.write_env_file(str(tmp_path / "transit.env"), saved, mode=0o640)
+    atomic_io.write_env_file(str(tmp_path / "weather.env"), NYC_STATE, mode=0o640, owner="a test")
+    atomic_io.write_env_file(str(tmp_path / "transit.env"), saved, mode=0o640, owner="a test")
     form = {
         "csrf_token": TOKEN, "nyc_bus_key": "typed-bus-key",
         "nyc_bus_stops_manual": "", "citibike_card": "1", **picks,
@@ -560,6 +563,7 @@ def test_a_routes_key_clear_whose_delete_fails_reports_a_failure(
     atomic_io.write_env_file(
         str(secret), {"GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Kept_Key"},
         mode=transit_setup.SECRET_ENV_MODE,
+        owner="a test",
     )
 
     real_unlink = os.unlink

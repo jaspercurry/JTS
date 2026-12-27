@@ -200,10 +200,10 @@ def _write(writer, path):
         "text": lambda: atomic_write_text(path, "JASPER_X=1\n", mode=0o640),
         "json": lambda: atomic_write_json(path, {"JASPER_X": "1"}, mode=0o640),
         "update": lambda: locked_update_env_file(
-            path, {"JASPER_X": "1"}, mode=0o640
+            path, {"JASPER_X": "1"}, mode=0o640, owner="a test"
         ),
         "transform": lambda: locked_transform_env_file(
-            path, lambda cur: {**cur, "JASPER_X": "1"}, mode=0o640
+            path, lambda cur: {**cur, "JASPER_X": "1"}, mode=0o640, owner="a test"
         ),
     }[writer]()
 
@@ -237,7 +237,7 @@ def test_env_writers_preserve_target_owner_when_permitted(
     _write(writer, path)
 
     assert chowns == [(path.stat().st_ino, *owner)]
-    assert path.read_text() == "KEEP=yes\nJASPER_X=1\n"
+    assert read_env_file(path) == {"KEEP": "yes", "JASPER_X": "1"}
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
 
 
@@ -531,11 +531,12 @@ def test_locked_env_writer_refuses_symlinked_data_without_disclosing_target(
 
     with pytest.raises(OSError):
         if operation == "update":
-            locked_update_env_file(path, {"SAFE": "enabled"})
+            locked_update_env_file(path, {"SAFE": "enabled"}, owner="a test")
         else:
             locked_transform_env_file(
                 path,
                 lambda state: {**state, "SAFE": "enabled"},
+                owner="a test",
             )
 
     assert path.is_symlink()
@@ -548,7 +549,7 @@ def test_locked_env_writer_rejects_fifo_without_blocking(tmp_path):
     os.mkfifo(path)
 
     with pytest.raises(OSError) as raised:
-        locked_update_env_file(path, {"SAFE": "disabled"})
+        locked_update_env_file(path, {"SAFE": "disabled"}, owner="a test")
     assert raised.value.errno == errno.EINVAL
 
 
@@ -558,7 +559,7 @@ def test_locked_env_writer_byte_cap_rejects_without_replacing_file(tmp_path):
     path.write_bytes(original)
 
     with pytest.raises(OSError) as raised:
-        locked_update_env_file(path, {"SAFE": "disabled"}, max_bytes=32)
+        locked_update_env_file(path, {"SAFE": "disabled"}, max_bytes=32, owner="a test")
     assert raised.value.errno == errno.EFBIG
 
     assert path.read_bytes() == original
@@ -761,7 +762,7 @@ def test_locked_transform_replaces_and_can_drop_keys(tmp_path):
     def transform(cur):
         return {"A": cur["A"], "C": "changed", "D": "new"}
 
-    result = locked_transform_env_file(path, transform)
+    result = locked_transform_env_file(path, transform, owner="a test")
     assert result == {"A": "1", "C": "changed", "D": "new"}
     text = path.read_text(encoding="utf-8")
     assert "B=" not in text
@@ -771,7 +772,7 @@ def test_locked_transform_replaces_and_can_drop_keys(tmp_path):
 def test_locked_transform_none_deletes_file(tmp_path):
     path = tmp_path / "weather.env"
     path.write_text("A=1\n", encoding="utf-8")
-    assert locked_transform_env_file(path, lambda cur: None) is None
+    assert locked_transform_env_file(path, lambda cur: None, owner="a test") is None
     assert not path.exists()
 
 
@@ -783,9 +784,9 @@ def test_locked_transform_absent_file_is_empty_dict(tmp_path):
         seen["cur"] = dict(cur)
         return {"X": "1"}
 
-    locked_transform_env_file(path, transform)
+    locked_transform_env_file(path, transform, owner="a test")
     assert seen["cur"] == {}
-    assert path.read_text(encoding="utf-8") == "X=1\n"
+    assert read_env_file(path) == {"X": "1"}
 
 
 def test_locked_transform_serializes_concurrent_read_modify_writes(tmp_path):
@@ -800,7 +801,7 @@ def test_locked_transform_serializes_concurrent_read_modify_writes(tmp_path):
             time.sleep(0.005)
             result[f"K{i}"] = str(i)
             return result
-        locked_transform_env_file(path, transform)
+        locked_transform_env_file(path, transform, owner="a test")
 
     threads = [threading.Thread(target=add_key, args=(i,)) for i in range(n)]
     for t in threads:
@@ -845,9 +846,9 @@ def test_locked_upsert_preserves_the_targets_owner_and_surrounding_text(
 
 
 @pytest.mark.parametrize("write", [
-    pytest.param(lambda p: locked_update_env_file(p, {"NEW": "1"}), id="update"),
+    pytest.param(lambda p: locked_update_env_file(p, {"NEW": "1"}, owner="a test"), id="update"),
     pytest.param(
-        lambda p: locked_transform_env_file(p, lambda cur: {**cur, "NEW": "1"}),
+        lambda p: locked_transform_env_file(p, lambda cur: {**cur, "NEW": "1"}, owner="a test"),
         id="transform",
     ),
     pytest.param(lambda p: locked_upsert_env_file(p, lambda _cur: [("NEW", "1")]), id="upsert"),
@@ -894,9 +895,9 @@ def test_locked_upsert_publishes_an_emptied_file_unless_asked_to_delete_it(tmp_p
 )
 def test_both_env_readers_resolve_one_written_file_identically(tmp_path, value):
     path = tmp_path / "shared.env"
-    path.write_text(format_env_text({"K": value}), encoding="utf-8")
+    path.write_text(format_env_text({"K": value}, owner="a test"), encoding="utf-8")
 
-    via_atomic_io = locked_transform_env_file(path, dict)
+    via_atomic_io = locked_transform_env_file(path, dict, owner="a test")
     via_env_file = read_env_file(path)
 
     assert via_atomic_io == via_env_file
@@ -905,7 +906,7 @@ def test_both_env_readers_resolve_one_written_file_identically(tmp_path, value):
 def test_write_env_file_round_trips_at_the_default_secret_mode(tmp_path):
     # These files hold API keys.
     path = tmp_path / "v.env"
-    write_env_file(str(path), {"A_KEY": "abc", "PROVIDER": "acme"})
+    write_env_file(str(path), {"A_KEY": "abc", "PROVIDER": "acme"}, owner="a test")
     assert os.stat(path).st_mode & 0o777 == 0o600
     assert env_file.read_env_file(str(path)) == {"A_KEY": "abc", "PROVIDER": "acme"}
 
@@ -925,7 +926,7 @@ def test_write_env_file_owner_header_is_a_comment_line_readers_skip(tmp_path):
 def test_write_env_file_rejects_a_newline_value_leaving_the_file_intact(tmp_path):
     # systemd's parser has no escape, so a newline would add a second assignment.
     path = tmp_path / "v.env"
-    write_env_file(str(path), {"OK": "first"})
+    write_env_file(str(path), {"OK": "first"}, owner="a test")
     with pytest.raises(ValueError):
-        write_env_file(str(path), {"OK": "second", "BAD": "no\nline"})
+        write_env_file(str(path), {"OK": "second", "BAD": "no\nline"}, owner="a test")
     assert env_file.read_env_file(str(path)) == {"OK": "first"}

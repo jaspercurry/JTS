@@ -122,7 +122,7 @@ def test_read_env_file_resolves_quotes_and_skips_malformed_lines(tmp_path):
 
 def test_delete_env_file_is_idempotent(tmp_path):
     path = tmp_path / "gone.env"
-    atomic_io.write_env_file(str(path), {"A": "1"})
+    atomic_io.write_env_file(str(path), {"A": "1"}, owner="a test")
     env_file.delete_env_file(str(path))
     assert not path.exists()
     env_file.delete_env_file(str(path))
@@ -132,7 +132,7 @@ def test_delete_env_file_is_idempotent(tmp_path):
 
 def test_delete_env_file_raises_when_the_file_stays(tmp_path, monkeypatch, caplog):
     path = tmp_path / "kept.env"
-    atomic_io.write_env_file(str(path), {"A": "1"})
+    atomic_io.write_env_file(str(path), {"A": "1"}, owner="a test")
     monkeypatch.setattr(env_file.os, "unlink", _raise_permission_error)
     with pytest.raises(PermissionError):
         env_file.delete_env_file(str(path))

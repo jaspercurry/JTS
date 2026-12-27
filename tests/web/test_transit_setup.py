@@ -408,7 +408,7 @@ def test_handler_post_clear_wipes_owned_keys(wizard_server):
     atomic_io.write_env_file(state_path, {
         "JASPER_SUBWAY_STATION_ID": "B12",
         "FOREIGN": "kept",
-    }, mode=transit_setup.TRANSIT_FILE_MODE)
+    }, mode=transit_setup.TRANSIT_FILE_MODE, owner="a test")
     r = _post(f"{base_url}/clear", {})
     assert r.status in (200, 303)
     assert len(restarts) == 1
@@ -422,11 +422,12 @@ def test_handler_clear_relocks_bus_card_on_next_render(wizard_server, tmp_path):
     base_url, state_path, _restarts = wizard_server
     atomic_io.write_env_file(
         str(tmp_path / "weather.env"), _MIDTOWN_WEATHER_ENV, mode=0o640,
+        owner="a test",
     )
     atomic_io.write_env_file(state_path, {
         "JASPER_MTA_BUSTIME_KEY": "configured-key",
         "JASPER_BUS_STOPS": "MTA_100001|7 Av/42 St eastbound",
-    }, mode=transit_setup.TRANSIT_FILE_MODE)
+    }, mode=transit_setup.TRANSIT_FILE_MODE, owner="a test")
 
     with urllib.request.urlopen(f"{base_url}/") as r:
         body_before = r.read().decode()
@@ -463,7 +464,7 @@ def test_handler_unknown_route_returns_404(wizard_server):
 def test_transit_env_file_mode_is_0640(tmp_path: Path):
     """The BusTime key: 0640, as ``SECRET_ENV_MODE``, not the wake file's 0644."""
     p = tmp_path / "transit.env"
-    atomic_io.write_env_file(str(p), {"K": "v"}, mode=transit_setup.TRANSIT_FILE_MODE)
+    atomic_io.write_env_file(str(p), {"K": "v"}, mode=transit_setup.TRANSIT_FILE_MODE, owner="a test")
     assert os.stat(p).st_mode & 0o777 == 0o640
 
 
