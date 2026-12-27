@@ -90,7 +90,7 @@ def test_a_call_that_leaves_out_its_round_is_led_to_the_same_call_on_the_current
     _speaker(tmp_path, monkeypatch, topology())
     document = tmp_path / "tune.json"
     fit = ["fit", stage, "--out", str(document)]
-    assert [shlex.split(one["call"])[2:] for one in _refused(fit, capsys)["next"]] == [["plan", "--program", program]]
+    assert [shlex.split(one["call"])[2:] for one in _refused(fit, capsys)["next"]] == [["plan", "--program", first_plan(program).preset]]
     first_round(tmp_path)
     walk = _Walk(capsys, document)
     for words in (fit, ["check", str(document)], ["save", str(document)]):
@@ -98,6 +98,15 @@ def test_a_call_that_leaves_out_its_round_is_led_to_the_same_call_on_the_current
         assert refused["code"] == "round_required" and "person" not in refused["next"][0]
         walk.call(shlex.split(refused["next"][0]["call"])[2:])
     assert walk.verbs == ["fit", "check", "save"]
+
+
+@pytest.mark.parametrize(("stage", "first"), [
+    ("bass", ["plan", "--program", first_plan("bass").preset]),
+    *((stage, ["schema"]) for stage in ("driver", "alignment", "topology")),
+])
+def test_a_normal_speaker_is_led_to_a_run_that_it_can_make(stage, first, tmp_path, monkeypatch, capsys):
+    _speaker(tmp_path, monkeypatch, _full_range_stereo())
+    assert shlex.split(_refused(["fit", stage], capsys)["next"][0]["call"])[2:] == first
 
 
 def _first_speaker_round(tmp_path: Path, *, trial: bool = False) -> None:

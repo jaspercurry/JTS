@@ -441,12 +441,12 @@ function tuningCard() {
 function render() {
   root.replaceChildren(...[
     h('p', {}, view.kind === 'normal' ? 'This is a normal speaker. JTS needs no driver data for it. Tuning is optional.' :
-      view.stage === 'tune' ? 'Speaker setup is active. Tuning is optional.' : 'Set up the speaker, load starting values, then save.'),
+      view.stage === 'tune' ? `Speaker setup is active. ${view.programs.length ? 'Tuning is optional.' : 'The speaker plays on its declared crossover. Tuning is not built yet.'}` : 'Set up the speaker, load starting values, then save.'),
     view.stage === 'tune' && view.cardioid && h('p', {}, cardioidLine()),
     layoutCard(),
     view.draft.targets.length > 0 && detailsCard(),
     view.draft.targets.length > 0 && startingCard(),
-    view.stage === 'tune' && tuningCard(),
+    view.stage === 'tune' && view.programs.length > 0 && tuningCard(),
     h('details', {}, h('summary', {}, 'Reset setup'), h('p.form-hint', {}, 'Clear the speaker layout and tune. Audio will stop.'),
       button('Reset speaker setup', async () => {
         if (await jtsConfirm('This clears the layout and tune and stops audio.', { title: 'Reset speaker setup?', confirmLabel: 'Reset setup', danger: true })) {

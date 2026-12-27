@@ -22,7 +22,7 @@ from jasper.active_speaker.declaration.driver_safety import (
 from jasper.active_speaker.declaration.research_prompt import build_driver_research_prompt
 from jasper.active_speaker.declaration.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.declaration.level_trim import declared_driver_gains
-from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, program_entries, programs_for_topology
+from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, plays_untuned, program_entries, programs_for_topology
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.speaker_layout import physical_target_id
@@ -227,6 +227,7 @@ def load_setup_view() -> SpeakerSetupView:
     layers = applied_layers(profile)
     if topology.speaker_groups and PURPOSE_SPEAKER not in programs_for_topology(topology):
         return _normal_setup_view(topology, layers)
+    untuned = plays_untuned(topology)
     draft = declaration_draft.load_design_draft(computed=False)
     refused: list[dict[str, Any]] = []
     try:
@@ -275,7 +276,7 @@ def load_setup_view() -> SpeakerSetupView:
     crossovers = [crossover for group in preview.get("groups", []) for crossover in group["crossovers"]]
     issues = refused or [
         *(coordinator["review"]["issues"] if stage == "apply" else ()),
-        *(_run_refusals(topology) if stage in ("apply", "tune") else ())]
+        *(_run_refusals(topology) if stage in ("apply", "tune") and not untuned else ())]
     if any(crossover["status"] == "blocked" for crossover in crossovers):
         # The page shows the crossover's own issue, which says what is missing.
         issues = [entry for entry in issues if entry["code"] != "crossover_preview_not_ready"]
@@ -291,7 +292,7 @@ def load_setup_view() -> SpeakerSetupView:
                          "trims": [{"role": role, "gain_db": gain, "source": "Custom" if provenance.get(role) == "operator_pinned" else "Estimated"}
                                    for role, gain in gains.items()]},
         "applied": {**applied, "layers": layers},
-        "programs": _programs(topology, layers, coordinator.get("next_action", {}).get("program")),
+        "programs": [] if untuned else _programs(topology, layers, coordinator.get("next_action", {}).get("program")),
         "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
         # The save and the measurement door name one fact in the same words: a person reads it once.
         "issues": _layout_issues() if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),

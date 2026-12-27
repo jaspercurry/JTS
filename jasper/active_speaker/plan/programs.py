@@ -170,6 +170,12 @@ GRAPH_LAYERS = tuple(row.candidate_fields[0].name for row in PROGRAM_DOCUMENT_OR
 CANDIDATE_LAYERS = tuple(row.candidate_fields[0].name for row in PROGRAM_DOCUMENT_ORDER)
 
 
+def plays_untuned(topology: OutputTopology) -> bool:
+    """A three-way speaker plays on its declared crossover, and no program can tune it."""
+    # Remove once the measurement programs support three driver roles (#5396).
+    return any(group.mode == "active_3_way" for group in topology.speaker_groups)
+
+
 def program_entries(topology: OutputTopology) -> tuple[dict[str, Any], ...]:
     return tuple(entry for entry in PROGRAM_ENTRIES if entry["id"] in programs_for_topology(topology))
 

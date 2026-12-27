@@ -279,6 +279,7 @@ for (const [stage, issue] of [
 for (const [stage, programs, offered] of [
   ['tune', ['speaker', 'room'], true],
   ['tune', ['bass', 'room'], false],
+  ['tune', [], false],
   ['apply', ['speaker', 'room'], false],
 ]) test(`the ${stage} stage with ${programs.join(' and ')} ${offered ? 'offers' : 'omits'} the measurement page as an active primary button`, async () => {
   const initial = state(stage);
@@ -286,7 +287,8 @@ for (const [stage, programs, offered] of [
   const ui = setup(initial);
   await flush();
   assert.deepEqual(nodes(ui.root).filter(n => n.className === 'speaker-program' && visible(n).includes('Next')).map(n => text(n.children[0])),
-    stage === 'tune' ? ['room Next'] : []);
+    stage === 'tune' && programs.length ? ['room Next'] : []);
+  assert.equal(visible(ui.root).includes('Tune with an AI assistant'), stage === 'tune' && programs.length > 0);
   const control = ui.button('Take measurements');
   assert.equal(control !== undefined, offered);
   if (!offered) return;

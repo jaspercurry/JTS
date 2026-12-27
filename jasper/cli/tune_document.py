@@ -21,7 +21,7 @@ from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass.fit import bass_enclosures
 from jasper.active_speaker.tune.bank import BankedCandidate, CandidateBankRefusal, publish_authored_candidate
 from jasper.active_speaker.tune.base import named_base, program_charge_db
-from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, programs_for_topology
+from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, first_plan, programs_for_topology
 from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.crossover.blend_prescription import read_prescription_bytes
 from jasper.active_speaker.crossover.corner_rank import rank_corners
@@ -124,10 +124,13 @@ def _resolving(args: argparse.Namespace, reason: str) -> NextCall:
 def _round_required(args: argparse.Namespace, program: str) -> int:
     """The refusal of a call that reads a ``program`` round and names none: the same call on the current one, else the
     run that takes one."""
+    if program not in programs_for_topology(load_output_topology()):
+        return failed(EXIT_REFUSED, "prescription_section_unavailable", f"this speaker offers no {program} program",
+                      next_call=((TUNE, "schema"), "the sections offered here"))
     round_id = current_round(program)
     return failed(EXIT_REFUSED, "round_required", f"this call reads a {program} round; name one", code="round_required",
                   next_call=((TUNE, *args.words, "--round", round_id), f"the same call on the current {program} round")
-                  if round_id else ((TUNE, "plan", "--program", program), f"no {program} round is current: plans one"))
+                  if round_id else ((TUNE, "plan", "--program", first_plan(program).preset), f"no {program} round is current: plans one"))
 
 
 def _spelled(call: NextCall) -> dict[str, str]:

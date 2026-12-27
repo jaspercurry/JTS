@@ -3839,6 +3839,12 @@ def test_setup_clears_refused_research_and_an_unplaced_row_without_losing_a_valu
         'left:woofer': -2, 'right:woofer': -2}
 
 
+def test_setup_offers_no_tuning_program_to_a_three_way_speaker(tmp_path, monkeypatch):
+    setup, *_ = _stored_setup(tmp_path, monkeypatch, stereo=False)
+    monkeypatch.setattr(setup, 'load_output_topology', lambda: mono_output_topology(mode='active_3_way'))
+    assert setup.load_setup_view()['programs'] == []
+
+
 def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_speakers_drivers(tmp_path, monkeypatch):
     setup, active, _inputs, _research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
     _store(path, rows=[{'role': 'woofer', 'target_id': 'mono:woofer', 'gain_offset_db': -2}])

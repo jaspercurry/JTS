@@ -847,7 +847,7 @@ def test_the_room_row_names_the_bass_stage_designed_on_its_round(tmp_path, bass_
     """A trial is compared before anything is designed on it."""
     speaker = object.__new__(rounds_status._Speaker)
     row = {"set_id": "s", "stale": False, "banked_at": 0, "round_dir": str(tmp_path / "r3")}
-    speaker.programs, speaker.three_way = ("speaker", "bass", "room"), False
+    speaker.programs, speaker.untuned = ("speaker", "bass", "room"), False
     speaker.rounds = {"room": {**row, "round_id": "r3"}, **({"bass": {**row, "round_id": bass_round}} if bass_round else {})}
     speaker.layers = {"speaker": True, "bass": bass_applied}
     speaker.action, speaker.base = {"program": "room", "reason_code": "layer_not_applied"}, {}
