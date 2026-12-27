@@ -411,6 +411,22 @@ def test_status_names_the_last_saved_tune_or_the_trial_banked_after_it(tmp_path,
                      *([["view", "candidates", "--round", "trial"]] if trial else [])]
 
 
+@pytest.mark.parametrize("layers,after_apply_s,named", [((), 10, 1), (("speaker",), 10, 1), (("speaker",), -10, 0)],
+                         ids=["waits-with-no-base", "decided-layer", "older-than-the-apply"])
+def test_status_names_a_trial_once_until_an_apply(tmp_path, monkeypatch, layers, after_apply_s, named):
+    profile = _applied_anchor(layers=layers)
+    _write_profile(tmp_path, monkeypatch, profile)
+    directory = tmp_path / "campaigns" / "trial"
+    _bank_packet(directory, applied_identity(profile), "speaker/mark",
+                 sets=[{"candidate_id": name, "takes": [{"selected": True}]} for name in ("a", "b")])
+    banked_at = parse_utc_iso(profile["applied_at"]) + after_apply_s
+    os.utime(directory, (banked_at, banked_at))
+
+    calls = [_local(one["call"]) for one in rounds_status.speaker_status()["next"]]
+
+    assert calls.count(["view", "candidates", "--round", "trial"]) == named
+
+
 @pytest.mark.parametrize("hostname", ["jts.local", "jts3.local", "kitchen.local"])
 def test_every_printed_url_follows_the_configured_hostname(monkeypatch, hostname):
     """A hard-coded name sends its reader to another box."""

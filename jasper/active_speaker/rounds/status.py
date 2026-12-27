@@ -392,7 +392,7 @@ class _Speaker:
         # A waiting round is the work at hand and is never cut; setup calls are for the next run.
         saved, trial = self._undecided()
         return [*calls, *([*tail, *setup] if unsaved else [*setup, *saved, *tail]),
-                *(one for one in trial if one not in calls)][:MAX_NEXT]
+                *(one for one in trial if one["call"] not in {call["call"] for call in calls})][:MAX_NEXT]
 
 
 def speaker_status(*, detail: bool = False) -> dict[str, Any]:
