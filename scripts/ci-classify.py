@@ -160,7 +160,7 @@ GUARDED_PATHS = (
             "uv.lock",
         ),
         (
-            "tests/repo/test_check_rust_script.py",
+            "tests/repo/test_build_and_ci_contracts.py",
             "tests/repo/test_dependency_groups.py",
             "tests/repo/test_test_lane_tool_resolution.py",
         ),
