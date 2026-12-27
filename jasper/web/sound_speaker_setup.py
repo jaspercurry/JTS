@@ -222,8 +222,9 @@ def _unreadable_layout() -> list[dict[str, Any]]:
 
 
 def _plays_earlier_setup(coordinator: Mapping[str, Any], layers: Mapping[str, bool], cardioid: Mapping[str, Any] | None) -> bool:
-    """Whether a save would bring the values of the page: the applied tune does not fit them, or they changed and no
-    measured layer is applied. A save removes the measured layers, so a small change never asks for one."""
+    """Whether the page asks for a save: the applied tune does not fit the declaration, or the sensitivity or the
+    protection of a driver changed and no measured layer is applied. A changed crossover, trim or pad alone changes
+    neither signal. A save removes the measured layers, so a small change never asks for one."""
     computed = {"rear"} if cardioid and cardioid["applied"]["source"] == "geometry" else set()
     return not coordinator["review"]["ready"] or bool(
         coordinator["applied_profile"]["disclosures"] and not any(on for name, on in layers.items() if name not in computed))
