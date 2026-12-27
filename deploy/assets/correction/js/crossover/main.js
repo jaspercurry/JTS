@@ -143,7 +143,7 @@ function renderKind(env) {
 
 function renderSteps(steps) {
   const rows = (Array.isArray(steps) ? steps : []).map((step) =>
-    h(`li.wizard-step.${step.status || 'pending'}`, null,
+    h(`li.wizard-step.${step.status || 'pending'}`, {'aria-current': step.status === 'active' ? 'step' : null},
       h('span.wizard-step__dot', {'aria-hidden': 'true'}),
       h('span.wizard-step__label', null, step.label || step.id || 'Step')));
   els.steps.replaceChildren(...rows);
@@ -471,6 +471,7 @@ async function runAction(action, button) {
     }
   } finally {
     busy = false;
+    lastActionRowKey = null;
     // render() ran inside the refresh above while `busy` was still true, so the
     // controls it built carry a baked-in `disabled` that nothing else clears
     // before the next poll. Rebuild them from the latest envelope, unless it

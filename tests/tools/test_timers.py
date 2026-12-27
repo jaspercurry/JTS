@@ -19,7 +19,8 @@ from jasper.tools.timers import (
     announcement_text,
     human_duration,
 )
-from jasper.tools.timer import _cancel_confirm, _set_confirm, _update_confirm
+from jasper.tools.timer import _cancel_confirm, _set_confirm, _update_confirm, make_timer_tools
+from tests._async_wait import settle
 
 
 @pytest.mark.parametrize(
@@ -203,6 +204,7 @@ async def test_a_disk_that_refuses_writes_stops_no_timer(db_path):
         store._conn.execute("PRAGMA query_only = ON")
         sched = TimerScheduler(store=store)
         await sched.start()
+        await settle(5)
         added = sched.add(60)
         assert sched.list_active() == [added]
         assert sched.cancel(added.id)[0]
@@ -401,27 +403,69 @@ async def test_scheduler_fires_callback_with_timer_record(store, db_path):
     await sched.stop()
 
 
-async def test_scheduler_start_drops_expired_timers(store, db_path):
-    """The daemon was down at the fire time."""
-    fired: list[Timer] = []
+@pytest.mark.parametrize(("late_sec", "rings"), [(60, True), (600, False)])
+async def test_scheduler_start_rings_only_a_timer_that_is_a_little_late(
+    store, late_sec, rings,
+):
+    """The daemon was down at the fire time. A pre-render is paid, so a
+    dropped timer gets none."""
+    calls: list[str] = []
 
     async def on_fire(t: Timer) -> None:
-        fired.append(t)
+        calls.append("fire")
+
+    async def pre_render(t: Timer) -> None:
+        calls.append("pre_render")
 
     store.add(Timer(
-        id="expired1", label="stale", fire_at=time.time() - 100,
-        total_seconds=60, created_at=time.time() - 200,
+        id="late1", label="stale", fire_at=time.time() - late_sec,
+        total_seconds=60, created_at=time.time() - 1000,
     ))
 
-    sched = TimerScheduler(on_fire=on_fire, store=store)
+    sched = TimerScheduler(on_fire=on_fire, pre_render=pre_render, store=store)
     await sched.start()
-    # Time for a wrongly scheduled task to run.
     await asyncio.sleep(0.1)
-    assert fired == []
+    assert calls == (["fire"] if rings else [])
     assert sched.list_active() == []
-    s2 = TimerStore(db_path)
-    assert s2.all() == []
-    s2.close()
+    assert store.all() == []
+    await sched.stop()
+
+
+@pytest.mark.parametrize("end", ["stop", "cancel"])
+async def test_a_due_timer_that_waits_to_be_announced_is_still_the_persons(store, end):
+    """It is listed as due and can be cancelled. A stop ends the wait, and the
+    next start announces the timer."""
+    waiting = asyncio.Event()
+
+    async def wait_for_the_speaker(_t: Timer) -> None:
+        waiting.set()
+        await asyncio.Event().wait()
+
+    sched = TimerScheduler(on_fire=wait_for_the_speaker, store=store)
+    added = sched.add(1, label="pasta")
+    task = sched._tasks[added.id]
+    await asyncio.wait_for(waiting.wait(), timeout=2.5)
+    [listed] = (await {f.__name__: f for f in make_timer_tools(sched)}["list_timers"]())["timers"]
+    assert (listed["label"], listed["due"]) == ("pasta", True)
+
+    if end == "cancel":
+        assert sched.cancel("pasta")[0]
+    else:
+        await sched.stop()
+    await asyncio.wait([task], timeout=1.0)
+    assert task.cancelled()
+
+    rang: list[str] = []
+
+    async def on_fire(t: Timer) -> None:
+        rang.append(t.id)
+
+    restarted = TimerScheduler(on_fire=on_fire, store=store)
+    await restarted.start()
+    await asyncio.sleep(0.05)
+    assert rang == ([] if end == "cancel" else [added.id])
+    assert store.all() == []
+    await restarted.stop()
     await sched.stop()
 
 
@@ -439,10 +483,18 @@ async def test_scheduler_start_restores_future_timers(store):
     await sched.stop()
 
 
-@pytest.mark.parametrize("restored", [True, False])
-async def test_a_clock_put_right_after_boot_moves_no_timer(store, monkeypatch, restored):
+@pytest.mark.parametrize(("restored", "due_at", "rings_at"), [
+    pytest.param(True, 1800, [1800], id="restored"),
+    pytest.param(True, 0, [60], id="restored-a-little-late"),
+    pytest.param(True, -300, [], id="restored-long-past"),
+    pytest.param(False, 1800, [1800], id="new"),
+])
+async def test_a_clock_put_right_after_boot_moves_no_timer(
+    store, monkeypatch, restored, due_at, rings_at,
+):
     """The clock starts 600 s behind and is put right after 45 s. A restored
-    timer rings at its time of day, a new one after its full duration."""
+    timer rings at its time of day, or not at all when that is long past. A new
+    one rings after its full duration."""
     uptime = 0.0
     rang_at: list[float] = []
     real_sleep = asyncio.sleep
@@ -462,16 +514,17 @@ async def test_a_clock_put_right_after_boot_moves_no_timer(store, monkeypatch, r
     monkeypatch.setattr(asyncio, "sleep", sleep)
     if restored:
         store.add(Timer(
-            id="abc", label=None, fire_at=1e9 + 1800, total_seconds=1800, created_at=1e9,
+            id="abc", label=None, fire_at=1e9 + due_at, total_seconds=1800, created_at=1e9,
         ))
     sched = TimerScheduler(on_fire=on_fire, store=store)
     await sched.start()
     if not restored:
-        sched.add(1800)
+        sched.add(due_at)
     for _ in range(200):
         await real_sleep(0)
     await sched.stop()
-    assert rang_at == [1800]
+    assert rang_at == rings_at
+    assert store.all() == []
 
 
 async def test_scheduler_stop_prevents_fire(store):

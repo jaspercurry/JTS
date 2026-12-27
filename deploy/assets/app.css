@@ -433,7 +433,7 @@ svg { display: block; }
 }
 .disclosure[open] > summary::after { transform: translateY(-25%) rotate(-135deg); }
 .disclosure__body {
-  padding: 0 16px 16px;
+  padding: 12px 16px 16px;
   font-size: 13px;
   color: var(--muted);
   line-height: 1.6;
@@ -621,7 +621,12 @@ svg { display: block; }
 .wizard-step__dot::before { content: counter(wizard-step); }
 .wizard-step__label { white-space: nowrap; }
 @media (max-width: 30rem) {
-  .wizard-step__label { display: none; }
+  .wizard-step:not(.active) .wizard-step__label {
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .wizard-step.done { color: var(--text); }
 .wizard-step.done .wizard-step__dot {

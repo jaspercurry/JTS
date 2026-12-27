@@ -15,12 +15,34 @@ from jasper.voice.conversation_history import ConversationStore
 from jasper.voice.catalog import InterruptReconcile
 from jasper.voice.wake_detect import CAPTURE_RING_FRAMES, LegRuntime
 from jasper.voice.wake_loop import WakeEventStore, WakeLoop
+from jasper.volume.assistant_volume import EffectiveVolumeContext
 from tests._playout import FakeTts
 
 # Sentinel for `wake_loop_for_tests` constructor-time knobs, so a test can
 # pass an explicit None (no leg) and have it mean "none" rather than "use the
 # default".
 _UNSET = object()
+
+
+class FakeVolumeCoordinator:
+    context = EffectiveVolumeContext(
+        canonical_db=-25.0, downstream_db=-25.0, tts_envelope_lufs=-41.0,
+        muted=False, stamp_boot_ns=123,
+    )
+
+    def __init__(self, on_measurement=None, *, level: int = 50) -> None:
+        self._on_measurement = on_measurement
+        self._level = level
+
+    def get_listening_level(self) -> int:
+        return self._level
+
+    async def effective_volume_context(self) -> EffectiveVolumeContext:
+        return self.context
+
+    async def note_measurement_active(self, active: bool) -> None:
+        if self._on_measurement is not None:
+            await self._on_measurement(active)
 
 
 def wake_loop_for_tests(
@@ -107,13 +129,6 @@ def wake_loop_for_tests(
         def allowed(self) -> bool:
             return True
 
-    class _TestVolumeCoordinator:
-        def get_listening_level(self) -> int:
-            return 50
-
-        async def note_measurement_active(self, *_args, **_kwargs) -> None:
-            return None
-
     class _TestVad:
         def predict(self, _frame) -> float:
             return 0.0
@@ -159,7 +174,7 @@ def wake_loop_for_tests(
             spend_cap=_TestSpendCap(),
             stop_event=asyncio.Event(),
             volume_coordinator=(
-                _TestVolumeCoordinator() if volume_coordinator is None else volume_coordinator
+                FakeVolumeCoordinator() if volume_coordinator is None else volume_coordinator
             ),
             leg=LegRuntime(mic, detector, on_ring) if leg is _UNSET else leg,
             manual_mics=manual_mics,

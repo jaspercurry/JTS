@@ -4,9 +4,9 @@
 
 """Timer scheduler with SQLite persistence.
 
-On startup, future timers are restored to in-memory asyncio tasks; timers whose
-`fire_at` passed during downtime are dropped (logged) so the speaker does not
-replay "your 6 a.m. alarm" at 6:05 after a restart.
+A timer stays in the store until it has sounded, so a restart restores it. A
+restored timer that is more than `RESTORED_MAX_LATE_SEC` late is dropped
+(logged): the 6 a.m. alarm does not ring at 9.
 
 Announcement is delegated to an `on_fire` callback, so this module stays free of
 cue / TTS / duck / wake-state dependencies.
@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 DEFAULT_DB_PATH = "/var/lib/jasper/timers.db"
+RESTORED_MAX_LATE_SEC = 120
 
 
 @dataclass
@@ -171,40 +172,33 @@ class TimerScheduler:
     def set_pre_render(
         self, pre_render: Callable[[Timer], Awaitable[None]] | None,
     ) -> None:
-        """Wire the background callback that runs for each added or restored
-        timer. It lets the daemon cache the announcement WAV ahead of time, so
-        the fire has no synthesis latency. Its errors are caught and logged."""
+        """Wire the background callback that runs for each added timer and each
+        restored one that is not due yet. It lets the daemon cache the
+        announcement WAV ahead of time, so the fire has no synthesis latency.
+        Its errors are caught and logged."""
         self._pre_render = pre_render
 
     async def start(self) -> None:
-        """Restore persisted timers; drop those whose `fire_at` passed during
-        downtime."""
+        """Restore persisted timers."""
         if self._started:
             return
         self._started = True
-        now = time.time()
         for t in self._store.all():
-            if t.fire_at <= now:
-                logger.info(
-                    "timer: dropping expired timer id=%s label=%r "
-                    "(fire_at was %.0fs ago — daemon was down at fire time)",
-                    t.id, t.label, now - t.fire_at,
-                )
-                self._store.remove(t.id)
-                continue
             self._timers[t.id] = t
             self._tasks[t.id] = asyncio.create_task(
                 self._run(t, restored=True), name=f"timer-{t.id}",
             )
-            self._kick_pre_render(t)
+            # A synthesis is paid, and a due timer makes its own words.
+            if t.remaining_seconds:
+                self._kick_pre_render(t)
             logger.info(
                 "timer: restored id=%s label=%r remaining=%ds",
                 t.id, t.label, t.remaining_seconds,
             )
 
     async def stop(self) -> None:
-        """Persisted records remain, so the next `start()` restores them.
-        Idempotent."""
+        """Persisted records remain, so the next `start()` restores them, also
+        one whose announcement still waits. Idempotent."""
         for task in list(self._tasks.values()):
             task.cancel()
         for task in list(self._tasks.values()):
@@ -266,7 +260,7 @@ class TimerScheduler:
         task.add_done_callback(self._prerender_tasks.discard)
 
     def list_active(self) -> list[Timer]:
-        """Soonest first."""
+        """Soonest first. A due timer is listed until it has sounded."""
         return sorted(self._timers.values(), key=lambda t: t.fire_at)
 
     def cancel(self, query: str) -> "tuple[bool, list[Timer]]":
@@ -348,35 +342,36 @@ class TimerScheduler:
         return True, [old], new_timer
 
     async def _run(self, timer: Timer, *, restored: bool = False) -> None:
-        try:
-            # The Pi has no battery clock: after a power cut the time sync can
-            # move the clock under a restored timer. A new timer is a duration.
-            while restored and timer.fire_at - time.time() > 30:
-                await asyncio.sleep(30)
-            remaining = max(0.0, timer.fire_at - time.time())
-            await asyncio.sleep(remaining)
-        except asyncio.CancelledError:
-            return
-        # Pop state FIRST so a concurrent cancel() is a no-op rather than a race
-        # against the in-flight announcement.
-        self._timers.pop(timer.id, None)
-        self._tasks.pop(timer.id, None)
-        self._store.remove(timer.id)
-        if self._on_fire is None:
+        # The Pi has no battery clock: after a power cut the time sync can
+        # move the clock under a restored timer. A new timer is a duration.
+        while restored and timer.fire_at - time.time() > 30:
+            await asyncio.sleep(30)
+        await asyncio.sleep(max(0.0, timer.fire_at - time.time()))
+        late_sec = time.time() - timer.fire_at
+        if restored and late_sec > RESTORED_MAX_LATE_SEC:
+            logger.info(
+                "timer: dropping expired timer id=%s label=%r "
+                "(%.0fs late after a restart or a clock correction)",
+                timer.id, timer.label, late_sec,
+            )
+        elif self._on_fire is None:
             logger.warning(
                 "timer fired but no on_fire callback wired — silent "
                 "fire id=%s label=%r", timer.id, timer.label,
             )
-            return
-        try:
-            await self._on_fire(timer)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            logger.warning(
-                "timer on_fire callback failed (id=%s): %s",
-                timer.id, e,
-            )
+        else:
+            try:
+                await self._on_fire(timer)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(
+                    "timer on_fire callback failed (id=%s): %s",
+                    timer.id, e,
+                )
+        # Last: a timer that waits to be announced can still be cancelled, and
+        # a restart must find it.
+        self._timers.pop(timer.id, None)
+        self._tasks.pop(timer.id, None)
+        self._store.remove(timer.id)
 
 
 def announcement_text(timer: Timer) -> str:

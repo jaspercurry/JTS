@@ -169,7 +169,7 @@ def _stereo_topology() -> OutputTopology:
     )
 
 
-def _topology_with_tweeter_style(style: str) -> OutputTopology:
+def _topology_with_tweeter_style(style: str | None) -> OutputTopology:
     raw = mono_output_topology(card_id=None).to_dict()
     raw["speaker_groups"][0]["channels"][1]["driver_style"] = style
     return OutputTopology.from_mapping(raw)
@@ -482,22 +482,22 @@ def test_computed_profile_uses_visible_values() -> None:
     assert profile["targets"][1]["hard_excitation_band_hz"] == [5000.0, 22000.0]
 
 
-def test_missing_floor_and_duration_are_computed_issues() -> None:
-    topology = mono_output_topology(card_id=None)
+@pytest.mark.parametrize("style,usual", [("dome_tweeter", ["3000 Hz"]), ("compression_driver", ["2000 Hz"]), (None, [])])
+def test_a_missing_minimum_crossover_names_the_usual_figure_and_stores_none(style, usual) -> None:
     manual = _manual_settings()
     manual["drivers"][1].pop("recommended_highpass_hz")
     manual["drivers"][1].pop("recommended_highpass_slope_db_per_octave")
 
-    saved = compute_driver_safety_profile(
-        topology,
-        manual_settings=manual,
-        driver_research=None,
-    )
-    assert any(i["severity"] == "blocker" for i in saved["issues"])
-    assert any(
-        "required_highpass_missing" in issue["code"] for issue in saved["issues"]
-    )
+    saved = compute_driver_safety_profile(_topology_with_tweeter_style(style), manual, None)
+    missing, = [issue for issue in saved["issues"] if issue["code"] == "tweeter:required_highpass_missing"]
+    assert missing["severity"] == "blocker"
+    assert re.findall(r"\d+ Hz", missing["message"]) == usual
+    assert "recommended_highpass_hz" not in saved["targets"][1]
+    assert saved["targets"][1]["required_protection_filters"] == []
 
+
+def test_a_missing_duration_is_a_computed_issue() -> None:
+    topology = mono_output_topology(card_id=None)
     missing_duration = _manual_settings()
     missing_duration["drivers"][0]["level_duration_limits"].pop("max_sweep_duration_s")
     partial = compute_driver_safety_profile(

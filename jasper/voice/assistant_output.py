@@ -245,26 +245,17 @@ class AssistantOutput:
             )
             cues.note_skipped(REASON_BUSY, slug)
             return REASON_BUSY
-        played = await self._play_cue_owned(slug, episode)
+        played = await self._play_owned(
+            episode, lambda: cues.play(slug), kind="cue", slug=slug,
+        )
         return "ok" if played else "play_failed"
 
     async def play_dynamic_text(self, text: str) -> bool:
-        if self._cues is None:
-            logger.warning("dynamic text play skipped: cues unavailable")
-            return False
+        """Speak `text`. Prerender it first: a slow synthesis in here holds up
+        a turn. False when it did not sound: the caller can ask again."""
         cues = self._cues
-        # Ahead of prerender, which is a paid synthesis plus a disk write:
-        # a closed window cannot admit the episode that would speak it.
-        refusal = self.admission_refusal()
-        if refusal is not None:
-            log_event(logger, "dynamic_text.skipped", reason=refusal)
-            return False
-        try:
-            if not await self._cues.prerender_text(text):
-                logger.warning("dynamic text play failed: prerender failed")
-                return False
-        except Exception as e:  # noqa: BLE001
-            logger.warning("dynamic text play failed: prerender failed: %s", e)
+        if cues is None:
+            logger.warning("dynamic text play skipped: cues unavailable")
             return False
         episode = await self._output_gate.begin_if_idle("proactive")
         if episode is None:
@@ -279,40 +270,12 @@ class AssistantOutput:
         def _episode_current() -> bool:
             return self._output_gate.is_current(episode)
 
-        async def _speak() -> bool:
-            return bool(await cues.speak_text(text, _episode_current))
-
-        restore: Callable[[], Awaitable[None]] | None = None
-        try:
-            await self._prepare_feedback_loudness_context(kind="dynamic_text")
-            restore = self.ducker.restore
-            played = False
-            try:
-                await self.ducker.duck()
-                played = await _speak()
-            except Exception as e:  # noqa: BLE001
-                logger.warning("dynamic text play failed: %s", e)
-            return played
-        finally:
-            try:
-                if restore is None:
-                    await self._finish_output_episode_after_drain(episode)
-                else:
-                    await self.finish_ducked_episode_after_drain(
-                        episode,
-                        restore,
-                        cleanup_label="dynamic text",
-                    )
-            except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as e:
-                logger.warning("dynamic text drain cleanup failed: %s", e)
+        return await self._play_owned(
+            episode, lambda: cues.speak_text(text, _episode_current),
+            kind="dynamic_text",
+        )
 
     async def play_cue(self, slug: str) -> bool:
-        """Best-effort cue playback over ducked music: TTS-side level alone
-        cannot make a cue audible over a loud stream.
-
-        The cue plays even if ducking fails: unducked but audible beats
-        silence on a wake-blocking condition. The restore is unconditional,
-        because a duck that reported failure may still have been delivered."""
         cues = self._cues
         if cues is None:
             # Without a cue manager the speaker is silent on every failure, so
@@ -344,41 +307,43 @@ class AssistantOutput:
             )
             cues.note_skipped(reason, slug)
             return False
-        return await self._play_cue_owned(slug, episode)
+        return await self._play_owned(
+            episode, lambda: cues.play(slug), kind="cue", slug=slug,
+        )
 
-    async def _play_cue_owned(
+    async def _play_owned(
         self,
-        slug: str,
         episode: AssistantOutputEpisode,
+        play: Callable[[], Awaitable[bool]],
+        *,
+        kind: str,
+        slug: str | None = None,
     ) -> bool:
-        # Callers already refuse this; the guard is for mypy.
-        cues = self._cues
-        if cues is None:
-            return False
-        ducker = self.ducker
+        """Best-effort playback over ducked music: TTS-side level alone cannot
+        make a cue audible over a loud stream.
+
+        It plays even if ducking fails: unducked but audible beats silence.
+        The restore is unconditional, because a duck that reported failure may
+        still have been delivered."""
+        label = f"{kind} {slug}" if slug else kind
         played = False
         try:
-            await self._prepare_feedback_loudness_context(kind="cue", slug=slug)
+            await self._prepare_feedback_loudness_context(kind=kind, slug=slug)
             try:
-                await ducker.duck()
+                await self.ducker.duck()
             except Exception as e:  # noqa: BLE001
-                logger.warning(
-                    "cue %s: duck failed (cue will play unducked): %s",
-                    slug, e,
-                )
+                logger.warning("%s: duck failed (plays unducked): %s", label, e)
             try:
-                played = await cues.play(slug)
+                played = await play()
             except Exception as e:  # noqa: BLE001
-                logger.warning("cue %s play failed: %s", slug, e)
+                logger.warning("%s play failed: %s", label, e)
         finally:
             try:
                 await self.finish_ducked_episode_after_drain(
-                    episode,
-                    ducker.restore,
-                    cleanup_label=f"cue {slug}",
+                    episode, self.ducker.restore, cleanup_label=label,
                 )
             except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as e:
-                logger.warning("cue %s drain cleanup failed: %s", slug, e)
+                logger.warning("%s drain cleanup failed: %s", label, e)
         return played
 
     async def finish_ducked_episode_after_drain(
@@ -534,26 +499,15 @@ class AssistantOutput:
         tts_envelope = tts_envelope_lufs_for_level(
             self.volume_coordinator.get_listening_level(),
         )
-        prepare_kwargs: dict[str, Any] = {
-            "provider": provider,
-            "model": model,
-            "voice": voice,
-            "tts_envelope_lufs": tts_envelope,
-        }
+        volume_context = None
         # Two TTS routes interpret the absolute volume context: the pre-DSP
         # fan-in mix (solo/leader) and the confirmed post-DSP outputd mix (a
         # reconciled passive member). Every other route stays off.
-        route_consumes_context = resolved_route_consumes_volume_context(
+        if resolved_route_consumes_volume_context(
             resolve_tts_routing_snapshot(os.environ),
-        )
-        context_reader = (
-            getattr(self.volume_coordinator, "effective_volume_context", None)
-            if route_consumes_context
-            else None
-        )
-        if callable(context_reader):
+        ):
             try:
-                volume_context = await context_reader()
+                volume_context = await self.volume_coordinator.effective_volume_context()
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 log_event(
                     logger,
@@ -562,18 +516,12 @@ class AssistantOutput:
                     detail=str(exc),
                     level=logging.WARNING,
                 )
-            else:
-                prepare_kwargs.update(
-                    canonical_volume_db=volume_context.canonical_db,
-                    downstream_volume_db=volume_context.downstream_db,
-                    context_tts_envelope_lufs=(
-                        volume_context.tts_envelope_lufs
-                    ),
-                    muted=volume_context.muted,
-                    context_stamp_boot_ns=volume_context.stamp_boot_ns,
-                )
         await self.tts.prepare_assistant_context(
-            **prepare_kwargs,
+            provider=provider,
+            model=model,
+            voice=voice,
+            tts_envelope_lufs=tts_envelope,
+            volume_context=volume_context,
         )
 
     async def prepare_turn(

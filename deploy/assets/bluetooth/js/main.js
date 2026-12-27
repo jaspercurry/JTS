@@ -8,7 +8,7 @@
 // only as an h() text child or a DOM property, never innerHTML, and cssIdSafe()/iconSlug()
 // keep MAC- and icon-derived id and class fragments syntactically safe.
 
-import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
+import { getJSON, isLostAnswer, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
@@ -43,20 +43,18 @@ async function fetchState(force = false) {
   if ((mutationInFlight || deviceMutations.size > 0) && !force) return;
   if (stateFetchPromise !== null) return stateFetchPromise;
   stateFetchPromise = (async () => {
-    try {
-      state = await getJSON('state');
-      powerIntentUnknown = false;
-    } catch (e) {
-      state = {
-        ...state,
-        available: false,
-        effective: 'unavailable',
-        powered: null,
-        discoverable: false,
-        discovering: false,
-        unavailableReason: null,
-      };
-    }
+    const answer = await getJSON('state').catch(() => null);
+    if (mutationInFlight && !force) return; // It began before the action.
+    if (answer) powerIntentUnknown = false;
+    state = answer || {
+      ...state,
+      available: false,
+      effective: 'unavailable',
+      powered: null,
+      discoverable: false,
+      discovering: false,
+      unavailableReason: null,
+    };
     renderToggles();
   })();
   try {
@@ -150,12 +148,6 @@ async function finishMutation() {
   }
 }
 
-function failureText(what, err) {
-  return err.status
-    ? `${what} failed: ${err.message}`
-    : 'The speaker did not answer. Try again.';
-}
-
 function pairedHidNames() {
   return [...devices.values()].filter(d => d.paired && d.hid)
     .map(d => d.name || 'Unknown device');
@@ -196,11 +188,11 @@ async function togglePower() {
     return;
   }
   powerIntentUnknown = true;
-  renderToggles();
+  input.checked = target;
   try {
     await postJSON('power', {on: target});
   } catch (e) {
-    if (!e.status) {
+    if (isLostAnswer(e)) {
       // The POST may have landed even when its response was lost: never invent a rollback.
       powerIntentUnknown = true;
       renderToggles();
@@ -211,7 +203,7 @@ async function togglePower() {
     } else {
       restoreToggle();
     }
-    await jtsAlert(failureText('Bluetooth toggle', e));
+    await jtsAlert(`Bluetooth toggle failed: ${e.message}`);
   } finally {
     await finishMutation();
   }
@@ -239,7 +231,7 @@ async function toggleDisc() {
     await postJSON('discoverable', {on: target});
   } catch (e) {
     restoreToggle();
-    jtsAlert(failureText('Pairing mode toggle', e));
+    jtsAlert(`Pairing mode toggle failed: ${e.message}`);
   } finally {
     await finishMutation();
   }
@@ -255,7 +247,7 @@ async function toggleScan() {
   } catch (e) {
     scanIntentUntil = 0;
     renderToggles();
-    await jtsAlert(failureText('Bluetooth scan', e));
+    await jtsAlert(`Bluetooth scan failed: ${e.message}`);
   } finally {
     await finishMutation();
   }

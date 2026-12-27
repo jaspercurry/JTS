@@ -41,7 +41,12 @@ Object.defineProperty(globalThis, "performance", { value: { now: () => pageAgeMs
 let nextResponse = null;
 let lastInit = null;
 let lastPath = null;
-globalThis.fetch = async (path, init) => { lastPath = path; lastInit = init; return nextResponse; };
+globalThis.fetch = async (path, init) => {
+  lastPath = path;
+  lastInit = init;
+  if (nextResponse instanceof Error) throw nextResponse;
+  return nextResponse;
+};
 
 function jsonResponse(status, jsonBody) {
   return { ok: status >= 200 && status < 300, status, async json() { return jsonBody; } };
@@ -53,7 +58,7 @@ function htmlResponse(status) {
   };
 }
 
-const { getJSON, postJSON, isStaleSessionRejection } = await import(
+const { getJSON, postJSON, isLostAnswer, isStaleSessionRejection } = await import(
   "../../deploy/assets/shared/js/http.js"
 );
 
@@ -201,10 +206,25 @@ async function getJSONError(response) {
   );
 }
 {
-  const err = await getJSONError(htmlResponse(502));
+  const err = await getJSONError(htmlResponse(500));
   check(
-    err && err.message === "HTTP 502" && err.status === 502 && err.body === null,
+    err && err.message === "HTTP 500" && err.status === 500 && err.body === null,
     "getJSON falls back to the status for a non-JSON error",
+  );
+}
+{
+  // The browser's own words for a broken connection differ. The proxy's 502 or 504 is one, and so is a good
+  // answer that breaks in its body.
+  const lost = await Promise.all([
+    new TypeError("Failed to fetch"), new TypeError("Load failed"), htmlResponse(502), htmlResponse(504),
+    htmlResponse(200),
+  ].map(getJSONError));
+  check(lost.every(isLostAnswer), "a lost answer is not a refusal");
+  check(new Set(lost.map((err) => err.message)).size === 1, "every lost answer has the same text");
+  const refused = await getJSONError(jsonResponse(502, { error: "nmcli timed out" }));
+  check(
+    !isLostAnswer(refused) && refused.message === "nmcli timed out",
+    "a 502 with a reason is the speaker's own refusal",
   );
 }
 {

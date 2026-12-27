@@ -60,6 +60,7 @@
 }
 .device {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   padding: 0.8rem 1.2rem;
   border-bottom: 1px solid var(--border);
@@ -78,7 +79,7 @@
   color: var(--muted);
 }
 .device .info {
-  flex: 1;
+  flex: 1 1 5rem;
   min-width: 0;
 }
 .device .name {
@@ -94,6 +95,7 @@
   display: flex;
   gap: 0.4rem;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 /* Right-aligned, so the actions column lines up whether or not a row has metrics. */
@@ -128,9 +130,6 @@
 
 /* Pair progress, on its own line under the device: a phone leaves the name
    column too narrow to read a sentence in. */
-.device:has(.pair-card) {
-  flex-wrap: wrap;
-}
 .pair-card {
   --tone: var(--status-warn);
   flex: 0 0 100%;

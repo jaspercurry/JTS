@@ -33,6 +33,7 @@ from jasper.active_speaker.tune.apply.select import (
     write_camilla_statefile,
 )
 from jasper.active_speaker.tune.apply.converge import converge_boot_statefile
+from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, speaker_url
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.platform.paths import camilla_statefile
@@ -233,7 +234,7 @@ def _cmd_baseline_reemit(args: argparse.Namespace) -> int:
         print(f"  accepts: an applied baseline ({GRAPH_APPROVED_ACTIVE_RUNTIME})")
         print(
             "  next:   save the driver values and press Save to speaker at "
-            "http://jts.local/sound/speaker/, then re-run this command"
+            f"{speaker_url(SPEAKER_SETUP_PAGE_PATH)}, then re-run this command"
         )
         return 1
 

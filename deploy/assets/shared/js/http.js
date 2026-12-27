@@ -28,6 +28,14 @@ const MIN_STALE_AGE_MS = 10000;
 
 const STALE_SESSION_MESSAGE = "This page went stale while idle — reloading…";
 
+const NO_ANSWER_MESSAGE = "The speaker did not answer. Try again.";
+
+// The connection broke, or the proxy sent its own 502 or 504. The speaker can still have done
+// the work, so this is not a refusal.
+export function isLostAnswer(err) {
+  return !err.status || (err.body === null && (err.status === 502 || err.status === 504));
+}
+
 // Returns the copy so the caller can also set it as the thrown error's message, in case a
 // page's own catch renders err.message before the reload takes effect.
 function reloadForStaleSession() {
@@ -57,8 +65,17 @@ export function jsonHeaders() {
   return csrfHeaders({ "Content-Type": "application/json" });
 }
 
+// fetch() rejects with the browser's own words.
+async function send(path, init) {
+  try {
+    return await fetch(path, init);
+  } catch (cause) {
+    throw new Error(NO_ANSWER_MESSAGE, { cause });
+  }
+}
+
 export async function getJSON(path) {
-  return parseResponse(await fetch(path, { cache: "no-store" }));
+  return parseResponse(await send(path, { cache: "no-store" }));
 }
 
 // Failures throw an Error with the server's JSON verdict on `.body` and the status on
@@ -75,9 +92,10 @@ async function parseResponse(r) {
     const err = new Error(message);
     err.status = r.status;
     err.body = parsed;
+    if (isLostAnswer(err)) err.message = NO_ANSWER_MESSAGE;
     throw err;
   }
-  return r.json();
+  return r.json().catch((cause) => { throw new Error(NO_ANSWER_MESSAGE, { cause }); });
 }
 
 // APIs put their actionable failure detail IN the body (per-member results, precondition
@@ -87,7 +105,7 @@ async function parseResponse(r) {
 export async function postJSON(path, body, { keepalive = false } = {}) {
   const payload = JSON.stringify(body === undefined ? {} : body);
   try {
-    return await parseResponse(await fetch(path, {
+    return await parseResponse(await send(path, {
       method: "POST", headers: jsonHeaders(), body: payload, keepalive: !!keepalive,
     }));
   } catch (err) {

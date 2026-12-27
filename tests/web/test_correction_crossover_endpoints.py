@@ -989,7 +989,7 @@ def _seed_baseline_apply_environment(monkeypatch, tmp_path):
     draft = build_design_draft(topology, driver_research=seed["driver_research"], manual_settings=manual,
                                operator_inputs=seed["operator_inputs"], created_at="2026-06-14T12:00:00Z")
     draft_path = tmp_path / "design_draft.json"
-    draft_path.write_text(json.dumps(draft), encoding="utf-8")
+    draft_path.write_text(json.dumps({**draft, "revision": 1}), encoding="utf-8")
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(draft_path))
 
     preview = ensure_crossover_preview_ready()
@@ -1059,28 +1059,7 @@ def _apply_issue_ids(payload) -> set[str]:
 def _seed_alternative_apply(
     monkeypatch, tmp_path, *, selected_hz=2750.0, selected_order=None,
 ):
-    from jasper.active_speaker.declaration.draft import build_design_draft
-    from tests.active_speaker.tune.test_baseline_profile import _draft
-
-    topology, _configured = _seed_baseline_apply_environment(monkeypatch, tmp_path)
-    original = _draft(topology)
-    manual_candidate = dict(original["driver_research"]["crossover_candidates"][0])
-    draft = build_design_draft(
-        topology, driver_research=original["driver_research"], operator_inputs=original["operator_inputs"],
-        manual_settings={**json.loads((tmp_path / "design_draft.json").read_text())["manual_settings"], "crossover_candidates": [manual_candidate]},
-        created_at="2026-08-09T12:00:00Z",
-    )
-    draft["revision"] = 1
-    (tmp_path / "design_draft.json").write_text(
-        json.dumps(draft), encoding="utf-8",
-    )
-    preview = ensure_crossover_preview_ready()
-    from jasper.active_speaker.declaration.preset_binding import compile_preset_from_crossover_preview
-
-    configured_preset, issues = compile_preset_from_crossover_preview(
-        topology, preview,
-    )
-    assert configured_preset is not None, issues
+    _topology, configured_preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     selected_preset = replace(
         configured_preset,
         crossover_regions=tuple(
@@ -1160,9 +1139,7 @@ def test_a_below_floor_apply_is_refused_before_sound_is_written(
     assert excinfo.value.code == "crossover_below_declared_protection_floor"
 
     draft = load_design_draft()
-    assert draft["manual_settings"]["crossover_candidates"][0][
-        "frequency_hz"
-    ] == 2500
+    assert draft["manual_settings"]["crossover_candidates"] == []
     assert draft["revision"] == 1
 
 
@@ -1185,9 +1162,7 @@ def test_an_as_declared_apply_leaves_the_declaration_alone(monkeypatch, tmp_path
 
     assert payload["status"] == "applied", payload.get("issues")
     draft = load_design_draft()
-    assert draft["manual_settings"]["crossover_candidates"][0][
-        "frequency_hz"
-    ] == 2500
+    assert draft["manual_settings"]["crossover_candidates"] == []
     assert draft["revision"] == 1
 
 
@@ -2139,7 +2114,7 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
             tweeter["recommended_highpass_hz"] = 3000.0
             tweeter["hard_excitation_band_hz"][0] = 3000.0
             tweeter["measurement_band_hz"][0] = 3000.0
-            draft["manual_settings"]["crossover_candidates"][0]["frequency_hz"] = 3500.0
+            draft["driver_research"]["crossover_candidates"][0]["frequency_hz"] = 3500.0
         else:
             tweeter["model"] = "different-driver"
         draft = build_design_draft(v2apply.load_output_topology(), driver_research=draft["driver_research"],

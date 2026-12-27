@@ -53,7 +53,7 @@ const packActionsEl = {};
 const mount = {
   listeners: {},
   builds: 0,
-  set innerHTML(_html) { this.builds += 1; },
+  set innerHTML(html) { if (html.includes("tool-detail__actions")) this.builds += 1; },
   querySelector(selector) {
     if (selector === ".tool-detail__actions") return this.builds ? packActionsEl : null;
     const row = rows[(selector.match(/^\[data-tool-row="(.*)"\]$/) || [])[1]];
@@ -79,7 +79,11 @@ const catalog = {
   pending: false,
 };
 let readFailure = null;
-const getJSON = async () => { if (readFailure) throw readFailure; return catalog; };
+let answer = { ...catalog, tools: [], packs: [], unavailable: true };
+const getJSON = async () => { if (readFailure) throw readFailure; return answer; };
+let tick;
+let waiting = true;
+const startPolling = (fn) => { tick = fn; return () => { waiting = false; }; };
 const postJSON = async () => ({});
 const jtsAlert = async () => {};
 
@@ -89,17 +93,21 @@ const api = buildFunction(
   [
     repoPath("deploy/assets/shared/js/escape.js"),
     page("catalog"), page("actions"), page("render"),
-    { path: page("detail"), rewrite: [[/\nload\(\);\s*$/m, "\n"]] },
+    page("detail"),
   ],
   {
     stripImports: true,
     stripExports: true,
-    params: ["document", "CSS", "getJSON", "postJSON", "jtsAlert"],
-    returns: ["load", "onPromptClick", "onPromptInput"],
+    params: ["document", "CSS", "getJSON", "postJSON", "startPolling", "jtsAlert"],
+    returns: ["onPromptClick", "onPromptInput"],
   },
-)(document, CSS, getJSON, postJSON, jtsAlert);
+)(document, CSS, getJSON, postJSON, startPolling, jtsAlert);
 
-await api.load();
+await tick();
+if (!waiting || mount.builds) fail("the page stopped before the assistant wrote the catalog");
+answer = catalog;
+await tick();
+if (waiting || !mount.builds) fail("the page did not show the catalog and stop reading");
 await api.onPromptClick({ target: current.nodes['[data-action="edit-prompt"]'] });
 if (!current.view.hidden) fail("view should hide in edit mode");
 if (current.textarea.hidden) fail("textarea should show in edit mode");

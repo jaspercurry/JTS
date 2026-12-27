@@ -7,7 +7,6 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Mapping
 
-from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
 from jasper.active_speaker.plan.movers import MOVER_ARM
 from jasper.active_speaker.plan.programs import (
     BASE_CANDIDATE, BRANCH_PAIR_FRONT_REAR, PURPOSE_REAR, REGIME_BRANCHES, UnknownPresetError, candidate_identity,
@@ -18,8 +17,8 @@ from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.refusals import (
     REASON_MEASUREMENT_OUTPUT_MUTED, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN,
     REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED,
-    REASON_WALK_COMMISSIONING_STOP_UNSET, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
-    REASON_WALK_MOVER_UNAVAILABLE, REASON_WALK_OVER_CAPTURE_CAPACITY, REASON_WALK_RIG_CLEAR_NOT_ATTESTED,
+    REASON_WALK_COMMISSIONING_STOP_UNSET, REASON_WALK_MOVER_UNAVAILABLE, REASON_WALK_OVER_CAPTURE_CAPACITY,
+    REASON_WALK_RIG_CLEAR_NOT_ATTESTED,
 )
 from jasper.active_speaker.run.runner import preview_schedule
 from jasper.active_speaker.run.schedule import prepare_plan_captures
@@ -86,8 +85,8 @@ class PreflightFacts:
     #: The declared room's unreadable field, ``None`` when it reads (ADR-0388).
     geometry_unreadable: str | None = None
     declared_target_ids: tuple[str, ...] | None = None
-    #: The drivers this plan's poses may play alone here, by the side a pose names
-    #: (``""`` for none); read only for a plan naming a driver.
+    #: The drivers this plan's poses may play alone here, by side (``""`` for a pose that names none);
+    #: read only for a plan naming a driver.
     near_field_drivers: Mapping[str, tuple[str, ...]] | None = None
     #: The speaker's sides (``mono``, or ``left`` and ``right``).
     sides: tuple[str, ...] = ()
@@ -176,11 +175,6 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
         add(REASON_WALK_OVER_CAPTURE_CAPACITY, f"captures={captures}; limit={MAX_CAPTURE_PLAN_ATTEMPTS}")
         valid_shape = False
 
-    # Remove once three-way CHECK graphs and MEASURE are supported (#5396).
-    if (valid_shape and {role.role for role in facts.roles_bands} == set(DRIVER_ROLES_BY_WAY[3])
-            and any(not stop.plays_summed for stop in plan.stops)):
-        return refused(REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, {"driver_roles": DRIVER_ROLES_BY_WAY[3]})
-
     # Remove when plans can only name declared capture targets.
     if valid_shape and facts.declared_target_ids is not None:
         pairs = {branch_target_ids_for(capture.branch_pair, facts.roles_bands)
@@ -204,8 +198,9 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
     unoffered = tuple(sorted({stop.pose.driver for stop in plan.stops
                               if stop.pose.driver and stop.pose.driver not in offered.get(stop.pose.side, ())}))
     if valid_shape and facts.near_field_drivers is not None and unoffered:
-        return refused(REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, {
-            "unoffered_drivers": unoffered, "near_field_drivers": dict(offered), "sides": facts.sides})
+        offering = tuple(side for side in facts.sides if {*unoffered} <= {*offered.get(side, ())})
+        return refused(REASON_MEASUREMENT_SIDE_UNKNOWN if offering else REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, {
+            "unoffered_drivers": unoffered, "near_field_drivers": dict(offered), "sides": offering or facts.sides})
 
     scopes: dict[str, str] = {}
     for name in dict.fromkeys(candidate_identity(stop.candidate_id) for stop in plan.stops):

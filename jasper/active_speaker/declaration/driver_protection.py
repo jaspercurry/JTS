@@ -82,6 +82,14 @@ def driver_protection_profile(
     return DriverProtectionProfile(min_highpass_hz=None, max_auto_level_dbfs=MIN_TEST_LEVEL_DBFS)
 
 
+def usual_minimum_crossover_hz(driver_style: Any) -> float | None:
+    """The figure to NAME to a person whose maker publishes none, and never to store (ADR-0227 §1); ``None`` without a
+    type that the table holds.
+    """
+
+    return _STYLE_HIGH_PASS_HZ.get(normalise_driver_style(driver_style) or "")
+
+
 # Driver protection is two invariants: the wrong frequency range (the declared hard band and the proven protective
 # high-pass, owned elsewhere) and too loud, which is ONE derived ceiling and not stacked hedges. A code figure may only
 # refuse on a named damage mechanism, so no absolute dBFS hedge sits above the derivation.

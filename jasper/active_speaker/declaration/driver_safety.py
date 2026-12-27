@@ -19,7 +19,7 @@ from jasper.active_speaker.declaration.driver_pad import effective_sensitivity_d
 from jasper.active_speaker.declaration.driver_protection import (
     FULL_RANGE_ROLES, LOW_LIMIT_DECLARED, apply_driver_low_limit, declared_protection_highpass_floor_hz,
     declared_protection_lowpass_ceiling_hz, driver_low_limit_plausibility_band_hz, driver_low_limit_plausible,
-    resolve_driver_low_limit,
+    format_protection_hz, resolve_driver_low_limit, usual_minimum_crossover_hz,
 )
 from jasper.active_speaker.declaration.driver_targets import (
     active_driver_targets, measured_speaker_groups, physical_driver_target,
@@ -275,7 +275,7 @@ def normalise_driver_safety_fields(
     return out
 
 
-def _model_key(model: str) -> str:
+def model_key(model: str) -> str:
     return " ".join(model.split()).casefold()
 
 
@@ -314,7 +314,7 @@ def build_driver_research_context(
             ),
             "installation": physical,
         }
-        same = json.dumps({**driver, "manufacturer_and_model": _model_key(driver["manufacturer_and_model"])}, sort_keys=True)
+        same = json.dumps({**driver, "manufacturer_and_model": model_key(driver["manufacturer_and_model"])}, sort_keys=True)
         targets.setdefault(same, {"target_id": target_id, **driver, "outputs": []})["outputs"].append(target_id)
     return {
         "targets": list(targets.values()),
@@ -329,7 +329,7 @@ def _targets_by_output(context: Mapping[str, Any]) -> dict[str, Mapping[str, Any
 
 
 def _driver_key(target: Mapping[str, Any]) -> tuple[str, str]:
-    return target["role"], _model_key(target["manufacturer_and_model"])
+    return target["role"], model_key(target["manufacturer_and_model"])
 
 
 def validate_research_result_binding(
@@ -347,7 +347,7 @@ def validate_research_result_binding(
                 f"driver_research names unknown target_id {target_id!r}", code="research_target_unknown"
             )
         expected = targets[target_id]["manufacturer_and_model"]
-        if _model_key(driver["model"]) != _model_key(expected):
+        if model_key(driver["model"]) != model_key(expected):
             raise DriverSafetyProfileError(
                 f"driver_research target {target_id!r} has model {driver['model']!r}; "
                 f"the current model is {expected!r}", code="research_model_mismatch"
@@ -389,7 +389,7 @@ def validate_research_low_limit_plausibility(
             continue
         given = f"The research gives the {role} a minimum crossover of {frequency:g} Hz"
         raise DriverSafetyProfileError(
-            f"{given}, and JTS cannot check it without the driver's type. {CHOOSE_TWEETER_TYPE}"
+            f"{given}, and JTS cannot check it without the driver's type. {CHOOSE_TWEETER_TYPE}, then load the result again."
             if style in (None, "", "unspecified") else
             f"{given}, but JTS expects {band[0]:g} to {band[1]:g} Hz for this type. Ask again with the driver's "
             f"datasheet. If you read the figure yourself, type it in {_MINIMUM_CROSSOVER_FIELD}.",
@@ -612,6 +612,15 @@ def _target_low_limit_warnings(target: Mapping[str, Any]) -> list[dict[str, str]
                   f"{target['target_id']}: " + _ISSUE_MESSAGES["low_limit_implausible_for_style"])]
 
 
+def _usual_minimum(role: str, style: str) -> str:
+    if role != "tweeter":
+        return ""
+    usual_hz = usual_minimum_crossover_hz(style)
+    return " If the maker publishes none, " + (
+        'choose the "High-frequency driver type" first.' if usual_hz is None else
+        f"{format_protection_hz(usual_hz)} is the usual figure for this type.")
+
+
 _ISSUE_MESSAGES = {
     "target_specific_values_missing": "Enter the driver values for this output.",
     "model_missing": "Enter the driver's model.",
@@ -620,7 +629,7 @@ _ISSUE_MESSAGES = {
     "level_duration_limits_missing": "Set the driver's maximum sweep duration.",
     "max_sweep_duration_s_missing": "Set the driver's maximum sweep duration.",
     "measurement_band_outside_hard_band": "Make the measurement range and the hard excitation range overlap.",
-    "required_highpass_missing": f"Type the {{role}}'s {_MINIMUM_CROSSOVER_FIELD}.",
+    "required_highpass_missing": f"Type the {{role}}'s {_MINIMUM_CROSSOVER_FIELD}.{{usual}}",
     "required_lowpass_missing": "Declare the {role}'s protective low-pass frequency.",
     "highpass_cutoff_outside_hard_band": "Keep the high-pass frequency inside the hard excitation range.",
     "lowpass_cutoff_outside_hard_band": "Keep the low-pass frequency inside the hard excitation range.",
@@ -701,7 +710,7 @@ def compute_driver_safety_profile(
             if value not in (None, {}, []) or key == "required_protection_filters"
         }
         target_issues = [blocker_issue(
-            code, f"{target_id}: " + _ISSUE_MESSAGES[code.rsplit(":", 1)[-1]].format(role=role),
+            code, f"{target_id}: " + _ISSUE_MESSAGES[code.rsplit(":", 1)[-1]].format(role=role, usual=_usual_minimum(role, style)),
         ) for code in _target_issues(entry)]
         target_issues.extend(_target_low_limit_warnings(entry))
         issues.extend({"target_id": target_id, **item} for item in target_issues)

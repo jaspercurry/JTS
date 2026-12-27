@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { redraw } from "/assets/shared/js/dom.js";
 import { escapeHtml } from "/assets/shared/js/escape.js";
 import { getJSON, postJSON } from "/assets/shared/js/http.js";
 import { clamp, fmtTrim } from "/assets/sound-profile/js/format.js";
@@ -30,8 +31,10 @@ var volumeFloorTone = {
 };
 
 function render() {
-  el('view-body').innerHTML = '<div class="saved-stack">' +
-    renderI2sHatSetting() + renderSetupSoundSettings() + '</div>';
+  redraw(el('view-body'), () => {
+    el('view-body').innerHTML = '<div class="saved-stack">' +
+      renderI2sHatSetting() + renderSetupSoundSettings() + '</div>';
+  });
 }
 
 function renderI2sHatSetting() {

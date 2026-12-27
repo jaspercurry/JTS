@@ -69,7 +69,7 @@ document.querySelectorAll("form.pl-add").forEach((form) => {
         submit.disabled = false;
       } catch (err) {
         if (mySeq !== seq) return;
-        preview.textContent = err.status ? err.message : "Couldn't reach speaker.";
+        preview.textContent = err.message;
         preview.classList.add("error");
       }
     }, 350);

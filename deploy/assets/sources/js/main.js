@@ -2,13 +2,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { getJSON, jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
+import { getJSON, isLostAnswer, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsAlert, jtsConfirm } from "/assets/shared/js/dialog.js";
 
 const POLL_MS = 4000;
 const SOURCES = ["airplay", "bluetooth", "spotify", "usbsink"];
-const dirty = {};
-let ignorePollUntil = 0;
 let latestState = {};
 let stateKnown = false;
 let postInFlight = false;
@@ -29,7 +27,6 @@ function applyState(state) {
     const s = state[name] || {};
     const input = el("t-" + name);
     if (!input) continue;
-    if (dirty[name]) continue;
     input.checked = !!s.enabled;
     // Missing hardware/install pieces block On, never the safer Off repair.
     input.disabled =
@@ -64,11 +61,11 @@ function showStateError(message) {
 
 async function fetchState() {
   if (postInFlight) return;
-  if (Date.now() < ignorePollUntil) return;
   if (stateFetchPromise !== null) return stateFetchPromise;
   stateFetchPromise = (async () => {
     try {
-      applyState(await getJSON("./state"));
+      const state = await getJSON("./state");
+      if (!postInFlight) applyState(state);
     } catch (err) {
       // Keep a previously-authoritative snapshot through a transient network miss. On initial
       // load there is none, so say so plainly.
@@ -101,55 +98,27 @@ async function refreshAfterMutation() {
   // Clear the gate and start the fresh GET in this same JavaScript turn, so no second change
   // event can enter between them.
   postInFlight = false;
-  ignorePollUntil = 0;
   return fetchState();
 }
 
 async function postToggle(name, want) {
   if (postInFlight) return;
-  // Pause polling briefly: a poll fired right before this POST must not reconcile back to the
-  // old value.
-  dirty[name] = true;
   postInFlight = true;
-  ignorePollUntil = Date.now() + 1500;
   disableControls();
   try {
-    const resp = await fetch("./set", {
-      method: "POST",
-      headers: jsonHeaders(),
-      body: JSON.stringify({ source: name, enabled: want }),
-    });
-    const payload = await resp.json().catch(() => ({}));
-    if (resp.ok) {
-      dirty[name] = false;
-      applyState(payload);
-    } else {
-      dirty[name] = false;
-      if (payload.state && typeof payload.state === "object") {
-        // The desired write landed but reconciliation failed: show the user's choice and the
-        // mismatch.
-        applyState(payload.state);
-      } else if (
-        payload.intentRecorded === true &&
-        typeof payload.desired === "boolean"
-      ) {
-        // Persistence succeeded but the state read-back failed. Keep the durable choice; the
-        // next poll fills in the effective state.
-        const input = el("t-" + name);
-        if (input) input.checked = payload.desired;
-      } else {
-        // The request was rejected before durable intent changed.
-        const input = el("t-" + name);
-        if (input) input.checked = !want;
-      }
-      await jtsAlert(payload.error || "Could not update this source.");
-    }
+    applyState(await postJSON("./set", { source: name, enabled: want }));
   } catch (error) {
-    dirty[name] = false;
-    // The POST may have committed before its response was lost, so rolling back would be a
-    // guess: keep the optimistic position until a GET supplies truth.
-    showStateError("The update result is unknown. Refreshing source state…");
-    await jtsAlert(error && error.message ? error.message : "Could not update this source.");
+    if (isLostAnswer(error)) {
+      // The POST may have committed before its response was lost, so rolling back would be a
+      // guess: keep the optimistic position until a GET supplies truth.
+      showStateError("The update result is unknown. Refreshing source state…");
+    } else if (error.body?.state) {
+      // The choice is stored but the reconcile failed: show the choice and the mismatch.
+      applyState(error.body.state);
+    } else {
+      el("t-" + name).checked = error.body?.intentRecorded ? error.body.desired : !want;
+    }
+    await jtsAlert(error.message);
   } finally {
     await refreshAfterMutation();
   }

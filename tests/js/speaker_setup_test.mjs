@@ -10,14 +10,21 @@ const nodes = node => [node, ...(node.children || []).flatMap(nodes)];
 const text = node => nodes(node).map(n => n.textContent || '').join('');
 const visible = node => (node.tag === 'details' && !node.open
   ? (node.children || []).filter(n => n.tag === 'summary') : node.children || []).map(visible).join('') + (node.textContent || '');
+let focused, scrolled;
+globalThis.window = {scrollBy: (_x, y) => { scrolled = y; }};
 const make = tag => {
   const node = element(tag), listen = node.addEventListener;
+  Object.defineProperties(node, {firstChild: {get: () => node.children[0]},
+    labels: {get: () => node.parent?.tag === 'label' ? [node.parent] : []}});
   return Object.assign(node, {
     value: '', open: false, selected: false, on: {},
     addEventListener(event, fn) { this.on[event] = fn; listen(event, fn); },
     appendChild(node) { this.children.push(node); node.parent = this; },
     remove() { this.parent.children = this.parent.children.filter(node => node !== this); },
-    focus() {},
+    focus() { focused = this; },
+    querySelectorAll(selector) { return nodes(this).filter(n => selector.split(', ').includes(n.tag)); },
+    querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+    getBoundingClientRect: () => ({top: 0}),
     select() { this.selected = true; },
     replaceChildren(...children) { this.children = children.map(child => typeof child === 'object' ? child : {textContent: String(child)}); },
     removeAttribute(key) { delete this[key]; },
@@ -43,8 +50,8 @@ const state = stage => ({
     topology: {speaker_groups: []}, outputs: [], driver_styles: []},
   draft: {operator_inputs: {}, manual_settings: {}, targets: [{target_id: 'main:woofer', role: 'woofer', label: 'Woofer', model: 'W6', values: {}}],
     prompt: 'Research the W6', enclosures: [], pads: [{value: 'none', label: 'No resistor or L-pad'}],
-    installation_fields: {}, driver_fields: {}, resolved: {},
-    labels: {model: 'Manufacturer and model', driver_spacing_mm: 'Distance between', notes: 'Build notes', attenuation_db: 'Attenuation (dB)'}},
+    installation_fields: {}, driver_fields: {}, resolved: {crossover_candidates: []}, researched_crossovers: [],
+    labels: {model: 'Manufacturer and model', frequency_hz: 'Crossover (Hz)', driver_spacing_mm: 'Distance between', notes: 'Build notes', attenuation_db: 'Attenuation (dB)'}},
   base_preview: {crossovers: [{between_roles: ['woofer', 'tweeter'], proposed_frequency_hz: 2500, issues: []}], trims: [{role: 'tweeter', gain_db: -23, source: 'Estimated'}]},
   applied: {config_path: '/var/lib/camilladsp/private-config.yml', candidate_fingerprint: 'opaque-identity'},
   programs: [{id: 'speaker', title: 'Driver linearization', description: 'Fit the drivers.'}, {id: 'room', title: 'Room', description: 'Fit the room.'}],
@@ -53,7 +60,7 @@ const state = stage => ({
 });
 function setup(initial = state('research'), handler = async () => ({setup: state('apply')}), clipboard = {ok: true}, confirm = async () => true) {
   const root = make('view-body'), status = make('status'), requests = [], copies = [];
-  const document = {body: make('body'), getElementById: id => id === 'view-body' ? root : status, createElement: make,
+  const document = {body: make('body'), get activeElement() { return focused; }, getElementById: id => id === 'view-body' ? root : status, createElement: make,
     createTextNode: textContent => ({textContent})};
   start(document, async path => path === './setup' ? initial : {prompt: 'Tune this speaker using /opt/jasper'},
     async (path, body) => { requests.push({path, body: structuredClone(body)}); return handler(path, body); },
@@ -199,6 +206,21 @@ for (const [name, stage, applied, declared, shows, hides] of [
   hides.forEach(words => assert.doesNotMatch(page, words));
 });
 
+for (const [name, applied, declared] of [
+  ['changed', {...on, stale: true}, {on: true, missing: []}], ['given after the tune', off, {on: true, missing: []}],
+  ['missing', off, {on: false, missing: ['Cabinet depth (mm)']}],
+]) test(`cabinet sizes that are ${name} send a tuned speaker to the rear prompt, which keeps its measured layers`, async () => {
+  for (const measured of [true, false]) {
+    const initial = {...state('tune'), cardioid: {applied, declared}};
+    initial.programs = [{id: 'speaker', title: 'Driver linearization', description: '', applied: measured},
+      {id: 'rear', title: 'Rear program', description: '', applied: true}];
+    const ui = setup(initial);
+    await flush();
+    const line = nodes(ui.root).filter(n => n.tag === 'p').map(text).find(words => words.startsWith('The cardioid is'));
+    assert.deepEqual([line.includes('“Rear program”'), line.includes('“Save to speaker”')], [measured, !measured]);
+  }
+});
+
 test('the driver spacing has one number field, and a blank clears it', async () => {
   const saved = manual_settings => { const next = state('details'); next.draft.manual_settings = manual_settings; return next; };
   const ui = setup(state('details'), async (path, body) => ({setup: saved(body.manual_settings)}));
@@ -210,6 +232,26 @@ test('the driver spacing has one number field, and a blank clears it', async () 
     input.on.input({target: {value: typed}});
     await ui.button('Save details').click();
     assert.equal(ui.requests.at(-1).body.manual_settings.driver_spacing_mm, stored);
+  }
+});
+
+for (const [name, rows, stored] of [
+  ['a researched row', [{between_roles: ['tweeter', 'woofer'], frequency_hz: 2200, filter_type: 'LR', slope_db_per_octave: 48, lower_polarity: 'inverted'}],
+    {between_roles: ['tweeter', 'woofer'], frequency_hz: 3000, filter_type: 'LR', slope_db_per_octave: 48, lower_polarity: 'inverted'}],
+  ['no row', [], {between_roles: ['woofer', 'tweeter'], filter_type: 'LR', slope_db_per_octave: 48, frequency_hz: 3000}],
+]) test(`a typed crossover over ${name} is stored complete, and a blank removes it`, async () => {
+  const initial = state('details');
+  Object.assign(initial.draft, {resolved: {crossover_candidates: rows}, researched_crossovers: rows});
+  const crossover = {between_roles: ['woofer', 'tweeter'], filter_type: 'LR', slope_db_per_octave: 48, issues: []};
+  initial.base_preview.crossovers = [crossover, crossover];
+  const ui = setup(initial, async () => { throw new Error('No answer'); });
+  await flush();
+  const inputs = nodes(ui.root).filter(n => n.tag === 'label' && text(n).startsWith('Crossover (Hz)')).flatMap(n => n.children.filter(c => c.tag === 'input'));
+  assert.deepEqual(inputs.map(input => input.placeholder), [rows.length ? 'Researched: 2200' : 'Not specified']);
+  for (const [typed, expected] of [['', []], ['30', [{...stored, frequency_hz: 30}]], ['3000', [stored]], ['', []]]) {
+    enter(inputs[0], typed);
+    await ui.button('Save details').click();
+    assert.deepEqual(ui.requests.at(-1).body.manual_settings.crossover_candidates, expected);
   }
 });
 
@@ -320,13 +362,79 @@ for (const [kind, tuned, cards, applies, links] of [
 for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', true, 1, 1], ['apply', false, 0, 1]]) test(
   `save to speaker in the ${stage} stage asks ${asked} time(s) and applies ${applied} time(s)`, async () => {
     let asks = 0;
-    const ui = setup(state(stage), async () => ({result: {status: 'applied'}, setup: state('tune')}), undefined,
-      async () => { asks += 1; return answer; });
+    const initial = state(stage), stored = answer ? [{between_roles: ['woofer', 'tweeter'], frequency_hz: 2750}] : [];
+    initial.draft.manual_settings.crossover_candidates = stored;
+    const ui = setup(initial, async () => ({result: {status: 'applied'}, setup: state('tune')}), undefined,
+      async message => {
+        asks += 1;
+        assert.equal(message.includes(initial.draft.labels.frequency_hz), stored.length > 0);
+        return answer;
+      });
     await flush();
     await ui.button('Save to speaker').click();
     assert.equal(asks, asked);
     assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/apply'] : []);
   });
+
+for (const [upper, stays] of [['tweeter', [true, false, true]], ['mid', [false, false, false]]]) test(
+  `the question before “Save to speaker” says that a woofer / ${upper} crossover stays only while a two-way speaker keeps its two drivers`, async () => {
+  const initial = state('tune'), asked = [];
+  initial.draft.manual_settings.crossover_candidates = [{between_roles: ['woofer', upper], frequency_hz: 2750}];
+  initial.draft.targets.push({target_id: 'main:woofer:rear', role: 'woofer', label: 'Rear woofer', front: 'main:woofer', model: 'W6', values: {}});
+  const ui = setup(initial, undefined, undefined, async message => {
+    asked.push(message.includes(initial.draft.labels.frequency_hz));
+    return false;
+  });
+  await flush();
+  const [front, rear] = nodes(ui.root).filter(n => n.tag === 'label' && text(n).startsWith('Manufacturer and model')).map(n => n.children[1]);
+  for (const [model, name] of [[rear, 'W8'], [front, 'W7'], [front, 'W6']]) {
+    enter(model, name);
+    await ui.button('Save to speaker').click();
+  }
+  assert.deepEqual(asked, stays);
+});
+
+test('a change on a driver card and a save keep the focus, the place and the open sections, and a note opens its card', async () => {
+  const initial = state('tune'), tweeter = side => ({target_id: `${side}:tweeter`, role: 'tweeter', label: side, model: 'T1', values: {}});
+  initial.draft.targets = [tweeter('left'), tweeter('right')];
+  initial.layout.driver_styles = [{value: 'dome_tweeter', label: 'Dome tweeter'}];
+  const answer = structuredClone(initial);
+  const ui = setup(initial, async () => ({setup: structuredClone(answer)}));
+  await flush();
+  const folds = () => nodes(ui.root).filter(n => n.tag === 'details');
+  const types = () => nodes(ui.root).filter(n => n.tag === 'select' && text(n).startsWith('Choose a type'));
+  folds().forEach(fold => { fold.open = true; });
+  const before = types()[1];
+  before.getBoundingClientRect = () => ({top: -40});
+  before.focus();
+  before.on.change({target: {value: 'dome_tweeter'}});
+  assert.notEqual(types()[1], before);
+  assert.deepEqual([focused === types()[1], scrolled, folds().every(fold => fold.open)], [true, 40, true]);
+  await ui.button('Save details').click();
+  assert.equal(folds().every(fold => fold.open), true);
+  const details = () => nodes(ui.root).find(n => n.id === 'driver-safety-issues');
+  details().open = false;
+  answer.draft.targets[0].note = 'The two sides differ.';
+  await ui.button('Save details').click();
+  assert.equal(details().open, true);
+});
+
+for (const [name, moved] of [['gives the focus back', false], ['leaves the focus that a person moved', true]]) {
+  test(`a save takes no input, and a refusal ${name}`, async () => {
+    let answer;
+    const ui = setup(state('details'), () => new Promise((_resolve, reject) => { answer = reject; }));
+    await flush();
+    const save = ui.button('Save details');
+    save.focus();
+    const saved = save.click();
+    assert.equal(ui.root.inert, true);
+    focused = moved ? make('a') : ui.document.body;
+    const expected = moved ? focused : save;
+    answer(new Error('refused'));
+    await saved;
+    assert.deepEqual([ui.root.inert, focused], [false, expected]);
+  });
+}
 
 test('a value that a person typed stays through a placement save and is stored before the apply', async () => {
   const stored = state('tune');
@@ -398,6 +506,101 @@ for (const stage of ['research', 'apply', 'tune']) test(`in the ${stage} stage a
   await ui.button('Load values').click();
   assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', '']);
   assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details', './setup/research', './setup/research']);
+});
+
+test('after a refused import the page neither shows nor posts the crossover that the save before it dropped', async () => {
+  const initial = state('tune'), row = {between_roles: ['woofer', 'tweeter'], frequency_hz: 2200}, pasted = 'Paste research result';
+  initial.draft.manual_settings.crossover_candidates = [row];
+  initial.draft.researched_crossovers = [{...row, frequency_hz: 2500}];
+  initial.draft.resolved.crossover_candidates = [row];
+  initial.base_preview.crossovers[0].proposed_frequency_hz = row.frequency_hz;
+  const ui = setup(initial, async path => {
+    if (path === './setup/research') throw new Error('Wrong model');
+    return {setup: state('tune')};
+  });
+  await flush();
+  typeText(ui, pasted, 'the complete reply');
+  for (const model of ['W7', 'W8']) {
+    type(ui, 'Manufacturer and model', model);
+    ui.button('Load values').focus();
+    await ui.button('Load values').click();
+    const crossover = control(ui, 'Crossover (Hz)');
+    assert.deepEqual([crossover.value, crossover.placeholder, editor(ui, pasted).value, focused],
+      ['', 'Not specified', 'the complete reply', ui.button('Load values')]);
+    assert.doesNotMatch(text(ui.root), /2200/);
+  }
+  assert.deepEqual(JSON.parse(editor(ui, 'Custom driver and crossover settings').value).crossover_candidates, []);
+  assert.deepEqual(ui.requests.flatMap(request => request.body.manual_settings?.crossover_candidates.length ?? []), [0, 0]);
+});
+
+const OLD_VALUES = {recommended_highpass_hz: 2000, recommended_highpass_slope_db_per_octave: 24, sensitivity_db_2v83_1m: 95, nominal_impedance_ohm: 8,
+  pad: {kind: 'series_resistor', series_ohm: 4}, required_protection_filters: [{kind: 'highpass', cutoff_hz: 2000}]};
+const OF_THE_CABINET = {cabinet: {enclosure_kind: 'sealed'}, installation: {horn_model: 'H1'}};
+const FIELDS = {recommended_highpass_hz: 'Minimum crossover (Hz)', recommended_highpass_slope_db_per_octave: 'Minimum slope'};
+function storedTwoWay() {
+  const initial = state('apply'), row = role => structuredClone({target_id: `main:${role}`, role, ...OF_THE_CABINET, ...OLD_VALUES});
+  initial.draft.targets.push({target_id: 'main:tweeter', role: 'tweeter', label: 'Tweeter', model: 'T1', values: {}});
+  initial.draft.driver_fields = FIELDS;
+  initial.draft.labels.series_ohm = 'Series resistor (ohms)';
+  initial.draft.manual_settings = {drivers: [row('woofer'), row('tweeter')], crossover_candidates: [{between_roles: ['woofer', 'tweeter'], frequency_hz: 2200}]};
+  return initial;
+}
+const onTweeterCard = (ui, label) => nodes(ui.root).filter(n => n.tag === 'label' && text(n).startsWith(label)).at(-1).children[1];
+// The values of the woofer that stay, those of the tweeter, and how many crossovers.
+const postedValues = ui => {
+  const {drivers, crossover_candidates} = ui.requests.pop().body.manual_settings;
+  for (const row of drivers) assert.deepEqual({cabinet: row.cabinet, installation: row.installation}, OF_THE_CABINET);
+  return [...drivers.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => key in OLD_VALUES))), crossover_candidates.length];
+};
+
+test('a save that is sent again after a lost answer posts no loaded value of the driver that it replaced', async () => {
+  const ui = setup(storedTwoWay(), async () => { throw new Error('The speaker did not answer. Try again.'); });
+  await flush();
+  const posted = async () => { await ui.button('Save details').click(); return postedValues(ui); };
+  type(ui, 'Build notes', 'a sealed box');
+  assert.deepEqual(await posted(), [OLD_VALUES, OLD_VALUES, 1]);
+  enter(onTweeterCard(ui, 'Manufacturer and model'), 'T2');
+  for (let sent = 0; sent < 2; sent += 1) assert.deepEqual(await posted(), [OLD_VALUES, {}, 0]);
+  enter(onTweeterCard(ui, FIELDS.recommended_highpass_hz), 3500);
+  assert.deepEqual(await posted(), [OLD_VALUES, {recommended_highpass_hz: 3500}, 0]);
+});
+
+for (const [name, model, change, kept] of [
+  ['another spelling keeps all', '  t1 ', () => {}, OLD_VALUES],
+  ['a typed slope goes with the old minimum', 'T2', ui => enter(onTweeterCard(ui, FIELDS.recommended_highpass_slope_db_per_octave), 48), {}],
+  ['a typed resistor keeps the impedance that it needs', 'T2', ui => enter(onTweeterCard(ui, 'Series resistor'), 5),
+    {pad: {kind: 'series_resistor', series_ohm: 5}, nominal_impedance_ohm: 8}],
+]) test(`what a save posts for a new driver: ${name}`, async () => {
+  const initial = storedTwoWay(), ui = setup(initial, async () => ({setup: initial}));
+  await flush();
+  enter(onTweeterCard(ui, 'Manufacturer and model'), model);
+  change(ui);
+  await ui.button('Save details').click();
+  assert.deepEqual(postedValues(ui), [OLD_VALUES, kept, kept === OLD_VALUES ? 1 : 0]);
+  assert.equal(ui.status.textContent === 'Details saved.', kept === OLD_VALUES);
+});
+
+test('the custom settings post no loaded value of a replaced driver', async () => {
+  const initial = storedTwoWay(), ui = setup(initial, async () => ({setup: initial}));
+  await flush();
+  enter(onTweeterCard(ui, 'Manufacturer and model'), 'T2');
+  const settings = structuredClone(initial.draft.manual_settings);
+  settings.drivers[1].required_protection_filters[0].cutoff_hz = 1800;
+  typeText(ui, 'Custom driver and crossover settings', JSON.stringify(settings));
+  await ui.button('Save custom settings').click();
+  assert.deepEqual(postedValues(ui), [OLD_VALUES, {}, 0]);
+});
+
+for (const [model, crossovers] of [['T1', 1], ['T2', 0]]) test(`the crossover of another layout stays with its drivers: ${model}`, async () => {
+  const initial = storedTwoWay(), ui = setup(initial);
+  initial.draft.operator_inputs.target_models = {'main:woofer': 'W6', 'main:tweeter': 'T1'};
+  initial.draft.targets = ['woofer', 'tweeter'].map(role => ({target_id: `left:${role}`, role, label: role, model: '', values: {}}));
+  initial.draft.manual_settings.drivers = [];
+  await flush();
+  enter(control(ui, 'Manufacturer and model'), 'W6');
+  enter(onTweeterCard(ui, 'Manufacturer and model'), model);
+  await ui.button('Save details').click();
+  assert.equal(ui.requests.pop().body.manual_settings.crossover_candidates.length, crossovers);
 });
 
 test('a failed layout choice shows the stored choice, and the next one posts it', async () => {

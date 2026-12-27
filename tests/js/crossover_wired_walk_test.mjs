@@ -338,7 +338,7 @@ const nextChoice = {
   action: {id: "run_program", label: "rear/express", endpoint: "/next-round", body: {plan: {program: "rear/express"}}},
 };
 const finished = envelope(null, {
-  screen: "finished", terminal_status: "complete", verdict_text: "complete",
+  screen: "finished", verdict_text: "complete",
   round_lines: ["9 kept; 1 retaken"], round_choices: [nextChoice],
 });
 render(finished);

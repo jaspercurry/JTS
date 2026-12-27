@@ -14,10 +14,11 @@ here writes: ``jasper.web.sound_design_draft.apply_measured_crossover_geometry``
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from jasper.active_speaker.declaration.draft_inputs import declared_crossovers
 from jasper.active_speaker.declaration.driver_protection import (
     format_protection_hz, protection_highpass_floor_satisfied,
 )
@@ -116,39 +117,22 @@ def preset_crossover_geometry(
     )
 
 
-def matching_declared_candidate_index(
-    candidates: Sequence[Any], between_roles: tuple[str, str]
-) -> int | None:
-    """Index of the ONE declared crossover entry for ``between_roles``; ``None`` when it is missing or ambiguous."""
-
-    matches = [
-        index
-        for index, item in enumerate(candidates)
-        if isinstance(item, Mapping)
-        and tuple(item.get("between_roles") or ()) == between_roles
-    ]
-    return matches[0] if len(matches) == 1 else None
+def _row_in_effect(design_draft: Mapping[str, Any], between_roles: tuple[str, str]) -> dict[str, Any]:
+    rows = declared_crossovers(design_draft.get("manual_settings") or {}, design_draft.get("driver_research") or {})
+    return next((row for row in rows if set(row["between_roles"]) == set(between_roles)), {})
 
 
 def declared_crossover_geometry(
-    design_draft: Any, between_roles: tuple[str, str]
+    design_draft: Mapping[str, Any], between_roles: tuple[str, str]
 ) -> CrossoverGeometry | None:
-    """What ``/sound`` declares for ``between_roles`` right now. ``None`` too for an entry omitting any of the three
-    fields: ``design_draft`` drops empty fields on save, and a slope nobody declared must not be made up.
+    """What ``/sound`` declares for ``between_roles`` right now, typed or researched. ``None`` too for a row omitting
+    any of the three fields: ``design_draft`` drops empty fields on save, and a slope nobody declared must not be made up.
     """
 
-    manual = design_draft.get("manual_settings") if isinstance(design_draft, Mapping) else None
-    if not isinstance(manual, Mapping):
-        return None
-    raw = manual.get("crossover_candidates")
-    candidates = list(raw) if isinstance(raw, list) else []
-    index = matching_declared_candidate_index(candidates, between_roles)
-    if index is None:
-        return None
-    entry = candidates[index]
-    fc_hz = _finite_positive(entry.get("frequency_hz"))
-    slope = _finite_positive(entry.get("slope_db_per_octave"))
-    filter_type = entry.get("filter_type")
+    row = _row_in_effect(design_draft, between_roles)
+    fc_hz = _finite_positive(row.get("frequency_hz"))
+    slope = _finite_positive(row.get("slope_db_per_octave"))
+    filter_type = row.get("filter_type")
     if fc_hz is None or slope is None or not isinstance(filter_type, str) or not filter_type:
         return None
     return CrossoverGeometry(
@@ -157,7 +141,7 @@ def declared_crossover_geometry(
 
 
 def declaration_change_for_candidate(
-    *, source_preset: Any, design_draft: Any
+    *, source_preset: Any, design_draft: Mapping[str, Any]
 ) -> CrossoverDeclarationChange | None:
     """The declaration change this candidate needs. ``None`` writes nothing to ``/sound``: the candidate was measured
     at the declared crossover, or the two cannot be reconciled.
@@ -200,8 +184,8 @@ def assert_crossover_honours_declared_floor(preset: Any) -> None:
         detail = (
             f"it crosses at {format_protection_hz(crossover_hz)}, below the "
             f"{_PROTECTED_ROLE}'s own declared protective high-pass floor of "
-            f"{floor}; raise the crossover to at least {floor} (or correct "
-            "that driver's declared required_protection_filters)"
+            f"{floor}; raise the crossover to at least {floor}, or correct "
+            f"the {_PROTECTED_ROLE}'s minimum crossover"
         )
     raise CrossoverBelowDeclaredFloor(
         "refusing to apply this crossover: " + detail,
@@ -210,11 +194,9 @@ def assert_crossover_honours_declared_floor(preset: Any) -> None:
 
 
 def manual_settings_for_crossover(draft: Mapping[str, Any], between_roles: tuple[str, str], selected: CrossoverGeometry) -> dict[str, Any]:
-    manual = dict(draft.get("manual_settings") or {})
-    candidates = [dict(row) for row in manual.get("crossover_candidates", [])]
-    index = matching_declared_candidate_index(candidates, between_roles)
-    if index is None:
-        raise ValueError("Sound's matching crossover setting is missing or ambiguous")
-    candidates[index].update(frequency_hz=float(selected.fc_hz), filter_type=selected.filter_type,
-                             slope_db_per_octave=float(selected.slope_db_per_octave))
-    return {**manual, "crossover_candidates": candidates}
+    """The draft's manual settings with ``selected`` in the row in effect, which keeps its other fields."""
+    manual = draft.get("manual_settings") or {}
+    others = [row for row in manual.get("crossover_candidates") or () if set(row["between_roles"]) != set(between_roles)]
+    row = {**_row_in_effect(draft, between_roles), "frequency_hz": float(selected.fc_hz),
+           "filter_type": selected.filter_type, "slope_db_per_octave": float(selected.slope_db_per_octave)}
+    return {**manual, "crossover_candidates": [*others, row]}

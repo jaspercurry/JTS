@@ -9,7 +9,7 @@
 // /run/jasper), so the last-known list stays on screen and the page polls until it reflects
 // the change.
 
-import { getJSON, postJSON } from "/assets/shared/js/http.js";
+import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsAlert } from "/assets/shared/js/dialog.js";
 import { createToolActions } from "./actions.js";
 import { EMPTY_CATALOG, nextCatalog } from "./catalog.js";
@@ -42,7 +42,7 @@ async function load({ keepStale = false } = {}) {
   } catch (e) {
     if (!keepStale) {
       catalog = EMPTY_CATALOG;
-      statusEl.textContent = "Couldn't load the catalog (" + e.message + ").";
+      statusEl.textContent = "Couldn't load the catalog: " + e.message;
     }
     render();
     return null;
@@ -61,4 +61,11 @@ const { onToggle, onApply } = createToolActions({
 searchEl.addEventListener("input", render);
 listEl.addEventListener("change", onToggle);
 applyBtn.addEventListener("click", onApply);
-load();
+
+// The assistant writes the catalog when it starts.
+const stopWaiting = startPolling(async () => {
+  await load();
+  if (catalog.unavailable) return;
+  statusEl.textContent = "";
+  stopWaiting();
+}, { intervalMs: 3000 });

@@ -926,7 +926,10 @@ def _session_from_real_open(monkeypatch, fakes) -> Any:
 
     captured = {}
     real_bind = v2host.bind_run_door
-    monkeypatch.setattr(correction_run_host, "bind_engine_seams", lambda **kwargs: fakes.seams())
+    def seams(**kwargs):
+        captured["records"] = kwargs["records"]
+        return fakes.seams()
+    monkeypatch.setattr(correction_run_host, "bind_engine_seams", seams)
     def bind(**kwargs):
         binding, grade = real_bind(**kwargs)
         monitor = WiredSplMonitor(binding.sensitivity, binding.ceiling_db_spl, 0)

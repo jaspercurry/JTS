@@ -286,6 +286,40 @@ def test_ci_pytest_gate_is_parallel_and_hardware_free(tmp_path: Path) -> None:
     assert "-q --tb=short -n 4" in test_merge
 
 
+def test_ci_lints_and_tests_the_whole_rust_workspace(tmp_path: Path) -> None:
+    """A weaker lint, a crate that is left out or a lost exit status would keep the `rust` job green."""
+
+    job = yaml.safe_load(TESTS_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["rust"]
+    [cache] = [step for step in job["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@")]
+    assert cache["with"]["workspaces"] == "rust"
+
+    log = tmp_path / "cargo.log"
+    for name, body in {
+        "cargo": f'echo "$*" >> "{log}"',
+        "rustup": '[ "$1" != run ] || { pin="+$2"; shift 3; cargo "$pin" "$@"; }',
+        "uname": "echo Linux",
+        "pkg-config": "exit 0",
+    }.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    env = {**os.environ, **job["env"], "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    for step in job["steps"]:
+        if "cargo" in step.get("run", "") or "check-rust" in step.get("run", ""):
+            _run(["bash", "-c", step["run"]], cwd=ROOT / step.get("working-directory", "."), env=env)
+
+    pin = f"+{job['env']['RUST_TOOLCHAIN']}"
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        f"{pin} fmt --all -- --check",
+        f"{pin} clippy --workspace --release --locked --all-targets --all-features -- --no-deps -D warnings",
+        f"{pin} test --workspace --release --locked",
+        f"{pin} test -p jasper-pcm -p jasper-ring -p jasper-tts-protocol --release --locked",
+    ]
+
+    for command in ("fmt", "clippy"):
+        (tmp_path / "cargo").write_text(f'#!/bin/sh\n[ "$2" != {command} ] || exit 42\n', encoding="utf-8")
+        assert subprocess.run(["scripts/check-rust.sh"], cwd=ROOT, env=env).returncode == 42
+
+
 def test_test_lane_scripts_are_agent_facing_and_executable() -> None:
     for relpath in (
         "scripts/test-fast",

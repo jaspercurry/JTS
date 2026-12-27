@@ -181,9 +181,6 @@ class FakeTts:
         # would otherwise head every `calls` sequence a test asserts on.
         del admission
 
-    async def write(self, pcm: bytes) -> None:
-        await self.write_segment(pcm)
-
     async def write_segment(
         self,
         pcm: bytes,

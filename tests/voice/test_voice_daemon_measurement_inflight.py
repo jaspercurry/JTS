@@ -48,7 +48,7 @@ from tests._live_turn_fake import FakeLiveTurn
 from tests._log_events import event_fields, event_records
 from tests._playout import FakeOutputdStream, FakeTts, playout_over_fake_stream
 from tests._socket_paths import short_socket_path_fixture as _short_sock_path_fixture
-from tests._wake_loop import wake_loop_for_tests
+from tests._wake_loop import FakeVolumeCoordinator, wake_loop_for_tests
 from tests.fake_clock_fixtures import FakeClock
 from tests.usage_store_fixtures import FakeUsageStore
 
@@ -143,18 +143,6 @@ class _Content:
 
     def resume(self) -> None:
         self.resume_calls += 1
-
-
-class _Volume:
-    def __init__(self, on_measurement=None) -> None:
-        self._on_measurement = on_measurement
-
-    def get_listening_level(self) -> int:
-        return 50
-
-    async def note_measurement_active(self, active: bool) -> None:
-        if self._on_measurement is not None:
-            await self._on_measurement(active)
 
 
 class _Ducker:
@@ -376,7 +364,7 @@ async def test_drain_timeout_stays_ok_inside_one_setup_budget(
     gate = _StuckGate(clock)
     wl = wake_loop_for_tests(
         output_gate=gate,
-        volume_coordinator=_Volume(guard),
+        volume_coordinator=FakeVolumeCoordinator(guard),
         tts=FakeTts(on_meter_pause=meter),
     )
     async with _serving(wl, short_sock_path):
@@ -450,7 +438,7 @@ async def test_a_hung_fanin_refresh_times_out_inside_the_setup_deadline(monkeypa
 
     gate = _SpyGate()
     tts = FakeTts(on_refresh=hang)
-    wl = wake_loop_for_tests(output_gate=gate, tts=tts, volume_coordinator=_Volume(guard))
+    wl = wake_loop_for_tests(output_gate=gate, tts=tts, volume_coordinator=FakeVolumeCoordinator(guard))
 
     with pytest.raises(TimeoutError):
         await wl.measurement_hold.pause_response()
@@ -493,7 +481,7 @@ async def test_setup_failure_after_opening_rolls_back_once(
 
     gate = _SpyGate()
     tts = FakeTts(on_meter_pause=meter, on_refresh=refresh)
-    wl = wake_loop_for_tests(output_gate=gate, tts=tts, volume_coordinator=_Volume(guard))
+    wl = wake_loop_for_tests(output_gate=gate, tts=tts, volume_coordinator=FakeVolumeCoordinator(guard))
 
     with pytest.raises(error_type):
         await wl.measurement_hold.pause_response()
@@ -522,7 +510,7 @@ async def test_uds_setup_expiry_rolls_back_inside_the_declared_total(
         raise TimeoutError("declared meter setup maximum reached")
 
     tts = FakeTts(on_meter_pause=expiring_meter)
-    wl = wake_loop_for_tests(volume_coordinator=_Volume(guard), tts=tts)
+    wl = wake_loop_for_tests(volume_coordinator=FakeVolumeCoordinator(guard), tts=tts)
     async with _serving(wl, short_sock_path):
         assert await _voice_uds_command(
             short_sock_path, "MEASURE_PAUSE", timeout=VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
@@ -729,23 +717,21 @@ async def test_lease_refresh_joins_stale_auto_clear_before_return(monkeypatch) -
 
 
 async def test_renewal_timeout_releases_lock_for_auto_clear(monkeypatch, caplog) -> None:
-    clock = FakeClock()
-    monkeypatch.setattr(measurement_hold_mod, "measurement_monotonic", clock.monotonic)
+    monkeypatch.setattr(measurement_hold_mod, "MEASUREMENT_PAUSE_SETUP_DRAIN_TIMEOUT_SEC", 0.05)
     safety_sleep = _Hold("renewed measurement lease expiry")
     monkeypatch.setattr(measurement_hold_mod, "_measurement_safety_sleep", safety_sleep)
+    stuck = _Hold("volume guard")
 
-    async def expiring_guard(active: bool) -> None:
+    async def stuck_guard(active: bool) -> None:
         if active:
-            clock.now += MEASUREMENT_PAUSE_SETUP_DRAIN_TIMEOUT_SEC
-            raise TimeoutError("volume setup exhausted aggregate budget")
+            await stuck()
 
-    wl = wake_loop_for_tests(volume_coordinator=_Volume(expiring_guard))
+    wl = wake_loop_for_tests(volume_coordinator=FakeVolumeCoordinator(stuck_guard))
     await wl._output_gate.pause_admission()
     wl.measurement_hold._set_active_local(True, trigger="test")
 
     with pytest.raises(TimeoutError):
         await wl.measurement_hold.pause_response()
-    # The stub's own TimeoutError satisfies `raises`; only the wrapper logs this.
     assert event_fields(caplog, "measurement.pause_timeout")["phase"] == "volume_guard"
     safety = wl.measurement_hold._safety_task
     assert safety is not None
@@ -1046,7 +1032,7 @@ async def test_cancelled_begin_turn_owns_full_cleanup_through_fanin_off(
     remote = _RemoteDuck(on_outcome)
     ducker = FanInDucker(remote)  # type: ignore[arg-type]
     tts, content, volume, usage, gate = (
-        FakeTts(), _Content(), _Volume(), FakeUsageStore(), _SpyGate(),
+        FakeTts(), _Content(), FakeVolumeCoordinator(), FakeUsageStore(), _SpyGate(),
     )
     wl = wake_loop_for_tests(
         ducker=ducker,
@@ -1182,7 +1168,7 @@ async def test_cancelled_listening_feedback_prepare_owns_cleanup(
             acquire_finished.set()
 
     ducker = _Ducker(hold_restore=True)
-    tts, content, volume, gate = FakeTts(), _Content(), _Volume(), _SpyGate()
+    tts, content, volume, gate = FakeTts(), _Content(), FakeVolumeCoordinator(), _SpyGate()
     wl = wake_loop_for_tests(
         ducker=ducker,
         tts=tts,
@@ -1355,7 +1341,7 @@ async def test_failed_begin_cleanup_runs_every_phase_after_phase_failure(
 
     turn = FakeLiveTurn()
     ducker = _Ducker(restore_error=error if failing == "duck" else None)
-    volume, content, gate = _Volume(), _Content(), _SpyGate()
+    volume, content, gate = FakeVolumeCoordinator(), _Content(), _SpyGate()
     tts = FakeTts(on_meter_resume=meter_resume)
     usage = FakeUsageStore(close_error=error if failing == "usage" else None)
     wl = wake_loop_for_tests(

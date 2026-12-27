@@ -869,8 +869,7 @@ _REASONS: tuple[ReasonSpec, ...] = (
         "This speaker does not offer that measurement. Choose one from the list.",
     ),
     ReasonSpec(REASON_MEASUREMENT_SIDE_UNKNOWN, TEMPLATE_HARD_STOP,
-        "This speaker does not have that side. Choose left or right on a speaker with two sides; "
-        "choose no side on any other speaker.",
+        "Choose left or right on a speaker with two sides; choose no side on any other speaker.",
     ),
     ReasonSpec(REASON_MEASUREMENT_CANDIDATE_INVALID, TEMPLATE_HARD_STOP,
         'JTS cannot read the selected tuning. Select a valid saved tuning, then measure again.',

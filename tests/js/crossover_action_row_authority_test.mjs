@@ -219,6 +219,14 @@ check(
   "(g) click-swallowing: runAction ran to completion and the row re-enabled",
 );
 
+postResponse = Promise.reject(new Error("offline"));
+getFailures = 1;
+await actionRowChildren()[0].click();
+check(
+  actionRowChildren()[0].disabled === false,
+  "(g) an action and its refresh that both get no answer leave a live button",
+);
+
 // (h) A start answers awaiting_join with the first placement's release already in it, and the walk renders
 // that release while the start is busy. It is a live button once a refresh lands after the start: the one
 // inside the start, or the retry after a failed one. When both fail, the page keeps the capture it started

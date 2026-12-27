@@ -163,11 +163,11 @@ def _tune(profile: Mapping[str, Any]) -> str:
 
 def _previous_entry(anchor: Mapping[str, Any] | None, applied: Mapping[str, Any]) -> Mapping[str, Any] | None:
     """What an undo of ``applied`` needs from the record it replaces: that tune, when it was applied, its graph's
-    sha256 and the timing it played with (a ``saved`` alignment takes the timing applied at the time). A re-apply
-    of the same tune keeps the record's own ``previous``."""
+    sha256 and the timing it played with (a ``saved`` alignment takes the timing applied at the time). An apply
+    of the same tune, or of the same graph, keeps the record's own ``previous``."""
     if anchor is None or not _tune(anchor):
         return None
-    if _tune(anchor) == _tune(applied):
+    if _tune(anchor) == _tune(applied) or anchor.get("config") == applied.get("config"):
         return anchor.get("previous")
     return {"tune": _tune(anchor), "at": anchor.get("applied_at"), "graph": (anchor.get("config") or {}).get("sha256"),
             **({"timing": anchor["timing"]} if anchor.get("timing") is not None else {})}
