@@ -394,6 +394,8 @@ const CONNECT_FAILURE_CASES = [
   { name: "refused", settle: (yes) => yes({ ok: false, status: 502, json: async () => ({ message: "nope" }) }),
     note: "banner--danger", text: "nope" },
   { name: "answer-lost", settle: (_yes, no) => no(new TypeError("Failed to fetch")), note: "banner--info" },
+  ...[502, 504].map((status) => ({ name: `proxy ${status}`, note: "banner--info",
+    settle: (yes) => yes({ ok: false, status, json: async () => { throw new SyntaxError("<html>"); } }) })),
 ];
 
 const scanOf = (...names) => ({

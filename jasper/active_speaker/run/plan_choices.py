@@ -8,7 +8,7 @@ from typing import Any, Mapping
 from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.plan.movers import MOVER_ARM
 from jasper.active_speaker.plan.programs import (
-    PROGRAM_DETAILS, PURPOSE_REFERENCE, RUNNABLE_PROGRAMS, Preset, available_presets, first_plan, named_layout,
+    POSE_KIND_BEARING, PURPOSE_REFERENCE, RUNNABLE_PROGRAMS, Preset, available_presets, first_plan, named_layout,
     offered_here, preset, run_preset,
 )
 from jasper.active_speaker.refusals import (
@@ -63,12 +63,29 @@ def _choice_id(row: Preset, layout: str) -> str:
     return row.preset if layout == row.layout else f"{row.preset}@{layout}"
 
 
+#: What each plan measures. The closed menu shows about 33 characters on a phone.
+_PLAN_NAMES = {
+    "speaker/mark": "Drivers: each alone",
+    "tournament/express": "Drivers: each alone",
+    "branches/express": "Drivers: each as tuned",
+    "front_rear/express": "Drivers: both woofers",
+    "rear/pair": "Cardioid: each woofer",
+    "rear/express": "Cardioid: whole speaker",
+    "rear/seat": "Cardioid: whole speaker",
+    "room/seat": "Room: whole speaker",
+    "drivers/each": "Reference: each driver",
+    "nearfield/each": "Reference: near woofer",
+}
+
+
 def _choice_label(plan: Preset) -> str:
-    """``Cardioid tuning: pair (speaker mark)``: the program's title, then the ids in words, so no two are equal."""
-    family, _, name = plan.preset.partition("/")
-    title = PROGRAM_DETAILS.get(plan.purpose, {}).get("title") or plan.purpose.capitalize()
-    own = "" if family == plan.purpose else f"{family} "
-    return f"{title}: {own}{name} ({plan.layout})".replace("_", " ")
+    """``Cardioid: each woofer, mark twice``: what the plan measures, then where, so no two are equal."""
+    if all(pose.kind == POSE_KIND_BEARING and not pose.azimuth_deg and not pose.elevation_deg for pose in plan.poses):
+        times = max(pose.repeats for pose in plan.poses)
+        where = f"mark {({1: 'once', 2: 'twice'}).get(times, f'{times} times')}"
+    else:
+        where = f"{len(plan.poses)} {'angles' if plan.poses[0].kind == POSE_KIND_BEARING else 'spots'}"
+    return f"{_PLAN_NAMES.get(plan.preset, plan.preset)}, {where}"
 
 
 def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict[str, Any]]:

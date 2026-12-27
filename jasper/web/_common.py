@@ -171,13 +171,21 @@ def pair_banner_html() -> str:
 
 # A deliberate skip is neither a restart nor a failure, so it adds no clause.
 RESTART_CLAUSE = {
-    RestartOutcome.RAN: " Voice daemon restarting.",
+    RestartOutcome.RAN: " The assistant is restarting.",
     RestartOutcome.SKIPPED: "",
     RestartOutcome.REFUSED: (
-        " The voice daemon did not restart, so it is still running the old "
-        "settings — save again, or check System."
+        " The restart failed, so the old settings are still in use. "
+        "Open the Status page and press Reboot speaker."
     ),
 }
+
+
+# What the sound pages say for a failed or a busy DSP. The log names the cause.
+SOUND_NO_ANSWER = (
+    "The sound processor did not answer. Try again in a moment. If that does not "
+    "help, press Restart audio on the Status page."
+)
+SOUND_BUSY = "Another change to the sound is in progress. Try again when it is finished."
 
 
 def close_awaitable(awaitable: Any) -> None:

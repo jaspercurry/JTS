@@ -24,7 +24,6 @@ from http.server import BaseHTTPRequestHandler
 from jasper.control.service_restart import restart_voice_daemon
 from jasper.voice import wake_models
 from jasper.platform.env_file import read_env_file
-from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH
 from jasper.platform.install_remedy import INSTALL_AGAIN
 from ._common import (
     pair_banner_html,
@@ -227,10 +226,8 @@ def _custom_row_html(model: str, *, is_active: bool) -> str:
     {active_badge}
   </div>
   <div class="wake-row__desc">
-    Set via <code>JASPER_WAKE_MODEL</code> in
-    <code>{html.escape(BASE_ENV_PATH)}</code>. The wizard won't touch this
-    unless you pick one of the rows above and hit Save (which writes
-    <code>{html.escape(WAKE_MODEL_ENV_PATH)}</code>, layered on top).
+    This wake word was not chosen on this page. It stays until you pick
+    another one below and press Save.
   </div>
 </label>"""
 
@@ -241,14 +238,13 @@ def _privacy_disclosure_html() -> str:
   <summary>Wake recordings and privacy</summary>
   <div class="disclosure__body">
     <p>
-      JTS stores short wake-event WAV windows and SQLite metadata locally
-      under <code>/var/lib/jasper/wake-events/</code> for reliability review.
+      The speaker keeps a recording of about 6 seconds each time it hears
+      its wake word, to help find false wakes. The recordings stay on the
+      speaker, and it deletes the oldest ones when they need too much space.
     </p>
     <p>
-      Nothing leaves the speaker automatically. Export with
-      <code>scripts/fetch-wake-events.sh</code>.
-      <code>scripts/reset-wake-events.sh</code> archives before resetting;
-      delete old archives manually when you want erasure.
+      To copy or delete them, use the computer that installed the speaker's
+      software.
     </p>
   </div>
 </details>"""

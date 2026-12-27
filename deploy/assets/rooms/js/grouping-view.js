@@ -49,7 +49,7 @@ export function airplayLipSyncRow(fit) {
 }
 
 // Snapcast provisioning: a progress notice while the reconciler installs the binaries on the
-// grouping opt-in (provision.state === "installing"), or the error and its apt remediation.
+// grouping opt-in (provision.state === "installing"), or that it failed.
 // null when there is nothing to show.
 export function snapcastProvisionRow(g) {
   const grouping = g && typeof g === "object" ? g : {};
@@ -72,9 +72,8 @@ export function snapcastProvisionRow(g) {
       tone: "danger",
       label: "Snapcast install failed",
       note:
-        "Couldn't install Snapcast — check this speaker's internet connection. "
-        + "It retries on the next change; or install it from a terminal with: "
-        + "sudo apt install snapserver snapclient.",
+        "Check this speaker's internet connection. Then press Dissolve group and "
+        + "create the pair again.",
     };
   }
   return null;

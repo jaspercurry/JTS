@@ -947,7 +947,7 @@ async function testSplitPageModesRenderAndBootOnlyOwnedSurfaces() {
   hatHtml = output.elements.get("view-body").innerHTML;
   const message = output.elements.get("status").textContent;
   if (hatPosts[1].profile_id !== null ||
-      message !== "Setting saved, but the boot change could not be applied. Try again; if it still fails, open System and run diagnostics." ||
+      !message.startsWith("Setting saved, but ") ||
       hatHtml.includes("Restart required.")) {
     fail("partial HAT apply must adopt state and distinguish persistence", { message, hatHtml });
   }

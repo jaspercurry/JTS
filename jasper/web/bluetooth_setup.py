@@ -29,6 +29,8 @@ from dbus_next.errors import DBusError  # type: ignore
 from ..platform import systemd
 from jasper.platform.source_intent_units import BLUETOOTH_SERVICE
 from jasper.local_sources.status import (
+    CHANGE_FAILED_REASON,
+    CHECK_FAILED_REASON,
     bluetooth_state,
     bonded_follower_park_reason,
     enable_blocker,
@@ -168,7 +170,7 @@ def _bluetooth_state_snapshot() -> tuple[dict[str, Any], int]:
     except (DBusError, OSError, RuntimeError, asyncio.TimeoutError) as exc:
         state = {"error": str(exc), "discoverable": False, "discovering": False}
         powered = None
-    verdict, reasons = bluetooth_state(
+    verdict = bluetooth_state(
         desired=desired, powered=powered, records=records, parked=bool(park_reason),
     )
     state.update(
@@ -179,7 +181,7 @@ def _bluetooth_state_snapshot() -> tuple[dict[str, Any], int]:
         parked=bool(park_reason),
     )
     for key, value in (
-        ("degradedReason", "; ".join(reasons)),
+        ("degradedReason", verdict.get("degradedReason", "")),
         ("unavailableReason", verdict.get("unavailableReason", "")),
         ("parkReason", park_reason),
     ):
@@ -332,8 +334,8 @@ def _prepare_action(path: str, body: dict[str, Any]) -> None:
             raise Refused("invalid mutation id")
     if bonded_follower_active():
         raise Refused(
-            "Bluetooth is managed by the stereo pair while this speaker is a "
-            "follower — unpair on /sound/pair/ to change it",
+            "This speaker plays from the leader of its stereo pair. To use its "
+            "Bluetooth, press Dissolve group on the Stereo pair page.",
             HTTPStatus.CONFLICT,
         )
     activates_radio = (
@@ -345,11 +347,9 @@ def _prepare_action(path: str, body: dict[str, Any]) -> None:
         try:
             bluetooth_desired = source_intent_enabled(Source.BLUETOOTH)
         except RuntimeError as exc:
-            raise Refused(
-                f"Bluetooth intent is unavailable: {exc}", HTTPStatus.BAD_GATEWAY,
-            ) from exc
+            raise Refused(CHECK_FAILED_REASON, HTTPStatus.BAD_GATEWAY) from exc
         if not bluetooth_desired:
-            raise Refused("Bluetooth is turned off in Sources", HTTPStatus.CONFLICT)
+            raise Refused("Turn Bluetooth on first.", HTTPStatus.CONFLICT)
     if (path == "/power" and body.get("on") is True) or activates_radio:
         blocker = enable_blocker(Source.BLUETOOTH)
         if blocker:
@@ -366,9 +366,9 @@ def _action(fn: Callable[[dict[str, Any]], JsonAnswer]) -> RouteFn:
             return fn(body)
         except Refused:
             raise
-        except Exception as e:
+        except Exception:
             logger.exception("POST %s failed", path)
-            payload: dict[str, Any] = {"error": str(e)}
+            payload: dict[str, Any] = {"error": CHANGE_FAILED_REASON}
             if path == "/power":
                 # Intent persists before reconciliation; read back even if it fails.
                 payload["state"] = _bluetooth_state_snapshot()[0]

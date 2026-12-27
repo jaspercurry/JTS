@@ -154,7 +154,7 @@ def _setup_wizard_body(
               <input id="client_secret" name="client_secret" type="password" required
                      autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
                      placeholder="GOCSPX-…">
-              <p class="form-hint">Stored on this speaker only at <code>{CREDS_FILE}</code>. Never sent anywhere except Google.</p>
+              <p class="form-hint">Stored only on this speaker. Never sent anywhere except Google.</p>
             </div>
             <div class="form-actions">
               <button type="submit" class="btn btn--primary">Save credentials →</button>

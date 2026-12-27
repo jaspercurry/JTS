@@ -25,7 +25,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
-from jasper.control.service_restart import restart_voice_daemon
+from jasper.control.service_restart import RestartOutcome, restart_systemd_units, restart_voice_daemon
 from ..identity import reader as identity
 from ..multiroom import household_credential
 from ..multiroom.airplay_latency import with_airplay_latency_fit
@@ -37,8 +37,8 @@ from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import locked_transform_env_file
 from jasper.platform.env_load import GROUPING_ENV_FILE
 from ..multiroom import peers as rooms_peers
-from ..control.service_restart import restart_systemd_units
 from ._common import (
+    RESTART_CLAUSE,
     WizardHandler,
     begin_request,
     json_body,
@@ -226,9 +226,9 @@ def _save_peering(_handler: WizardHandler, body: dict[str, Any]) -> JsonAnswer:
             mode=0o644,
             owner="JTS /sound/pair/ peering wizard",
         )
-    except OSError as e:
+    except OSError:
         log_event(logger, "rooms.peering.save.error", level=logging.ERROR, exc_info=True)
-        return {"ok": False, "error": f"write failed: {e}"}, HTTPStatus.INTERNAL_SERVER_ERROR
+        return {"ok": False, "error": "The speaker could not store this choice."}, HTTPStatus.INTERNAL_SERVER_ERROR
 
     log_event(
         logger,
@@ -237,10 +237,9 @@ def _save_peering(_handler: WizardHandler, body: dict[str, Any]) -> JsonAnswer:
         primary=int(primary),
     )
 
-    restart_voice_daemon()
-    restart_systemd_units("jasper-control")
-
-    return {"ok": True, "peering": {"enabled": enabled, "primary": primary}}
+    outcomes = (restart_voice_daemon().outcome, restart_systemd_units("jasper-control"))
+    refused = {"message": f"Saved.{RESTART_CLAUSE[RestartOutcome.REFUSED]}"} if RestartOutcome.REFUSED in outcomes else {}
+    return {"ok": True, "peering": {"enabled": enabled, "primary": primary}, **refused}
 
 
 @json_body
@@ -515,9 +514,8 @@ def resolve_bond_peer(
                     return addr, pg2, ""
         label = recorded_name or recorded_addr
         return "" if pg is not None else recorded_addr, None, (
-            f"paired speaker '{label}' is unreachable (last known "
-            f"{recorded_addr}) — check its power and network, or re-pair "
-            "at /sound/pair/"
+            f"The other speaker, {label}, did not answer. Check its power and "
+            "network, or dissolve the group and pair again."
         )
 
     candidate_addrs = [
@@ -536,9 +534,8 @@ def resolve_bond_peer(
     ]
     if len(peers) != 1:
         return "", None, (
-            "needs exactly one reachable paired speaker "
-            f"(found {len(peers)}) — re-pairing at /sound/pair/ records the "
-            "pair and removes the ambiguity"
+            f"This needs one other speaker of the pair, and {len(peers)} answered. "
+            "Dissolve the group and pair again."
         )
     return peers[0][0], peers[0][1], ""
 
@@ -564,7 +561,7 @@ def _swap_channels(handler: BaseHTTPRequestHandler) -> None:
     if perr:
         send_json_response(
             handler,
-            {"ok": False, "error": f"channel swap {perr}"},
+            {"ok": False, "error": perr},
             status=HTTPStatus.BAD_REQUEST,
         )
         return
@@ -813,7 +810,7 @@ def _set_pair_balance(handler: WizardHandler, parsed: dict[str, Any]) -> None:
     if perr:
         send_json_response(
             handler,
-            {"ok": False, "error": f"balance {perr}"},
+            {"ok": False, "error": perr},
             status=HTTPStatus.BAD_REQUEST,
         )
         return

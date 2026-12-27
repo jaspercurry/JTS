@@ -481,3 +481,30 @@ for (const stage of ['research', 'tune']) test(`${stage} prompt can be copied ma
   await copy.click();
   assert.equal(nodes(card).find(n => n['aria-label'] === 'Prompt'), undefined);
 });
+
+test('an output that a person chose stays through a save of another card until “Save layout” stores it', async () => {
+  const stored = state('apply');
+  stored.draft.targets = [{target_id: 'main:tweeter', role: 'tweeter', label: 'Tweeter', model: 'T1', values: {}}];
+  stored.layout.driver_styles = [{value: 'dome_tweeter', label: 'Dome tweeter'}];
+  stored.layout.outputs = [0, 1].map(value => ({value, label: `Output ${value + 1}`}));
+  stored.layout.topology.speaker_groups = [{id: 'main', label: 'Speaker', channels: [{role: 'tweeter', driver_style: null, physical_output_index: 1}]}];
+  const ui = setup(structuredClone(stored), async (path, body) => {
+    if (path === './setup/details') stored.draft.targets[0].driver_style = body.driver_styles['main:tweeter'];
+    if (path === './setup/save-layout') stored.layout.topology = body.output_topology;
+    return {setup: structuredClone(stored)};
+  });
+  await flush();
+  const choose = (label, value) => control(ui, label, 'select').on.change({target: {value}});
+  const shown = () => nodes(control(ui, 'tweeter output', 'select')).find(n => n.selected).value;
+  choose('tweeter output', '0');
+  choose('High-frequency driver type', 'dome_tweeter');
+  await ui.button('Save details').click();
+  await ui.button('Save to speaker').click();
+  assert.equal(shown(), 0);
+  await ui.button('Save layout').click();
+  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details', './setup/save-layout']);
+  assert.deepEqual(ui.requests[1].body.output_topology.speaker_groups[0].channels,
+    [{role: 'tweeter', driver_style: 'dome_tweeter', physical_output_index: 0}]);
+  await ui.button('Save to speaker').click();
+  assert.equal(ui.requests.at(-1).path, './setup/apply');
+});

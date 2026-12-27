@@ -70,6 +70,7 @@ from .sound_profile_apply import (
     _apply_settings,
     _camilla,
     _carrier_refusal,
+    _failure_words,
     _live_draft_profile,
     _state_payload,
 )
@@ -173,7 +174,7 @@ def _page_mode(handler: WizardHandler) -> str:
 
 
 def _error_body(exc: BaseException) -> dict[str, Any]:
-    body: dict[str, Any] = {"error": str(exc)}
+    body: dict[str, Any] = {"error": _failure_words(exc)}
     if (code := getattr(exc, "code", None)) is not None:
         body["code"] = code
     return body

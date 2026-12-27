@@ -513,7 +513,7 @@ def _post_apply(cfg: dict[str, Any], handler: Any) -> dict[str, Any]:
         "restarted": False,
         "reason": outcome.name.lower(),
         "message": "Saved, but the assistant did not restart — "
-        "press Apply again, or check System.",
+        "press Apply again, or open the Status page and press Reboot speaker.",
     }
 
 

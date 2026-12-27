@@ -137,7 +137,7 @@ _DISAMBIGUATION_BANNER = """
 <div class="info-card advanced-note">
   <p>Spotify Connect already works from the Spotify app. Link accounts
   here for voice-start playback and household routing. Source on/off
-  lives on the <a href="/sources/">Sources page</a>.</p>
+  lives on the <a href="/sources/">Playback sources page</a>.</p>
 </div>
 """
 
@@ -445,7 +445,7 @@ def _health_badge_html(status: AccountStatus | None) -> str:
     if status.state == ACCOUNT_NEEDS_OAUTH:
         return (
             '<span class="badge badge--warn"'
-            ' title="No cached token — re-OAuth needed">'
+            ' title="This account is not linked on this speaker">'
             '○ not linked</span>'
         )
     detail = html.escape(status.detail or "unknown")
@@ -537,7 +537,7 @@ def _claim_speaker_section_html() -> str:
     Linking an account here gives the voice daemon a Web API client, but it does
     NOT log librespot in as that user: librespot has its own Spotify Connect auth.
     Until someone authenticates it (by tapping JTS in their Spotify app once, or
-    with the claim script), the speaker is invisible to ANY account's
+    with scripts/claim-librespot.sh), the speaker is invisible to ANY account's
     `sp.devices()` list and cold starts fail with a "device not linked" message.
 
     librespot's OAuth redirects to a hardcoded loopback address, so the auth has
@@ -547,15 +547,11 @@ def _claim_speaker_section_html() -> str:
 <details class="info-card">
   <summary><strong>Voice-start playback setup</strong></summary>
   <div>
-    <p>For <code>"play X"</code> from silence, librespot also needs to
-       be claimed by one Spotify account.</p>
-    <ol class="steps">
-      <li>Open Spotify on any device on this Wi-Fi, tap the device
-          picker, and select <strong>JTS</strong> once.</li>
-      <li>Or run <code>bash scripts/claim-librespot.sh</code> from your laptop.</li>
-    </ol>
-    <p class="form-hint">Only one account can claim librespot at a time.
-       Phone-initiated Spotify Connect still works for everyone.</p>
+    <p>Before your voice can start music, one Spotify account must use this
+       speaker once. Open Spotify on a device on this Wi-Fi, tap the device
+       picker, and select this speaker.</p>
+    <p class="form-hint">The speaker keeps the last account that did this.
+       Everyone can still play to it from the Spotify app.</p>
   </div>
 </details>"""
 

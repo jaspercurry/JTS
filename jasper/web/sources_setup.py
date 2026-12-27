@@ -39,7 +39,7 @@ def _apply(source: Source, enabled: bool) -> None:
     if enabled:
         blocker = source_status.enable_blocker(source)
         if blocker:
-            raise RuntimeError(blocker)
+            raise Refused(blocker, 502)
     request_source_intent(source, enabled)
 
 
@@ -65,9 +65,9 @@ def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
     pair_note = (
         '<div class="info-card info-card--accent" id="pair-note" '
         'hidden role="note">This speaker is part of a '
-        "stereo pair — music plays through the pair leader, so local "
-        "sources are parked. Unpair on "
-        '<a href="/sound/pair/">the Speakers page</a> to use them again.'
+        "stereo pair and plays from its leader, so its own sources are off. "
+        'Press Dissolve group on <a href="/sound/pair/">the Stereo pair page</a> '
+        "to use them again."
         "</div>"
     )
     state_error = (
@@ -130,7 +130,7 @@ def _get_state(_handler: _Handler) -> dict[str, Any]:
         return source_status.read_source_status()
     except Exception as e:
         logger.exception("/state failed")
-        raise Refused(str(e), 502) from e
+        raise Refused(source_status.CHECK_FAILED_REASON, 502) from e
 
 
 @json_body
@@ -147,12 +147,14 @@ def _post_set(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
         # A follower must not accumulate hidden member-local changes that would
         # surprise the household on unpair.
         raise Refused(
-            "sources are managed by the stereo pair while this speaker is a "
-            "follower — unpair on /sound/pair/ to change local sources", 409,
+            "This speaker plays from the leader of its stereo pair. To change its "
+            "sources, press Dissolve group on the Stereo pair page.", 409,
         )
     try:
         _apply(source, enabled)
-    except Exception as e:
+    except Refused:
+        raise
+    except Exception:
         logger.exception("toggle %s -> %s failed", name, enabled)
         # The intent write happens before reconciliation. Read it back, so the client
         # keeps the user's durable choice checked and shows the degraded runtime.
@@ -160,7 +162,7 @@ def _post_set(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
             state = source_status.read_source_status()
         except (OSError, RuntimeError, ValueError):
             logger.exception("failed toggle state readback")
-            payload: dict[str, Any] = {"error": str(e)}
+            payload: dict[str, Any] = {"error": source_status.CHANGE_FAILED_REASON}
             try:
                 durable_desired = source_intent_enabled(source)
             except (OSError, RuntimeError, ValueError):
@@ -169,7 +171,7 @@ def _post_set(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
                 payload["desired"] = durable_desired
                 payload["intentRecorded"] = durable_desired is enabled
             return payload, 502
-        return {"error": str(e), "state": state}, 502
+        return {"error": source_status.CHANGE_FAILED_REASON, "state": state}, 502
     log_event(
         logger,
         "sources.set",
@@ -180,9 +182,9 @@ def _post_set(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
     # Read back, in case systemctl no-op'd or DBus rejected the property write.
     try:
         state = source_status.read_source_status()
-    except Exception as e:
+    except Exception:
         logger.exception("/set readback failed")
-        return {"error": str(e), "desired": enabled, "intentRecorded": True}, 502
+        return {"error": source_status.CHECK_FAILED_REASON, "desired": enabled, "intentRecorded": True}, 502
     return state
 
 

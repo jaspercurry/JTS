@@ -239,39 +239,25 @@ def _dispatch_crossover(handler: _Handler) -> None:
                 succeeded, recovery = v2volume.recover_session_volume(
                     correction_runtime.run_async, correction_runtime.camilla_controller
                 )
-                # A deferral is not a failure to recover, so it must not send the
-                # household after CamillaDSP.
                 if succeeded:
-                    next_step = (
-                        "Refresh and continue crossover commissioning."
-                    )
-                elif recovery == v2volume.RECOVERY_DEFERRED:
-                    next_step = (
-                        "A measurement session still holds the volume. "
-                        "It is restored when that session finishes."
-                    )
-                else:
-                    next_step = (
-                        "Stop playback and retry recovery when "
-                        "CamillaDSP is available."
-                    )
-                handler._send_json(
-                    {
-                        "status": "recovered" if succeeded else "refused",
-                        "recovery": recovery,
-                        "next_step": next_step,
-                    },
-                    status=(
-                        HTTPStatus.OK if succeeded else HTTPStatus.CONFLICT
-                    ),
+                    handler._send_json({"status": "recovered", "recovery": recovery})
+                    return
+                # A deferral is not a failure to recover, so it must not send the household after the audio.
+                error = (
+                    "A measurement still holds the volume. The speaker restores it when that measurement ends."
+                    if recovery == v2volume.RECOVERY_DEFERRED else
+                    "The speaker could not restore the volume. Stop the music and try again. If that does not help, "
+                    "open the Status page and press Restart audio."
                 )
+                handler._send_json({"status": "refused", "recovery": recovery, "error": error},
+                                   status=HTTPStatus.CONFLICT)
                 return
 
             handler._send_json(
                 {
                     "status": "refused",
                     "reason": "crossover_volume_recovery_not_required",
-                    "next_step": "Refresh the crossover page.",
+                    "error": "The volume is already restored.",
                 },
                 status=HTTPStatus.CONFLICT,
             )

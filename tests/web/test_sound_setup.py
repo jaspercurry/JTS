@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack, contextmanager, nullcontext
 from dataclasses import fields as dataclass_fields, replace
 from pathlib import Path
-from unittest.mock import Mock, call
+from unittest.mock import AsyncMock, Mock, call
 from tests.active_speaker.rear.test_rear_preview import compare_evidence as compare_evidence
 from tests.active_speaker.capture.test_program_admission import _profile_and_targets
 from tests.volume.test_volume_floor_tone import FakePlayer
@@ -2891,13 +2891,16 @@ async def test_saving_the_floor_while_the_tone_plays_neither_waits_nor_fails(
     await floor_tone.stop(reason="stop")
 
 
+@pytest.mark.parametrize("no_answer", [False, True])
 async def test_apply_settings_warns_but_keeps_settings_on_reapply_failure(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, no_answer
 ):
     # Without a saved layout the re-apply is a typed refusal, not this warning.
     config_dir, fake = _eq_box(
         monkeypatch, tmp_path, "sound_current.yml", fail_set=True,
     )
+    if no_answer:
+        fake.get_config_file_path = AsyncMock(side_effect=CamillaUnavailable("[Errno 111]"))
     settings_path = tmp_path / "settings.json"
 
     payload = await sound_setup._apply_settings(
@@ -3484,8 +3487,6 @@ def test_cardioid_compare_post_contract(tmp_path, monkeypatch, refusal, status, 
 @pytest.mark.parametrize("louder", ["on", "off", None])
 @pytest.mark.parametrize("state", ["on", "off", "normal"])
 def test_cardioid_compare_passes_only_the_louder_states_trim(tmp_path, monkeypatch, louder, state):
-    from unittest.mock import AsyncMock
-
     change = AsyncMock(return_value={"status": "restored"})
     monkeypatch.setattr(sound_setup, "set_compare_state", change)
     monkeypatch.setattr(sound_setup, "_cardioid_compare_payload", lambda **kwargs: {
@@ -3501,7 +3502,6 @@ def test_cardioid_compare_passes_only_the_louder_states_trim(tmp_path, monkeypat
     ("range", "delta_out_of_range"), ("preview", "preview_refused"), ("selector", "preview_refused"),
     ("applied", "level_error")])
 def test_unavailable_level_never_blocks_compare(compare_evidence, tmp_path, monkeypatch, failure, reason):
-    from unittest.mock import AsyncMock
     from jasper.active_speaker.rear import compare as rear_compare
     from jasper.active_speaker import state_paths
     from jasper.active_speaker.rear import preview as rear_preview, pair_round as readers
@@ -3588,7 +3588,6 @@ def test_cardioid_compare_absent_from_get_state(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("warm", [False, True])
 def test_compare_post_never_selects_or_previews(compare_evidence, tmp_path, monkeypatch, warm):
-    from unittest.mock import AsyncMock
     from jasper.active_speaker.rear import compare as rear_compare
     from jasper.active_speaker.rear import preview as rear_preview, pair_round as readers
 

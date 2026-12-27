@@ -36,6 +36,8 @@ from jasper.volume.volume_carrier import write_main_mute
 from jasper.volume.volume_curve import percent_to_db
 from jasper.camilla.volume_owner import ClaimKind, VolumeClaimHandle, volume_owner
 
+from ._common import SOUND_BUSY, SOUND_NO_ANSWER
+
 logger = logging.getLogger(__name__)
 
 VOLUME_FLOOR_TONE_FREQS_HZ = (125.0, 500.0, 2000.0)
@@ -145,7 +147,7 @@ async def _announced(
     The process that must restore the fader stays up as long."""
     config_dir = dsp_apply.CANONICAL_DSP_WRITER_LOCK_PATH.parent
     if not config_dir.is_dir():
-        raise RuntimeError(f"CamillaDSP's config directory {config_dir} is missing")
+        raise RuntimeError(SOUND_NO_ANSWER)
     async with AsyncExitStack() as stack:
         stack.enter_context(idle_hold("volume floor tone"))
         try:
@@ -154,10 +156,7 @@ async def _announced(
             )
         except (OSError, ValueError) as exc:  # a lock timeout is an OSError
             raise RuntimeError(
-                "another change to the speaker's sound is in progress; try the "
-                "tone again when it finishes"
-                if isinstance(exc, TimeoutError)
-                else "the tone could not take the DSP writer lock"
+                SOUND_BUSY if isinstance(exc, TimeoutError) else SOUND_NO_ANSWER
             ) from exc
         yield
 
@@ -165,7 +164,7 @@ async def _announced(
 async def _unmute(camilla: Any, *, context: str) -> None:
     """Unmute for the tone; an unreachable CamillaDSP fails like any start step."""
     if not await write_main_mute(camilla, False, context=context):
-        raise RuntimeError("CamillaDSP is unavailable")
+        raise RuntimeError(SOUND_NO_ANSWER)
 
 
 async def _claim_floor_level(
@@ -363,7 +362,7 @@ class VolumeFloorToneSession:
                 camilla = audition.camilla = camilla_factory()
                 original = await camilla.get_volume_and_mute(best_effort=True)
                 if original is None:
-                    raise RuntimeError("CamillaDSP volume state is unavailable")
+                    raise RuntimeError(SOUND_NO_ANSWER)
                 household_db, muted = original
                 try:
                     audition.claim = await _claim_floor_level(
@@ -398,8 +397,8 @@ class VolumeFloorToneSession:
                 proc = popen_correction_play(
                     wav_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
-            except OSError as exc:
-                audition.error = str(exc)
+            except OSError:
+                audition.error = SOUND_NO_ANSWER
                 log_event(
                     logger,
                     "sound.volume_floor_tone",
@@ -422,7 +421,7 @@ class VolumeFloorToneSession:
             finally:
                 terminate_process(proc)
             if proc.returncode != 0:
-                audition.error = f"aplay exited with rc={proc.returncode}"
+                audition.error = SOUND_NO_ANSWER
                 log_event(
                     logger,
                     "sound.volume_floor_tone",

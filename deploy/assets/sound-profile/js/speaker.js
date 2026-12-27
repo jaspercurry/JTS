@@ -12,12 +12,14 @@ const root = document.getElementById('view-body');
 const status = document.getElementById('status');
 let view, layout, inputs, manual, driverStyles, geometry, layoutEditor, customEditor, customFrom, unedited, busy = false;
 const openSections = new Map();
-const LAYOUT = 'Save custom layout', RESEARCH = 'Load values', SETTINGS = 'Save custom settings';
-// The text that a person typed into an editor, by the button that stores it. It stays until that button did.
+const LAYOUT = 'Save custom layout', OUTPUTS = 'Save layout', RESEARCH = 'Load values', SETTINGS = 'Save custom settings';
+// What a person typed into an editor or chose on the layout card, by the button that stores it. It stays until
+// that button did.
 const typed = new Map();
 
 function adopt(next) {
   const placement = view ? openEdits(placementKeys()) : {};
+  const chosen = typed.has(OUTPUTS) && layout;
   openSections.clear();
   if (globalThis.location?.hash === '#driver-safety-issues') openSections.set('2. Driver details', true);
   view = next;
@@ -25,6 +27,10 @@ function adopt(next) {
   inputs = structuredClone(view.draft.operator_inputs);
   inputs.target_models = Object.fromEntries(view.draft.targets.map(t => [t.target_id, t.model]));
   driverStyles = Object.fromEntries(view.draft.targets.filter(t => t.role === 'tweeter').map(t => [t.target_id, t.driver_style || '']));
+  if (chosen) {
+    Object.assign(layout, { choices: chosen.choices, topology: chosen.topology });
+    layoutDriverTypes(driverStyles);
+  }
   manual = structuredClone(view.draft.manual_settings);
   manual.drivers ||= [];
   typed.delete(SETTINGS);
@@ -116,8 +122,19 @@ function driverEdits(target) {
 
 async function changeLayout(key, value) {
   const response = await run(() => postJSON('./setup/layout', { ...layout.choices, [key]: value }));
-  if (response) layout = response.layout;
+  if (response) {
+    layout = response.layout;
+    typed.set(OUTPUTS, true);
+  }
   render();
+}
+
+// “Save layout” posts the driver types too.
+function layoutDriverTypes(styles) {
+  for (const { id, channels } of layout.topology.speaker_groups) for (const channel of channels) {
+    const type = styles[`${id}:tweeter`];
+    if (channel.role === 'tweeter' && type !== undefined) channel.driver_style = type || null;
+  }
 }
 
 function textEditor(name, value, label, rows = 12) {
@@ -148,7 +165,11 @@ async function saveLayout(label, operation) {
   if (customSettingsWait()) return;
   if (detailsChanged() && !await jtsConfirm('The driver details have changes that are not saved. This save removes them.',
     { title: `${label}?`, confirmLabel: label, danger: true })) return;
-  return run(operation, 'Layout saved.');
+  return run(async () => {
+    const response = await operation();
+    typed.delete(OUTPUTS);
+    return response;
+  }, 'Layout saved.');
 }
 
 const layoutText = () => JSON.stringify(layout.topology, null, 2);
@@ -156,7 +177,7 @@ const layoutText = () => JSON.stringify(layout.topology, null, 2);
 function layoutCard() {
   const choices = layout.choices;
   layoutEditor = textEditor(LAYOUT, layoutText(), 'Custom output layout');
-  return section('1. Speaker layout', view.stage === 'layout',
+  return section('1. Speaker layout', view.stage === 'layout' || typed.has(OUTPUTS) || typed.has(LAYOUT),
     view.stage === 'layout' && issueLines(),
     field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
       { value: 'passive', label: 'Normal speaker — a finished speaker, passive or powered. JTS sends it the whole signal.' },
@@ -173,10 +194,13 @@ function layoutCard() {
     layout.topology.speaker_groups.map(group => h('fieldset', {}, h('legend', {}, group.label),
       group.channels.map(channel => h('div.speaker-driver', {},
         field(channel.output_variant === 'rear' ? 'Rear woofer output' : `${channel.role.replaceAll('_', ' ')} output`,
-          channel.physical_output_index, value => { channel.physical_output_index = Number(value); }, { options: layout.outputs }))))),
+          channel.physical_output_index, value => {
+            channel.physical_output_index = Number(value);
+            typed.set(OUTPUTS, true);
+          }, { options: layout.outputs }))))),
     h('details', { open: typed.has(LAYOUT) }, h('summary', {}, 'Custom output layout'), layoutEditor,
       button(LAYOUT, () => saveLayout(LAYOUT, () => storeText(LAYOUT, './setup/save-layout', { output_topology: JSON.parse(layoutEditor.value) })))),
-    button('Save layout', () => saveLayout('Save layout', async () => {
+    button(OUTPUTS, () => saveLayout(OUTPUTS, async () => {
       if (!layout.topology.speaker_groups.length) {
         const response = await postJSON('./setup/layout', layout.choices);
         layout = response.layout;
@@ -318,10 +342,7 @@ function researchForm() {
         view.geometry = saved.setup.geometry;
         const details = driverDetails();
         unedited = JSON.stringify(details);
-        // “Save layout” posts the driver types too.
-        for (const { id, channels } of layout.topology.speaker_groups) for (const channel of channels) {
-          if (channel.role === 'tweeter') channel.driver_style = details.driver_styles[`${id}:tweeter`] || null;
-        }
+        layoutDriverTypes(details.driver_styles);
         if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
       }
       return storeText(RESEARCH, './setup/research', { text: input.value });
@@ -385,6 +406,8 @@ function startingCard() {
 
 async function applySetup(label, after, done) {
   if (customSettingsWait()) return;
+  // An apply plays the stored layout, so the page must not show another one.
+  if (typed.has(OUTPUTS)) return message('The speaker layout has changes. Press “Save layout” first, or load this page again to drop them.', true);
   // setup/apply rebuilds the declared base without its measured layers (#5925).
   if (view.stage === 'tune' && !await jtsConfirm(`This removes all corrections that came from your measurements.${after}`,
     { title: `${label}?`, confirmLabel: label, danger: true })) return;
@@ -450,7 +473,7 @@ function render() {
     h('details', {}, h('summary', {}, 'Reset setup'), h('p.form-hint', {}, 'Clear the speaker layout and tune. Audio will stop.'),
       button('Reset speaker setup', async () => {
         if (await jtsConfirm('This clears the layout and tune and stops audio.', { title: 'Reset speaker setup?', confirmLabel: 'Reset setup', danger: true })) {
-          await run(() => postJSON('./setup/reset', {}), 'Speaker setup cleared.');
+          await run(() => storeText(OUTPUTS, './setup/reset', {}), 'Speaker setup cleared.');
         }
       }))].filter(Boolean));
 }

@@ -48,7 +48,7 @@ async function fetchState() {
     document.getElementById('current').replaceChildren(
       h("div.current-card.disconnected", null,
         h("div.ssid", null, "Status unavailable"),
-        h("div.meta", null, e.status ? e.message : "Could not reach the Wi-Fi backend.")));
+        h("div.meta", null, failureText(e))));
   }
 }
 
@@ -266,15 +266,20 @@ function connectRiskWarningEl() {
   return null;
 }
 
+// A 502 or 504 with no JSON comes from the proxy: it had no answer from the Wi-Fi page's server.
+function noAnswer(err) {
+  return !err.status || (!err.body && (err.status === 502 || err.status === 504));
+}
+
 // A refusal carries its reason in `message`, not in `error`.
 function failureText(err) {
-  if (!err.status) return 'Network error talking to the Wi-Fi backend.';
+  if (noAnswer(err)) return 'The speaker did not answer.';
   return (err.body && err.body.message) || err.message;
 }
 
 // A join moves the speaker to another network, so its answer can get lost.
 function joinFailure(err, ssid) {
-  if (err.status) return h("div.banner.banner--danger", null, failureText(err));
+  if (!noAnswer(err)) return h("div.banner.banner--danger", null, failureText(err));
   return h("div.banner.banner--info", null,
     `The speaker did not answer. It may now be on ${ssid}. Open this page again from that network.`);
 }

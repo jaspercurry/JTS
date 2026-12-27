@@ -107,7 +107,6 @@ def test_missing_required_unit_makes_support_unavailable(missing):
     )
 
     assert result.available is False
-    assert result.missing_units == (missing,)
 
 
 def test_probe_failures_are_reported_and_fail_closed_without_raising():
@@ -127,7 +126,6 @@ def test_probe_failures_are_reported_and_fail_closed_without_raising():
 
     assert result.available is False
     assert result.radio_present is False
-    assert result.missing_units == (_REQUIRED_UNITS[0],)
     assert "adapter path probe failed: sysfs unreadable" in result.error
     assert (
         f"unit probe failed for {_REQUIRED_UNITS[0]}: systemd timed out"

@@ -232,9 +232,8 @@ def _render_index(
         logger.exception("transit wizard render failed")
         return transit_page(
             f'<div class="banner banner--danger" role="status">'
-            f'Couldn\'t render the page: {html.escape(str(e))}. '
-            f'Check the daemon logs for the full traceback '
-            f'(<code>journalctl -u jasper-web</code>).</div>',
+            f'This page could not be shown: {html.escape(str(e))}. '
+            f'Your saved settings are unchanged. Try again.</div>',
         )
 
 

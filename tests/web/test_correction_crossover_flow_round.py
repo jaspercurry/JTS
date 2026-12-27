@@ -48,7 +48,7 @@ def test_choices_use_registry_and_engine_counts(monkeypatch):
     assert {c["id"] for c in choices} == {
         preset if layout == run_preset(preset).layout else f"{preset}@{layout}" for preset, layout in visible}
     assert len({c["label"] for c in choices}) == len(choices) == len(visible)
-    assert next(c["label"] for c in choices if c["id"] == "rear/pair@speaker_mark") == "Cardioid tuning: pair (speaker mark)"
+    assert [c["label"] for c in choices if len(c["label"]) > 33 or "/" in c["label"]] == []
     assert [name for name, _ in groupby(run_preset(c["id"].partition("@")[0]).purpose for c in choices)] == [
         "speaker", "rear", "room", "reference"]
     assert sum("lines" in c for c in choices) == 1

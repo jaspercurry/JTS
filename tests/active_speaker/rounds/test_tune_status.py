@@ -385,7 +385,7 @@ def test_status_lists_the_banked_tunes_a_document_can_name(tmp_path, bank):
 
 
 @pytest.mark.parametrize("trial", [False, True])
-def test_a_saved_tune_is_offered_until_a_round_is_banked_after_it(tmp_path, monkeypatch, bank, trial):
+def test_status_names_the_last_saved_tune_or_the_trial_banked_after_it(tmp_path, monkeypatch, bank, trial):
     """The trial ranks below the older pair round, which alone the rear is designed on; no round bundle on disk
     hides it."""
     topology = _rear_topology()
@@ -396,7 +396,8 @@ def test_a_saved_tune_is_offered_until_a_round_is_banked_after_it(tmp_path, monk
     _bank_packet(tmp_path / "campaigns" / "pair", identity, "rear/pair",
                  sets=[{"takes": [{"selected": True, "cleared_layers": ["rear_calibration"]}]}])
     if trial:
-        _bank_packet(tmp_path / "campaigns" / "trial", identity, "rear/express")
+        _bank_packet(tmp_path / "campaigns" / "trial", identity, "rear/express",
+                     sets=[{"candidate_id": name, "takes": [{"selected": True}]} for name in ("a", "b")])
         os.utime(tmp_path / "campaigns" / "trial", (3, 3))
     os.utime(tmp_path / "campaigns" / "pair", (1, 1))
     os.utime(_publish(bank, tune_), (2, 2))
@@ -405,7 +406,25 @@ def test_a_saved_tune_is_offered_until_a_round_is_banked_after_it(tmp_path, monk
 
     assert answer["stages"]["rear"]["round"] == "pair"
     calls = [_local(one["call"]) for one in answer["next"]]
-    assert [words for words in calls if words[0] == "apply"] == ([] if trial else [["apply", tune_.fingerprint]])
+    applies, measure = [["apply", tune_.fingerprint]], ["plan", "--program", "speaker"]
+    assert calls == [["facts", "--round", "pair"], *([] if trial else applies), measure,
+                     *([["view", "candidates", "--round", "trial"]] if trial else [])]
+
+
+@pytest.mark.parametrize("layers,after_apply_s,named", [((), 10, 1), (("speaker",), 10, 1), (("speaker",), -10, 0)],
+                         ids=["waits-with-no-base", "decided-layer", "older-than-the-apply"])
+def test_status_names_a_trial_once_until_an_apply(tmp_path, monkeypatch, layers, after_apply_s, named):
+    profile = _applied_anchor(layers=layers)
+    _write_profile(tmp_path, monkeypatch, profile)
+    directory = tmp_path / "campaigns" / "trial"
+    _bank_packet(directory, applied_identity(profile), "speaker/mark",
+                 sets=[{"candidate_id": name, "takes": [{"selected": True}]} for name in ("a", "b")])
+    banked_at = parse_utc_iso(profile["applied_at"]) + after_apply_s
+    os.utime(directory, (banked_at, banked_at))
+
+    calls = [_local(one["call"]) for one in rounds_status.speaker_status()["next"]]
+
+    assert calls.count(["view", "candidates", "--round", "trial"]) == named
 
 
 @pytest.mark.parametrize("hostname", ["jts.local", "jts3.local", "kitchen.local"])
