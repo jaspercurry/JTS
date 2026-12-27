@@ -24,9 +24,9 @@ import pytest
 from jasper.web import (
     bluetooth_setup,
     chat_setup,
-    correction_setup,
     google_setup,
     home_assistant_setup,
+    measurement_setup,
     rooms_setup,
     sound_setup,
     sources_setup,
@@ -368,7 +368,7 @@ _CSRF_HEADERS = {
 _TABLED_WIZARD_FACTORIES = {
     "bluetooth_setup": lambda: bluetooth_setup._make_handler(),
     "chat_setup": chat_setup._make_handler,
-    "correction_setup": lambda: correction_setup._make_handler_class(idle_hold=nullcontext),
+    "measurement_setup": lambda: measurement_setup._make_handler_class(idle_hold=nullcontext),
     "google_setup": _google_handler_cls,
     "home_assistant_setup": lambda: home_assistant_setup._make_handler(
         {"state_path": str(_SCRATCH / "ha.env")},
@@ -416,7 +416,7 @@ _TABLED_WIZARD_FACTORIES = {
 _HEADER_CSRF_WIZARDS = frozenset({
     "bluetooth_setup",
     "chat_setup",
-    "correction_setup",
+    "measurement_setup",
     "rooms_setup",
     "sound_setup",
     "sources_setup",
@@ -608,7 +608,7 @@ def test_a_malformed_json_body_never_reaches_a_route_body(
 _WIZARD_HANDLER_FACTORIES = [
     *((page.paths[0], page.make_handler) for page in web_main.PAGES),
     ("host", lambda: web_main._make_host({})),
-    ("correction", lambda: correction_setup._Handler),
+    ("correction", lambda: measurement_setup._Handler),
 ]
 
 
@@ -996,8 +996,8 @@ _PAGE_MODULE = {
     "/sound/eq/": "sound_setup",
     "/sound/speaker/": "sound_setup",
     "/sound/output/": "sound_setup",
-    "/sound/speaker/crossover/": "correction_crossover_flow",
-    "/sound/measurements/": "correction_measurements",
+    "/sound/speaker/crossover/": "measurement_page",
+    "/sound/measurements/": "saved_measurements",
     "/assistant/voice/": "voice_page",
     "/assistant/wake/": "wake_setup",
     "/assistant/chat/": "chat_setup",

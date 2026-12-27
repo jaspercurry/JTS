@@ -115,7 +115,7 @@ def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict
             except LateralWalkRefused as exc:
                 choice.update(code=exc.reason, lines=[refusal_copy_for(exc.reason)[0]])
             except CrossoverV2Refused as exc:
-                # Disclosed the way jasper.web.correction_runtime.refusal_envelope
+                # Disclosed the way run.capture_source.refusal_envelope
                 # renders one: ``str(exc)`` is the household sentence its
                 # raisers pass; some carry no code.
                 choice.update(code=exc.code or None, lines=[str(exc)])

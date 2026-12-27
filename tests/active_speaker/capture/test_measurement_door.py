@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_evidence as v2evidence
+from jasper.active_speaker.run import host
 from jasper.measurement_window import window as coordinator
 from jasper.measurement_window.window import MeasurementWindowError
 
@@ -425,19 +425,15 @@ def test_the_wizard_emits_through_the_shared_home(tmp_path, monkeypatch):
     from jasper.active_speaker.tune.compile import emit_measurement_graph
 
     profile = _profile()
-    playback = v2evidence.bind_production_play(
-        camilla_factory=lambda: object(),
-        evidence_store=SimpleNamespace(bundle_dir=tmp_path),
-        capture_session_id="door_pin",
-        topology=profile.topology, preset=profile.preset,
-        role_channels=profile.role_channels,
-        playback_device=profile.playback_device,
-        safety_profile={}, role_targets={}, roles=(),
-        protection_sections_by_role=profile.protection_sections_by_role,
+    graph, _compose = host.bind_production_play(
+        SimpleNamespace(topology=profile.topology, preset=profile.preset, role_channels=profile.role_channels,
+                        playback_device=profile.playback_device, safety_profile={}, role_targets={}, roles_bands=()),
+        camilla_factory=lambda: object(), evidence_store=SimpleNamespace(bundle_dir=tmp_path), session_id="door_pin",
+        protection=profile.protection_sections_by_role, provenance=None,
         program_for_spec=lambda spec, level: None,
     )
 
-    assert playback.graph.graph_yaml() == emit_measurement_graph(profile)
+    assert graph.graph_yaml() == emit_measurement_graph(profile)
 
 
 async def test_door_needs_a_watch_before_any_volume_write(tmp_path, box):

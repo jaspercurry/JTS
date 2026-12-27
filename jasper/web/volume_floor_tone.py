@@ -7,7 +7,7 @@
 One coroutine holds the DSP writer lock that announces the tone to other
 processes, a COMMISSIONING claim on the main fader, and the player. A tone
 outlives its request, so the sound page's two routes reach the session through
-``correction_runtime.run_async``. See ADR-0368.
+``background_loop.run_async``. See ADR-0368.
 """
 
 from __future__ import annotations

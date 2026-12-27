@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The capture-source seam (ADR-0231 §1): what one capture answers with, how a run
-holds, refuses or stops one, and the states a capture ends in."""
+holds, refuses or stops one and what a refusal answers, and the states a capture ends in."""
 
 from __future__ import annotations
 
 from typing import Any, Mapping, Protocol, runtime_checkable
+
+from jasper.active_speaker.refusals import CrossoverV2Refused, refusal_copy_for
 
 CAPTURE_COMPLETE = "complete"
 CAPTURE_STOPPED = "stopped"
@@ -37,6 +39,31 @@ class CaptureBeginDeferred(RuntimeError):
 
 class CaptureStopped(RuntimeError):
     """The host explicitly stopped this capture."""
+
+
+def refusal_envelope(exc: BaseException | None = None, *, code: str | None = None) -> dict[str, Any]:
+    """The one answer body for a refusal or a fault: its code, household copy and next action."""
+    from jasper.active_speaker.capture.failures import classify_program_failure  # lazy: import cost (scipy)
+
+    message = None
+    if exc is not None:
+        code = getattr(exc, "code", None) or getattr(exc, "reason", None)
+        if not code:
+            classified = classify_program_failure(exc)
+            code = classified[0] if classified else None
+        if isinstance(exc, CrossoverV2Refused) or not code:
+            message = str(exc)
+    copy, action = refusal_copy_for(code)
+    envelope: dict[str, Any] = {
+        "ok": False, "code": code, "next_action": getattr(exc, "next_action", None) or action,
+        "error": message if message is not None else copy,
+    }
+    # A bare code cannot say WHICH door refused. Other raisers carry plain strings
+    # under the same attribute name.
+    issues = [dict(issue) for issue in getattr(exc, "issues", ()) if isinstance(issue, Mapping)]
+    if issues:
+        envelope["issues"] = issues
+    return envelope
 
 
 @runtime_checkable

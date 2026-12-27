@@ -21,7 +21,7 @@ from jasper.active_speaker.tune.bank import bank_candidate
 @pytest.fixture
 def commissioning_box(tmp_path, monkeypatch):
     from jasper.active_speaker.declaration.draft import load_design_draft
-    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment, _FakeApplyCam
+    from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment, _FakeApplyCam
 
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     draft = load_design_draft()
@@ -86,12 +86,12 @@ async def test_accepted_candidate_can_compile_without_a_banked_candidate_id(monk
 
 
 async def test_commissioning_validates_before_loading(monkeypatch, commissioning_box):
-    from jasper.web import correction_crossover_v2_apply as apply_host
+    from jasper.active_speaker.tune.apply import candidate as candidate_apply
     from jasper.web import sound_active_speaker as web
 
     _, cam = commissioning_box
     events = []
-    validate = apply_host.validate_camilla_config
+    validate = candidate_apply.validate_camilla_config
     load = cam.set_config_file_path
     def checked(path):
         events.append("validated")
@@ -99,7 +99,7 @@ async def test_commissioning_validates_before_loading(monkeypatch, commissioning
     async def loaded(path, **kwargs):
         events.append("loaded")
         return await load(path, **kwargs)
-    monkeypatch.setattr(apply_host, "validate_camilla_config", checked)
+    monkeypatch.setattr(candidate_apply, "validate_camilla_config", checked)
     monkeypatch.setattr(cam, "set_config_file_path", loaded)
     result = await web._active_speaker_baseline_profile_apply_payload(camilla_factory=lambda: cam)
     assert result["status"] == "applied"
@@ -123,13 +123,13 @@ def test_commissioning_review_compiles_without_writing_the_config(commissioning_
 async def test_commissioning_uses_current_draft_and_checks_protection_before_loading(tmp_path, monkeypatch, commissioning_box, change, code):
     from jasper.active_speaker.tune import applied as tune_applied
     from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
-    from jasper.web import correction_crossover_v2_apply as apply_host
+    from jasper.active_speaker.tune.apply import candidate as candidate_apply
     from jasper.web import sound_active_speaker as web
 
     _, cam = commissioning_box
     web._active_speaker_baseline_profile_payload()
     if change == "validation":
-        monkeypatch.setattr(apply_host, "validate_camilla_config", lambda path:
+        monkeypatch.setattr(candidate_apply, "validate_camilla_config", lambda path:
                             CamillaConfigValidationResult(ValidationStatus.INVALID_CONFIG, str(path)))
     else:
         path = tmp_path / "design_draft.json"
@@ -200,7 +200,7 @@ def test_a_saved_graph_may_name_only_the_device_of_the_route(commissioning_box):
 @pytest.mark.parametrize("phase", ["review", "apply_preflight"])
 async def test_commissioning_maps_composer_refusals(monkeypatch, commissioning_box, error_kind, code, phase):
     from jasper.active_speaker.tune import compile as tune_compile
-    from jasper.web import correction_crossover_v2_apply as apply_host
+    from jasper.active_speaker.tune.apply import candidate as candidate_apply
     from jasper.active_speaker.tune.bank import CandidateBankRefusal
     from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
     from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
@@ -215,12 +215,12 @@ async def test_commissioning_maps_composer_refusals(monkeypatch, commissioning_b
     }[error_kind]
     if phase == "review":
         monkeypatch.setattr(tune_compile, "compile_tuning_graph", Mock(side_effect=error))
-        monkeypatch.setattr(apply_host, "compile_tuning_graph", Mock(side_effect=error))
+        monkeypatch.setattr(candidate_apply, "compile_tuning_graph", Mock(side_effect=error))
         refused = web._active_speaker_baseline_profile_payload()
         assert refused["status"] == "blocked"
         assert refused["issues"][0]["code"] == code
     else:
-        monkeypatch.setattr(apply_host, "load_tuning_declaration", Mock(side_effect=error))
+        monkeypatch.setattr(candidate_apply, "load_tuning_declaration", Mock(side_effect=error))
     result = await web._active_speaker_baseline_profile_apply_payload(camilla_factory=lambda: cam)
     assert result["status"] == "blocked"
     assert result["issues"][0]["code"] == code

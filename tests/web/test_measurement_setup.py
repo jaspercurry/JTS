@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 from jasper.active_speaker import refusals
+from jasper.active_speaker.capture import session_volume
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
-from jasper.web import correction_crossover_v2_volume as v2volume
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.web import measurement_volume
+from jasper.active_speaker.run import host, state as run_state
+from jasper.active_speaker.tune.apply import candidate as candidate_apply
 
 import io
 import json
@@ -16,16 +18,14 @@ import logging
 import re
 from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from jasper.web import (
     _common,
-    correction_capture,
-    correction_crossover_flow,
-    correction_handlers,
-    correction_runtime,
-    correction_setup,
+    measurement_page,
+    measurement_setup,
 )
 from jasper.measurement_window.window import MEASUREMENT_GATE_OWNER
 from tests._log_events import event_field_maps, event_fields, event_records
@@ -33,6 +33,7 @@ from tests.conftest import bare_root_logger, owner_door, seat_process_volume_own
 from tests.web.test_web_wizard_cli import (
     wizard_harness_fixture as _wizard_harness_fixture,
 )
+from tests.slot_fixtures import prepared_run, slot as slot
 from jasper.output.topology_store import save_output_topology
 
 _IMPORTED_FIXTURES = (_wizard_harness_fixture,)
@@ -50,7 +51,7 @@ def _drive(path: str, method: str = "GET", *, headers=None, body: bytes = b"", w
     """Drives one request through the wizard's Handler with no socket. Returns the
     raw response bytes."""
     # A route that spawns background work reads the idle-exit hold off the class.
-    Handler = correction_setup._make_handler_class(idle_hold=nullcontext)
+    Handler = measurement_setup._make_handler_class(idle_hold=nullcontext)
 
     request_line = f"{method} {path} HTTP/1.1\r\n".encode()
     header_lines = b"Host: jts.local\r\n"
@@ -91,7 +92,7 @@ def test_get_crossover_subpath_renders_secure_capture_ui():
 def test_the_crossover_page_shell_copy_is_hardware_blind():
     """No speaker part or room furniture is named: household copy speaks of measured
     evidence, not of device types."""
-    page = correction_crossover_flow.render_page().decode().lower()
+    page = measurement_page.render_page().decode().lower()
     for noun in (
         "horn", "rim", "baffle", "cabinet", "waveguide", "dome", "tweeter",
         "woofer", "driver", "enclosure", "port", "desk", "wall", "floor",
@@ -111,7 +112,7 @@ def test_the_crossover_page_serves_its_active_only_parts_hidden():
             if any(name == "data-active-only" for name, _ in attrs):
                 parts.append(dict(attrs))
 
-    Parts().feed(correction_crossover_flow.render_page().decode())
+    Parts().feed(measurement_page.render_page().decode())
     assert len(parts) == 4 and all("hidden" in attrs for attrs in parts)
 
 
@@ -130,10 +131,10 @@ def test_get_measurements_renders_independent_history_page():
 
 
 def test_get_measurement_data_dispatches_a_and_b(monkeypatch):
-    from jasper.web import correction_measurements
+    from jasper.web import saved_measurements
 
     monkeypatch.setattr(
-        correction_measurements,
+        saved_measurements,
         "build_data",
         lambda **kwargs: {
             "a": kwargs["run_a_id"],
@@ -150,12 +151,12 @@ def test_get_measurement_data_dispatches_a_and_b(monkeypatch):
 
 def test_measurement_data_answers_a_round_that_refuses_by_name(monkeypatch):
     """A named code and the missing field, never a bare 500 (#2902)."""
-    from jasper.web import correction_measurements
+    from jasper.web import saved_measurements
 
     def refuse(**_kwargs):
         raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {"take_id": "t", "field": "pose_kind"})
 
-    monkeypatch.setattr(correction_measurements, "build_data", refuse)
+    monkeypatch.setattr(saved_measurements, "build_data", refuse)
     resp = _drive("/measurements/data?a=round:old")
 
     body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
@@ -164,17 +165,11 @@ def test_measurement_data_answers_a_round_that_refuses_by_name(monkeypatch):
 
 
 def test_crossover_status_contains_unexpected_failures(monkeypatch):
-    from jasper.web import correction_crossover_flow
-
-    def fail(**_kwargs):
+    def fail():
         raise LookupError("surprise")
 
-    monkeypatch.setattr(correction_crossover_flow, "handle_status", fail)
-    monkeypatch.setattr(
-        correction_capture,
-        "_enforce_session_volume_ceiling",
-        lambda _: None,
-    )
+    monkeypatch.setattr(measurement_page, "speaker_status", fail)
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: False)
 
     resp = _drive("/crossover/status")
 
@@ -193,11 +188,9 @@ class _HungUp(io.BytesIO):
 def test_a_poller_that_hung_up_ends_quietly(monkeypatch, caplog):
     """#5632: a tab closed mid-envelope must not make the route's 500 net write again
     to the dead socket and journal a traceback."""
-    from jasper.web import correction_crossover_flow
-
-    monkeypatch.setattr(correction_crossover_flow, "handle_status", lambda **_kw: ({"ok": True}, 200))
-    monkeypatch.setattr(correction_capture, "_enforce_session_volume_ceiling", lambda _: None)
-    with caplog.at_level(logging.INFO, logger=correction_setup.logger.name):
+    monkeypatch.setattr(measurement_page, "speaker_status", lambda: {"ok": True})
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: False)
+    with caplog.at_level(logging.INFO, logger=measurement_setup.logger.name):
         _drive("/crossover/status?poll=1", wfile=_HungUp())
     assert event_fields(caplog, "correction.client_disconnected") == {
         "path": "/crossover/status", "error": "BrokenPipeError",
@@ -235,7 +228,7 @@ def test_known_post_routes_reach_csrf_guard():
         # The wired session's per-take retake (#2879).
         "/crossover/v2/retake",
     }
-    assert known == set(correction_setup._POST_ROUTES)
+    assert known == set(measurement_setup._POST_ROUTES)
     for route in sorted(known):
         resp = _drive(route, method="POST", body=b"{}")
         assert b"403" in resp.split(b"\r\n", 1)[0], (
@@ -253,7 +246,7 @@ def test_crossover_v2_refusal_is_logged_not_silent(monkeypatch, caplog):
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
-    caplog.set_level(logging.WARNING, logger=correction_capture.logger.name)
+    caplog.set_level(logging.WARNING, logger=measurement_setup.logger.name)
 
     resp = _drive("/crossover/v2/session", method="POST", body=b"{}")
 
@@ -281,9 +274,7 @@ def test_flow_error_reaching_the_500_arm_is_copy_not_a_programmer_string(
     def _raise_flow_error(*_a, **_k):
         raise CrossoverV2FlowError(raw_text)
 
-    monkeypatch.setattr(
-        correction_handlers, "_handle_crossover_v2_capture", _raise_flow_error
-    )
+    monkeypatch.setattr(host, "prepare", _raise_flow_error)
     resp = _drive("/crossover/v2/session", method="POST", body=b"{}")
 
     assert b"500" in resp.split(b"\r\n", 1)[0]
@@ -303,9 +294,7 @@ def test_the_500_arm_still_reports_unmapped_failures_verbatim(monkeypatch):
     def _raise_oserror(*_a, **_k):
         raise OSError("capture socket vanished")
 
-    monkeypatch.setattr(
-        correction_handlers, "_handle_crossover_v2_capture", _raise_oserror
-    )
+    monkeypatch.setattr(host, "prepare", _raise_oserror)
     resp = _drive("/crossover/v2/session", method="POST", body=b"{}")
 
     assert b"500" in resp.split(b"\r\n", 1)[0]
@@ -324,7 +313,7 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
-    caplog.set_level(logging.WARNING, logger=correction_capture.logger.name)
+    caplog.set_level(logging.WARNING, logger=measurement_setup.logger.name)
 
     spec = REASON_REGISTRY[REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID]
 
@@ -333,9 +322,7 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
             spec.message, code=REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
         )
 
-    monkeypatch.setattr(
-        correction_handlers, "_handle_crossover_v2_capture", _refuse_coded
-    )
+    monkeypatch.setattr(host, "prepare", _refuse_coded)
     resp = _drive("/crossover/v2/session", method="POST", body=b"{}")
 
     assert b"400" in resp.split(b"\r\n", 1)[0]
@@ -354,9 +341,7 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
             "the woofer and tweeter measurement targets are not both active"
         )
 
-    monkeypatch.setattr(
-        correction_handlers, "_handle_crossover_v2_capture", _refuse_uncoded
-    )
+    monkeypatch.setattr(host, "prepare", _refuse_uncoded)
     resp = _drive("/crossover/v2/session", method="POST", body=b"{}")
     plain = json.loads(resp.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
     assert plain["next_action"] is None
@@ -374,8 +359,8 @@ def test_a_start_time_refusal_is_a_clean_400_not_a_500(monkeypatch, caplog):
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
-    monkeypatch.setattr(correction_handlers, "_handle_crossover_v2_capture", _refuse)
-    caplog.set_level(logging.WARNING, logger=correction_capture.logger.name)
+    monkeypatch.setattr(host, "prepare", _refuse)
+    caplog.set_level(logging.WARNING, logger=measurement_setup.logger.name)
 
     resp = _drive("/crossover/v2/session", method="POST", body=b"{}")
 
@@ -386,11 +371,9 @@ def test_a_start_time_refusal_is_a_clean_400_not_a_500(monkeypatch, caplog):
 
 @pytest.mark.parametrize("status,code", [("apply_failed", "apply_failed")])
 def test_apply_blocked_status_maps_to_409_with_named_issue(monkeypatch, status, code):
-    from jasper.web import correction_crossover_v2_apply as apply_host
-
     issue = {"code": code, "message": "The config was not loaded."}
     monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
-    monkeypatch.setattr(apply_host, "handle_v2_apply", lambda *args: {"status": status, "issue": issue})
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(return_value={"status": status, "issue": issue}))
     resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
     assert b"409" in resp.split(b"\r\n", 1)[0]
     assert json.loads(resp.split(b"\r\n\r\n", 1)[1])["issue"] == issue
@@ -398,18 +381,10 @@ def test_apply_blocked_status_maps_to_409_with_named_issue(monkeypatch, status, 
 
 def test_apply_applied_status_still_maps_to_200(monkeypatch):
     """The 409 mapping depends on the status content."""
-    from jasper.web import correction_crossover_v2_apply as v2host_mod
-
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
-    monkeypatch.setattr(
-        v2host_mod,
-        "handle_v2_apply",
-        lambda raw, run_async, camilla_factory: {
-            "status": "applied", "profile": {},
-        },
-    )
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(return_value={"status": "applied", "profile": {}}))
 
     resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
 
@@ -420,26 +395,19 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     monkeypatch, caplog,
 ):
     """#2839"""
-    from jasper.web import correction_crossover_v2_apply as v2host_mod
-
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
-
-    def _raise(exc):
-        def _handler(raw, run_async, camilla_factory):
-            raise exc
-        return _handler
 
     def _levels(event: str) -> list[str]:
         return [r.levelname for r in event_records(caplog, event)]
 
     # The fault: json's non-finite refusal is a bare ValueError.
-    monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(side_effect=
         ValueError("Out of range float values are not JSON compliant: nan")
     ))
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
+    with caplog.at_level(logging.WARNING, logger=measurement_setup.logger.name):
         resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
     assert b"400" in resp.split(b"\r\n", 1)[0]
     fault_fields = event_fields(caplog, "correction.crossover_v2_apply_fault")
@@ -449,10 +417,10 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
 
     # The refusal: the same 400, one level down.
     caplog.clear()
-    monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(side_effect=
         refusals.CrossoverV2Refused("nothing to apply")
     ))
-    with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
+    with caplog.at_level(logging.WARNING, logger=measurement_setup.logger.name):
         resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
     assert b"400" in resp.split(b"\r\n", 1)[0]
     refused_fields = event_fields(caplog, "correction.crossover_v2_refused")
@@ -463,10 +431,10 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
 
     # A malformed body is a refusal too.
     caplog.clear()
-    monkeypatch.setattr(v2host_mod, "handle_v2_apply", _raise(
-        correction_runtime.BadRequest("apply body must be an object")
+    monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(side_effect=
+        measurement_setup.BadRequest("apply body must be an object")
     ))
-    with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
+    with caplog.at_level(logging.WARNING, logger=measurement_setup.logger.name):
         resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
     assert b"400" in resp.split(b"\r\n", 1)[0]
     assert event_records(caplog, "correction.crossover_v2_refused")
@@ -474,7 +442,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
 
 
 def test_make_server_smoke():
-    srv = correction_setup.make_server(("127.0.0.1", 0))
+    srv = measurement_setup.make_server(("127.0.0.1", 0))
     try:
         assert srv is not None
     finally:
@@ -482,15 +450,15 @@ def test_make_server_smoke():
 
 
 def test_public_surface_present():
-    assert callable(correction_setup.make_server)
-    assert callable(correction_setup.main)
-    assert callable(correction_setup._make_handler_class)
+    assert callable(measurement_setup.make_server)
+    assert callable(measurement_setup.main)
+    assert callable(measurement_setup._make_handler_class)
 
 
 def test_service_start_recovers_volume_before_program_graph(monkeypatch):
     claims = []
     monkeypatch.setattr(
-        correction_setup, "_recover_crash_left_session_volume",
+        measurement_setup, "_recover_crash_left_session_volume",
         lambda: claims.append("volume"),
     )
 
@@ -498,9 +466,9 @@ def test_service_start_recovers_volume_before_program_graph(monkeypatch):
         claims.append("program")
 
     monkeypatch.setattr(
-        correction_setup, "_restore_protected_neutral_program_graph", recover_program,
+        measurement_setup, "_restore_protected_neutral_program_graph", recover_program,
     )
-    correction_setup._recover_crossover_state()
+    measurement_setup._recover_crossover_state()
 
     assert claims == ["volume", "program"]
 
@@ -566,10 +534,10 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
         (mutated, "correction.crossover_v2_program_mutated_recovered"),
     ):
         cam = Cam(active)
-        monkeypatch.setattr(correction_runtime, "camilla_controller", lambda cam=cam: cam)
+        monkeypatch.setattr(measurement_setup, "primary_controller", lambda cam=cam: cam)
         with caplog.at_level(logging.INFO):
             caplog.clear()
-            asyncio.run(correction_setup._restore_protected_neutral_program_graph())
+            asyncio.run(measurement_setup._restore_protected_neutral_program_graph())
         # The persisted anchor's EXACT content runs.
         assert cam.active == anchor.read_text(encoding="utf-8")
         assert event_records(caplog, event), [
@@ -577,24 +545,24 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
         ]
 
     unrelated = Cam("devices: {}\n")
-    monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: unrelated)
-    asyncio.run(correction_setup._restore_protected_neutral_program_graph())
+    monkeypatch.setattr(measurement_setup, "primary_controller", lambda: unrelated)
+    asyncio.run(measurement_setup._restore_protected_neutral_program_graph())
     assert unrelated.calls == ["raw"]
 
     stuck = Cam(program_yaml)
     stuck.loaded = False
-    monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: stuck)
+    monkeypatch.setattr(measurement_setup, "primary_controller", lambda: stuck)
     with pytest.raises(RuntimeError, match="was not confirmed"):
-        asyncio.run(correction_setup._restore_protected_neutral_program_graph())
+        asyncio.run(measurement_setup._restore_protected_neutral_program_graph())
 
 
 def test_main_configures_root_logging_at_info(wizard_harness):
     """Without a root handler at INFO, Python's ``lastResort`` drops every INFO
     event of this process."""
 
-    wizard_harness(correction_setup, [])
+    wizard_harness(measurement_setup, [])
     with bare_root_logger() as root:
-        assert correction_setup.main(["--host", "127.0.0.1", "--port", "0"]) == 0
+        assert measurement_setup.main(["--host", "127.0.0.1", "--port", "0"]) == 0
         assert root.handlers, "main() must configure a root handler (basicConfig)"
         assert root.getEffectiveLevel() <= logging.INFO
 
@@ -606,22 +574,22 @@ def test_failed_volume_recovery_does_not_skip_program_graph(monkeypatch):
         raise OSError("volume state unavailable")
 
     monkeypatch.setattr(
-        correction_setup, "_recover_crash_left_session_volume", fail_volume,
+        measurement_setup, "_recover_crash_left_session_volume", fail_volume,
     )
 
     async def recover_program():
         claims.append("program")
 
     monkeypatch.setattr(
-        correction_setup, "_restore_protected_neutral_program_graph", recover_program,
+        measurement_setup, "_restore_protected_neutral_program_graph", recover_program,
     )
 
-    correction_setup._recover_crossover_state()
+    measurement_setup._recover_crossover_state()
 
     assert claims == ["program"]
 
 
-def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeypatch):
+def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeypatch, tmp_path, slot):
     camilla = {"up": False}
     opened: list[str] = []
 
@@ -629,40 +597,35 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
         if not camilla["up"]:
             raise RuntimeError("camilla down")
 
-    from jasper.web import correction_crossover_backend, correction_crossover_flow
-
-    monkeypatch.setattr(correction_runtime, "graph_restore_failed", False)
-    monkeypatch.setattr(correction_setup, "_recover_crash_left_session_volume", lambda: None)
-    monkeypatch.setattr(correction_setup, "_restore_protected_neutral_program_graph", restore_graph)
+    monkeypatch.setattr(measurement_setup, "_graph_restore_failed", False)
+    monkeypatch.setattr(measurement_setup, "_recover_crash_left_session_volume", lambda: None)
+    monkeypatch.setattr(measurement_setup, "_restore_protected_neutral_program_graph", restore_graph)
     monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
-    monkeypatch.setattr(correction_handlers, "_handle_crossover_v2_capture",
-                        lambda handler, idle_hold: opened.append("session") or {"ok": True})
-    monkeypatch.setattr(correction_handlers, "_handle_crossover_capture_cancel",
-                        lambda raw: {"status": "stopping"})
-    monkeypatch.setattr(correction_handlers, "_handle_crossover_reset", lambda: ({"status": "cleared"}, 200))
-    monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {"crossover_v2": {}})
-    correction_setup._recover_crossover_state()
-    status, _ = correction_crossover_flow.handle_status()
+    monkeypatch.setattr(host, "prepare", lambda *_a, **_kw: opened.append("session") or prepared_run())
+    monkeypatch.setattr(measurement_page, "speaker_status", lambda: {
+        "active": True, "setup": {"active": True, "status": "ready"}, "crossover_v2": {}})
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
+    measurement_setup._recover_crossover_state()
+    status = json.loads(_drive("/crossover/status").split(b"\r\n\r\n", 1)[1])
     assert status["crossover_v2"]["failure"]["code"] == refusals.REASON_GRAPH_RESTORE_FAILED
 
     def post(path):
         resp = _drive(path, method="POST", body=b"{}")
         return int(resp.split(b" ", 2)[1]), json.loads(resp.split(b"\r\n\r\n", 1)[1])
 
-    v2volume.set_volume_plan_for_tests(_CleanSessionVolumePlan())
-    try:
-        code, body = post("/crossover/recover-volume")
-        # The page shows `error`; without it the person reads "HTTP 409".
-        assert (code, body["reason"], bool(body["error"])) == (409, "crossover_volume_recovery_not_required", True)
-    finally:
-        v2volume.set_volume_plan_for_tests(None)
-    assert post("/crossover/capture-cancel") == (200, {"status": "stopping"})
-    assert post("/crossover/reset") == (200, {"status": "cleared"})
+    monkeypatch.setattr(session_volume, "_process_plan", _CleanSessionVolumePlan())
+    code, body = post("/crossover/recover-volume")
+    # The page shows `error`; without it the person reads "HTTP 409".
+    assert (code, body["reason"], bool(body["error"])) == (409, "crossover_volume_recovery_not_required", True)
+    slot.stage(prepared_run())
+    code, body = post("/crossover/capture-cancel")
+    assert (code, body["capture"]["status"]) == (200, "stopped")
+    assert post("/crossover/reset")[0] == 200
     code, body = post("/crossover/v2/session")
     assert (code, body["code"], opened) == (409, refusals.REASON_GRAPH_RESTORE_FAILED, [])
     camilla["up"] = True
     assert post("/crossover/v2/session")[0] == 200
-    assert opened == ["session"] and correction_runtime.graph_restore_failed is False
+    assert opened == ["session"] and measurement_setup._graph_restore_failed is False
 
 
 @pytest.mark.parametrize(
@@ -684,7 +647,6 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     """A kill skips the run's ``finally``; the next start restores the level."""
     import asyncio
 
-    from jasper.active_speaker.capture import session_volume as volume_plan
 
     fader = {"db": -27.0}
     writes: list[float] = []
@@ -700,16 +662,16 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     state = tmp_path / "session_volume.json"
 
     def crash_a_run_at_minus_20_db():
-        run = volume_plan.SessionVolumePlan(state_path=state)
+        run = session_volume.SessionVolumePlan(state_path=state)
         door = owner_door(set_fader, get_fader)
-        assert asyncio.run(run.open(-20.0, door)) is volume_plan.SessionVolumeOpenResult.OPENED
+        assert asyncio.run(run.open(-20.0, door)) is session_volume.SessionVolumeOpenResult.OPENED
         writes.clear()
 
-    monkeypatch.setattr(volume_plan, "DEFAULT_SESSION_VOLUME_STATE_PATH", state)
-    monkeypatch.setattr(correction_setup, "read_measurement_hold", lambda: hold)
+    monkeypatch.setattr(session_volume, "DEFAULT_SESSION_VOLUME_STATE_PATH", state)
+    monkeypatch.setattr(measurement_setup, "read_measurement_hold", lambda: hold)
     seat_process_volume_owner(monkeypatch, set_fader, get_fader)
     monkeypatch.setattr(
-        correction_runtime, "camilla_controller",
+        measurement_volume, "primary_controller",
         lambda: SimpleNamespace(get_volume_db=lambda *, best_effort: get_fader()),
     )
 
@@ -717,20 +679,17 @@ def test_service_start_restores_the_fader_a_killed_run_left(
         return None
 
     monkeypatch.setattr(
-        correction_setup, "_restore_protected_neutral_program_graph", graph_untouched,
+        measurement_setup, "_restore_protected_neutral_program_graph", graph_untouched,
     )
     if crashed == "before_start":
         crash_a_run_at_minus_20_db()
-    v2volume.set_volume_plan_for_tests(None)
-    try:
-        with caplog.at_level(logging.INFO, logger=correction_setup.logger.name):
-            correction_setup._recover_crossover_state()
-        if crashed == "after_start":
-            crash_a_run_at_minus_20_db()
-        assert writes == restored_to
-        assert v2volume.v2_volume_recovery_active() is (not restored_to)
-    finally:
-        v2volume.set_volume_plan_for_tests(None)
+    monkeypatch.setattr(session_volume, "_process_plan", None)
+    with caplog.at_level(logging.INFO, logger=measurement_setup.logger.name):
+        measurement_setup._recover_crossover_state()
+    if crashed == "after_start":
+        crash_a_run_at_minus_20_db()
+    assert writes == restored_to
+    assert measurement_volume.needs_recovery() is (not restored_to)
     assert [
         fields["result"]
         for fields in event_field_maps(caplog, "correction.crossover_v2_volume_startup_recovery")
@@ -758,28 +717,17 @@ class _CleanSessionVolumePlan:
         return False
 
 
-def test_crossover_envelope_surfaces_the_v2_capture_slot(monkeypatch):
+def test_crossover_envelope_surfaces_the_v2_capture_slot(monkeypatch, slot):
     """Without the slot, a page reload loses a live session's status and its failure
     copy."""
     import json
 
-    from jasper.web import correction_crossover_v2 as v2host
-
-    v2volume.set_volume_plan_for_tests(_CleanSessionVolumePlan())
-    correction_capture._set_capture_slot({
-        "status": "waiting",
-        "kind": v2host.V2_CAPTURE_KIND_SESSION,
-    })
-    try:
-        resp = _drive("/crossover/envelope")
-        assert b"200" in resp.split(b"\r\n", 1)[0]
-        body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
-        assert body["capture"] is not None
-        assert body["capture"]["status"] == "waiting"
-        assert body["capture"]["kind"] == "crossover_v2:session"
-    finally:
-        correction_capture._set_capture_slot(None)
-        v2volume.set_volume_plan_for_tests(None)
+    monkeypatch.setattr(session_volume, "_process_plan", _CleanSessionVolumePlan())
+    slot.stage(prepared_run())
+    resp = _drive("/crossover/envelope")
+    assert b"200" in resp.split(b"\r\n", 1)[0]
+    body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
+    assert (body["capture"]["status"], body["capture"]["kind"]) == ("awaiting_join", "crossover_v2:session")
 
 
 def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
@@ -803,7 +751,7 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
             drained.append(True)
             return SessionVolumeRestoreResult.EXACT_RESTORED
 
-    v2volume.set_volume_plan_for_tests(_V2Plan())
+    monkeypatch.setattr(session_volume, "_process_plan", _V2Plan())
 
     class _Cam:
         async def set_volume_db(self, db, best_effort=False):
@@ -812,7 +760,7 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
         async def get_volume_db(self, best_effort=False):
             return -15.0
 
-    monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: _Cam())
+    monkeypatch.setattr(measurement_volume, "primary_controller", lambda: _Cam())
     # The v2 drains refuse without an installed fader owner.
     _owned = _Cam()
     seat_process_volume_owner(
@@ -820,32 +768,26 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
         lambda db: _owned.set_volume_db(db, best_effort=True),
         lambda: _owned.get_volume_db(best_effort=True),
     )
-    try:
-        resp = _drive("/crossover/recover-volume", method="POST", body=b"{}")
-        assert b"200" in resp.split(b"\r\n", 1)[0]
-        body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
-        assert body["status"] == "recovered"
-        assert body["recovery"] == "exact_restored"
-        assert drained == [True]
-    finally:
-        v2volume.set_volume_plan_for_tests(None)
+    resp = _drive("/crossover/recover-volume", method="POST", body=b"{}")
+    assert b"200" in resp.split(b"\r\n", 1)[0]
+    body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
+    assert body["status"] == "recovered"
+    assert body["recovery"] == "exact_restored"
+    assert drained == [True]
 
 
 def test_apply_bank_refusal_returns_a_refusal_envelope(monkeypatch, tmp_path):
-    import asyncio
-    from jasper.web import correction_crossover_v2_apply as apply_host
     from jasper.active_speaker.tune.bank import CandidateBankRefusal
-    from tests.web.test_correction_crossover_endpoints import _bank_for_apply, _seed_alternative_apply
+    from tests.web.test_measurement_endpoints import _bank_for_apply, _seed_alternative_apply
 
-    monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
     candidate = _seed_alternative_apply(monkeypatch, tmp_path)
     _bank_for_apply({"candidate": candidate.to_dict()})
     def refused(*args, **kwargs):
         raise CandidateBankRefusal("ambiguous", "multiple banked candidates")
-    monkeypatch.setattr(apply_host, "find_banked_candidate", refused)
+    monkeypatch.setattr(candidate_apply, "find_banked_candidate", refused)
     monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
-    monkeypatch.setattr(correction_runtime, "run_async", asyncio.run)
-    monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: pytest.fail("bank checks precede the DSP load"))
+    monkeypatch.setattr(measurement_setup, "primary_controller", lambda: pytest.fail("bank checks precede the DSP load"))
     resp = _drive("/crossover/v2/apply", method="POST", body=json.dumps({"expected_candidate_fingerprint": candidate.fingerprint}).encode())
     assert b"400" in resp.split(b"\r\n", 1)[0]
     body = json.loads(resp.split(b"\r\n\r\n", 1)[1])

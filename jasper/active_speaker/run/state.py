@@ -19,14 +19,13 @@ from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_V2_STATE_PATH = Path("/var/lib/jasper/active_speaker_crossover_v2_state.json")
+STATE_PATH = Path("/var/lib/jasper/active_speaker_crossover_v2_state.json")
 STATE_SCHEMA_VERSION = 1
 STATE_KIND = "jts_crossover_v2_flow_state"
 
 _state_lock = threading.RLock()
-# ``depth``: how many v2_state_locked() holds this thread is inside.
+# ``depth``: how many locked() holds this thread is inside.
 _door = threading.local()
-_state_path_override: Path | None = None
 
 #: How long a request waits for the other web process to release the state.
 #: Sized like the DSP writer lock (``jasper.camilla.apply``).
@@ -42,22 +41,11 @@ class V2StateLockTimeout(TimeoutError):
     code = "crossover_v2_state_busy"
 
 
-def _state_path() -> Path:
-    return _state_path_override or DEFAULT_V2_STATE_PATH
-
-
-def set_state_path_for_tests(path: str | Path | None) -> None:
-    """Test seam: point the durable v2 state at a temp file (None resets)."""
-    global _state_path_override
-    with _state_lock:
-        _state_path_override = Path(path) if path is not None else None
-
-
-def load_v2_state() -> dict[str, Any] | None:
+def load() -> dict[str, Any] | None:
     """Read the durable v2 flow state; malformed/missing reads as ``None``."""
     with _state_lock:
         try:
-            raw = json.loads(_state_path().read_text(encoding="utf-8"))
+            raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
@@ -76,7 +64,7 @@ def load_v2_state() -> dict[str, Any] | None:
     return dict(raw)
 
 
-def save_v2_state(state: Mapping[str, Any], *, durable: bool = False) -> None:
+def save(state: Mapping[str, Any], *, durable: bool = False) -> None:
     """Write the durable v2 state. The rename is atomic for a concurrent reader either
     way; without ``durable=True`` (fsync) a power cut can lose the whole write."""
     payload = {
@@ -87,7 +75,7 @@ def save_v2_state(state: Mapping[str, Any], *, durable: bool = False) -> None:
     with _state_lock:
         payload["updated_at"] = time.time()
         atomic_write_text(
-            _state_path(),
+            STATE_PATH,
             # allow_nan=False: fail at the writer that produced the non-finite value,
             # not at a reader hours later.
             json.dumps(payload, allow_nan=False, indent=2, sort_keys=True) + "\n",
@@ -97,7 +85,7 @@ def save_v2_state(state: Mapping[str, Any], *, durable: bool = False) -> None:
 
 
 @contextmanager
-def v2_state_locked(*, timeout_s: float | None = None) -> Iterator[None]:
+def locked(*, timeout_s: float | None = None) -> Iterator[None]:
     """Hold the durable v2 state across a read-modify-write.
 
     Both web processes write the state, so a thread's outermost hold takes
@@ -110,7 +98,7 @@ def v2_state_locked(*, timeout_s: float | None = None) -> Iterator[None]:
     timeout = STATE_LOCK_TIMEOUT_S if timeout_s is None else timeout_s
     with ExitStack() as held:
         if not depth:
-            path = _state_path()
+            path = STATE_PATH
             started = time.monotonic()
             try:
                 held.enter_context(advisory_file_lock(
@@ -132,20 +120,20 @@ def v2_state_locked(*, timeout_s: float | None = None) -> Iterator[None]:
 
 
 def persist_execution_result(session_id: str, **result: Any) -> None:
-    with v2_state_locked(timeout_s=POST_COMMIT_STATE_LOCK_TIMEOUT_S):
-        state = load_v2_state()
+    with locked(timeout_s=POST_COMMIT_STATE_LOCK_TIMEOUT_S):
+        state = load()
         if not state or state.get("session_id") != session_id:
             return
         state["execution"] = {**(state.get("execution") or {}), **result}
-        save_v2_state(state, durable=True)
+        save(state, durable=True)
 
 
-def reset_v2_journey_state() -> None:
+def reset() -> None:
     """Start Over forgets the run. The applied tune is the applied profile's, not this file's."""
     # Held, so a run's read-modify-write cannot write the old run back after the unlink.
-    with v2_state_locked():
+    with locked():
         try:
-            _state_path().unlink()
+            STATE_PATH.unlink()
         except FileNotFoundError:
             pass
         except OSError:
@@ -156,40 +144,31 @@ def reset_v2_journey_state() -> None:
             )
 
 
-def baseline_apply_seams(camilla: Any) -> tuple[Any, Any]:
-    return (lambda path: camilla.set_config_file_path(path, best_effort=False),
-            lambda: camilla.get_config_file_path(best_effort=False))
-
-
-def persist_conductor_state(
-    conductor: Any,
-    *,
-    failure_code: str | None,
-    failure_detail: str = "",
-    failure_roles: Sequence[str] = (),
+def persist_failure(
+    session_id: str, code: str | None, *, detail: str = "", failed_roles: Sequence[str] = (),
 ) -> None:
-    """Write the conductor's session and its failure; the same session keeps its ``execution``."""
+    """Write the session and its failure, if any; the same session keeps its ``execution``."""
     # One hold from reading the state being replaced to writing its successor:
     # a write between them (a run's restore result) would otherwise be lost.
-    with v2_state_locked():
-        prior = load_v2_state() or {}
+    with locked():
+        prior = load() or {}
         state: dict[str, Any] = {
-            "session_id": conductor.session_id,
+            "session_id": session_id,
             "failure": {
-                "code": failure_code,
-                **({"detail": failure_detail} if failure_detail else {}),
+                "code": code,
+                **({"detail": detail} if detail else {}),
                 "at": time.time(),
-                **({"failed_roles": [str(role) for role in failure_roles]} if failure_roles else {}),
-            } if failure_code else None,
+                **({"failed_roles": [str(role) for role in failed_roles]} if failed_roles else {}),
+            } if code else None,
         }
-        if prior.get("session_id") == conductor.session_id and prior.get("execution"):
+        if prior.get("session_id") == session_id and prior.get("execution"):
             state["execution"] = prior["execution"]
-        save_v2_state(state)
+        save(state)
 
 
 def persist_terminal_failure(
-    conductor: Any, code: str, *, detail: str = "", failed_roles: Sequence[str] = (),
+    session_id: str, code: str, *, detail: str = "", failed_roles: Sequence[str] = (),
 ) -> None:
     """Write a session's terminal failure; a write past a commit point waits longer."""
-    with v2_state_locked(timeout_s=POST_COMMIT_STATE_LOCK_TIMEOUT_S):
-        persist_conductor_state(conductor, failure_code=code, failure_detail=detail, failure_roles=failed_roles)
+    with locked(timeout_s=POST_COMMIT_STATE_LOCK_TIMEOUT_S):
+        persist_failure(session_id, code, detail=detail, failed_roles=failed_roles)

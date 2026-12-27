@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import math
+import threading
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -572,3 +573,15 @@ class SessionVolumePlan:
 
 
 DEFAULT_SESSION_VOLUME_STATE_PATH = _DEFAULT_STATE_PATH
+
+_process_plan_lock = threading.Lock()
+_process_plan: SessionVolumePlan | None = None
+
+
+def session_volume_plan() -> SessionVolumePlan:
+    """The one durable-state-backed plan of this process."""
+    global _process_plan
+    with _process_plan_lock:
+        if _process_plan is None:
+            _process_plan = SessionVolumePlan(state_path=DEFAULT_SESSION_VOLUME_STATE_PATH)
+        return _process_plan

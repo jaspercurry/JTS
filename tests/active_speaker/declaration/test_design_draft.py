@@ -32,7 +32,7 @@ from jasper.active_speaker.declaration.vocabulary import (
 from jasper.platform.json_fields import CodedFieldError
 from jasper.active_speaker.declaration.driver_pad import DriverPadError
 from jasper.output.topology import OutputTopology
-from jasper.active_speaker.declaration.installation import installation_evidence, normalise_installation
+from jasper.active_speaker.declaration.installation import normalise_installation
 from jasper.active_speaker.declaration.layout import build_speaker_layout
 from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES
 from jasper.active_speaker.declaration.driver_safety import build_driver_research_context
@@ -80,9 +80,6 @@ def test_installation_round_trips_without_changing_driver_authority(tmp_path):
     assert loaded['manual_settings']['drivers'][0]['installation'] == facts
     assert declared_driver_spacing_m(loaded) == pytest.approx(.15)
     assert saved['driver_safety_profile'] == before['driver_safety_profile']
-    evidence = installation_evidence(loaded)
-    assert evidence['drivers'][0]['amplifier_estimate']['ideal_btl_rms_voltage_ceiling_v'] == pytest.approx(25.4558, abs=.0001)
-    assert evidence['drivers'][0]['acoustic_limit']['status'] == 'not_estimated'
     assert 'installation' not in json.loads(path.read_text())
     assert normalise_installation({"amplifier_model": "TPA3255"}) == {"amplifier_model": "TPA3255"}
 

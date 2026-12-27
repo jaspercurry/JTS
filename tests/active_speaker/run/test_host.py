@@ -16,11 +16,10 @@ from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
 from jasper.active_speaker.run.analysis_record import analysis_json
 from jasper.active_speaker.takes.curve_records import analysis_curve_records
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 import asyncio
 import contextlib
-import io
 import json
 import logging
 import threading
@@ -74,19 +73,19 @@ from jasper.audio_measurement.mic.wired_capture import (
     decode_wav_to_mono,
     encode_wav_s32,
 )
-from jasper.web import correction_crossover_v2 as v2host
-from jasper.web import correction_crossover_v2_wired as v2wired
+from jasper.active_speaker.run import host
 from jasper.active_speaker.capture.program_transaction import StimulusCaptureError
 from jasper.active_speaker.capture.wired_stimulus import WiredStimulusCapture
-from jasper.web import correction_run_host
-from jasper.web import correction_capture, correction_setup
+from jasper.web import background_loop
 from jasper.active_speaker.capture import wired_stimulus as core_capture
 from jasper.active_speaker.crossover import summed_alignment
 
-from tests.audio_measurement.test_wired_capture import UMIK2_USB_ID, _Sensitivity, _make_card
+from tests.audio_measurement.test_wired_capture import UMIK2_USB_ID, _Sensitivity
 from tests.active_speaker.run.test_plan_run import _Store, _walk
 from tests.engine_twin import AnsweredGate, FakeSeams as EngineSeams, graded, run_twin
-from jasper.web.correction_runtime import refusal_envelope
+from jasper.active_speaker.run.capture_source import refusal_envelope
+from tests._async_wait import wait_until_sync
+from tests.slot_fixtures import post, prepared_run, slot as slot, start
 from tests.wired_capture_fixtures import FakePcm
 from tests._log_events import event_field_maps
 from tests.banked_round import bank_executor_take
@@ -118,16 +117,10 @@ def _device() -> WiredMicDevice:
     )
 
 
-def test_the_registered_mic_is_resolved_when_one_is_present(tmp_path):
-    _make_card(tmp_path, 0, usbid=UMIK2_USB_ID, card_id="UMIK2")
-    device = v2wired.resolve_v2_wired_mic(proc_asound=tmp_path)
-    assert device.model_key == "minidsp_umik2"
-
-
-def test_the_wired_open_logs_the_session_it_opens(caplog):
+def test_the_wired_open_logs_the_session_it_opens(monkeypatch, caplog):
+    monkeypatch.setattr(host, "require_wired_mic", _device)
     with caplog.at_level(logging.INFO):
-        opened = v2host._mint_wired_session(_device(), "wired-1")
-    assert (opened.pi_session.session_id, opened.pi_session.device.card_id) == ("wired-1", "UMIK2")
+        assert host._wired_mic("wired-1").card_id == "UMIK2"
     logged, = event_field_maps(caplog, "correction.crossover_v2_wired_open")
     assert logged["session_id"] == "wired-1"
 
@@ -144,145 +137,29 @@ def test_the_wired_answer_satisfies_the_seam_contract():
         (WiredCaptureError, ""),
     ],
 )
-def test_resolve_prepare_wired_mic_translates_to_a_refusal(
+def test_a_microphone_that_is_not_ready_is_a_refusal(
     monkeypatch, raised, expected_code,
 ):
     def _boom(*args, **kwargs):
         raise raised("no mic")
 
-    monkeypatch.setattr(v2wired, "resolve_v2_wired_mic", _boom)
+    monkeypatch.setattr(host, "require_wired_mic", _boom)
     with pytest.raises(refusals.CrossoverV2Refused) as caught:
-        v2host._resolve_prepare_wired_mic()
+        host._wired_mic("wired-1")
     assert caught.value.code == expected_code
 
 
-def test_the_run_builder_hands_the_provider_its_extras(monkeypatch):
-    built = {}
-
-    def _wired_builder(conductor, **kw):
-        built.update(kw)
-        return "wired-run"
-
-    monkeypatch.setattr(v2wired, "build_v2_wired_run_and_consume", _wired_builder)
-    signals = RunSignals()
-
-    assert v2host._build_wired_run(
-        "conductor",
-        signals=signals, position_gate=None, ceiling_s=42.0,
-    ) == "wired-run"
-    assert built["ceiling_s"] == 42.0
-    assert built["signals"] is signals
-
-
-def _fake_handler(body: bytes = b"{}"):
-    from email.message import Message
-
-    headers = Message()
-    headers["Content-Length"] = str(len(body))
-    return SimpleNamespace(headers=headers, rfile=io.BytesIO(body))
-
-
-def test_complete_endpoint_conflicts_when_nothing_is_waiting():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    correction_capture._set_capture_slot(None)
-    with pytest.raises(ValueError, match="no wired measurement"):
-        correction_handlers._handle_crossover_v2_complete(_fake_handler())
-
-
-def test_complete_endpoint_fires_the_wired_sessions_signal():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    fired = []
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot(
-        "crossover_v2:session",
-        request_complete=lambda: fired.append(True),
-    )
-    try:
-        result = correction_handlers._handle_crossover_v2_complete(_fake_handler())
-    finally:
-        correction_capture._set_capture_slot(None)
-    assert result == {"ok": True}
-    assert fired == [True]
-
-
-def test_the_completion_signal_drops_with_the_slot():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot(
-        "crossover_v2:session", request_complete=lambda: None,
-    )
-    correction_capture._set_capture_slot(
-        {"status": "complete", "kind": "crossover_v2:session"}
-    )
-    try:
-        with pytest.raises(ValueError, match="no wired measurement"):
-            correction_handlers._handle_crossover_v2_complete(_fake_handler())
-    finally:
-        correction_capture._set_capture_slot(None)
-
-
-def test_retake_endpoint_conflicts_when_nothing_is_waiting():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    correction_capture._set_capture_slot(None)
-    with pytest.raises(ValueError, match="no wired measurement"):
-        correction_handlers._handle_crossover_v2_retake(_fake_handler())
-
-
-def test_retake_endpoint_fires_the_wired_sessions_signal():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    fired = []
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot(
-        "crossover_v2:session",
-        request_retake=lambda: fired.append(True),
-    )
-    try:
-        result = correction_handlers._handle_crossover_v2_retake(_fake_handler())
-    finally:
-        correction_capture._set_capture_slot(None)
-    assert result == {"ok": True}
-    assert fired == [True]
-
-
-def test_the_retake_signal_drops_with_the_slot():
-    """A POST arriving after the walk must not re-open a slot nothing holds."""
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot(
-        "crossover_v2:session", request_retake=lambda: None,
-    )
-    correction_capture._set_capture_slot(
-        {"status": "complete", "kind": "crossover_v2:session"}
-    )
-    try:
-        with pytest.raises(ValueError, match="no wired measurement"):
-            correction_handlers._handle_crossover_v2_retake(_fake_handler())
-    finally:
-        correction_capture._set_capture_slot(None)
+@pytest.mark.parametrize("route,signal", [("complete", "complete"), ("retake", "retake")])
+def test_a_person_signals_the_live_run_and_only_while_it_lives(slot, route, signal):
+    path, release = f"/crossover/v2/{route}", asyncio.Event()
+    assert post(path)[1] == 409
+    run = prepared_run(release.wait)
+    start(slot, run)
+    assert post(path) == ({"ok": True}, 200)
+    assert getattr(run.signals, signal).is_set()
+    background_loop.ensure_loop().call_soon_threadsafe(release.set)
+    wait_until_sync(lambda: slot.active_run() is None)
+    assert post(path)[1] == 409
 
 
 class _StimulusProgram:
@@ -411,9 +288,8 @@ async def test_a_capture_that_cannot_be_placed_says_so_after_the_play(
     assert played == ["played"], "the stimulus really did play"
 
 
-@pytest.mark.parametrize("source", ["cli", "wizard"])
 @pytest.mark.parametrize("answer", [WiredCaptureAnswer(wav=b"heard", program={"stimulus_id": "played"}), None])
-async def test_the_capture_half_records_into_this_sessions_bundle(source, answer):
+async def test_the_capture_half_records_into_this_sessions_bundle(answer):
     store = SimpleNamespace(bundle_dir="/var/lib/jasper/bundle")
     monitor = WiredSplMonitor(_Sensitivity(), 85, 0)
     banked = []
@@ -422,10 +298,7 @@ async def test_the_capture_half_records_into_this_sessions_bundle(source, answer
         banked.append(record)
         return "record-id"
 
-    half = (
-        v2host._wired_stimulus_capture(_device(), store, spl_monitor=monitor)
-        if source == "wizard" else core_capture.WiredStimulusCapture(_device(), Path(store.bundle_dir), monitor)
-    )
+    half = core_capture.WiredStimulusCapture(_device(), Path(store.bundle_dir), monitor)
 
     assert isinstance(half, WiredStimulusCapture)
     assert half.device.model_key == "minidsp_umik2"
@@ -480,10 +353,10 @@ async def test_cancelling_recorder_start_drains_and_aborts_before_return(tmp_pat
 
 
 def test_state_save_refreshes_activity(tmp_path, monkeypatch):
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
-    monkeypatch.setattr(v2state.time, "time", lambda: 200.0)
-    v2state.save_v2_state({"session_id": "s1", "updated_at": 1.0})
-    assert v2state.load_v2_state()["updated_at"] == 200.0
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(run_state.time, "time", lambda: 200.0)
+    run_state.save({"session_id": "s1", "updated_at": 1.0})
+    assert run_state.load()["updated_at"] == 200.0
 
 
 def _run_door(tmp_path, box, fakes, manifest, records=None):
@@ -517,25 +390,24 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
 
     fakes, flow = EngineSeams(), FlowSeams()
     manifest = RunManifest("host-run", _Store(fakes.records))
-    session = SimpleNamespace(session_id=manifest.run_id)
     door = _run_door(tmp_path, box, fakes, manifest)
     conductor = _conductor(flow)
     control = signals or run_runner.RunSignals()
-    monkeypatch.setattr(v2state, "persist_conductor_state", lambda *a, **k: None)
-    monkeypatch.setattr(v2state, "persist_terminal_failure", lambda *a, **k: None)
-    monkeypatch.setattr(v2state, "persist_execution_result", lambda *a, **k: None)
+    monkeypatch.setattr(run_state, "persist_failure", lambda *a, **k: None)
+    monkeypatch.setattr(run_state, "persist_terminal_failure", lambda *a, **k: None)
+    monkeypatch.setattr(run_state, "persist_execution_result", lambda *a, **k: None)
     request = replace(request or _walk([0, 20]), level=LevelPolicy(level_db=-20))
     captures = tuple(PlanCapture(stop, MeasureSpec(kind="verify", graph_scope="candidate",
         candidate_id=stop.candidate_id, position_deg=stop.pose.azimuth_deg, program_phase=phase))
         for stop in request.stops) if phase else prepare_plan_captures(request)
-    runner = v2wired.build_v2_wired_run_and_consume(
+    runner = host.bind_walk(
         conductor, door=door,
         signals=control, ceiling_s=30,
         manifest=manifest, request=request, captures=captures,
         grade=graded(_analysis, assessor),
         position_gate=gate or AnsweredGate(),
     )
-    return runner, session, fakes, manifest, control, flow
+    return runner, fakes, manifest, control, flow
 
 
 @pytest.mark.parametrize("phase", [None, "verify"])
@@ -545,16 +417,16 @@ def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypa
     import jasper.camilla.apply as dsp_apply
 
     apply_route, apply_dsp = Mock(), AsyncMock()
-    monkeypatch.setattr("jasper.web.correction_crossover_v2_apply.handle_v2_apply", apply_route)
+    monkeypatch.setattr("jasper.active_speaker.tune.apply.candidate.apply_candidate", apply_route)
     monkeypatch.setattr(dsp_apply, "apply_dsp_config", apply_dsp)
     gate = AnsweredGate()
     def assessed(*args, **kwargs):
         assert fakes.graph.restores == 0
         assert box.volume_db == -20
         return TakeVerdict(True, next="accept")
-    runner, session, fakes, manifest, _, flow = _plan_host(
+    runner, fakes, manifest, _, flow = _plan_host(
         monkeypatch, tmp_path, box, gate=gate, phase=phase, assessor=assessed)
-    asyncio.run(runner(session))
+    asyncio.run(runner())
     assert manifest.status == "complete"
     assert manifest.takes_measured == 2
     assert len(gate.grants) == 2
@@ -580,9 +452,9 @@ def test_a_run_writes_its_fader_first_at_its_level_window(monkeypatch, tmp_path,
         return await write(db, **kwargs)
 
     monkeypatch.setattr(box, "set_volume_db", recorded)
-    runner, session, _, manifest, _, _ = _plan_host(
+    runner, _, manifest, _, _ = _plan_host(
         monkeypatch, tmp_path, box, assessor=lambda *args, **kwargs: TakeVerdict(True, next="accept"))
-    asyncio.run(runner(session))
+    asyncio.run(runner())
 
     assert manifest.status == "complete"
     assert writes == [-20.0, HOUSEHOLD_DB]
@@ -590,14 +462,14 @@ def test_a_run_writes_its_fader_first_at_its_level_window(monkeypatch, tmp_path,
 
 @pytest.mark.parametrize("signal", ["complete", "stop"])
 def test_plan_host_controls_drain_the_session(monkeypatch, tmp_path, box, signal):
-    runner, session, fakes, manifest, signals, _ = _plan_host(monkeypatch, tmp_path, box)
+    runner, fakes, manifest, signals, _ = _plan_host(monkeypatch, tmp_path, box)
     getattr(signals, signal).set()
     async def drive():
         if signal == "stop":
             with pytest.raises(CaptureStopped):
-                await runner(session)
+                await runner()
         else:
-            await runner(session)
+            await runner()
     asyncio.run(drive())
     assert fakes.play.calls == []
     assert fakes.graph.restores == 1
@@ -613,12 +485,12 @@ def test_plan_host_controls_drain_the_session(monkeypatch, tmp_path, box, signal
 def test_an_unfinished_round_keeps_the_fault_its_end_page_shows(monkeypatch, tmp_path, box, run, stored):
     """A page opened after the capture slot empties reads the stored fault; a good round clears it."""
     gate = SimpleNamespace(published=lambda: {"run": run})
-    runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
+    runner, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
     manifest.reason = "complete_requested" if stored == refusals.REASON_COMPLETE_REQUESTED else ""
     monkeypatch.setattr(run_runner, "run_plan", AsyncMock(return_value=manifest))
     saved = []
-    monkeypatch.setattr(v2state, "persist_conductor_state", lambda conductor, **kw: saved.append(kw["failure_code"]))
-    asyncio.run(runner(session))
+    monkeypatch.setattr(run_state, "persist_failure", lambda session_id, code, **kw: saved.append(code))
+    asyncio.run(runner())
     assert saved == [stored]
 
 
@@ -633,14 +505,14 @@ _SPL_STOP = StimulusCaptureStopped(_SPL.code, str(_SPL), None)
 ])
 def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, detail, code, kept):
     """A person reads the code's sentence and what the run recorded, never a class name."""
-    runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
+    runner, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
     manifest.reason, manifest.detail = reason, detail
     monkeypatch.setattr(run_runner, "run_plan", AsyncMock(return_value=manifest))
     failures = []
-    monkeypatch.setattr(v2state, "persist_terminal_failure",
-                        lambda conductor, code, **kw: failures.append((code, kw["detail"])))
+    monkeypatch.setattr(run_state, "persist_terminal_failure",
+                        lambda session_id, code, **kw: failures.append((code, kw["detail"])))
     with pytest.raises(refusals.CrossoverV2Refused) as caught:
-        asyncio.run(runner(session))
+        asyncio.run(runner())
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == code
     assert envelope["error"].startswith(refusals.REASON_REGISTRY[code].message)
@@ -679,12 +551,12 @@ def test_a_run_the_voice_pause_ends_names_its_own_fault_not_an_internal_error(mo
     monkeypatch.setattr(coordinator, "_measurement_hold_command", hold)
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.0)
     gate = AnsweredGate()
-    runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
+    runner, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
     failures = []
-    monkeypatch.setattr(v2state, "persist_terminal_failure", lambda conductor, failed, **kw: failures.append(failed))
+    monkeypatch.setattr(run_state, "persist_terminal_failure", lambda session_id, failed, **kw: failures.append(failed))
 
     with pytest.raises(coordinator.MeasurementWindowError):
-        asyncio.run(runner(session))
+        asyncio.run(runner())
 
     spec = refusals.REASON_REGISTRY[code]
     assert (failures, gate.progress[-1]["fault"], gate.progress[-1]["next_action"]) == ([code], code, spec.next_action)
@@ -696,21 +568,21 @@ def test_a_run_the_voice_pause_ends_names_its_own_fault_not_an_internal_error(mo
 @pytest.mark.parametrize("step,code", [("capture", "internal_error"), ("compose", "program_not_composed"),
                                       ("analysis", "internal_error")])
 async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, tmp_path, box, step, code):
-    persist, terminal = v2state.persist_conductor_state, v2state.persist_terminal_failure
+    persist, terminal = run_state.persist_failure, run_state.persist_terminal_failure
     failure = Mock(side_effect=ValueError("x"))
-    runner, session, fakes, manifest, _, _ = _plan_host(
+    runner, fakes, manifest, _, _ = _plan_host(
         monkeypatch, tmp_path, box, assessor=failure if step == "analysis" else take_verdict.assess)
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
-    monkeypatch.setattr(v2state, "persist_conductor_state", persist)
-    monkeypatch.setattr(v2state, "persist_terminal_failure", terminal)
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(run_state, "persist_failure", persist)
+    monkeypatch.setattr(run_state, "persist_terminal_failure", terminal)
     if step == "compose":
         monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(
             compose=failure, session_volume_plan=None, capture=_capture_half(tmp_path)).run)
     elif step == "capture":
         monkeypatch.setattr(fakes.play, "run", AsyncMock(side_effect=ValueError("x")))
     with pytest.raises((ValueError, refusals.CrossoverV2Refused)):
-        await runner(session)
-    saved = v2state.load_v2_state()["failure"]
+        await runner()
+    saved = run_state.load()["failure"]
     assert saved["code"] == manifest.reason == code
     assert saved["detail"] == manifest.detail == "ValueError: x"
     assert fakes.graph.restores == 1
@@ -719,7 +591,7 @@ async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, 
 @pytest.mark.parametrize("failed, kept", [(("tweeter",), True), (("woofer", "tweeter"), True), (("tweeter",), False)])
 async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp_path, box, failed, kept):
     """A verdict that does not carry the failed drivers names none (#1922)."""
-    persist, terminal = v2state.persist_conductor_state, v2state.persist_terminal_failure
+    persist, terminal = run_state.persist_failure, run_state.persist_terminal_failure
     check = replace(_check_analysis(SimpleNamespace(stimulus_id="check"), channel_map=False),
                     pilots=tuple(_pilot_obs(role, channel_map_ok=role not in failed) for role in ("tweeter", "woofer")))
 
@@ -729,14 +601,14 @@ async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp
             key: value for key, value in verdict.evidence.items()
             if not key.startswith(refusals.CHANNEL_MAP_FAILED_PREFIX)})
 
-    runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, assessor=assess)
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
-    monkeypatch.setattr(v2state, "persist_conductor_state", persist)
-    monkeypatch.setattr(v2state, "persist_terminal_failure", terminal)
+    runner, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, assessor=assess)
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(run_state, "persist_failure", persist)
+    monkeypatch.setattr(run_state, "persist_terminal_failure", terminal)
     with pytest.raises(refusals.CrossoverV2Refused):
-        await runner(session)
+        await runner()
     named, code = failed if kept else (), refusals.REASON_CHANNEL_MAP_MISMATCH
-    failure = v2state.load_v2_state()["failure"]
+    failure = run_state.load()["failure"]
     assert (failure["code"], failure.get("failed_roles", [])) == (code, list(named))
     page = build_crossover_envelope_v2(_status(applied=False, failure=failure))
     spec = refusals.REASON_REGISTRY[code]
@@ -747,9 +619,9 @@ async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp
 
 @pytest.mark.parametrize("opened", [False, True])
 async def test_run_failure_without_result_keeps_detail_and_restore(monkeypatch, tmp_path, opened):
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
     conductor = _conductor(FlowSeams())
-    v2state.save_v2_state({"session_id": conductor.session_id, "execution": {"volume_restore": "stale"}})
+    run_state.save({"session_id": conductor.session_id, "execution": {"volume_restore": "stale"}})
     door = SimpleNamespace(isolation=None)
 
     async def execute(*args, **kwargs):
@@ -760,13 +632,13 @@ async def test_run_failure_without_result_keeps_detail_and_restore(monkeypatch, 
                 door.isolation = SimpleNamespace(restore_result=SessionVolumeRestoreResult.EXACT_RESTORED)
 
     monkeypatch.setattr(run_runner, "run_plan", execute)
-    runner = v2wired.build_v2_wired_run_and_consume(
+    runner = host.bind_walk(
         conductor, door=door, signals=RunSignals(), ceiling_s=30,
         manifest=None, request=None, captures=None, grade=None, position_gate=AnsweredGate(),
     )
     with pytest.raises(RuntimeError):
-        await runner(SimpleNamespace(session_id=conductor.session_id))
-    state = v2state.load_v2_state()
+        await runner()
+    state = run_state.load()
     assert state["failure"]["code"] == "internal_error"
     assert state["failure"]["detail"] == "RuntimeError: x"
     assert state["execution"]["volume_restore"] == ("exact_restored" if opened else "not_opened")
@@ -795,13 +667,13 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
             wav=b"", program=programs[-1].to_dict(), capture_integrity={"spl": _SPL})))
     takes = TakeBinding(conductor, records, manifest, {})
     door = _run_door(tmp_path, box, fakes, manifest, records)
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
-    run = v2wired.build_v2_wired_run_and_consume(
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
+    run = host.bind_walk(
         conductor, door=door, signals=RunSignals(), ceiling_s=30, manifest=manifest, request=request,
         captures=captures, grade=takes.grade, position_gate=AnsweredGate())
     with caplog.at_level(logging.INFO), (
             contextlib.nullcontext() if check_passes else pytest.raises(refusals.CrossoverV2Refused)):
-        await run(SimpleNamespace(session_id=conductor.session_id))
+        await run()
     assert manifest.reason == ("" if check_passes else "snr_floor")
     assert bool(conductor._gain_plan_db) is check_passes
     events = event_field_maps(caplog, "correction.crossover_v2_authorized")
@@ -904,13 +776,13 @@ async def test_host_retake_after_budget_exhaustion_keeps_its_code(monkeypatch, t
         *(refusals.TakeVerdict(False, "snr_floor", next="fix_and_retake", charge="operator") for _ in range(3)),
         refusals.TakeVerdict(True),
     ])
-    runner, session, _, manifest, _, _ = _plan_host(
+    runner, _, manifest, _, _ = _plan_host(
         monkeypatch, tmp_path, box, gate=RetakingGate(), signals=signals,
         request=_walk([0], ("fp-a", "fp-b", "fp-c")), phase="verify", assessor=lambda *a, **k: next(verdicts),
     )
     monkeypatch.setattr(run_runner, "POSITION_HOLD_POLL_S", 0)
     with pytest.raises(refusals.CrossoverV2Refused) as caught:
-        await runner(session)
+        await runner()
     assert manifest.records.snapshots[-1]["reason"] == caught.value.code == "retries_spent"
     assert [take.get("fault") for take in manifest.takes] == ["snr_floor"] * 3 + [None]
 
@@ -922,13 +794,11 @@ async def test_host_retake_after_budget_exhaustion_keeps_its_code(monkeypatch, t
     (arm_walk.EXIT_INTERRUPTED_PARKED, "user_stopped", "session_restart"),
     ("human", "user_stopped", "session_restart"),
 ])
-def test_capture_cancel_reason_reaches_the_executor_manifest(monkeypatch, tmp_path, box, caller, code, template):
+def test_capture_cancel_reason_reaches_the_executor_manifest(monkeypatch, tmp_path, box, slot, caller, code, template):
     def dispatch(path, *, data=None, headers=None):
         if data is not None:
-            handler = SimpleNamespace(path=path.removeprefix("/sound/speaker"), rfile=io.BytesIO(data),
-                                      headers={"Content-Length": str(len(data))}, _send_json=Mock())
-            correction_setup._dispatch_crossover(handler)
-            assert handler._send_json.call_args.args[0]["capture"]["status"] == "stopping"
+            answer, _status = post(path.removeprefix("/sound/speaker"), json.loads(data))
+            assert answer["capture"]["status"] == "stopping"
         return 200, "{}"
 
     client = LoopbackSession(host_header="jts3.local")
@@ -954,15 +824,13 @@ def test_capture_cancel_reason_reaches_the_executor_manifest(monkeypatch, tmp_pa
                     assert arm.run() == caller
             super().gate(index, attempt, entry)
 
-    runner, session, _, manifest, signals, _ = _plan_host(monkeypatch, tmp_path, box, gate=CancellingGate())
-    monkeypatch.setattr(correction_capture, "_capture_slot", {
-        "status": "awaiting_capture", "kind": "crossover_v2:session", "session_id": session.session_id,
-    })
-    monkeypatch.setattr(correction_capture, "_capture_stop_request", signals.request_stop)
+    runner, _, manifest, signals, _ = _plan_host(monkeypatch, tmp_path, box, gate=CancellingGate())
+    monkeypatch.setattr(slot, "_active", replace(prepared_run(), signals=signals))
+    monkeypatch.setattr(slot, "_record", {"status": "awaiting_capture"})
     failures = []
-    monkeypatch.setattr(v2state, "persist_terminal_failure", lambda conductor, code, **kw: failures.append(code))
+    monkeypatch.setattr(run_state, "persist_terminal_failure", lambda conductor, code, **kw: failures.append(code))
     with pytest.raises(CaptureStopped):
-        asyncio.run(runner(session))
+        asyncio.run(runner())
     assert manifest.records.snapshots[-1]["reason"] == code
     assert failures == [code]
     assert refusals.REASON_REGISTRY[code].template == template
@@ -975,8 +843,8 @@ async def test_plan_host_waits_for_the_gate_before_admission_and_capture(monkeyp
 
     monkeypatch.setattr(run_runner, "POSITION_HOLD_POLL_S", 0)
     gate = PositionGate()
-    runner, session, fakes, manifest, signals, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
-    task = asyncio.create_task(runner(session))
+    runner, fakes, manifest, signals, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
+    task = asyncio.create_task(runner())
     for _ in range(100):
         if gate.published()["pending"]:
             break
@@ -999,9 +867,9 @@ async def test_host_retake_uses_the_run_ledger_once_and_returns_to_the_gate(monk
         if len(gate.grants) == 1:
             signals.retake.set()
         return TakeVerdict(True, next="accept")
-    runner, session, fakes, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate, signals=signals,
+    runner, fakes, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate, signals=signals,
                                                         request=_walk([0, 20]), phase="verify", assessor=assessed)
-    await runner(session)
+    await runner()
     assert manifest.status == "complete"
     assert manifest.takes_measured == 3
     assert [call[0] for call in gate.grants] == [1, 1, 2]
@@ -1130,6 +998,13 @@ async def test_host_binds_assessment_and_applies_its_retry_level(monkeypatch, ph
     assert ceilings is conductor._measure_gain_ceiling_db
 
 
+def _bind_door(conductor, diameters=None):
+    return host.bind_run_door(
+        SimpleNamespace(radiating_diameter_mm_by_target=diameters or {}), conductor,
+        SimpleNamespace(calibration={}, capture_record=dict), device=_device(), bundle=None, graph=None, compose=None,
+        refs={}, ceiling_s=30, ceiling_db_spl=85, camilla_factory=None)
+
+
 @pytest.mark.parametrize("sensitivity", [MicSensitivity(-12.07), None])
 def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sensitivity):
     """ADR-0403 §4: CHECK aims at 80 dB SPL at the microphone; with no microphone
@@ -1139,19 +1014,13 @@ def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sen
                            gain_plan_db={"woofer": -32.0, "tweeter": -38.0})
     records = SimpleNamespace(enrich=None, after_bank=None)
     resolve = Mock(return_value=sensitivity)
-    monkeypatch.setattr(correction_run_host, "resolved_household_sensitivity", resolve)
-    monkeypatch.setattr(correction_run_host, "CapturedRecordStore", lambda *_args: records)
-    monkeypatch.setattr(correction_run_host, "isolation_hold", lambda **_kwargs: None)
-    monkeypatch.setattr(correction_run_host, "predictive_program_for_spec", lambda _context: None)
+    monkeypatch.setattr(host, "resolved_household_sensitivity", resolve)
+    monkeypatch.setattr(host, "CapturedRecordStore", lambda *_args: records)
+    monkeypatch.setattr(host, "isolation_hold", lambda **_kwargs: None)
+    monkeypatch.setattr(host, "predictive_program_for_spec", lambda _context: None)
     target = sensitivity.dbfs_from_db_spl(80.0) + SWEEP_PEAK_TO_RMS_DB if sensitivity is not None else None
     with caplog.at_level(logging.INFO):
-        door, _grade = correction_run_host.bind_run_door(
-            stimulus_capture=Mock(),
-            device=_device(), evidence_store=None, manifest=SimpleNamespace(calibration={}, capture_record=dict),
-            production=SimpleNamespace(graph=None), conductor=conductor, refs={},
-            ceiling_s=30, ceiling_db_spl=85, camilla_factory=None,
-            context=SimpleNamespace(radiating_diameter_mm_by_target={}),
-        )
+        door, _grade = _bind_door(conductor)
         for index, phase in enumerate(("check", "measure", "verify"), 1):
             expected = (
                 conductor.check_priors()
@@ -1192,17 +1061,11 @@ def test_each_banked_curve_carries_the_band_its_window_trusts(monkeypatch, caplo
             raise ValueError("unreadable")
         return DeclaredGeometry(speaker_height_m=1.0, mic_height_m=1.0, distance_m=1.0)
 
-    monkeypatch.setattr(correction_run_host, "CapturedRecordStore", lambda *_args: records)
-    monkeypatch.setattr(correction_run_host, "isolation_hold", lambda **_kwargs: None)
-    monkeypatch.setattr(correction_run_host, "predictive_program_for_spec", lambda _context: None)
+    monkeypatch.setattr(host, "CapturedRecordStore", lambda *_args: records)
+    monkeypatch.setattr(host, "isolation_hold", lambda **_kwargs: None)
+    monkeypatch.setattr(host, "predictive_program_for_spec", lambda _context: None)
     monkeypatch.setattr(take_binding, "load_declared_geometry", declared_room)
-    correction_run_host.bind_run_door(
-        stimulus_capture=Mock(),
-        device=_device(), evidence_store=None, manifest=SimpleNamespace(calibration={}, capture_record=dict),
-        production=SimpleNamespace(graph=None), conductor=conductor,
-        refs={}, ceiling_s=30, ceiling_db_spl=85, camilla_factory=None,
-        context=SimpleNamespace(radiating_diameter_mm_by_target={"woofer": 114.0, "woofer:rear": 114.0, "tweeter": 25.0}),
-    )
+    _bind_door(conductor, {"woofer": 114.0, "woofer:rear": 114.0, "tweeter": 25.0})
 
     record = records.enrich(None, {"take_id": "take", "index": 1, "attempt": 1,
                                    "program": _phase_program(conductor, "verify").to_dict(), **pose})

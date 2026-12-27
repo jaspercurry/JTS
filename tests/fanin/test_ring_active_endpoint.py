@@ -78,13 +78,13 @@ from jasper.route.outputd_lane import _outputd_endpoint_width
 from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling, resolve_ring_wire
 from jasper.route.transport_coherence import transport_coherence_errors, transport_topology_for_coupling
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, flat_program_graph_block
-from jasper.web.correction_crossover_v2_apply import apply_candidate
+from jasper.active_speaker.tune.apply.candidate import apply_candidate
 from tests.active_speaker_fixtures import (
     _active_topology, compile_applied_fixture, _full_range_stereo, mono_output_topology, _subwoofer_topology, _two_way_preset,
     valid_camilla_config,
 )
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
-from tests.web.test_correction_crossover_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
+from tests.web.test_measurement_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
 from tests.transport_camilla_fixtures import (
     RETIRED_ALOOP_CAPTURE_DEVICE,

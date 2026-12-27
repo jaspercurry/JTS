@@ -36,7 +36,7 @@ _PROGRAM_PROTECTION_RE = re.compile(r"^as_(woofer|tweeter)_program_protection_([
 
 
 def protected_neutral_program_origin(
-    raw: str | Mapping[str, Any],
+    raw: str | Mapping[str, Any] | None,
 ) -> bool | None:
     """Classify this emitter's namespace: exact, partial, or unrelated."""
     try:

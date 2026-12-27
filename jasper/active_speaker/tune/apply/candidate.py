@@ -3,8 +3,6 @@
 """Compose, check, load and record a declared or banked candidate."""
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_state as v2state
-
 import logging
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -17,11 +15,11 @@ from jasper.active_speaker.graph.proof import dynamic_bass
 from jasper.active_speaker.tune.bank import CandidateBankRefusal, bank_candidate, find_banked_candidate, load_applied_candidate
 from jasper.active_speaker.tune.base import candidate_from_applied_profile, candidate_from_design_draft
 from jasper.active_speaker.declaration.crossover import (
-    CrossoverBelowDeclaredFloor, assert_crossover_honours_declared_floor,
-    declaration_change_for_candidate,
+    CrossoverBelowDeclaredFloor, CrossoverGeometry, assert_crossover_honours_declared_floor,
+    declaration_change_for_candidate, declared_crossover_geometry, manual_settings_for_crossover,
 )
 from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
-from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.declaration.draft import load_design_draft, save_design_draft
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, candidate_on_declaration
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
@@ -34,7 +32,6 @@ from jasper.platform.json_fields import sha256_text, utc_now_iso
 from jasper.platform.log_event import log_event
 from jasper.output.topology_store import load_output_topology
 from jasper.sound import settings as sound_settings
-from .sound_design_draft import apply_measured_crossover_geometry
 
 logger = logging.getLogger(__name__)
 
@@ -103,10 +100,11 @@ async def apply_candidate(
             # For analysis only, never compensated at the fader (#1811).
             offset = written_headroom_db(_persisted_text(incumbent)) - written_headroom_db(text)
             change = declaration_change_for_candidate(source_preset=selected.source_preset, design_draft=draft)
-            load_config, get_current_config_path = v2state.baseline_apply_seams(camilla_factory())
+            camilla = camilla_factory()
             apply_load.apply_started(topology, prepared)
             async with apply_load.load_composed_graph(text, source="active_speaker_baseline_apply", profile=prepared,
-                    load_config=load_config, get_current_config_path=get_current_config_path,
+                    load_config=lambda path: camilla.set_config_file_path(path, best_effort=False),
+                    get_current_config_path=lambda: camilla.get_config_file_path(best_effort=False),
                     applied_at=applied_at) as (applied, profile):
                 update: dict[str, Any] = {"status": "unchanged"}
                 if change:
@@ -148,6 +146,34 @@ def _persisted_text(profile: Mapping[str, Any] | None) -> str | None:
         return None
 
 
-def handle_v2_apply(raw: Mapping[str, Any], run_async: Any, camilla_factory: Any) -> dict[str, Any]:
-    return run_async(apply_candidate(str(raw.get("expected_candidate_fingerprint") or "").strip(),
-                                    camilla_factory=camilla_factory, undo=raw.get("undo") is True))
+def apply_measured_crossover_geometry(
+    *, between_roles: tuple[str, str], configured: CrossoverGeometry, selected: CrossoverGeometry,
+) -> dict[str, Any]:
+    """Write a measured crossover onto the declaration, fsynced.
+
+    Corner, filter type and slope go in one write: ``speaker_identity()`` includes the
+    crossover regions, slope and all, so a candidate measured at another slope is as
+    unreconcilable with the saved declaration as one measured at another corner.
+    """
+    topology = load_output_topology()
+    draft = load_design_draft(topology=topology)
+    current = declared_crossover_geometry(draft, between_roles)
+    if current is None or not current.matches(configured):
+        raise ValueError("Sound changed since this measurement; review afresh")
+    saved = save_design_draft(
+        topology, driver_research=draft.get("driver_research"),
+        manual_settings=manual_settings_for_crossover(draft, between_roles, selected),
+        operator_inputs=draft.get("operator_inputs"), durable=True,
+    )
+    summary = saved.get("summary") or {}
+    log_event(
+        logger, "sound.active_speaker_design_draft_save", status=str(saved.get("status")),
+        topology_id=topology.topology_id, driver_count=str(summary.get("driver_count")),
+        candidate_count=str(summary.get("crossover_candidate_count")),
+        manual_driver_count=str(summary.get("manual_driver_count")),
+        manual_candidate_count=str(summary.get("manual_crossover_candidate_count")),
+        safety_profile_issues=",".join(
+            issue["code"] for issue in (saved.get("driver_safety_profile") or {}).get("issues", [])),
+        issues=len(saved.get("issues") or []),
+    )
+    return saved

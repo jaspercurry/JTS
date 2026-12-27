@@ -20,13 +20,12 @@ from tests.measurement_session_fixtures import (
     with_rear_target,
 )
 
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 
 import json
 import os
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -34,11 +33,10 @@ from jasper.active_speaker.capture.play_context import CaptureProvenance
 from jasper.active_speaker.tune import bank as tune_bank
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.run import plan_choices
-from jasper.active_speaker.plan import speaker_inputs as v2ctx
+from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
-from jasper.web import correction_crossover_v2 as v2host
-from jasper.web import correction_crossover_v2_evidence as v2evidence
+from jasper.active_speaker.run import host
 
 from tests.engine_twin import FakeSeams
 from tests.measurement_session_fixtures import (
@@ -73,7 +71,7 @@ def test_an_ordinary_conductor_persist_is_not_fsynced(monkeypatch):
     conductor, _state = _stage_1(monkeypatch)
     calls = _recorded_write_calls(monkeypatch)
 
-    v2state.persist_conductor_state(conductor, failure_code=None)
+    run_state.persist_failure(conductor.session_id, None)
 
     assert calls == ["chmod", "replace"]
 
@@ -98,30 +96,28 @@ async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
     info = open_bundle(_topology(), sessions_dir=tmp_path / "sessions")
     bundle = Path(info["bundle_dir"])
     store = CommissioningEvidenceStore.open(bundle, expected_session_id=info["session_id"])
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda topology: store)
-    prepared = v2host.prepare_v2_session(
+    monkeypatch.setattr(host, "create_evidence_store", lambda topology: store)
+    prepared = host.prepare(
         _inline_body(), status=_status(), camilla_factory=None,
     )
     cleanup_started, cleanup_finished = asyncio.Event(), asyncio.Event()
     error = failure() if failure else None
     artifacts = []
 
-    async def worker(session):
+    async def worker():
         artifacts.append(store.publish_json_artifact("completed_take.json", {"accepted": True}))
         cleanup_started.set()
         await cleanup_finished.wait()
-        v2state.persist_execution_result(session.session_id, volume_restore=restore)
+        run_state.persist_execution_result(prepared.session_id, volume_restore=restore)
         if error is not None:
             raise error
 
-    _open_prepared(monkeypatch, prepared, run=worker)
-    task = asyncio.create_task(prepared.run_and_consume(
-        SimpleNamespace(session_id=_MINTED_CAPTURE_SESSION_ID),
-    ))
+    opened, _state = _open_prepared(monkeypatch, prepared, run=worker)
+    task = asyncio.create_task(opened["walk"]())
     await wait_signalled(cleanup_started, "measurement cleanup started", producer=task)
     assert json.loads((bundle / "info.json").read_text())["state"] == "open"
     if write_failed:
-        monkeypatch.setattr(v2host, "mark_state", lambda *args: None)
+        monkeypatch.setattr(host, "mark_state", lambda *args: None)
     cleanup_finished.set()
     if error is not None or write_failed:
         with pytest.raises(type(error) if error is not None else OSError) as caught:
@@ -153,6 +149,8 @@ def test_the_real_preparer_builds_a_session_over_the_five_seams(monkeypatch):
     assert session.seams.graph is fakes.graph
     assert session.seams.records is fakes.records
     assert fakes.volume.acquired == [] and fakes.graph.installs == 0, "opening is the run's, not the preparer's"
+    # A take without this reference stays uncalibrated.
+    assert captured["records"].capture.setup_reference is host.household_setup_reference
 
 
 async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypatch):
@@ -170,9 +168,9 @@ async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypa
 
 
 def test_a_take_record_holds_the_graph_that_its_play_recorded(monkeypatch):
-    recorders, bind_play = [], v2evidence.bind_production_play
-    monkeypatch.setattr(v2evidence, "bind_production_play",
-                        lambda **kwargs: recorders.append(kwargs["provenance"]) or bind_play(**kwargs))
+    recorders, bind_play = [], host.bind_production_play
+    monkeypatch.setattr(host, "bind_production_play",
+                        lambda context, **kwargs: recorders.append(kwargs["provenance"]) or bind_play(context, **kwargs))
     records = _session_from_real_open(monkeypatch, FakeSeams())["records"]
     records.inner.begin({"index": 1, "purpose": "speaker", "purposes": ["speaker"],
                          "pose": {"kind": "bearing", "azimuth_deg": 0}}, attempt=1, pose_index=0)
@@ -186,21 +184,20 @@ def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeyp
     choice names no candidate and nothing is banked for it (ADR-0386)."""
     monkeypatch.setattr(setup_steps, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": (), "next_action": {"program": "rear"}})
-    resolve = v2host.resolve_conductor_context
-    for owner in (v2ctx, v2host):
+    resolve = host.resolve_conductor_context
+    for owner in (speaker_inputs, host):
         monkeypatch.setattr(owner, "resolve_conductor_context",
                             lambda status, **kwargs: with_rear_target(resolve(status, **kwargs)))
     choice = next(c for c in plan_choices.round_choices(_status(), "rear/pair") if c["id"] == "rear/pair")
     store = _RecordingCheckStore()
-    monkeypatch.setattr(v2host, "create_evidence_store", lambda topology: store)
+    monkeypatch.setattr(host, "create_evidence_store", lambda topology: store)
     admitted: list = []
-    preflight = v2host.preflight
-    monkeypatch.setattr(v2host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])
+    preflight = host.preflight
+    monkeypatch.setattr(host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])
 
-    prepared = v2host.prepare_v2_session(choice["action"]["body"], status=_status(), camilla_factory=None)
+    host.prepare(choice["action"]["body"], status=_status(), camilla_factory=None)
 
     plan = admitted[0].plan.to_dict()
-    assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION
     assert (plan["candidates"], {(stop["regime"], stop["candidate_id"]) for stop in plan["stops"]}) == (
         [], {("branches", "base")})
     assert tune_bank.banked_candidates() == []

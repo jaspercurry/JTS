@@ -26,7 +26,7 @@ from jasper.mics.mute_persistence import read_mic_muted
 from jasper.mux import Mux
 from jasper.tools.google_creds import GoogleAccount, load_credentials
 from jasper.volume.volume_persistence import VolumePersistence
-from jasper.web import correction_crossover_v2_state
+from jasper.active_speaker.run import state as run_state
 
 
 def _google_token(path: Path) -> str | None:
@@ -37,11 +37,9 @@ def _google_token(path: Path) -> str | None:
 
 
 def _crossover_state(path: Path) -> dict | None:
-    correction_crossover_v2_state.set_state_path_for_tests(path)
-    try:
-        return correction_crossover_v2_state.load_v2_state()
-    finally:
-        correction_crossover_v2_state.set_state_path_for_tests(None)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(run_state, "STATE_PATH", path)
+        return run_state.load()
 
 
 def _bundle_manifest(path: Path) -> None:

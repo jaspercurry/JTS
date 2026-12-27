@@ -446,10 +446,9 @@ def test_timing_excludes_placement_and_all_exits_publish_terminal_state(monkeypa
 
 @pytest.mark.parametrize("action", ["accept", "retake_same", "stop", "complete", "cancel"])
 def test_run_never_applies_a_tune(monkeypatch, action):
-    from jasper.web import correction_crossover_v2_apply
+    from jasper.active_speaker.tune.apply import candidate
     apply = Mock(side_effect=AssertionError("apply called"))
-    monkeypatch.setattr(correction_crossover_v2_apply, "apply_candidate", apply)
-    monkeypatch.setattr(correction_crossover_v2_apply, "handle_v2_apply", apply)
+    monkeypatch.setattr(candidate, "apply_candidate", apply)
     signals = runner.RunSignals()
     calls = 0
     def analyze(record):
@@ -1752,7 +1751,7 @@ async def test_pilot_floor_keeps_take_and_packet_evidence(tmp_path, purpose):
 
 
 async def test_run_door_preemption_defers_volume_restore_and_restores_graph(tmp_path, box):
-    from tests.web.test_correction_crossover_wired import _run_door  # lazy: fixture module imports this module
+    from tests.active_speaker.run.test_host import _run_door  # lazy: fixture module imports this module
 
     fakes = FakeSeams()
     manifest = RunManifest("run", _Store(fakes.records))
@@ -1961,7 +1960,7 @@ def test_a_take_plays_previews_and_prices_the_sweeps_its_preset_or_pose_states(s
 @pytest.mark.parametrize("site", ["transaction", "executor"])
 async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, tmp_path, box, site, muted):
     """An excited output found in its terminal mute has its own code (#6113)."""
-    from tests.web.test_correction_crossover_wired import _run_door  # lazy: fixture module imports this module
+    from tests.active_speaker.run.test_host import _run_door  # lazy: fixture module imports this module
     from tests.active_speaker.capture.test_program_transaction import _Capture
 
     admission = ProgramAdmission("verify", "verify", -23, (), (), (ProgramAdmissionRefusal.GRAPH_NOT_PROVEN,),
