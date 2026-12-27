@@ -186,6 +186,7 @@ MEASURE_KIND_KEY = "measure_kind"
 
 POLARITY_KEEP = "keep"
 POLARITY_INVERT = "invert"
+POLARITIES = frozenset({POLARITY_KEEP, POLARITY_INVERT})
 
 #: A 2-way's driver branches. Owner: `declaration.preset.DRIVER_ROLES_BY_WAY[2]`.
 DRIVER_ROLE_WOOFER = "woofer"

@@ -13,6 +13,7 @@ import pytest
 
 from jasper.platform import atomic_io
 from jasper.platform.env_file import read_env_file
+from jasper.platform.service_units import AEC_BRIDGE_SERVICE
 from jasper.voice import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV, BRIDGE_STATS_STALE_SEC
 from jasper.chip_aec.health import (
@@ -66,7 +67,7 @@ def test_batched_probe_spawns_once_and_falls_back_on_an_unresolved_unit(monkeypa
     monkeypatch.setattr(aec_endpoints.systemd_probe.subprocess, "run", fake_run)
 
     with aec_endpoints._batched_unit_probes(
-        aec_endpoints.AEC_BRIDGE_SERVICE, _MAINTENANCE_UNIT,
+        AEC_BRIDGE_SERVICE, _MAINTENANCE_UNIT,
     ):
         assert aec_endpoints._aec_bridge_active() is True
         assert aec_endpoints.unit_active(_MAINTENANCE_UNIT) is True
@@ -74,7 +75,7 @@ def test_batched_probe_spawns_once_and_falls_back_on_an_unresolved_unit(monkeypa
     assert len(spawns) == 2
     assert spawns[0] == [
         "systemctl", "is-active",
-        aec_endpoints.AEC_BRIDGE_SERVICE, _MAINTENANCE_UNIT,
+        AEC_BRIDGE_SERVICE, _MAINTENANCE_UNIT,
     ]
     assert spawns[1] == ["systemctl", "is-active", _MAINTENANCE_UNIT]
 

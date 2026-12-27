@@ -13,6 +13,7 @@ from typing import Any
 
 from jasper.platform.http_json import JsonAnswer, Refused
 from jasper.platform.log_event import log_event
+from jasper.platform.service_units import AEC_BRIDGE_SERVICE
 from jasper.usbsink.usb_mic import (
     read_usb_mic_leg,
     usb_mic_leg_choices,
@@ -231,7 +232,7 @@ class AecRoutes(ControlHandlerMixin):
                 client=self.address_string(),
             )
             restart = restart_broker.reset_then_manage(
-                aec_endpoints.AEC_BRIDGE_SERVICE,
+                AEC_BRIDGE_SERVICE,
                 verb="restart",
                 reason="usb_mic_leg",
                 no_block=True,

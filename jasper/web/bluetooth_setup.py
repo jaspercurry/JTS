@@ -27,7 +27,7 @@ from typing import Any, Mapping
 from dbus_next.errors import DBusError  # type: ignore
 
 from ..platform import systemd
-from jasper.local_sources.bluetooth_availability import BLUETOOTH_CONTROL_PLANE_UNIT
+from jasper.platform.source_intent_units import BLUETOOTH_SERVICE
 from jasper.local_sources.status import (
     bluetooth_state,
     bonded_follower_park_reason,
@@ -84,7 +84,7 @@ logger = logging.getLogger(__name__)
 
 _BLUETOOTH_LIFECYCLE = local_source_lifecycle(Source.BLUETOOTH)
 _STATE_UNITS = tuple(dict.fromkeys((
-    BLUETOOTH_CONTROL_PLANE_UNIT,
+    BLUETOOTH_SERVICE,
     *_BLUETOOTH_LIFECYCLE.runtime_units,
 )))
 

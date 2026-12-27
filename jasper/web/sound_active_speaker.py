@@ -63,9 +63,6 @@ from .sound_profile_apply import _sound_state_write_lock
 logger = logging.getLogger(__name__)
 
 
-I2S_HAT_RECONCILE_UNIT = "jasper-audio-hardware-reconcile.service"
-
-
 class OutputTopologyCapabilityBlocked(ValueError):
     """A posted layout needs hardware this DAC does not have. A ValueError so the POST
     dispatcher answers 400 ``{"error": ...}``, which the page renders as a layout
@@ -151,7 +148,7 @@ def _save_i2s_hat_payload(
         write_i2s_hat_intent(profile_id)
         try:
             result = restart_broker.manage_units(
-                I2S_HAT_RECONCILE_UNIT,
+                RECONCILE_UNIT,
                 verb="start",
                 reason="sound i2s hat setting",
                 no_block=False,

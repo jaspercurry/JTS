@@ -198,13 +198,6 @@ def test_an_unpinned_prescription_is_the_automatic_path_for_the_polarity():
     assert _read(_arm(-450.0, polarity=None)).polarity_sign is None
 
 
-def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
-    from jasper.active_speaker.tune import candidate as mcc
-    from jasper.active_speaker.crossover import alignment_prescription as ap
-
-    assert ap._PINNABLE_POLARITIES == mcc._POLARITY_VALUES
-
-
 def test_the_declared_window_advises_and_the_dsp_reach_refuses():
     """ADR-0461: the window is a search preference, so a delay past it is accepted
     with an advisory. Only a delay past the DSP's reach is refused."""

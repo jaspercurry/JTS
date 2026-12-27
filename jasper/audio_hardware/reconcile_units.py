@@ -23,6 +23,7 @@ from jasper.platform.service_units import (
     start_for_change,
     stop_for_change,
 )
+from jasper.platform.source_intent_units import USB_COUPLING_UNIT
 
 if TYPE_CHECKING:
     from jasper.audio_hardware.reconcile import Pass
@@ -32,7 +33,6 @@ OUTPUTD_UNIT = OUTPUTD_SERVICE
 VOICE_UNIT = JASPER_VOICE_SERVICE
 AEC_RECONCILE_UNIT = AEC_RECONCILE_SERVICE
 FANIN_UNIT = FANIN_SERVICE
-COUPLING_AUTO_UNIT = "jasper-fanin-coupling-auto.service"
 
 #: ``systemctl_call(timeout=...)``'s "use SYSTEMCTL_TIMEOUT_SEC" default, read
 #: at CALL time rather than bound at import. Not a legal timeout itself.
@@ -191,7 +191,7 @@ def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> 
     # pass itself later (resolve_fanin_coupling_default).
     if run.reason == "install":
         return
-    rc = systemctl_call(run, "--no-block", "start", COUPLING_AUTO_UNIT, quiet=True)
+    rc = systemctl_call(run, "--no-block", "start", USB_COUPLING_UNIT, quiet=True)
     result = "started" if rc == 0 else "start_failed"
     run.log(
         "coupling_kick",

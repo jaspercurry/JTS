@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Driver test-signal bounds for active speakers: the global test-frequency range, the per-role sweep durations, and
+"""Driver test-signal bounds for active speakers: the lowest test frequency, the per-role sweep durations, and
 the crossover corner and declared floor that protect a driver.
 """
 
@@ -15,8 +15,6 @@ from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.platform.json_fields import as_float
 
 MIN_DRIVER_TEST_FREQUENCY_HZ = 20.0
-# The same ceiling as jasper.audio_measurement.stimulus.program.MEASURE_SWEEP_F_HI_HZ; a test pins the two equal (#1668).
-MAX_DRIVER_TEST_FREQUENCY_HZ = 23_000.0
 
 # Longer LF sweeps buy processing gain where domestic ambient noise is highest; a tweeter stays short to bound thermal
 # exposure.

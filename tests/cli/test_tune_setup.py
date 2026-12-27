@@ -416,7 +416,7 @@ def test_a_profile_door_that_does_not_answer_is_not_a_traceback(monkeypatch, cap
     code, answer = _run(["profile"], capsys)
 
     assert (code, answer["code"], answer["evidence"]["path"]) == (
-        _refusal.EXIT_UNREADABLE, basic_profile.ANSWER_LOST, basic_profile.REVIEW_PATH)
+        _refusal.EXIT_UNREADABLE, wizard_client.REASON_ANSWER_LOST, basic_profile.REVIEW_PATH)
 
 
 @pytest.mark.parametrize("code", ["measure_spl_calibration_required", "declared_geometry_unreadable"])

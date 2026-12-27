@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from jasper.audio_measurement.stimulus.excitation import AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS, SWEEPS_PER_TAKE
-from jasper.audio_measurement.stimulus.frequency_band import AUDIO_BAND_TOP_HZ, FrequencyBand
+from jasper.audio_measurement.stimulus.frequency_band import AUDIO_BAND_TOP_HZ, MAX_DRIVER_TEST_FREQUENCY_HZ, FrequencyBand
 from jasper.audio_measurement.stimulus.sweep import (
     SweepMeta, phase_closing_duration_s, synchronized_sweep_metadata, synchronized_swept_sine,
 )
@@ -61,11 +61,7 @@ KNOWN_AUDIBLE_KINDS = STIMULUS_KINDS | frozenset({KIND_COURTESY_TONE})
 # Looked up by program_analysis for the pilot SNR guard.
 AMBIENT_SEGMENT_ID = "ambient"
 
-# [150 Hz, 23 kHz]; the upper edge equals declaration.sweep_bounds.MAX_DRIVER_TEST_FREQUENCY_HZ
-# (#1668).
-MEASURE_SWEEP_F_LO_HZ = 150.0
-MEASURE_SWEEP_F_HI_HZ = 23_000.0
-MEASURE_SWEEP_BAND_HZ = (MEASURE_SWEEP_F_LO_HZ, MEASURE_SWEEP_F_HI_HZ)
+MEASURE_SWEEP_BAND_HZ = (150.0, MAX_DRIVER_TEST_FREQUENCY_HZ)
 
 # --- a driver's level probe (ADR-0365) ---
 #: Every probe segment is named from here; see is_level_probe.

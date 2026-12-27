@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from jasper.local_sources.registry import local_source_lifecycle
 from jasper.local_sources.music_sources import Source
 from jasper.bluetooth.rfkill import BluetoothRfkillState, read_bluetooth_rfkill_state
+from jasper.platform.source_intent_units import BLUETOOTH_SERVICE
 
 BLUETOOTH_ADAPTER_PATH = "/sys/class/bluetooth/hci0"
-BLUETOOTH_CONTROL_PLANE_UNIT = "bluetooth.service"
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ def probe_bluetooth_availability(
     # shared BlueZ control plane and must support new pairing, so it and every unit
     # the reconciler runs (including bt-agent) must be installed. The control plane
     # is not source-owned, so it stays out of park_units.
-    activation_units = (BLUETOOTH_CONTROL_PLANE_UNIT, *lifecycle.runtime_units)
+    activation_units = (BLUETOOTH_SERVICE, *lifecycle.runtime_units)
     for unit in activation_units:
         try:
             loaded = unit_available(unit)
@@ -106,7 +106,6 @@ def probe_bluetooth_availability(
 
 
 __all__ = [
-    "BLUETOOTH_CONTROL_PLANE_UNIT",
     "BluetoothAvailability",
     "bluetooth_unavailable_reason",
     "probe_bluetooth_availability",

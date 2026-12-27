@@ -14,6 +14,7 @@ from jasper.active_speaker.crossover.summed_alignment import _unreadable
 from jasper.active_speaker.declaration.crossover_section import CrossoverSection
 from jasper.active_speaker.plan import stimuli as _programs
 from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE
+from jasper.active_speaker.plan.programs import MARK_DISTANCE_M
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.refusals import TakeVerdict
@@ -27,8 +28,6 @@ from jasper.audio_measurement.stimulus.program import ExcitationProgram, RoleBan
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
-
-MEASUREMENT_DISTANCE_M = 1.0
 
 
 class AnalyzeCapture(Protocol):
@@ -101,7 +100,7 @@ class CrossoverV2Session:
             driver_spacing_m=0.0
             if driver_spacing_m is None
             else float(driver_spacing_m),
-            mic_distance_m=MEASUREMENT_DISTANCE_M,
+            mic_distance_m=MARK_DISTANCE_M,
         )
         self._index_phase_map = dict(index_phase_map)
         self._gain_plan_db: dict[str, float] | None = None
