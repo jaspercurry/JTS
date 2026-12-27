@@ -22,7 +22,7 @@ from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, Crosso
 from jasper.active_speaker.declaration.draft import load_design_draft, save_design_draft
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, candidate_on_declaration
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
-from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
+from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration, require_candidate_speaker_identity
 from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.active_speaker.graph.headroom import written_headroom_db
 from jasper.active_speaker.state_paths import baseline_candidate_config_path
@@ -75,6 +75,7 @@ async def apply_candidate(
                 selected = (candidate_from_applied_profile(topology, incumbent) if incumbent is not None
                              else candidate_from_design_draft(topology, draft))
             expected = selected.fingerprint
+            require_candidate_speaker_identity(selected, declaration.preset)
             assert_crossover_honours_declared_floor(candidate_on_declaration(selected, declaration.preset).source_preset)
             preference_filters, trim_db = sound_settings.saved_sound_layers()
             text = compile_tuning_graph(declaration, candidate=selected,

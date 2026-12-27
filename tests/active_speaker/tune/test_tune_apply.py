@@ -30,12 +30,15 @@ from jasper.active_speaker.tune.base import candidate_from_design_draft
 from jasper.active_speaker.declaration.crossover import CROSSOVER_BELOW_DECLARED_FLOOR
 from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
 from jasper.active_speaker.rounds.prescription.judge import judge_prescription_document
-from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
+from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_CANDIDATE_SPEAKER_MISMATCH, REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused,
+)
 from jasper.active_speaker.declaration.draft import load_design_draft
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverAlignment, compile_candidate_config
 from jasper.active_speaker.plan.programs import run_preset
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.camilla.apply import dsp_writer_lock
+from jasper.output.topology_store import save_output_topology
 from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE
 from jasper.platform.id_prefix import ID_AMBIGUOUS
@@ -412,6 +415,16 @@ def test_undo_refuses_when_nothing_was_applied_before(two_tunes, monkeypatch, ca
     code, body, _ = _apply_cli(["--undo"], _opener(raises={wc.APPLY_PATH: _refusing(refused.value)}), monkeypatch, capsys)
     assert (code, body["code"]) == (EXIT_REFUSED, REASON_NO_PREVIOUS_TUNE)
     assert [_parsed(entry["call"]).verb for entry in body["next"]] == ["status"]
+
+
+def test_undo_refuses_a_tune_of_another_layout_by_its_code(two_tunes):
+    cam = _FakeApplyCam()
+    for banked in two_tunes:
+        _apply(cam, banked.fingerprint)
+    save_output_topology(passive_stereo_output_topology())
+    with pytest.raises(CrossoverV2Refused) as refused:
+        _apply(cam, undo=True)
+    assert refused.value.code == REASON_MEASUREMENT_CANDIDATE_SPEAKER_MISMATCH
 
 
 def test_undo_refuses_when_the_previous_tune_no_longer_loads(two_tunes, monkeypatch, capsys):
