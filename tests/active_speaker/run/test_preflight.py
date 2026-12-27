@@ -230,19 +230,25 @@ def test_a_pair_take_opens_with_an_undeclared_cabinet_on_a_side_the_speaker_has(
         [(REASON_MEASUREMENT_SIDE_UNKNOWN, (side,))] if refused else [])
 
 
-@pytest.mark.parametrize("topology,side", [(_active_topology("stereo", "active_2_way"), "left"), (_full_range_stereo(), "")],
-                         ids=["active_pair", "normal_pair"])
-def test_a_driver_run_that_names_no_side_leads_to_a_call_this_speaker_takes(monkeypatch, capsys, topology, side):
+@pytest.mark.parametrize("topology,words,code,side", [
+    (_active_topology("stereo", "active_2_way"), ("--program", "nearfield/each"), REASON_MEASUREMENT_SIDE_UNKNOWN, "left"),
+    (_active_topology("stereo", "active_2_way"), ("--request", '{"program": "nearfield/each"}'),
+     REASON_MEASUREMENT_SIDE_UNKNOWN, ""),
+    (_full_range_stereo(), ("--program", "nearfield/each"), REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, ""),
+    (_rear_pair("mono")[1], ("--program", "rear/pair", "--poses", '[{"azimuth_deg": 0, "elevation_deg": 0, "side": "left"}]'),
+     REASON_MEASUREMENT_SIDE_UNKNOWN, ""),
+], ids=["active_pair", "active_pair_request", "normal_pair", "one_cabinet_named_a_side"])
+def test_a_run_refused_for_its_side_leads_to_a_call_this_speaker_takes(monkeypatch, capsys, topology, words, code, side):
     context = _live_context(monkeypatch, topology)
     context.driver_bands = dict.fromkeys(context.role_targets, FrequencyBand(20, 20000))
     monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
     monkeypatch.setattr("jasper.active_speaker.run.preflight.preview_schedule", lambda *_: {"estimated_seconds": 0.0})
-    asked = ["plan", "--program", "nearfield/each"]
+    asked = ["plan", *words]
 
     assert tune.main(asked) == 1
     refused = json.loads(capsys.readouterr().out)
 
-    assert refused["code"] == (REASON_MEASUREMENT_SIDE_UNKNOWN if side else REASON_MEASUREMENT_PROGRAM_NOT_OFFERED)
+    assert refused["code"] == code
     [led] = [shlex.split(one["call"])[2:] for one in refused["next"]]
     assert led == ([*asked, "--side", side] if side else ["plan"])
     assert not side or tune.main(led) == 0

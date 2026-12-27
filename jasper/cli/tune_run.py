@@ -176,7 +176,8 @@ def _plan_refused(issue: PreflightIssue, words: Sequence[str], evidence: Mapping
         ((TUNE, "status"), f"shows where tuning stands: {issue.code} blocks every run here") if not words else
         ((TUNE, "status"), "prints the whole id of each candidate") if action == "select_candidate" else
         ((TUNE, "plan", *words, "--side", issue.evidence["sides"][0]), "checks this run on one side")
-        if issue.code == REASON_MEASUREMENT_SIDE_UNKNOWN and not {"--side", "--request"} & {*words} else
+        if issue.code == REASON_MEASUREMENT_SIDE_UNKNOWN
+        and "side" not in evidence["parameters"] and "--request" not in words else
         _PLAN if action in ("review_plan", "split_walk") else ((TUNE, "plan", *words), "checks this run again"))
     return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code, next_action=issue.next_action,
                   evidence={**issue.evidence, **evidence}, next_call=next_call)
