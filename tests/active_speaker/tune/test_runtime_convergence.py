@@ -148,6 +148,19 @@ def test_outputd_stop_failure_prevents_park_and_commit(
     assert controller.raw_sets == []
 
 
+def test_a_parked_graph_that_the_verifier_refuses_is_never_loaded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    topology = _topology([])
+    controller = _Controller(tmp_path / "graph.lock")
+    text, proof = apply_converge.build_parked_muted_graph(topology)
+    monkeypatch.setattr(apply_converge, "build_parked_muted_graph", lambda _topology: (text, replace(proof, allowed=False)))
+
+    with pytest.raises(RuntimeError):
+        apply_converge.park_and_commit_topology(
+            topology, lambda: pytest.fail("the topology was committed"), controller_factory=lambda: controller)
+
+    assert controller.raw_sets == []
+
+
 def test_committed_unconfigured_topology_persists_parked_path_through_camilla(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
