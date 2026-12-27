@@ -305,7 +305,7 @@ def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires(slot,
         gate.gate(7, 7, _entry(-22))
     assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
     slot._end(live, "complete")
-    poll()  # nothing is live, and the poll must not raise on that
+    assert poll() == {}  # nothing is live
 
 
 def test_an_abandoned_hold_stops_being_the_advertised_position():
