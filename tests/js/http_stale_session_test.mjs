@@ -213,9 +213,11 @@ async function getJSONError(response) {
   );
 }
 {
-  // The browser's own words for a broken connection differ, and the proxy's 502 or 504 is one.
+  // The browser's own words for a broken connection differ. The proxy's 502 or 504 is one, and so is a good
+  // answer that breaks in its body.
   const lost = await Promise.all([
     new TypeError("Failed to fetch"), new TypeError("Load failed"), htmlResponse(502), htmlResponse(504),
+    htmlResponse(200),
   ].map(getJSONError));
   check(lost.every(isLostAnswer), "a lost answer is not a refusal");
   check(new Set(lost.map((err) => err.message)).size === 1, "every lost answer has the same text");

@@ -95,7 +95,7 @@ async function parseResponse(r) {
     if (isLostAnswer(err)) err.message = NO_ANSWER_MESSAGE;
     throw err;
   }
-  return r.json();
+  return r.json().catch((cause) => { throw new Error(NO_ANSWER_MESSAGE, { cause }); });
 }
 
 // APIs put their actionable failure detail IN the body (per-member results, precondition
