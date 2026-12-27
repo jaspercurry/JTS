@@ -327,14 +327,16 @@ for (const [stage, issue, ...open] of [
   assert.deepEqual(Object.keys(cards).filter(card => isOpen(cards[card])), open);
 });
 
-test('a save that brings a new step scrolls to the line that says it; the same step does not', async () => {
-  const answers = ['First.', 'First.'].map(message => ({setup: {...state('tune'), issues: [{severity: 'blocker', code: 'a', card: 'details', message}]}}));
+test('a save that brings a new step scrolls to the line that says it and shows its card; the same step leaves the page as it is', async () => {
+  const answers = ['First.', 'First.', 'Second.'].map(message => ({setup: {...state('tune'), issues: [{severity: 'blocker', code: 'a', card: 'research', message}]}}));
   const ui = setup(state('tune'), async () => answers.shift());
   await flush();
-  for (const expected of [0, undefined]) {
+  const details = () => nodes(ui.root).find(n => n.id === 'driver-safety-issues');
+  for (const [scroll, open] of [[0, false], [undefined, true], [0, false]]) {
     scrolled = undefined;
+    details().open = true;
     await ui.button('Save details').on.click();
-    assert.equal(scrolled, expected);
+    assert.deepEqual([scrolled, details().open], [scroll, open]);
   }
 });
 
@@ -396,14 +398,16 @@ for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', t
     assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/apply'] : []);
   });
 
-test('“Save to speaker” asks about the measured tune that was applied while the page was open, and shows it', async () => {
+for (const edit of [false, true]) test(`“Save to speaker” asks about the measured tune that was applied while the page was open, and ${edit ? 'keeps an edit' : 'shows it'}`, async () => {
   const initial = state('apply'), asked = [];
   const ui = setup(initial, undefined, undefined, async (_message, {title}) => { asked.push(title); return false; });
   await flush();
+  if (edit) type(ui, 'Build notes', 'a sealed box');
   initial.stage = 'tune';
   initial.draft.manual_settings.crossover_candidates = [{between_roles: ['woofer', 'tweeter'], frequency_hz: 3200}];
   await ui.button('Save to speaker').click();
-  assert.deepEqual([asked, ui.requests, control(ui, 'Crossover (Hz)').value], [['Save to speaker?'], [], 3200]);
+  assert.deepEqual([asked, ui.requests], [['Save to speaker?'], []]);
+  assert.deepEqual([control(ui, 'Build notes').value, control(ui, 'Crossover (Hz)').value], edit ? ['a sealed box', ''] : ['', 3200]);
 });
 
 for (const [upper, stays] of [['tweeter', [true, false, true]], ['mid', [false, false, false]]]) test(
