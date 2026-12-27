@@ -8,7 +8,7 @@ from __future__ import annotations
 from jasper.active_speaker import refusals
 from jasper.active_speaker.capture import session_volume
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.web import measurement_volume
 from jasper.active_speaker.run import state as run_state
 
 import io
@@ -175,7 +175,7 @@ def test_crossover_status_contains_unexpected_failures(monkeypatch):
     monkeypatch.setattr(
         correction_capture,
         "_enforce_session_volume_ceiling",
-        lambda _: None,
+        lambda: None,
     )
 
     resp = _drive("/crossover/status")
@@ -198,7 +198,7 @@ def test_a_poller_that_hung_up_ends_quietly(monkeypatch, caplog):
     from jasper.web import correction_crossover_flow
 
     monkeypatch.setattr(correction_crossover_flow, "handle_status", lambda **_kw: ({"ok": True}, 200))
-    monkeypatch.setattr(correction_capture, "_enforce_session_volume_ceiling", lambda _: None)
+    monkeypatch.setattr(correction_capture, "_enforce_session_volume_ceiling", lambda: None)
     with caplog.at_level(logging.INFO, logger=correction_setup.logger.name):
         _drive("/crossover/status?poll=1", wfile=_HungUp())
     assert event_fields(caplog, "correction.client_disconnected") == {
@@ -696,7 +696,7 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     monkeypatch.setattr(correction_setup, "read_measurement_hold", lambda: hold)
     seat_process_volume_owner(monkeypatch, set_fader, get_fader)
     monkeypatch.setattr(
-        correction_runtime, "camilla_controller",
+        measurement_volume, "primary_controller",
         lambda: SimpleNamespace(get_volume_db=lambda *, best_effort: get_fader()),
     )
 
@@ -714,7 +714,7 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     if crashed == "after_start":
         crash_a_run_at_minus_20_db()
     assert writes == restored_to
-    assert v2volume.v2_volume_recovery_active() is (not restored_to)
+    assert measurement_volume.needs_recovery() is (not restored_to)
     assert [
         fields["result"]
         for fields in event_field_maps(caplog, "correction.crossover_v2_volume_startup_recovery")
@@ -795,7 +795,7 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
         async def get_volume_db(self, best_effort=False):
             return -15.0
 
-    monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: _Cam())
+    monkeypatch.setattr(measurement_volume, "primary_controller", lambda: _Cam())
     # The v2 drains refuse without an installed fader owner.
     _owned = _Cam()
     seat_process_volume_owner(
@@ -812,7 +812,6 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
 
 
 def test_apply_bank_refusal_returns_a_refusal_envelope(monkeypatch, tmp_path):
-    import asyncio
     from jasper.active_speaker.tune.apply import candidate as candidate_apply
     from jasper.active_speaker.tune.bank import CandidateBankRefusal
     from tests.web.test_correction_crossover_endpoints import _bank_for_apply, _seed_alternative_apply
@@ -824,7 +823,6 @@ def test_apply_bank_refusal_returns_a_refusal_envelope(monkeypatch, tmp_path):
         raise CandidateBankRefusal("ambiguous", "multiple banked candidates")
     monkeypatch.setattr(candidate_apply, "find_banked_candidate", refused)
     monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
-    monkeypatch.setattr(correction_runtime, "run_async", asyncio.run)
     monkeypatch.setattr(correction_runtime, "camilla_controller", lambda: pytest.fail("bank checks precede the DSP load"))
     resp = _drive("/crossover/v2/apply", method="POST", body=json.dumps({"expected_candidate_fingerprint": candidate.fingerprint}).encode())
     assert b"400" in resp.split(b"\r\n", 1)[0]

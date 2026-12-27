@@ -51,7 +51,7 @@ from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRI
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.web import correction_capture, correction_crossover_v2 as v2host, correction_handlers, correction_runtime
 from jasper.web import correction_crossover_backend
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.active_speaker.capture import session_volume
 from jasper.active_speaker.run.capture_source import refusal_envelope
 from tests.active_speaker_fixtures import (
     _active_topology, _candidate, deny_reading, isolated_candidate_bank as isolated_candidate_bank,
@@ -219,8 +219,7 @@ def door(monkeypatch):
         (v2host, "resolve_conductor_context", lambda _status: context),
         (preflight_facts, "read_preflight_facts",
          lambda plan, *, context=None, **kw: tune_run.read_preflight_facts(plan, **kw)),
-        (v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False)),
-        (v2volume, "v2_volume_recovery_active", lambda: False),
+        (session_volume, "_process_plan", SimpleNamespace(needs_recovery=False)),
         (v2host, "create_evidence_store", lambda _topology: store),
         (correction_crossover_backend, "status_payload", dict),
         (correction_runtime, "read_json_body", lambda handler: handler.body),
@@ -926,7 +925,7 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
     monkeypatch.setattr(v2host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: context)
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
-    monkeypatch.setattr(v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False))
+    monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
     store = _RecordingCheckStore()
     monkeypatch.setattr(v2host, "create_evidence_store", lambda _topology: store)
 
@@ -968,7 +967,7 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
 
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: context)
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
-    monkeypatch.setattr(v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False))
+    monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
     store = _RecordingCheckStore()
     monkeypatch.setattr(v2host, "create_evidence_store", lambda _topology: store)
 

@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.active_speaker.capture import session_volume
+from jasper.web import background_loop, measurement_volume
 
 import asyncio
 import concurrent.futures
@@ -359,7 +360,7 @@ def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
     assert seen["kind"].label == expected_label
 
 @pytest.mark.parametrize(
-    "recovery", ["exact_restored", "failed", v2volume.RECOVERY_DEFERRED]
+    "recovery", ["exact_restored", "failed", measurement_volume.RECOVERY_DEFERRED]
 )
 def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery):
     from jasper.active_speaker.refusals import CrossoverV2Refused
@@ -371,9 +372,7 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
     real_prepare = v2host.prepare_v2_session
     body = {"request": {}}
 
-    def recover(run_async, camilla_factory):
-        assert run_async is correction_runtime.run_async
-        assert camilla_factory is correction_runtime.camilla_controller
+    def recover():
         calls.append("recover")
         plan.needs_recovery = recovery != "exact_restored"
         return not plan.needs_recovery, recovery
@@ -399,8 +398,8 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
         calls.append("stage")
         return {"status": "awaiting_capture", "session_id": kind.session_id}
 
-    monkeypatch.setattr(v2volume, "session_volume_plan", lambda: plan)
-    monkeypatch.setattr(v2volume, "recover_session_volume", recover)
+    monkeypatch.setattr(session_volume, "_process_plan", plan)
+    monkeypatch.setattr(measurement_volume, "recover", recover)
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _: body)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
     monkeypatch.setattr(v2host, "prepare_v2_session", prepare)
@@ -490,11 +489,11 @@ def test_run_async_timeout_returns_after_a_started_coroutine_drains(monkeypatch)
 
     _time_out_after_start(monkeypatch, started)
     with pytest.raises(concurrent.futures.TimeoutError):
-        correction_runtime.run_async(body(), timeout=0.01)
+        background_loop.run_async(body(), timeout=0.01)
     assert finalized.is_set()
 
 def test_run_async_timeout_before_the_first_step_abandons_the_coroutine():
-    loop = correction_runtime.ensure_loop()
+    loop = background_loop.ensure_loop()
     release_loop = threading.Event()
     ran = threading.Event()
     raised: list[BaseException] = []
@@ -506,7 +505,7 @@ def test_run_async_timeout_before_the_first_step_abandons_the_coroutine():
 
     def call():
         try:
-            correction_runtime.run_async(coro, timeout=0.01)
+            background_loop.run_async(coro, timeout=0.01)
         except concurrent.futures.TimeoutError as exc:
             raised.append(exc)
 
@@ -526,20 +525,20 @@ def test_run_async_timeout_before_the_first_step_abandons_the_coroutine():
     assert inspect.getcoroutinestate(coro) == inspect.CORO_CLOSED
 
 def test_ensure_loop_hands_concurrent_callers_one_running_loop(monkeypatch):
-    prior_loop = correction_runtime._loop
-    prior_thread = correction_runtime._loop_thread
-    prior_running = correction_runtime._loop_running.is_set()
+    prior_loop = background_loop._loop
+    prior_thread = background_loop._loop_thread
+    prior_running = background_loop._loop_running.is_set()
     before = {
         t for t in threading.enumerate() if t.name == "jasper-correction-loop"
     }
-    correction_runtime._loop = None
-    correction_runtime._loop_thread = None
-    correction_runtime._loop_running.clear()
+    background_loop._loop = None
+    background_loop._loop_thread = None
+    background_loop._loop_running.clear()
 
     open_the_gate = threading.Event()
     at_the_gate = threading.Semaphore(0)
     built: list = []
-    real_run_loop = correction_runtime._run_loop
+    real_run_loop = background_loop._run_loop
 
     def gated_run_loop(loop, running):
         built.append(loop)
@@ -547,14 +546,14 @@ def test_ensure_loop_hands_concurrent_callers_one_running_loop(monkeypatch):
         open_the_gate.wait(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         real_run_loop(loop, running)
 
-    monkeypatch.setattr(correction_runtime, "_run_loop", gated_run_loop)
+    monkeypatch.setattr(background_loop, "_run_loop", gated_run_loop)
 
     workers = 8
     seen: list = []
     seen_lock = threading.Lock()
 
     def call_ensure_loop():
-        loop = correction_runtime.ensure_loop()
+        loop = background_loop.ensure_loop()
         with seen_lock:
             seen.append(loop)
 
@@ -584,12 +583,12 @@ def test_ensure_loop_hands_concurrent_callers_one_running_loop(monkeypatch):
         assert len(started) == 1
     finally:
         open_the_gate.set()
-        correction_runtime._loop = prior_loop
-        correction_runtime._loop_thread = prior_thread
+        background_loop._loop = prior_loop
+        background_loop._loop_thread = prior_thread
         if prior_running:
-            correction_runtime._loop_running.set()
+            background_loop._loop_running.set()
         else:
-            correction_runtime._loop_running.clear()
+            background_loop._loop_running.clear()
         for loop in built:
             loop.call_soon_threadsafe(loop.stop)
         for thread in threading.enumerate():
@@ -616,12 +615,12 @@ def test_run_async_drain_alarm_keeps_owner_fail_closed(monkeypatch):
 
     _time_out_after_start(monkeypatch, started)
     monkeypatch.setattr(
-        correction_runtime,
+        background_loop,
         "RUN_ASYNC_CANCEL_DRAIN_TIMEOUT_S",
         0.01,
     )
     monkeypatch.setattr(
-        correction_runtime,
+        background_loop,
         "log_event",
         lambda _logger, event, **_fields: (
             drain_alarm.set()
@@ -632,7 +631,7 @@ def test_run_async_drain_alarm_keeps_owner_fail_closed(monkeypatch):
 
     def invoke():
         try:
-            correction_runtime.run_async(operation(), timeout=0.01)
+            background_loop.run_async(operation(), timeout=0.01)
         except concurrent.futures.TimeoutError:
             pass
         finally:

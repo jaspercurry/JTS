@@ -146,7 +146,7 @@ def check_correction_idle_exit_holds() -> CheckResult:
     WARNING past ``HOLD_LEAK_WARN_AFTER_SEC``; this reads that escalation back, for
     ``jasper-correction-web.service`` only. Read-only: nothing may release a hold out
     from under a possibly-still-mutating measurement
-    (``correction_runtime.run_async``'s fail-closed invariant).
+    (``web.background_loop.run_async``'s fail-closed invariant).
     """
     label = "correction idle-exit holds"
     active = evidence.unit_active(_CORRECTION_WEB_UNIT)

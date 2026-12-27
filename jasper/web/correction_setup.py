@@ -6,7 +6,7 @@
 commissioning walk and the read-only measurements browser.
 
 This file owns the route tables and the request handler. A background asyncio
-loop in a daemon thread (`correction_runtime`) bridges the sync HTTP handlers to
+loop in a daemon thread (`background_loop`) bridges the sync HTTP handlers to
 the async measurement methods; browsers poll the status/envelope routes.
 
 A separate service from jasper-web because the measurement routes import
@@ -14,8 +14,6 @@ numpy/scipy while handling captures; keeping it apart keeps the idle
 management UI cheap on a 1 GB Pi.
 """
 from __future__ import annotations
-
-from jasper.web import correction_crossover_v2_volume as v2volume
 
 import logging
 from collections.abc import Callable
@@ -49,7 +47,10 @@ from ._common import (
     route_path,
     send_html_response,
 )
-from . import _wizard_cli, correction_capture, correction_crossover_flow, correction_handlers, correction_runtime
+from . import (
+    _wizard_cli, correction_capture, correction_crossover_flow, correction_handlers, correction_runtime, measurement_volume,
+)
+from .background_loop import run_async
 from .correction_runtime import (
     BadRequest,
     logger,
@@ -235,17 +236,15 @@ def _dispatch_crossover(handler: _Handler) -> None:
 
     try:
         if path == "/crossover/recover-volume":
-            if v2volume.v2_volume_recovery_active():
-                succeeded, recovery = v2volume.recover_session_volume(
-                    correction_runtime.run_async, correction_runtime.camilla_controller
-                )
+            if measurement_volume.needs_recovery():
+                succeeded, recovery = measurement_volume.recover()
                 if succeeded:
                     handler._send_json({"status": "recovered", "recovery": recovery})
                     return
                 # A deferral is not a failure to recover, so it must not send the household after the audio.
                 error = (
                     "A measurement still holds the volume. The speaker restores it when that measurement ends."
-                    if recovery == v2volume.RECOVERY_DEFERRED else
+                    if recovery == measurement_volume.RECOVERY_DEFERRED else
                     "The speaker could not restore the volume. Stop the music and try again. If that does not help, "
                     "open the Status page and press Restart audio."
                 )
@@ -325,7 +324,7 @@ def _get_crossover_status(handler: _Handler) -> None:
     def _crossover_status(_handler):
         # Status reads enforce the session's wall-clock ceiling (an in-memory
         # check first).
-        correction_capture._enforce_session_volume_ceiling(v2volume)
+        correction_capture._enforce_session_volume_ceiling()
         return correction_crossover_flow.handle_status(
             capture=correction_capture._get_capture_slot_for("crossover_v2:"),
         )
@@ -336,7 +335,7 @@ def _get_crossover_status(handler: _Handler) -> None:
 def _get_crossover_envelope(handler: _Handler) -> None:
     def _crossover_envelope(_handler):
         # As in `_get_crossover_status`: the wizard and remote driver poll here.
-        correction_capture._enforce_session_volume_ceiling(v2volume)
+        correction_capture._enforce_session_volume_ceiling()
         return correction_crossover_flow.handle_envelope(
             selected_program=parse_qs(urlparse(handler.path).query).get("program", [""])[0],
             capture=correction_capture._get_capture_slot_for("crossover_v2:"),
@@ -471,9 +470,7 @@ def _recover_crash_left_session_volume() -> None:
     elif hold.get("owner") != MEASUREMENT_GATE_OWNER:
         result = "skipped_hold_other_owner"
     else:
-        succeeded, result = v2volume.recover_session_volume(
-            correction_runtime.run_async, correction_runtime.camilla_controller,
-        )
+        succeeded, result = measurement_volume.recover()
     log_event(
         logger,
         "correction.crossover_v2_volume_startup_recovery",
@@ -501,7 +498,7 @@ def _recover_crossover_state() -> None:
 def _restore_program_graph() -> bool:
     """Restore an abandoned temporary graph; a failure leaves the daemon in its graph-restore fault."""
     try:
-        correction_runtime.run_async(_restore_protected_neutral_program_graph(), timeout=15.0)
+        run_async(_restore_protected_neutral_program_graph(), timeout=15.0)
     except (OSError, RuntimeError, ValueError, CamillaUnavailable) as exc:
         log_event(
             logger,

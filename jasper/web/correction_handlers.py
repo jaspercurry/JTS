@@ -24,6 +24,7 @@ from .correction_capture import (
     CaptureKind,
     _session_lock,
 )
+from .background_loop import run_async
 from .correction_runtime import BadRequest
 
 logger = logging.getLogger(__name__)
@@ -112,15 +113,12 @@ def _handle_crossover_v2_capture(
     raw = correction_runtime.read_json_body(handler)
 
     from . import (  # lazy: import cost
-        correction_crossover_backend, correction_crossover_v2 as v2host, correction_crossover_v2_volume as v2volume,
+        correction_crossover_backend, correction_crossover_v2 as v2host, measurement_volume,
     )
 
     status = correction_crossover_backend.status_payload()
-    if v2volume.v2_volume_recovery_active():
-        succeeded, recovery = v2volume.recover_session_volume(
-            correction_runtime.run_async,
-            correction_runtime.camilla_controller,
-        )
+    if measurement_volume.needs_recovery():
+        succeeded, recovery = measurement_volume.recover()
         log_event(
             logger,
             "correction.crossover_v2_volume_auto_recovery",
@@ -150,7 +148,7 @@ def _handle_crossover_v2_apply(handler: BaseHTTPRequestHandler) -> dict[str, Any
     from jasper.active_speaker.tune.apply.candidate import apply_candidate  # lazy: import cost
 
     raw = correction_runtime.read_json_body(handler)
-    return correction_runtime.run_async(apply_candidate(
+    return run_async(apply_candidate(
         str(raw.get("expected_candidate_fingerprint") or "").strip(),
         camilla_factory=correction_runtime.camilla_controller, undo=raw.get("undo") is True,
     ))

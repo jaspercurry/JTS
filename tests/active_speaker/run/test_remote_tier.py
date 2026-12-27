@@ -42,7 +42,7 @@ from tests.measurement_session_fixtures import (
     _isolated_v2_state as _isolated_v2_state,
     _production_host_seams as _production_host_seams,
 )
-from jasper.web import correction_capture, correction_handlers
+from jasper.web import correction_capture, correction_handlers, measurement_volume
 
 
 pytestmark = pytest.mark.usefixtures("a_process_with_a_volume_owner")
@@ -309,23 +309,23 @@ def test_a_finished_session_stops_advertising_its_hold():
         assert refused.value.code == "capture_slot_busy"
 
 
-def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires():
+def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires(monkeypatch):
     """The wiring behind the cumulative bound (#2506)."""
     gate = PositionGate()
-    quiet = SimpleNamespace(enforce_session_volume_ceiling_if_stale=lambda *_: False)
-    stale = SimpleNamespace(enforce_session_volume_ceiling_if_stale=lambda *_: True)
+    drained = iter((False, True, True))
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: next(drained))
     with _live_remote_slot(gate):
         with pytest.raises(CaptureBeginDeferred):
             gate.gate(7, 7, _entry(-22))
-        correction_capture._enforce_session_volume_ceiling(quiet)
+        correction_capture._enforce_session_volume_ceiling()
         with pytest.raises(CaptureBeginDeferred):
             gate.gate(7, 7, _entry(-22))
-        correction_capture._enforce_session_volume_ceiling(stale)
+        correction_capture._enforce_session_volume_ceiling()
         with pytest.raises(CaptureBeginRefused) as refused:
             gate.gate(7, 7, _entry(-22))
         assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
     # A tap-paced session has no gate; the poll must not raise on that.
-    correction_capture._enforce_session_volume_ceiling(stale)
+    correction_capture._enforce_session_volume_ceiling()
 
 
 def test_an_abandoned_hold_stops_being_the_advertised_position():

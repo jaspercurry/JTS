@@ -29,13 +29,14 @@ from jasper.active_speaker.refusals import (
 )
 from jasper.platform.log_event import log_event
 
-from . import correction_runtime
+from . import measurement_volume
+from .background_loop import ensure_loop
 from .correction_runtime import logger
 
 
 # A pending plan holds no resources; only the active slot owns hardware and signals.
 # At most one of each may exist: staging never displaces either owner.
-# ORDERING: never hold this lock across a correction_runtime bridge call
+# ORDERING: never hold this lock across a background_loop bridge call
 # (ensure_loop / run_async) — loop work takes this lock too, so the bridge
 # would stall behind the holder.
 _session_lock = threading.Lock()
@@ -118,7 +119,7 @@ def _get_capture_slot_for(kind_prefix: str) -> dict[str, Any] | None:
     return capture
 
 
-def _enforce_session_volume_ceiling(v2host: Any) -> None:
+def _enforce_session_volume_ceiling() -> None:
     """Force-drain a session volume that outlived the ceiling its stage armed, and
     tell the live position gate, so a hold blocking on a slow-but-alive positioner
     ends by NAME (``session_ceiling_expired``) rather than as an anonymous timeout.
@@ -127,9 +128,7 @@ def _enforce_session_volume_ceiling(v2host: Any) -> None:
     what it finds, so the plan stops reporting ``stale_active`` immediately after,
     and a gate sampling on its own 1.5 s re-post cadence would race that drain.
     """
-    if not v2host.enforce_session_volume_ceiling_if_stale(
-        correction_runtime.run_async, correction_runtime.camilla_controller
-    ):
+    if not measurement_volume.drain_past_ceiling():
         return
     with _session_lock:
         gate = _capture_position_gate
@@ -415,7 +414,7 @@ def _run_capture(
 
         waiting = _publish_capture_waiting(kind.label, joined=kind.join_entry is not None)
         session_hold.enter_context(idle_hold(f"capture:{kind.label}"))
-        asyncio.run_coroutine_threadsafe(_run(), correction_runtime.ensure_loop())
+        asyncio.run_coroutine_threadsafe(_run(), ensure_loop())
         spawned = True
         return {"status": waiting["status"]}
     finally:

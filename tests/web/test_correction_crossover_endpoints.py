@@ -6,7 +6,7 @@ from __future__ import annotations
 from jasper.active_speaker import refusals
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.active_speaker.run import state as run_state
-from jasper.web import correction_crossover_v2_volume as v2volume
+from jasper.web import measurement_volume
 from jasper.active_speaker.capture import session_volume
 
 from tests.engine_twin import retained_take_writer
@@ -75,16 +75,13 @@ def _isolated_state(tmp_path, monkeypatch):
     monkeypatch.setattr(session_volume, "_process_plan", None)
 
 
-def _bg_run_async(coro, *, timeout=None):
-    return asyncio.run(coro)
-
-
 def _own_the_fader(monkeypatch, cam) -> None:
     seat_process_volume_owner(
         monkeypatch,
         lambda db: cam.set_volume_db(db, best_effort=True),
         lambda: cam.get_volume_db(best_effort=True),
     )
+    monkeypatch.setattr(measurement_volume, "primary_controller", lambda: cam)
 
 
 class _FakeVolCam:
@@ -848,15 +845,11 @@ def test_enforce_ceiling_drains_a_stale_active_and_is_cheap_otherwise(monkeypatc
     assert cam.vol == -20.0
     monkeypatch.setattr(session_volume, "_process_plan", plan)
 
-    assert v2volume.enforce_session_volume_ceiling_if_stale(
-        _bg_run_async, lambda: cam
-    ) is False
+    assert measurement_volume.drain_past_ceiling() is False
     assert plan.measurement_volume_db == -20.0
 
     clock[0] = 2000.0
-    assert v2volume.enforce_session_volume_ceiling_if_stale(
-        _bg_run_async, lambda: cam
-    ) is True
+    assert measurement_volume.drain_past_ceiling() is True
     assert plan.measurement_volume_db is None
     assert cam.vol == -15.0
 
@@ -870,32 +863,30 @@ def test_a_raising_ceiling_drain_still_reports_the_expired_ceiling(monkeypatch):
 
     monkeypatch.setattr(plan, "enforce_ceiling", _raise)
 
-    assert v2volume.enforce_session_volume_ceiling_if_stale(
-        _bg_run_async, lambda: cam
-    ) is True
+    assert measurement_volume.drain_past_ceiling() is True
 
 
 def test_recover_on_a_deferral_reports_no_recovery(monkeypatch):
     _plan, cam, _claim, _clock = _live_measurement_session(monkeypatch)
 
-    succeeded, recovery = v2volume.recover_session_volume(_bg_run_async, lambda: cam)
+    succeeded, recovery = measurement_volume.recover()
 
     assert succeeded is False, "a deferral was reported to the household as recovered"
-    assert recovery == v2volume.RECOVERY_DEFERRED
+    assert recovery == measurement_volume.RECOVERY_DEFERRED
 
 
-def test_v2_volume_recovery_active_tracks_needs_recovery(monkeypatch):
+def test_needs_recovery_reads_the_plan(monkeypatch):
     class _NeedsRecovery:
         needs_recovery = True
 
     monkeypatch.setattr(session_volume, "_process_plan", _NeedsRecovery())
-    assert v2volume.v2_volume_recovery_active() is True
+    assert measurement_volume.needs_recovery() is True
 
     class _Clean:
         needs_recovery = False
 
     monkeypatch.setattr(session_volume, "_process_plan", _Clean())
-    assert v2volume.v2_volume_recovery_active() is False
+    assert measurement_volume.needs_recovery() is False
 
 
 def test_recover_session_volume_routes_to_the_plan(monkeypatch):
@@ -915,7 +906,7 @@ def test_recover_session_volume_routes_to_the_plan(monkeypatch):
     monkeypatch.setattr(session_volume, "_process_plan", _Plan())
     cam = _FakeVolCam(-20.0)
     _own_the_fader(monkeypatch, cam)
-    succeeded, recovery = v2volume.recover_session_volume(_bg_run_async, lambda: cam)
+    succeeded, recovery = measurement_volume.recover()
     assert succeeded is True
     assert recovery == "exact_restored"
     assert drained == [True]
@@ -1627,9 +1618,7 @@ def test_the_ceiling_defers_under_a_live_claim_and_offers_no_recovery(monkeypatc
     clock[0] += 3600.0  # past the ceiling
     writes_before = cam.vol
 
-    drained = v2volume.enforce_session_volume_ceiling_if_stale(
-        _bg_run_async, lambda: cam
-    )
+    drained = measurement_volume.drain_past_ceiling()
 
     assert drained is True, "the ceiling still reports that it expired"
     assert cam.vol == writes_before, "the drain moved a fader it does not own"
