@@ -23,7 +23,6 @@ from jasper.voice.assistant_loudness import (
     profile_for_outputd,
     update_profile_from_measurement,
 )
-from jasper.volume.assistant_volume import EffectiveVolumeContext
 from jasper.platform.log_event import log_event
 from jasper.fanin import tts_client
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET
@@ -32,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+
+    from jasper.volume.assistant_volume import EffectiveVolumeContext
 
 
 _OUTPUTD_AUDIO_FRAME_BYTES = 8  # stereo S32_LE
@@ -268,11 +269,7 @@ class TtsPlayout:
         model: str,
         voice: str,
         tts_envelope_lufs: float,
-        canonical_volume_db: float | None = None,
-        downstream_volume_db: float | None = None,
-        context_tts_envelope_lufs: float | None = None,
-        muted: bool | None = None,
-        context_stamp_boot_ns: int | None = None,
+        volume_context: EffectiveVolumeContext | None = None,
     ) -> None:
         self._provider = provider
         self._model = model
@@ -281,27 +278,14 @@ class TtsPlayout:
         # the last turn may have rewritten it.
         self._profile_cache_key = None
         self._profile_cache = None
-        prepare_kwargs = {
-            "provider": provider,
-            "model": model,
-            "voice": voice,
-            "tts_envelope_lufs": tts_envelope_lufs,
-        }
-        if (
-            canonical_volume_db is not None
-            and downstream_volume_db is not None
-            and context_tts_envelope_lufs is not None
-            and muted is not None
-            and context_stamp_boot_ns is not None
-        ):
-            prepare_kwargs["volume_context"] = EffectiveVolumeContext(
-                canonical_db=canonical_volume_db,
-                downstream_db=downstream_volume_db,
-                tts_envelope_lufs=context_tts_envelope_lufs,
-                muted=muted,
-                stamp_boot_ns=context_stamp_boot_ns,
-            )
-        await self._send_control("prepare_assistant", **prepare_kwargs)
+        await self._send_control(
+            "prepare_assistant",
+            provider=provider,
+            model=model,
+            voice=voice,
+            tts_envelope_lufs=tts_envelope_lufs,
+            volume_context=volume_context,
+        )
 
     async def pause_content_meter(self) -> None:
         await self._send_control("pause_content_meter")

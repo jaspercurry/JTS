@@ -503,26 +503,15 @@ class AssistantOutput:
         tts_envelope = tts_envelope_lufs_for_level(
             self.volume_coordinator.get_listening_level(),
         )
-        prepare_kwargs: dict[str, Any] = {
-            "provider": provider,
-            "model": model,
-            "voice": voice,
-            "tts_envelope_lufs": tts_envelope,
-        }
+        volume_context = None
         # Two TTS routes interpret the absolute volume context: the pre-DSP
         # fan-in mix (solo/leader) and the confirmed post-DSP outputd mix (a
         # reconciled passive member). Every other route stays off.
-        route_consumes_context = resolved_route_consumes_volume_context(
+        if resolved_route_consumes_volume_context(
             resolve_tts_routing_snapshot(os.environ),
-        )
-        context_reader = (
-            getattr(self.volume_coordinator, "effective_volume_context", None)
-            if route_consumes_context
-            else None
-        )
-        if callable(context_reader):
+        ):
             try:
-                volume_context = await context_reader()
+                volume_context = await self.volume_coordinator.effective_volume_context()
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 log_event(
                     logger,
@@ -531,18 +520,12 @@ class AssistantOutput:
                     detail=str(exc),
                     level=logging.WARNING,
                 )
-            else:
-                prepare_kwargs.update(
-                    canonical_volume_db=volume_context.canonical_db,
-                    downstream_volume_db=volume_context.downstream_db,
-                    context_tts_envelope_lufs=(
-                        volume_context.tts_envelope_lufs
-                    ),
-                    muted=volume_context.muted,
-                    context_stamp_boot_ns=volume_context.stamp_boot_ns,
-                )
         await self.tts.prepare_assistant_context(
-            **prepare_kwargs,
+            provider=provider,
+            model=model,
+            voice=voice,
+            tts_envelope_lufs=tts_envelope,
+            volume_context=volume_context,
         )
 
     async def prepare_turn(

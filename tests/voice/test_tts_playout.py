@@ -22,6 +22,7 @@ from jasper.voice.assistant_loudness import (
     LoudnessMeasurement,
 )
 from jasper.voice.tts_playout import TtsPlayout
+from jasper.volume.assistant_volume import EffectiveVolumeContext
 
 from tests._async_wait import wait_signalled
 from tests._log_events import event_fields
@@ -988,7 +989,7 @@ def test_outputd_stream_adapter_sends_loudness_control_protocol():
             model="gpt-realtime-2",
             voice="verse",
             tts_envelope_lufs=-42.34,
-            volume_context=tts_mod.EffectiveVolumeContext(
+            volume_context=EffectiveVolumeContext(
                 canonical_db=-30.0,
                 downstream_db=0.0,
                 tts_envelope_lufs=-42.34,
@@ -1167,28 +1168,23 @@ async def test_outputd_prepare_reconnects_and_retries_after_broken_pipe(
 
 async def test_outputd_prepare_preserves_snapshot_stamp() -> None:
     p, stream = playout_over_fake_stream()
+    context = EffectiveVolumeContext(
+        canonical_db=-30.0,
+        downstream_db=0.0,
+        tts_envelope_lufs=-41.0,
+        muted=False,
+        stamp_boot_ns=123456,
+    )
 
     await p.prepare_assistant_context(
         provider="openai",
         model="gpt-realtime-2",
         voice="marin",
         tts_envelope_lufs=-41.0,
-        canonical_volume_db=-30.0,
-        downstream_volume_db=0.0,
-        context_tts_envelope_lufs=-41.0,
-        muted=False,
-        context_stamp_boot_ns=123456,
+        volume_context=context,
     )
 
-    assert stream.volume_contexts == [
-        tts_mod.EffectiveVolumeContext(
-            canonical_db=-30.0,
-            downstream_db=0.0,
-            tts_envelope_lufs=-41.0,
-            muted=False,
-            stamp_boot_ns=123456,
-        )
-    ]
+    assert stream.volume_contexts == [context]
 
 
 async def test_outputd_prepare_reconnect_failure_is_best_effort(
