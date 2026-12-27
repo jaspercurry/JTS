@@ -41,6 +41,7 @@ def stub_backends(monkeypatch):
         bt_adapter=True,
         bt_installed=True,
         bt_hard_blocked=False,
+        bt_error="",
         intents=None,
         parked=False,
         fanin_status=None,
@@ -95,6 +96,7 @@ def stub_backends(monkeypatch):
                 any_soft_blocked=not resolved_intents[Source.BLUETOOTH],
                 all_soft_blocked=not resolved_intents[Source.BLUETOOTH],
                 hard_blocked=bt_hard_blocked,
+                error=bt_error,
             ),
         )
         monkeypatch.setattr(
@@ -253,6 +255,26 @@ def test_read_source_status_bluetooth_off_remains_available(stub_backends):
         "enabled": False, "effective": "off",
         "available": True, "hasPairedHid": False,
     }
+
+
+@pytest.mark.parametrize(("powered", "active", "bt_error", "check_failed"), [
+    (None, (), "", True),
+    (False, (), "RF-kill probe failed", True),
+    (True, (), "RF-kill probe failed", False),
+    (None, status.BLUETOOTH_RUNTIME_UNITS, "", False),
+])
+def test_an_unread_bluetooth_state_is_not_reported_as_still_running(
+    stub_backends, powered, active, bt_error, check_failed,
+):
+    stub_backends(
+        bt=(powered, False), active=active, bt_error=bt_error,
+        intents={**DEFAULT_INTENTS, Source.BLUETOOTH: False},
+    )
+
+    state = status.read_source_status()["bluetooth"]
+
+    assert state["effective"] == "degraded"
+    assert (state["degradedReason"] == status.CHECK_FAILED_REASON) is check_failed
 
 
 def test_read_source_status_usbsink_uac2_card_is_effective_degradation(stub_backends):

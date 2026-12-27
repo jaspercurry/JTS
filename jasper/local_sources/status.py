@@ -104,6 +104,7 @@ def _source_state(
     available: bool,
     parked: bool = False,
     unavailable_reason: str = "",
+    degraded_reason: str = "",
 ) -> dict[str, bool | str]:
     if parked:
         effective = "parked"
@@ -124,7 +125,7 @@ def _source_state(
         state["unavailableReason"] = unavailable_reason
     if effective == "degraded":
         # `jasper-doctor` names the cause for an operator.
-        state["degradedReason"] = SOURCE_SPECS[source].display_name + (
+        state["degradedReason"] = degraded_reason or SOURCE_SPECS[source].display_name + (
             " is on, but it does not work right now. If this stays, turn it off and "
             "on again, or press Reboot speaker on the Status page." if desired else
             " is off, but it still runs. If this stays, press Reboot speaker on the "
@@ -267,20 +268,20 @@ def bluetooth_state(
         Source.BLUETOOTH, records=records, bluetooth=availability,
     )
     active = [unit_active(records_map.get(unit)) for unit in BLUETOOTH_RUNTIME_UNITS]
-    if powered is None and not availability.radio_present:
-        # An absent adapter already explains an unreadable BlueZ.
-        powered = desired
-    settled = powered is desired and not availability.error and (
-        all(active) and availability.any_soft_blocked is not True if desired
-        else not any(active) and availability.all_soft_blocked is not False
+    mismatch = powered is (not desired) or (
+        not all(active) or availability.any_soft_blocked is True if desired
+        else any(active) or availability.all_soft_blocked is False
     )
+    # An absent adapter already explains an unreadable BlueZ.
+    unread = bool(availability.error) or powered is None and availability.radio_present
     return _source_state(
         Source.BLUETOOTH,
         desired=desired,
-        observed=desired if settled else not desired,
+        observed=not desired if mismatch or unread else desired,
         available=available,
         parked=parked,
         unavailable_reason=unavailable_reason,
+        degraded_reason="" if mismatch else CHECK_FAILED_REASON,
     )
 
 
