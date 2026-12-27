@@ -192,6 +192,8 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
     except CrossoverV2Refused as exc:
         return _plan_refused(PreflightIssue.from_code(exc.code or "measure_box_not_ready", str(exc)), (),
                              context_refusal_evidence(exc))
+    except DriverSafetyProfileError as exc:
+        return _shape_refused(args, exc)
     presets = preset_catalog(context)
     short = [_catalog_row(row) for row in presets]
     rows = presets if args.detail else [row for row in short if row.get("reason") != REASON_MEASUREMENT_PROGRAM_NOT_OFFERED]

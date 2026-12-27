@@ -596,7 +596,7 @@ def test_an_applied_tune_that_is_no_base_leads_to_the_page_until_the_speaker_is_
         (tmp_path / "draft.json").write_text(json.dumps(draft))
 
     status = _status(capsys)
-    for argv in (RESET_ALL, ["plan", "--program", "speaker"]):
+    for argv in (RESET_ALL, ["plan"], ["plan", "--program", "speaker"]):
         assert _refused(argv, capsys)["next"][0]["person"]
 
     assert status["base"]["person_saves_tune_at"] and status["next"][0]["person"]
