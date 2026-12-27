@@ -190,6 +190,13 @@ def test_a_start_during_a_run_leaves_the_live_round_open(speaker, slot):
     assert speaker.bundle_states() == ["closed"]
 
 
+def test_a_run_past_its_time_limit_plays_nothing_though_no_page_polls(monkeypatch, speaker, slot):
+    monkeypatch.setattr(host, "wall_clock_ceiling_s", lambda _: 1e-6)
+    speaker.run()
+    assert (slot.snapshot()["status"], slot.snapshot()["run"]["fault"]) == ("failed", "session_ceiling_expired")
+    assert speaker.players == []
+
+
 def test_start_over_during_a_run_leaves_no_record_of_it(speaker, slot):
     speaker.run(on_placement=lambda _: post("/crossover/reset"))
     assert slot.snapshot()["run"]["fault"] == "user_stopped"

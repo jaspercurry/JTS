@@ -169,7 +169,7 @@ def test_crossover_status_contains_unexpected_failures(monkeypatch):
         raise LookupError("surprise")
 
     monkeypatch.setattr(measurement_page, "speaker_status", fail)
-    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: False)
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: None)
 
     resp = _drive("/crossover/status")
 
@@ -189,7 +189,7 @@ def test_a_poller_that_hung_up_ends_quietly(monkeypatch, caplog):
     """#5632: a tab closed mid-envelope must not make the route's 500 net write again
     to the dead socket and journal a traceback."""
     monkeypatch.setattr(measurement_page, "speaker_status", lambda: {"ok": True})
-    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: False)
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: None)
     with caplog.at_level(logging.INFO, logger=measurement_setup.logger.name):
         _drive("/crossover/status?poll=1", wfile=_HungUp())
     assert event_fields(caplog, "correction.client_disconnected") == {

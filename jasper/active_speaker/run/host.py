@@ -39,7 +39,7 @@ from jasper.active_speaker.run import preflight_facts, runner, state as run_stat
 from jasper.active_speaker.run.analysis_session import CrossoverV2Session
 from jasper.active_speaker.run.arm_walk import mover_present
 from jasper.active_speaker.run.capture_analysis import bind_production_analyze
-from jasper.active_speaker.run.capture_source import CaptureBeginRefused, CaptureStopped, refusal_envelope
+from jasper.active_speaker.run.capture_source import CaptureStopped, refusal_envelope
 from jasper.active_speaker.run.mover_screens import unfinished_fault
 from jasper.active_speaker.run.position_gate import PositionGate
 from jasper.active_speaker.run.preflight import PreflightIssue, preflight
@@ -134,7 +134,6 @@ def prepare(raw: Mapping[str, Any], *, status: Mapping[str, Any], camilla_factor
         evidence_store = create_evidence_store(context.topology)
         bundle = Path(evidence_store.bundle_dir)
         ceiling_s = wall_clock_ceiling_s(len(placements))
-        session_volume_plan().set_wall_clock_ceiling_s(ceiling_s)
         refs: dict[str, Any] = {}
         provenance = CaptureProvenanceRecorder()
         conductor = CrossoverV2Session(
@@ -301,19 +300,16 @@ def bind_walk(
     conductor: Any, *, signals: RunSignals, ceiling_s: float,
     door: RunDoor, manifest: Any, request: Any, captures: Any, grade: runner.Grade,
     position_gate: PositionGate,
-    monotonic: Callable[[], float] = time.monotonic,
 ) -> Callable[[], Awaitable[None]]:
     """The run through the shared executor, with each way it can end written to the run state."""
     session_id = conductor.session_id
 
     async def walk() -> None:
-        deadline = monotonic() + ceiling_s
+        position_gate.ends_at = time.monotonic() + ceiling_s
 
         def admit(index: int, attempt: int, entry: Any, ledger: Any) -> None:
             if signals.stop.is_set():
                 raise CaptureStopped("capture stopped")
-            if monotonic() > deadline:
-                raise CaptureBeginRefused("session_ceiling_expired", "The run exceeded its time limit")
             index = manifest.planned[index - 1].get("capture_index", index)
             phase = conductor.phase_of_index(index)
             ledger.admit()

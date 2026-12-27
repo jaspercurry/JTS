@@ -829,16 +829,16 @@ def test_enforce_ceiling_drains_a_stale_active_and_is_cheap_otherwise(monkeypatc
     assert cam.vol == -20.0
     monkeypatch.setattr(session_volume, "_process_plan", plan)
 
-    assert measurement_volume.drain_past_ceiling() is False
+    measurement_volume.drain_past_ceiling()
     assert plan.measurement_volume_db == -20.0
 
     clock[0] = 2000.0
-    assert measurement_volume.drain_past_ceiling() is True
+    measurement_volume.drain_past_ceiling()
     assert plan.measurement_volume_db is None
     assert cam.vol == -15.0
 
 
-def test_a_raising_ceiling_drain_still_reports_the_expired_ceiling(monkeypatch):
+def test_a_raising_ceiling_drain_is_logged_and_does_not_fail_the_read(monkeypatch, caplog):
     plan, cam, _claim, clock = _live_measurement_session(monkeypatch)
     clock[0] += 3600.0
 
@@ -847,7 +847,8 @@ def test_a_raising_ceiling_drain_still_reports_the_expired_ceiling(monkeypatch):
 
     monkeypatch.setattr(plan, "enforce_ceiling", _raise)
 
-    assert measurement_volume.drain_past_ceiling() is True
+    measurement_volume.drain_past_ceiling()
+    assert event_records(caplog, "correction.crossover_v2_ceiling_enforce_failed")
 
 
 def test_recover_on_a_deferral_reports_no_recovery(monkeypatch):
@@ -1468,14 +1469,15 @@ def test_apply_refuses_a_banked_candidate_after_pruning(monkeypatch, tmp_path):
     assert exc.value.code == "not_found"
 
 
-def test_the_ceiling_defers_under_a_live_claim_and_offers_no_recovery(monkeypatch):
+def test_the_ceiling_defers_under_a_live_claim_and_offers_no_recovery(monkeypatch, caplog):
     plan, cam, _claim, clock = _live_measurement_session(monkeypatch)
     clock[0] += 3600.0  # past the ceiling
     writes_before = cam.vol
 
-    drained = measurement_volume.drain_past_ceiling()
+    with caplog.at_level(logging.INFO):
+        measurement_volume.drain_past_ceiling()
 
-    assert drained is True, "the ceiling still reports that it expired"
+    assert event_records(caplog, "correction.crossover_v2_ceiling_enforce_deferred")
     assert cam.vol == writes_before, "the drain moved a fader it does not own"
     assert plan.needs_recovery is False, "a live session is not a recovery case"
     assert plan.unresolved_volume_safety is None, "nothing latched"
@@ -2044,7 +2046,7 @@ def test_declaration_record_failure_does_not_hide_a_successful_apply(monkeypatch
     (SessionVolumeRestoreResult.FAILED, False), (SessionVolumeRestoreResult.DEFERRED, False)])
 async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_path, restore, closed):
     prepared, store = _inline_prepared(monkeypatch, tmp_path)
-    monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(set_wall_clock_ceiling_s=lambda _: None))
+    monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace())
     monkeypatch.setattr(host, "_wired_mic", lambda _session_id: _device())
     tuning = SimpleNamespace(isolation=None)
 
