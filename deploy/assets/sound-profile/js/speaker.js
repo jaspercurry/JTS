@@ -370,16 +370,19 @@ function researchForm() {
 function cardioidLine() {
   const { applied, declared } = view.cardioid;
   const typeSizes = `type ${declared.missing.join(', ') || 'the cabinet sizes again'} in “2. Driver details” and press “Save details”.`;
+  // “Save to speaker” removes the measured layers (#5925).
+  const keep = view.stage === 'tune' && view.programs.some(program => program.applied && program.id !== 'rear') &&
+    `Copy the “${view.programs.find(program => program.id === 'rear').title}” prompt: the assistant computes it from the cabinet sizes and keeps your other corrections.`;
   if (view.stage === 'tune' && applied.on) {
     return 'The cardioid is ON.' +
       (applied.source === 'geometry' ? ' JTS computed it from the cabinet sizes. It is not measured.' : '') +
       (applied.source === 'measured' ? ' It uses a measurement of this cabinet.' : '') +
       (!declared.on ? ` “Save to speaker” would turn it off now. To keep it on, first ${typeSizes}` :
-        applied.stale ? ' The cabinet sizes changed after that. “Save to speaker” computes it again.' : '');
+        applied.stale ? ` The cabinet sizes changed after that. ${keep || '“Save to speaker” computes it again.'}` : '');
   }
   return 'The cardioid is OFF. The rear woofer is muted. ' + (declared.on
-    ? '“Save to speaker” turns it on. JTS computes it from the cabinet sizes. It is not measured.'
-    : `To turn it on, ${typeSizes} Then use “Save to speaker”.`);
+    ? keep || '“Save to speaker” turns it on. JTS computes it from the cabinet sizes. It is not measured.'
+    : `To turn it on, ${typeSizes} ${keep || 'Then use “Save to speaker”.'}`);
 }
 
 // The two sides of a pair share a crossover: each line shows once.

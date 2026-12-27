@@ -199,6 +199,21 @@ for (const [name, stage, applied, declared, shows, hides] of [
   hides.forEach(words => assert.doesNotMatch(page, words));
 });
 
+for (const [name, applied, declared] of [
+  ['changed', {...on, stale: true}, {on: true, missing: []}], ['given after the tune', off, {on: true, missing: []}],
+  ['missing', off, {on: false, missing: ['Cabinet depth (mm)']}],
+]) test(`cabinet sizes that are ${name} send a tuned speaker to the rear prompt, which keeps its measured layers`, async () => {
+  for (const measured of [true, false]) {
+    const initial = {...state('tune'), cardioid: {applied, declared}};
+    initial.programs = [{id: 'speaker', title: 'Driver linearization', description: '', applied: measured},
+      {id: 'rear', title: 'Rear program', description: '', applied: true}];
+    const ui = setup(initial);
+    await flush();
+    const line = nodes(ui.root).filter(n => n.tag === 'p').map(text).find(words => words.startsWith('The cardioid is'));
+    assert.deepEqual([line.includes('“Rear program”'), line.includes('“Save to speaker”')], [measured, !measured]);
+  }
+});
+
 test('the driver spacing has one number field, and a blank clears it', async () => {
   const saved = manual_settings => { const next = state('details'); next.draft.manual_settings = manual_settings; return next; };
   const ui = setup(state('details'), async (path, body) => ({setup: saved(body.manual_settings)}));
