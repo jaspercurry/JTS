@@ -12,7 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from jasper.identity.reader import resolve_hostname
+from jasper.identity.reader import resolve_hostname, speaker_url
 from jasper.output.classify import current_usb_data_role
 from jasper.output.usbgadget import DEFAULT_UDC_CLASS_DIR, network_wanted
 from jasper.net.usb_network import (
@@ -270,7 +270,7 @@ def check_wifi_guardian() -> CheckResult:
         return CheckResult(
             label, "warn",
             f"WiFi is up on {active_ssid!r} but no recovery stash exists. "
-            f"Open http://jts.local/wifi/ and Connect once to seed "
+            f"Open {speaker_url('/wifi/')} and Connect once to seed "
             f"{stash_path} — until then, a dirty-shutdown filesystem loss "
             f"of /etc/NetworkManager/system-connections/ would brick "
             f"network access.",
@@ -298,7 +298,7 @@ def check_wifi_guardian() -> CheckResult:
     return CheckResult(
         label, "warn",
         f"stash points at {stash.ssid!r} but WiFi is on {active_ssid!r}. "
-        f"Re-save at http://jts.local/wifi/ to update the recovery stash; "
+        f"Re-save at {speaker_url('/wifi/')} to update the recovery stash; "
         f"otherwise a future dirty shutdown would recreate the wrong "
         f"network.",
         reason=REASON_GUARDIAN_SSID_DRIFT,

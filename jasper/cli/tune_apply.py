@@ -152,25 +152,26 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
         # An undo recomposes the old tune on today's sound layers: the same bytes only when they have not moved.
         proof["same_graph"] = proof["graph_sha256"] == (applied_previous(before) or {}).get("graph")
     else:
-        stage = changed[0] if changed else args.reset if args.reset not in (None, ALL) else PURPOSE_SPEAKER
-        # The first run of the rear program plays the rear stage off (ADR-0386); its trial plays it.
-        run = next(row.trial[0][0] for row in PROGRAM_ROWS if row.purpose == stage)
-        round_name = run.partition("/")[0]
-        where = "" if round_name == stage else f", in the {round_name} round"
-        plan = preset(run)
-        # A base take plays these applied layers off, so only the tune named beside it is what plays now.
-        off = layer_fingerprints(profile).keys() & set(cleared_layers(plan.purpose, base=True, regime=plan.regime)).difference(
-            cleared_layers(plan.purpose, base=False, regime=plan.regime))
-        named = ("--candidates", f"base,{tune}") if off else ()
         next_calls[0]["person"] = "listens to music they know first"
         if previous and not stranded:
             next_calls.append({"call": tune_call("apply", "--undo", installed=True),
                                "why": f"puts back the previous tune {str(previous['tune'])[:_ID_CHARS]}",
                                "person": "listens first, and says which of the two they like more"})
-        next_calls.append({"call": tune_call("plan", "--program", run, *named, installed=True),
-                           "why": f"only if its answer could change a decision: the run that measures the {stage} stage{where}"
-                                  + (", beside the same tune without its room and bass layers" if off else "")
-                                  + ("; the declared tune plays as it is, its level trims too" if stranded else "")})
+        if changed:
+            stage = changed[0]
+            # The first run of the rear program plays the rear stage off (ADR-0386); its trial plays it.
+            run = next(row.trial[0][0] for row in PROGRAM_ROWS if row.purpose == stage)
+            round_name = run.partition("/")[0]
+            where = "" if round_name == stage else f", in the {round_name} round"
+            plan = preset(run)
+            # A base take plays these applied layers off, so only the tune named beside it is what plays now.
+            off = layer_fingerprints(profile).keys() & set(cleared_layers(plan.purpose, base=True, regime=plan.regime)).difference(
+                cleared_layers(plan.purpose, base=False, regime=plan.regime))
+            named = ("--candidates", f"base,{tune}") if off else ()
+            next_calls.append({"call": tune_call("plan", "--program", run, *named, installed=True),
+                               "why": f"only if its answer could change a decision: the run that measures the {stage} stage{where}"
+                                      + (", beside the same tune without its room and bass layers" if off else "")
+                                      + ("; the declared tune plays as it is, its level trims too" if stranded else "")})
     fields: dict[str, Any] = {"applied": {**_entry(profile), "tune": tune}, "base": {"source": "declared" if stranded else _source(before)},
                               "changed": changed, "proof": proof, "next": next_calls}
     if previous:

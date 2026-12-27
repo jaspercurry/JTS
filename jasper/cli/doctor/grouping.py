@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from jasper.identity.reader import speaker_url
 from jasper.platform.env_file import parse_env_mapping
 from jasper.platform.env_load import GROUPING_ENV_FILE, parse_bool_value, read_env_file_state
 from jasper.platform.install_remedy import REDEPLOY
@@ -862,7 +863,7 @@ def check_grouping_household_credential() -> CheckResult:
         label, "warn",
         "bonded but the household credential is missing — cross-device "
         "/grouping/set is unauthenticated (fail-safe open) until this speaker "
-        "re-pairs; re-save the bond from http://jts.local/sound/pair/ to restore it",
+        f"re-pairs; re-save the bond from {speaker_url('/sound/pair/')} to restore it",
         reason=REASON_HOUSEHOLD_CREDENTIAL_MISSING,
     )
 

@@ -5,6 +5,7 @@
 import json
 import logging
 import math
+import shlex
 from itertools import groupby
 from dataclasses import replace
 from types import SimpleNamespace
@@ -19,13 +20,11 @@ from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_ca
 from jasper.active_speaker.run.schedule import prepare_plan_captures, run_probe_index
 from jasper.active_speaker.refusals import (
     REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_REGISTRY,
-    REASON_WALK_BRANCH_PAIR_UNDECLARED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
-    TEMPLATE_HARD_STOP, CrossoverV2Refused,
+    REASON_WALK_BRANCH_PAIR_UNDECLARED, TEMPLATE_HARD_STOP, CrossoverV2Refused,
 )
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.active_speaker.plan.programs import REGIME_BRANCHES, Pose, available_presets, preset, run_preset
 from jasper.active_speaker.run.preflight import PreflightFacts, PreflightIssue, preflight
-from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
 from jasper.active_speaker.run.request import RunRequest
 from jasper.active_speaker.run import arm_walk, preflight_facts
 from jasper.audio_measurement.geometry import rig
@@ -39,8 +38,8 @@ from jasper.cli import tune, tune_run
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.platform import control_client
 from tests.active_speaker_fixtures import (
-    FRONT_AND_BEHIND_POSES, mono_output_topology, _rear_document, _rear_pair, REAR_RECIPE_GEOMETRY,
-    standard_design_draft,
+    FRONT_AND_BEHIND_POSES, _active_topology, _full_range_stereo, mono_output_topology, _rear_document, _rear_pair,
+    REAR_RECIPE_GEOMETRY, standard_design_draft,
 )
 from tests._log_events import event_field_maps
 from tests.active_speaker.capture.test_program_admission import _profile_and_targets
@@ -231,6 +230,30 @@ def test_a_pair_take_opens_with_an_undeclared_cabinet_on_a_side_the_speaker_has(
         [(REASON_MEASUREMENT_SIDE_UNKNOWN, (side,))] if refused else [])
 
 
+@pytest.mark.parametrize("topology,words,code,side", [
+    (_active_topology("stereo", "active_2_way"), ("--program", "nearfield/each"), REASON_MEASUREMENT_SIDE_UNKNOWN, "left"),
+    (_active_topology("stereo", "active_2_way"), ("--request", '{"program": "nearfield/each"}'),
+     REASON_MEASUREMENT_SIDE_UNKNOWN, ""),
+    (_full_range_stereo(), ("--program", "nearfield/each"), REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, ""),
+    (_rear_pair("mono")[1], ("--program", "rear/pair", "--poses", '[{"azimuth_deg": 0, "elevation_deg": 0, "side": "left"}]'),
+     REASON_MEASUREMENT_SIDE_UNKNOWN, ""),
+], ids=["active_pair", "active_pair_request", "normal_pair", "one_cabinet_named_a_side"])
+def test_a_run_refused_for_its_side_leads_to_a_call_this_speaker_takes(monkeypatch, capsys, topology, words, code, side):
+    context = _live_context(monkeypatch, topology)
+    context.driver_bands = dict.fromkeys(context.role_targets, FrequencyBand(20, 20000))
+    monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
+    monkeypatch.setattr("jasper.active_speaker.run.preflight.preview_schedule", lambda *_: {"estimated_seconds": 0.0})
+    asked = ["plan", *words]
+
+    assert tune.main(asked) == 1
+    refused = json.loads(capsys.readouterr().out)
+
+    assert refused["code"] == code
+    [led] = [shlex.split(one["call"])[2:] for one in refused["next"]]
+    assert led == ([*asked, "--side", side] if side else ["plan"])
+    assert not side or tune.main(led) == 0
+
+
 @pytest.mark.parametrize("offered,unoffered", [(("tweeter", "woofer"), ("woofer:rear",)),
                                                (("tweeter", "woofer", "woofer:rear"), ()),
                                                ((), ("woofer", "woofer:rear"))],
@@ -290,8 +313,7 @@ def test_a_near_field_driver_the_view_cannot_read_is_not_offered(
     assert [issue.code for issue in report.issues] == ([] if offered else [REASON_MEASUREMENT_PROGRAM_NOT_OFFERED])
 
 
-@pytest.mark.parametrize("layout", ["active_3_way", "cardioid", "active_2_way"],
-                         ids=["three_way_active", "cardioid", "two_way_active"])
+@pytest.mark.parametrize("layout", ["cardioid", "active_2_way"], ids=["cardioid", "two_way_active"])
 def test_preflight_per_driver_layout(layout):
     topology = _rear_pair("mono")[1] if layout == "cardioid" else mono_output_topology(mode=layout)
     targets = active_driver_targets(topology)
@@ -301,15 +323,7 @@ def test_preflight_per_driver_layout(layout):
         roles_bands=tuple(RoleBand(t["role"], index, FrequencyBand(20, 20000)) for index, t in enumerate(targets)
                           if t.get("output_variant", "primary") == "primary"),
     ))
-    assert report.blocking is (layout == "active_3_way")
-    if report.blocking:
-        issue, = report.issues
-        assert issue.code == REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS
-        assert issue.evidence == {"driver_roles": DRIVER_ROLES_BY_WAY[3]}
-        assert report.schedule == ()
-        assert REASON_REGISTRY[issue.code].template == TEMPLATE_HARD_STOP
-    else:
-        assert report.issues == ()
+    assert report.issues == ()
 
 
 @pytest.mark.parametrize("change,code", [

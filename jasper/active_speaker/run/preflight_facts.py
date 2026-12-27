@@ -87,6 +87,8 @@ def read_preflight_facts(
     output_volume = read_output_volume()
     if output_volume.get("muted"):
         log_event(logging.getLogger(__name__), "active_speaker.measurement_output_muted", fields=output_volume)
+    sides = (tuple(sorted({target["speaker_group_kind"] for target in active_driver_targets(context.topology)}))
+             if context is not None and any(stop.pose.side or stop.pose.driver for stop in plan.stops) else ())
     return PreflightFacts(
         rig_clear_attested=rig_clear_attested, mover_available=mover_available,
         output_volume=output_volume,
@@ -101,10 +103,9 @@ def read_preflight_facts(
                                          if all(max(floor, context.driver_bands[driver].lower_hz)
                                                 <= NEAR_FIELD_BANDS_HZ[-1][0]
                                                 for named, floor in swept_floors if named == driver))
-                             for side in {stop.pose.side for stop in plan.stops if stop.pose.driver}}
+                             for side in {*sides, *(stop.pose.side for stop in plan.stops if stop.pose.driver)}}
                             if context is not None and any(stop.pose.driver for stop in plan.stops) else None),
-        sides=tuple(sorted({target["speaker_group_kind"] for target in active_driver_targets(context.topology)}))
-        if context is not None and any(stop.pose.side or stop.pose.driver for stop in plan.stops) else (),
+        sides=sides,
         roles_bands=context.roles_bands if context is not None else (),
         driver_caps=published_driver_caps(context.safety_profile, context.role_targets) if context is not None else {},
         context=context,

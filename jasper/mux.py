@@ -6,9 +6,9 @@
 
 Alerts are hints; one reconciler, also run by a 1 Hz patrol, decides. librespot
 0.8.0 has no local control API, so pause goes through the Spotify Web API, then
-try-restart: an un-paused lane is summed with the winner. AirPlay counts as
-playing only with an xesam:title, since macOS keepalives report Playing with no
-audio. USB has no audio-level gate. See ADR-0150 and ADR-0279.
+try-restart. AirPlay counts as playing only with an xesam:title, since macOS
+keepalives report Playing with no audio. USB has no audio-level gate. See
+ADR-0150 and ADR-0279.
 """
 from __future__ import annotations
 
@@ -1274,9 +1274,8 @@ class Mux:
             ok = await self._spotify_pause_via_web_api()
             if ok:
                 return
-            # Tier 1 failed. An un-pauseable librespot owns its private fan-in
-            # lane and keeps streaming, so it would be summed with the new
-            # winner; escalate to force a release.
+            # The gate already silences librespot (ADR-0514). The restart ends the
+            # stream that the Web API could not pause.
             logger.warning(
                 "spotify pause: Web API failed; escalating to "
                 "`systemctl try-restart librespot.service` to force "

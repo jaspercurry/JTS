@@ -34,7 +34,7 @@ from jasper.voice.assistant_loudness import (
 )
 from ..identity.speaker_name import runtime_name as _speaker_runtime_name
 from jasper.tools.google_creds import registry_path as google_registry_path
-from ..identity.reader import resolve_hostname
+from ..identity.reader import resolve_hostname, speaker_url
 from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
 from jasper.mics import mute_persistence
@@ -463,8 +463,7 @@ class Config:
         if not provider:
             raise VoiceProviderNotConfigured(
                 "JASPER_VOICE_PROVIDER is not set — visit "
-                "http://jts.local/assistant/voice/ (or your speaker's "
-                "hostname) and pick a provider. The wizard writes "
+                f"{speaker_url('/assistant/voice/')} and pick a provider. The wizard writes "
                 f"{VOICE_PROVIDER_ENV_PATH} for you.",
             )
         entry = provider_by_id(provider)

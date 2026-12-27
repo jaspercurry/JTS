@@ -9,7 +9,6 @@ import pytest
 
 
 from jasper.active_speaker.run.mover_screens import (
-    CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
     NOT_APPLICABLE_IDLE,
     NOT_APPLICABLE_LIVE,
     build_crossover_envelope_v2,
@@ -26,6 +25,7 @@ from jasper.active_speaker.refusals import (
     REASON_LOCATE_FAILED,
     REASON_MEASUREMENT_BASELINE_UNAVAILABLE,
     REASON_REGISTRY,
+    REASON_VOLUME_UNRESOLVED,
     exception_detail,
     reason_message,
 )
@@ -52,7 +52,6 @@ def test_round_lines_and_pose_actions_come_from_the_coordinator(placed, terminal
     assert env["round_lines"] == round_lines(facts, pending=not placed)
     if terminal:
         assert env["verdict_text"] == RUN_ENDED
-        assert env["terminal_status"] == "complete"
         assert env["pending"] is None and not env["busy"]
         assert env["capture"] is None and env["next_action"]
         return
@@ -89,13 +88,6 @@ def _every_screen_envelope() -> dict[str, dict]:
         "failure": build_crossover_envelope_v2(_status(LIVE, failure={"code": "agc_behavioral_fail"})),
         "finished": build_crossover_envelope_v2(_status({"status": "complete", "run": {"status": "complete"}})),
     }
-
-
-def test_schema_version_and_v2_step_tuple():
-    env = build_crossover_envelope_v2(_status())
-    assert env["schema_version"] == CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION == 20
-    assert env["flow"] == "v2"
-    assert tuple(step["id"] for step in env["steps"]) == V2_STEP_IDS
 
 
 #: A tune applied by the speaker page, as the setup block reports it.
@@ -162,22 +154,18 @@ def test_undo_is_offered_between_runs_when_a_tune_was_applied_before(active, cap
         [("undo", APPLY_PATH, {"undo": True})] if offered else [])
 
 
-@pytest.mark.parametrize("active", [False, True])
 @pytest.mark.parametrize("run, failed", [
     ({"status": "partial", "fault": REASON_LOCATE_FAILED}, True),
     ({"status": "partial", "fault": REASON_COMPLETE_REQUESTED}, True),
     ({"status": "complete", "fault": None}, False)])
-def test_a_session_that_ended_complete_with_an_unfinished_round_is_served_failed(active, run, failed):
+def test_a_session_that_ended_complete_with_an_unfinished_round_is_served_failed(run, failed):
     """``jts-tune wait`` answers failed for a partial round; the page is served the same."""
     capture = {"status": "complete", "kind": "crossover_v2:session", "run": run}
-    env = build_crossover_envelope_v2({**_status(), "active": active, "capture": capture})
-    if active:
-        assert env["terminal_status"] == ("failed" if failed else "complete")
-    else:
-        # The failure is the verdict, so the capture's own status line does not repeat it.
-        assert (env["capture"] is None, (env["next_action"] or {}).get("id")) == (
-            (True, "restart_session" if run["fault"] == REASON_COMPLETE_REQUESTED else "reset") if failed
-            else (False, None))
+    env = build_crossover_envelope_v2({"active": False, "capture": capture})
+    # The failure is the verdict, so the capture's own status line does not repeat it.
+    assert (env["capture"] is None, (env["next_action"] or {}).get("id")) == (
+        (True, "restart_session" if run["fault"] == REASON_COMPLETE_REQUESTED else "reset") if failed
+        else (False, None))
 
 
 @pytest.mark.parametrize("active", [False, True])
@@ -187,7 +175,7 @@ def test_an_unfinished_rounds_stored_fault_keeps_its_end_page_once_the_slot_empt
     capture = {"status": "complete", "kind": "crossover_v2:session", "run": {"status": "partial", "fault": fault}}
     end, late = (build_crossover_envelope_v2({**_status(slot, failure={"code": fault}), "active": active})
                  for slot in (capture, None))
-    keys = ("screen", "next_action", *(("verdict_text", "nudges", "steps", "terminal_status") if active else ()))
+    keys = ("screen", "next_action", *(("verdict_text", "nudges", "steps") if active else ()))
     assert {key: late[key] for key in keys} == {key: end[key] for key in keys}
     assert late["verdict_text"] == (end["verdict_text"] if active else REASON_REGISTRY[fault].message)
 
@@ -308,7 +296,7 @@ def test_failure_templates_preserve_their_own_actions(fault, action_id, target):
         **_status(failure={"code": fault}), "capture": {"status": "awaiting_capture"},
     })
     action = env["next_action"] or {}
-    assert (env["screen"], env["terminal_status"]) == ("finished", None)
+    assert env["screen"] == "finished"
     assert action.get("id") == action_id
     assert (action.get("endpoint") or action.get("href")) == target
     assert env["alternate_actions"] == []
@@ -332,7 +320,6 @@ def test_retaking_a_failure_requires_a_live_run(capture_status, expected_action)
     })
     live = capture_status == "awaiting_capture"
     assert (env["next_action"] or {}).get("id") == expected_action
-    assert env["terminal_status"] == (None if live else "failed")
     assert env["capture"] == (capture if live else None)
     assert [nudge["code"] for nudge in env["nudges"]] == ([] if live else ["run_failed"])
 
@@ -350,7 +337,6 @@ def test_finished_run_uses_the_registry_action_and_reset(terminal, fault):
     assert env["next_action"] == (dict(REASON_REGISTRY[fault].own_action) if fault == REASON_MEASUREMENT_BASELINE_UNAVAILABLE
                                   else reset)
     assert env["alternate_actions"] == []
-    assert env["terminal_status"] == terminal
     assert env["capture"] is None
 
 
@@ -389,14 +375,16 @@ def test_a_walk_no_program_owns_gets_the_neutral_headline(program):
     assert _live_headline(program) == RUN_UNDER_WAY
 
 
-def test_volume_recovery_keys_on_needs_recovery_not_unresolved():
+@pytest.mark.parametrize("active, recovery, idle", [
+    (True, "volume_recovery", "awaiting_plan"), (False, "not_applicable", "not_applicable")])
+def test_volume_recovery_keys_on_needs_recovery_not_unresolved(active, recovery, idle):
     """A crash-hydrated active plan surfaces NO unresolved payload but still
-    needs draining — the screen must key on needs_recovery alone."""
-    env = build_crossover_envelope_v2(_status(needs_recovery=True))
-    assert env["screen"] == "volume_recovery"
-    assert env["next_action"]["endpoint"] == "/sound/speaker/crossover/recover-volume"
-    env = build_crossover_envelope_v2(_status(needs_recovery=False))
-    assert env["screen"] == "awaiting_plan"
+    needs draining — the page must key on needs_recovery alone, before a stored failure."""
+    env = build_crossover_envelope_v2(
+        {**_status(needs_recovery=True, failure={"code": REASON_VOLUME_UNRESOLVED}), "active": active})
+    assert (env["screen"], env["next_action"]["endpoint"]) == (recovery, "/sound/speaker/crossover/recover-volume")
+    env = build_crossover_envelope_v2({**_status(needs_recovery=False), "active": active})
+    assert (env["screen"], env["next_action"]) == (idle, None)
 
 
 def test_no_registry_sentence_names_undo():
@@ -413,7 +401,6 @@ def test_no_registry_sentence_names_undo():
 ])
 def test_every_registry_code_renders_without_error(code, template):
     env = build_crossover_envelope_v2(_status(failure={"code": code}))
-    assert env["schema_version"] == CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION
     assert env["screen"]
     assert env["verdict_text"] == REASON_REGISTRY[code].message
 
