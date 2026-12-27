@@ -166,7 +166,7 @@ def test_every_level_comes_back_after_the_phones_mute():
 
 async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path, bluez):
     """A hearing pin: a phone sends its own level with no touch. See ADR-0503."""
-    backend = _FakeBackend(active={"btactive": True})
+    backend = _FakeBackend(active={"bluetooth": True})
     coord, cam, _ = _coord(tmp_path, backend=backend, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
 
@@ -187,7 +187,7 @@ async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path, bl
     backend._active = {}
     await obs._tick()
     await _phone_signals(obs, _OTHER_PCM, 100)
-    backend._active = {"btactive": True}
+    backend._active = {"bluetooth": True}
     await obs._tick()
     assert coord.get_listening_level() == 20
 
@@ -236,7 +236,7 @@ async def test_a_phone_that_connects_never_makes_the_speaker_louder(tmp_path, bl
 )
 async def test_a_phone_scales_the_level_that_a_person_set(tmp_path, level, steps):
     """See ADR-0503."""
-    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=level)
+    coord, cam, _ = _coord(tmp_path, active={"bluetooth": True}, level=level)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
 
     for step, (phone, expected) in enumerate(steps):
@@ -256,7 +256,7 @@ async def test_no_sequence_of_readings_takes_the_speaker_above_its_base(
 ):
     """A hearing pin. See ADR-0503."""
     rng = random.Random(503)
-    backend = _FakeBackend(active={"btactive": True})
+    backend = _FakeBackend(active={"bluetooth": True})
     coord, cam, _ = _coord(
         tmp_path, backend=backend, level=30, db=percent_to_db(30),
     )
@@ -297,7 +297,7 @@ async def test_no_sequence_of_readings_takes_the_speaker_above_its_base(
                 if event == "resume":
                     backend._active = {}
                     await obs._tick()
-                    backend._active = {"btactive": True}
+                    backend._active = {"bluetooth": True}
                 await _phone_signals(obs, pcm, _avrcp(percent))
 
             after = coord.get_volume_state()
@@ -323,7 +323,7 @@ async def test_no_sequence_of_readings_takes_the_speaker_above_its_base(
 
 
 async def test_a_reading_that_fails_half_way_is_not_applied_twice(tmp_path):
-    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=30)
+    coord, cam, _ = _coord(tmp_path, active={"bluetooth": True}, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
     await _phone_signals(obs, _PHONE_PCM, _avrcp(100))
     cam.write_errors = [CamillaUnavailable("test")] * 2
@@ -352,7 +352,7 @@ async def test_a_phone_that_comes_back_at_its_old_level_is_read_once(
     tmp_path, bluez, level, copy, after_read, signals,
 ):
     """bluealsa sends no volume signal then. See ADR-0503."""
-    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=level)
+    coord, _, _ = _coord(tmp_path, active={"bluetooth": True}, level=level)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
     bluez.volume = _avrcp(copy)
 
@@ -371,7 +371,7 @@ async def test_a_phone_that_comes_back_at_its_old_level_is_read_once(
 async def test_a_signal_that_lands_during_the_read_is_a_first_reading(
     tmp_path, bluez,
 ):
-    coord, _, _ = _coord(tmp_path, active={"btactive": True}, level=30)
+    coord, _, _ = _coord(tmp_path, active={"bluetooth": True}, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
     bluez.volume = 25
     bluez.during_read = lambda: obs.note_bluetooth_volume(_PHONE_PCM, 127)
@@ -383,7 +383,7 @@ async def test_a_signal_that_lands_during_the_read_is_a_first_reading(
 
 async def test_only_a_move_up_of_the_phone_ends_a_mute(tmp_path):
     """See ADR-0503."""
-    coord, cam, _ = _coord(tmp_path, active={"btactive": True}, level=30)
+    coord, cam, _ = _coord(tmp_path, active={"bluetooth": True}, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
     await coord.mute()
 
@@ -479,7 +479,7 @@ async def test_a_held_fader_holds_back_a_nonzero_reading(
 
 async def test_a_host_move_lands_once_when_usb_becomes_active(tmp_path):
     """USB starting again must not undo a level that someone set since."""
-    backend = _FakeBackend(active={"aplactive": True})
+    backend = _FakeBackend(active={"airplay": True})
     coord, cam, _ = _coord(tmp_path, backend=backend, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
 
@@ -487,14 +487,14 @@ async def test_a_host_move_lands_once_when_usb_becomes_active(tmp_path):
     await obs._tick()
     assert coord.get_volume_state().listening_level == 30
 
-    backend._active = {"usbsinkactive": True}
+    backend._active = {"usbsink": True}
     await obs._tick()
     assert coord.get_volume_state().listening_level == 64
     assert cam._db == pytest.approx(percent_to_db(64))
 
     await coord.set_listening_level(20)
     for playing in (False, True):
-        backend._active = {"usbsinkactive": playing}
+        backend._active = {"usbsink": playing}
         await obs._tick()
     assert coord.get_volume_state().listening_level == 20
 
@@ -505,7 +505,7 @@ async def test_a_host_move_lands_once_when_usb_becomes_active(tmp_path):
 
 async def test_a_hosts_first_move_ends_a_mute(tmp_path):
     """Only a move comes here, so none of them is a first reading."""
-    backend = _FakeBackend(active={"usbsinkactive": True})
+    backend = _FakeBackend(active={"usbsink": True})
     coord, _, _ = _coord(tmp_path, backend=backend, level=30)
     await coord.set_muted(True)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")

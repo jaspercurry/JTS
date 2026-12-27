@@ -160,15 +160,6 @@ class _ControlHandler(
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
         logger.info("%s - %s", self.address_string(), fmt % args)
 
-    def log_request(  # noqa: A003
-        self, code: int | str = "-", size: int | str = "-",
-    ) -> None:
-        # Every open page polls GETs, some of them each 500 ms, so log only a
-        # refused read and every POST.
-        if code == 200 and self.command == "GET":
-            return
-        super().log_request(code, size)
-
     def _guard_management_read(self) -> None:
         if self.path == "/healthz":
             ok, reason = management_read_allowed(

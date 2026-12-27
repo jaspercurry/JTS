@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from jasper.local_sources.music_sources import Source
+from jasper.local_sources.music_sources import MUSIC_SOURCE_VALUES, Source
 from jasper.web import _common
 from jasper.web import sources_setup as mod
 from tests._web_test_helpers import assert_canonical_page
@@ -45,7 +45,7 @@ def test_every_source_row_rendered():
         assert label in html
     # Each source's toggle keeps its stable t-<key> id (the ES module binds
     # to these). All four start disabled (hydrated by the /state poll).
-    for key in ("airplay", "bluetooth", "spotify_connect", "usbsink"):
+    for key in ("airplay", "bluetooth", "spotify", "usbsink"):
         marker = f'id="t-{key}"'
         assert marker in html
         seg = html[html.index(marker):html.index(marker) + 120]
@@ -63,20 +63,11 @@ def test_first_paint_toggles_are_disabled_and_unchecked():
     assert "checked" not in html
 
 
-def test_usb_unavailable_note_present_but_hidden_at_render():
-    # The hardware note exists in the markup (the /state poll un-hides it
-    # when available=false); it is not server-gated.
+def test_each_warning_note_is_empty_and_hidden_at_render():
+    # The /state poll fills each note and shows it.
     html = mod._index_html(csrf_token=CSRF).decode("utf-8")
-    assert 'id="usbsink-unavailable-note"' in html
-    assert "current hardware configuration" in html
-    assert 'id="usbsink-unavailable-note" hidden' in html
-
-
-def test_profile_unavailable_notes_present_but_hidden_at_render():
-    html = mod._index_html(csrf_token=CSRF).decode("utf-8")
-    assert 'id="airplay-unavailable-note"' in html
-    assert 'id="spotify_connect-unavailable-note"' in html
-    assert "not installed on this speaker" in html
+    for source in MUSIC_SOURCE_VALUES:
+        assert f'id="{source}-unavailable-note" hidden></div>' in html
 
 
 def test_initial_state_error_surface_is_present_and_controls_start_disabled():
@@ -97,12 +88,7 @@ def test_status_banner_severity_and_escaping():
 
 # ---- handler routing + CSRF -------------------------------------------------
 #
-# The Handler's do_GET/do_POST call its OWN _read_json method (declared on
-# the module-level _Handler class), so a detached stand-in object can't
-# drive them — we need a real Handler instance. We build one with
-# object.__new__ to skip BaseHTTPRequestHandler.__init__ (which would parse
-# a socket), then graft the request I/O on and override the response sinks
-# so the base class's log_request / requestline machinery never fires.
+# A real handler, made without BaseHTTPRequestHandler.__init__, which reads a socket.
 
 
 def _make_inst(path: str, body: bytes = b"", cookies: str = "",
@@ -201,7 +187,7 @@ def test_post_set_with_csrf_dispatches_and_reads_back(monkeypatch):
         "read_source_status",
         lambda: {
             "pair": {"parked": False},
-            "airplay": {}, "bluetooth": {}, "spotify_connect": {}, "usbsink": {},
+            "airplay": {}, "bluetooth": {}, "spotify": {}, "usbsink": {},
         },
     )
     h = _drive(
@@ -214,7 +200,7 @@ def test_post_set_with_csrf_dispatches_and_reads_back(monkeypatch):
     # Read-back returns the full /state snapshot ("pair" is sibling
     # metadata for the parked-toggles state, not a source).
     assert set(payload) == {
-        "pair", "airplay", "bluetooth", "spotify_connect", "usbsink",
+        "pair", "airplay", "bluetooth", "spotify", "usbsink",
     }
     assert payload["pair"] == {"parked": False}
 
@@ -254,7 +240,6 @@ def test_post_set_reconcile_failure_returns_durable_readback(monkeypatch):
         "pair": {"parked": False},
         "airplay": {
             "enabled": True,
-            "desired": True,
             "effective": "degraded",
             "available": True,
             "degradedReason": "AirPlay is still converging.",
@@ -281,7 +266,7 @@ def test_post_set_reconcile_failure_returns_durable_readback(monkeypatch):
         "error": "reconcile start failed",
         "state": durable_state,
     }
-    assert payload["state"]["airplay"]["desired"] is True
+    assert payload["state"]["airplay"]["enabled"] is True
     assert payload["state"]["airplay"]["effective"] == "degraded"
 
 
@@ -383,17 +368,11 @@ def test_set_rejected_while_bonded_follower(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("wizard_key", "source"),
-    [
-        ("airplay", Source.AIRPLAY),
-        ("bluetooth", Source.BLUETOOTH),
-        ("spotify_connect", Source.SPOTIFY),
-        ("usbsink", Source.USBSINK),
-    ],
+    "source", [Source.AIRPLAY, Source.BLUETOOTH, Source.SPOTIFY, Source.USBSINK],
 )
 @pytest.mark.parametrize("enabled", [True, False])
 def test_post_set_routes_each_source_through_shared_coordinator(
-    monkeypatch, wizard_key, source, enabled,
+    monkeypatch, source, enabled,
 ):
     """One route test over the four sources x on/off: `_apply` consults
     `enable_blocker` only when enabling (a stale desired-on source must stay
@@ -418,7 +397,7 @@ def test_post_set_routes_each_source_through_shared_coordinator(
 
     h = _drive(
         "POST", "/set",
-        body=json.dumps({"source": wizard_key, "enabled": enabled}).encode(),
+        body=json.dumps({"source": source.value, "enabled": enabled}).encode(),
         csrf_cookie=CSRF, csrf_header=CSRF,
     )
 

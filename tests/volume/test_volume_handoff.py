@@ -239,7 +239,7 @@ def _warnings(caplog) -> list[str]:
 
 
 async def test_push_mode_zero_sets_final_mute_after_source_push(tmp_path, pushes):
-    coord, cam, persistence = _coord(tmp_path, active={"spotactive": True})
+    coord, cam, persistence = _coord(tmp_path, active={"spotify": True})
 
     await coord.set_listening_level(0)
 
@@ -250,7 +250,7 @@ async def test_push_mode_zero_sets_final_mute_after_source_push(tmp_path, pushes
 
 
 async def test_push_mode_nonzero_clears_stale_final_mute(tmp_path, pushes):
-    coord, cam, _ = _coord(tmp_path, active={"spotactive": True}, db=-50.0)
+    coord, cam, _ = _coord(tmp_path, active={"spotify": True}, db=-50.0)
     cam.muted = True
 
     await coord.set_listening_level(75)
@@ -265,7 +265,7 @@ async def test_push_mode_nonzero_clears_stale_final_mute(tmp_path, pushes):
 async def test_set_volume_spotify_failure_updates_camilla_guard(tmp_path, pushes):
     """If the active push source cannot accept volume, normal user
     volume changes still keep the audible path guarded by Camilla."""
-    coord, cam, _ = _coord(tmp_path, active={"spotactive": True})
+    coord, cam, _ = _coord(tmp_path, active={"spotify": True})
     pushes.ok = False
 
     await coord.set_listening_level(25)
@@ -311,7 +311,7 @@ async def test_push_dispatch_failure_guard_preserves_guard_and_warning(
     pushes,
     guard_confirmed: bool,
 ):
-    coord, cam, persistence = _coord(tmp_path, active={"spotactive": True}, level=70)
+    coord, cam, persistence = _coord(tmp_path, active={"spotify": True}, level=70)
     persistence.save_now(-7.5)
     _refuse_push_and_guard(pushes, cam, guard_confirmed, caplog)
     level = 25

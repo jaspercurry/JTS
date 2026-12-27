@@ -27,7 +27,7 @@ from ..fanin.status import (
     extract_direct_sample,
     read_fanin_status,
 )
-from jasper.local_sources.music_sources import SOURCE_SPECS, Source
+from jasper.local_sources.music_sources import Source
 from jasper.output.classify import current_usb_data_role
 from jasper.platform.service_units import read_unit_states, unit_active, unit_activating, unit_loaded
 from jasper.local_sources.source_intent import read_source_intents
@@ -63,15 +63,15 @@ USBSINK_GADGET_UNIT = _single_unit(
     "USB Audio Input advertise units",
 )
 SOURCE_UNAVAILABLE = {
-    "airplay": (
+    Source.AIRPLAY: (
         "AirPlay is not installed on this speaker. Re-run install.sh to "
         "set up the local renderer stack."
     ),
-    "spotify_connect": (
+    Source.SPOTIFY: (
         "Spotify Connect is not installed on this speaker. Re-run install.sh "
         "to set up the local renderer stack."
     ),
-    "usbsink": (
+    Source.USBSINK: (
         "USB Audio Input is not installed on this speaker. Re-run install.sh "
         "to set up the local renderer stack."
     ),
@@ -124,10 +124,9 @@ def _source_state(
     else:
         effective = "on" if observed else "off"
     state: dict[str, bool | str] = {
-        # The sources page reads `enabled`. Both fields are the persisted desired
-        # state, never an inference from a process that may have crashed.
+        # The persisted choice, never an inference from a process that may have
+        # crashed.
         "enabled": bool(desired),
-        "desired": bool(desired),
         "effective": effective,
         "available": bool(available),
     }
@@ -154,7 +153,6 @@ def _source_availability(
     unreachable, which is not "not installed"), then the source's units, then
     hardware (USB data role; Bluetooth adapter and units together).
     """
-    wizard_key = SOURCE_SPECS[source].wizard_key
     if records is None:
         return False, UNIT_STATE_UNAVAILABLE_REASON
     if source == Source.BLUETOOTH:
@@ -165,7 +163,7 @@ def _source_availability(
         return True, ""
     if source == Source.USBSINK:
         if not unit_loaded(records.get(USBSINK_UNIT)):
-            return False, SOURCE_UNAVAILABLE[wizard_key]
+            return False, SOURCE_UNAVAILABLE[source]
         if not unit_loaded(records.get(USBSINK_GADGET_UNIT)):
             return False, (
                 "USB Audio Input is missing its composite gadget unit. Re-run "
@@ -175,7 +173,7 @@ def _source_availability(
         return gadget_available, ("" if gadget_available else reason)
     lifecycle = local_source_lifecycle(source)
     if not all(unit_loaded(records.get(unit)) for unit in lifecycle.runtime_units):
-        return False, SOURCE_UNAVAILABLE[wizard_key]
+        return False, SOURCE_UNAVAILABLE[source]
     return True, ""
 
 
@@ -430,7 +428,7 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
             records=records,
         ),
         "bluetooth": {**bt_state, "hasPairedHid": bt_has_hid},
-        "spotify_connect": _systemd_source_state(
+        "spotify": _systemd_source_state(
             Source.SPOTIFY,
             desired=intents[Source.SPOTIFY], parked=parked,
             records=records,

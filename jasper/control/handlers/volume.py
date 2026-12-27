@@ -17,7 +17,7 @@ from jasper.active_speaker.tune.apply.status import read_active_speaker_setup_st
 from ...local_sources import status as source_status
 from jasper.platform.http_json import JsonAnswer, Refused
 from jasper.platform.log_event import log_event
-from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
+from jasper.local_sources.music_sources import MUSIC_SOURCE_VALUES
 from ...platform import wire
 from ...platform.uds import mux_socket_command
 from jasper.volume.volume_curve import db_to_percent, percent_to_db
@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from jasper.volume.volume_state import VolumeState
 
 SOURCE_AVAILABILITY_TTL_SEC = 10.0
-SOURCE_SELECT_IDS = {spec.id.value for spec in MUSIC_SOURCE_SPECS}
 _source_availability_cache: tuple[float, dict[str, Any]] | None = None
 _source_availability_lock = threading.Lock()
 
@@ -58,13 +57,11 @@ def _augment_source_payload(payload: dict[str, Any]) -> dict[str, Any]:
         with _source_availability_lock:
             _source_availability_cache = (now, fresh_state)
         wizard_state = fresh_state
-    for spec in MUSIC_SOURCE_SPECS:
-        wizard_key = spec.wizard_key
-        mux_key = spec.id.value
-        state = wizard_state.get(wizard_key)
+    for source in MUSIC_SOURCE_VALUES:
+        state = wizard_state.get(source)
         if not isinstance(state, dict):
             continue
-        slot = sources.setdefault(mux_key, {})
+        slot = sources.setdefault(source, {})
         if isinstance(slot, dict):
             slot["available"] = bool(state.get("available", True))
             slot["enabled"] = bool(state.get("enabled", False))
@@ -336,10 +333,10 @@ class VolumeRoutes(ControlHandlerMixin):
         source = str(body.get("source") or "").strip().lower()
         if source == "auto":
             cmd = wire.MUX_AUTO
-        elif source in SOURCE_SELECT_IDS:
+        elif source in MUSIC_SOURCE_VALUES:
             cmd = wire.mux_select(source)
         else:
-            choices = ", ".join(sorted(SOURCE_SELECT_IDS))
+            choices = ", ".join(sorted(MUSIC_SOURCE_VALUES))
             raise Refused(f"source must be {choices}, or auto")
         result = _mux_command(cmd, timeout=6.0, label="source select")
         log_event(

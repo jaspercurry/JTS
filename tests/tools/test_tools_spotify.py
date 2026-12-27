@@ -158,7 +158,7 @@ def test_play_over_airplay_moves_the_senders_own_playback(playing_on, target):
             patch.object(spotify, "airplay_now_playing", AsyncMock(return_value={"title": "Hey Jude"})), \
             patch.object(router, "active", wraps=router.active) as active:
         result = _call(router, "spotify_play", "Kanye West", kind="artist",
-                       renderer=FakeRenderer(renderers={"aplactive": True}))
+                       renderer=FakeRenderer(renderers={"airplay": True}))
 
     assert (result["ok"], result["account"], active.called) == (True, "jasper", playing_on is None)
     sp.start_playback.assert_called_once_with(device_id=target, context_uri="spotify:artist:top")

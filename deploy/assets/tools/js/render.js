@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Pure catalog -> HTML-string builders. Every catalog field is untrusted and is escaped or
-// URL-validated before landing in innerHTML.
+// Pure catalog -> HTML-string builders. Every catalog field is untrusted and is escaped
+// before landing in innerHTML.
 
 import { escapeHtml } from "/assets/shared/js/escape.js";
 
@@ -21,46 +21,6 @@ const STATUS_BADGE = {
   partial: { label: "Partial", tone: "warn" },
   needs_setup: { label: "Needs setup", tone: "warn" },
 };
-
-// A setup_url is only ever a same-origin wizard path, so RESOLVE it against the page origin and
-// demand that the result stays there over http(s). A character-level guard is not enough: the
-// WHATWG URL parser folds "\" -> "/" AND strips ASCII tab/newline BEFORE parsing, so "//host",
-// "/\\host", "/<TAB>/host" and "/<LF>/host" all normalize to a scheme-relative, OFF-ORIGIN URL.
-// (`location` is absent in the Node test harness, hence the fixed base.)
-function safeSetupUrl(u) {
-  if (typeof u !== "string" || !u.startsWith("/")) return null;
-  try {
-    const base = (typeof location !== "undefined" && location.href) ||
-      "http://jts.local/";
-    const url = new URL(u, base);
-    if (url.origin !== new URL(base).origin) return null;
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  } catch {
-    return null;
-  }
-  return u;
-}
-
-function currentReturnPath() {
-  try {
-    const base = (typeof location !== "undefined" && location.href) ||
-      "http://jts.local/assistant/tools/";
-    const url = new URL(base);
-    return url.pathname + url.search;
-  } catch {
-    return "/assistant/tools/";
-  }
-}
-
-function setupUrlWithReturn(u) {
-  const href = safeSetupUrl(u);
-  if (!href) return null;
-  const base = (typeof location !== "undefined" && location.href) ||
-    "http://jts.local/assistant/tools/";
-  const url = new URL(href, base);
-  url.searchParams.set("return_to", currentReturnPath());
-  return url.pathname + url.search;
-}
 
 function badge(status) {
   const spec = STATUS_BADGE[status];
@@ -84,7 +44,7 @@ function countLabel(n) {
 }
 
 function packControl(pack) {
-  if (pack.status === "needs_setup" && !safeSetupUrl(pack.setup_url)) {
+  if (pack.status === "needs_setup" && !pack.setup_url) {
     return '<span class="tool-unavailable">Unavailable</span>';
   }
   const checked = pack.status !== "off" ? " checked" : "";
@@ -257,9 +217,9 @@ export function toolRow(tool) {
 }
 
 export function packActions(pack) {
-  const setupHref = setupUrlWithReturn(pack.setup_url);
-  const setup = setupHref
-    ? '<a class="btn btn--ghost" href="' + escapeHtml(setupHref) + '">' +
+  const returnTo = "?return_to=" + encodeURIComponent(location.pathname + location.search);
+  const setup = pack.setup_url
+    ? '<a class="btn btn--ghost" href="' + escapeHtml(pack.setup_url + returnTo) + '">' +
       (pack.status === "needs_setup" ? "Set up" : "Configure") + "</a>"
     : "";
   return badge(pack.status) + setup + packControl(pack);

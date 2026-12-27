@@ -786,12 +786,15 @@ def test_post_apply_reports_a_non_ran_restart_honestly(
     monkeypatch.setattr(tools_setup, "restart_voice_daemon", lambda: RestartResult(outcome))
     monkeypatch.setattr(service_restart, "read_active_provider", lambda: "gemini")
     monkeypatch.setattr(service_restart, "bonded_follower_active", lambda: False)
-    h = _post_apply(_handler_cls(str(cat), str(tmp_path / "state.env")))
-    h.do_POST()
-    assert h.status == 200
-    payload = json.loads(h.wfile.getvalue().decode())
-    assert payload["restarted"] is False
-    assert payload["reason"] == reason
+    handler = _handler_cls(str(cat), str(tmp_path / "state.env"))
+    # No restart happened, so the second press must not wait.
+    for _ in range(2):
+        h = _post_apply(handler)
+        h.do_POST()
+        assert h.status == 200
+        payload = json.loads(h.wfile.getvalue().decode())
+        assert payload["restarted"] is False
+        assert payload["reason"] == reason
 
 
 def test_apply_throttle_keeps_restarts_under_the_voice_start_limit():

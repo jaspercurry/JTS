@@ -23,6 +23,7 @@ import math
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
+from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
 from ..identity import reader as identity
@@ -40,8 +41,8 @@ from ..control.service_restart import restart_systemd_units
 from ._common import (
     WizardHandler,
     begin_request,
+    json_body,
     local_web_host,
-    read_json_body,
     send_html_response,
 )
 from .chrome import canonical_page
@@ -198,23 +199,15 @@ def _render_page(*, csrf_token: str = "") -> bytes:
     )
 
 
-# The real payloads are ~30 B.
-_PEERING_BODY_LIMIT = 4096
-
-
-def _save_peering(handler: BaseHTTPRequestHandler) -> JsonAnswer:
+@json_body
+def _save_peering(_handler: WizardHandler, body: dict[str, Any]) -> JsonAnswer:
     """Handle POST /peering: write the wake-response state into peering.env and
     restart voice + jasper-control so both daemons pick it up.
 
     The transform holds the file's lock across the read and write, so this save
     can't clobber an operator-set JASPER_PEER_ARB_WINDOW_MS."""
-    parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
-    if parsed is None:
-        log_event(logger, "rooms.peering.save.reject", reason=err, level=logging.WARNING)
-        return {"ok": False, "error": err}, HTTPStatus.BAD_REQUEST
-
-    enabled = bool(parsed.get("enabled"))
-    primary = bool(parsed.get("primary"))
+    enabled = bool(body.get("enabled"))
+    primary = bool(body.get("primary"))
     peering_mode = "on" if enabled else "off"
 
     def _update(state: dict[str, str]) -> dict[str, str]:
@@ -250,7 +243,8 @@ def _save_peering(handler: BaseHTTPRequestHandler) -> JsonAnswer:
     return {"ok": True, "peering": {"enabled": enabled, "primary": primary}}
 
 
-def _save_bond(handler: BaseHTTPRequestHandler) -> None:
+@json_body
+def _save_bond(handler: WizardHandler, body: dict[str, Any]) -> None:
     """Handle POST /bond, body ``{peer_addr}``: pair this speaker (leader, left)
     with that one (follower, right).
 
@@ -260,13 +254,7 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
     A partial failure is surfaced per member, not auto-rolled-back — the
     household retries, and the page shows the half-formed bond as degraded.
     """
-    parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
-    if parsed is None:
-        log_event(logger, "rooms.bond.save.reject", reason=err, level=logging.WARNING)
-        send_json_response(handler, {"ok": False, "error": err}, status=HTTPStatus.BAD_REQUEST)
-        return
-
-    peer_addr = str(parsed.get("peer_addr") or "").strip()
+    peer_addr = str(body.get("peer_addr") or "").strip()
     if not peer_addr:
         send_json_response(
             handler,
@@ -775,8 +763,10 @@ def _grouping_body_with_trim(grouping: dict, trim_db: float) -> dict:
     }
 
 
-def _set_pair_balance(handler: BaseHTTPRequestHandler, parsed: dict) -> None:
-    """Rewrite BOTH member trims from one absolute ``balance_db``."""
+@json_body
+def _set_pair_balance(handler: WizardHandler, parsed: dict[str, Any]) -> None:
+    """Handle POST /trim, body ``{target: "pair", balance_db}``: rewrite BOTH member
+    trims from one absolute ``balance_db``."""
     if "balance_db" not in parsed:
         send_json_response(
             handler,
@@ -936,16 +926,6 @@ def _set_pair_balance(handler: BaseHTTPRequestHandler, parsed: dict) -> None:
     )
 
 
-def _set_member_trim(handler: BaseHTTPRequestHandler) -> None:
-    """Handle POST /trim: body ``{target: "pair", balance_db}``."""
-    parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
-    if parsed is None:
-        send_json_response(handler, {"ok": False, "error": err},
-                   status=HTTPStatus.BAD_REQUEST)
-        return
-    _set_pair_balance(handler, parsed)
-
-
 def _get_rooms_json(_handler: BaseHTTPRequestHandler) -> dict:
     return _build_rooms_payload()
 
@@ -964,7 +944,7 @@ _POST_ROUTES = {
     "/bond": _save_bond,
     "/unbond": _unbond,
     "/swap": _swap_channels,
-    "/trim": _set_member_trim,
+    "/trim": _set_pair_balance,
 }
 
 

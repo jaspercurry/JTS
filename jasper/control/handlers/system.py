@@ -441,19 +441,11 @@ class SystemRoutes(ControlHandlerMixin):
         if not isinstance(enabled, bool):
             raise Refused("enabled must be a boolean")
         try:
-            _state, restart_result = debug_control.set_debug(subsystem, enabled)
+            _state, restart = debug_control.set_debug(subsystem, enabled)
         except ValueError as e:
             raise Refused(str(e)) from e
         except (OSError, subprocess.SubprocessError) as e:
             raise Refused(f"debug toggle failed: {e}", 502) from e
-        if restart_result is not None and not restart_result.get("ok"):
-            # debug.env is already written: the flag IS on, only its restart is
-            # missing. Without this the card would show the toggle back off.
-            raise Refused(
-                f"The {subsystem} debug flag was saved, but its "
-                "restart could not be scheduled.",
-                502, "debug_restart_failed", intent_saved=True,
-            )
         log_event(
             logger,
             "debug.toggle",
@@ -461,6 +453,14 @@ class SystemRoutes(ControlHandlerMixin):
             enabled=enabled,
             client=self.address_string(),
         )
+        if restart is RestartOutcome.REFUSED:
+            # debug.env is already written: the flag IS on, only its restart is
+            # missing. Without this the card would show the toggle back off.
+            raise Refused(
+                f"The {subsystem} debug flag was saved, but its "
+                "restart could not be scheduled.",
+                502, "debug_restart_failed", intent_saved=True,
+            )
         return debug_control.snapshot(), 202
 
     def _post_system_usb_latency(self) -> JsonAnswer:

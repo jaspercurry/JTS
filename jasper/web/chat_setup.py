@@ -24,7 +24,6 @@ from .chrome import canonical_page
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
-MAX_JSON_BYTES = 4096
 
 
 def _render_page(csrf_token: str = "") -> bytes:
@@ -149,7 +148,6 @@ _POST_ROUTES = {"/capture": _post_capture, "/clear": _post_clear}
 class _Handler(WizardHandler):
     get_routes = _GET_ROUTES
     post_routes = _POST_ROUTES
-    max_json_bytes = MAX_JSON_BYTES
 
 
 def _make_handler() -> type[WizardHandler]:

@@ -49,7 +49,7 @@ from jasper.volume.volume_state import VolumeState
 from jasper.web import sound_profile_apply
 
 AIRPLAY, BLUETOOTH, SPOTIFY, USB = (
-    {key: True} for key in ("aplactive", "btactive", "spotactive", "usbsinkactive"))
+    {key: True} for key in ("airplay", "bluetooth", "spotify", "usbsink"))
 FLOOR_DB = percent_to_db(0)
 
 

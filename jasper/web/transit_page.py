@@ -575,11 +575,8 @@ def _no_coverage_html() -> str:
 <section class="no-coverage">
   <p><strong>No transit support for your area yet.</strong></p>
   <p>
-    JTS bundles NYC subway and bus today. If you'd like another city or system
-    (Berlin BVG, London TfL, Citi Bike, …), open an issue on
+    JTS knows the New York City subway, buses and Citi Bike. For another city, open an issue on
     <a href="https://github.com/jaspercurry/JTS/issues" target="_blank" rel="noopener">GitHub</a>.
-    Adding one is a single new module under <code>jasper/transit/providers/</code> —
-    see <code>nyc_subway.py</code> for the shape.
   </p>
   <p>Voice still works for everything else — you can skip transit setup entirely.</p>
 </section>"""
@@ -629,6 +626,13 @@ def _advanced_section_html(
 </details>"""
 
 
+_PROVIDER_CARDS = {
+    "nyc_subway": _subway_card_html,
+    "nyc_bus": _bus_card_html,
+    "citibike": _citibike_card_html,
+}
+
+
 def index_html(
     state: dict[str, str],
     csrf_token: str = "",
@@ -676,24 +680,8 @@ def index_html(
 {_advanced_section_html(state, submitted=submitted)}"""
         return page(body)
 
-    # New providers add a branch: see the checklist in jasper/transit/registry.py.
-    cards: list[str] = [_travel_routes_card_html(state, routes_state, submitted)]
-    for p in providers_covering:
-        if p.id == "nyc_subway":
-            cards.append(_subway_card_html(p, state, coords, saved))
-        elif p.id == "nyc_bus":
-            cards.append(_bus_card_html(p, state, coords, saved))
-        elif p.id == "citibike":
-            cards.append(_citibike_card_html(p, state, coords, saved))
-        else:
-            cards.append(f"""
-<section class="info-card provider-card">
-  <div class="provider-card__head">
-    <h2 class="provider-card__title">{html.escape(p.label)}</h2>
-    <span class="badge badge--idle">no UI yet</span>
-  </div>
-  <p class="provider-card__blurb">This provider is in the registry but doesn't have a wizard card yet. Add one to <code>jasper/web/transit_page.py</code>.</p>
-</section>""")
+    cards = [_travel_routes_card_html(state, routes_state, submitted)]
+    cards += [_PROVIDER_CARDS[p.id](p, state, coords, saved) for p in providers_covering]
 
     save_form = f"""
 <form method="post" action="save" id="save-form">
@@ -708,7 +696,7 @@ def index_html(
 </form>"""
 
     body = f"""
-<p class="form-hint">Configure travel-time directions plus NYC subway and bus settings.</p>
+<p class="form-hint">Configure travel-time directions plus NYC subway, bus and Citi Bike settings.</p>
 
 {_home_section_html(home)}
 
@@ -717,7 +705,7 @@ def index_html(
 {_advanced_section_html(state, frozenset(p.id for p in providers_covering), submitted)}
 
 <form method="post" action="clear" id="clear-form" class="clear-form"
-      data-confirm="Clear all saved transit settings? Subway and bus tools will stop responding until reconfigured."
+      data-confirm="Clear all saved transit settings? Subway, bus, Citi Bike and travel-time answers stop until you set them up again. The saved API keys are deleted."
       data-confirm-danger="1">
   {csrf_field_html(csrf_token)}
   <button type="submit" class="btn btn--danger">Clear all transit settings</button>

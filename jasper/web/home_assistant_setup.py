@@ -33,7 +33,6 @@ from ..net import mdns
 from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
-from ..control.service_restart import RestartOutcome
 from ._common import (
     Flash,
     Refused,
@@ -255,28 +254,6 @@ def verify_sync(
     except Exception as e:  # noqa: BLE001
         log_event(logger, "ha.verify", outcome="error", error_type=type(e).__name__, level=logging.ERROR)
         return {"ok": False, "error": "Internal error during validation."}
-
-
-def ready_sync(
-    url: str, token: str, *, verify_ssl: bool = True,
-) -> dict[str, Any]:
-    """One HTTP call to GET /api/, where `verify_sync` makes 3: the page polls it
-    once a second for up to 15 s after a save."""
-    if not url or not token.strip():
-        return {"ok": False}
-
-    async def _probe() -> bool:
-        client = _ha_mod.HAClient(url=url, token=token, verify_ssl=verify_ssl)
-        try:
-            return (await client.probe_health()).ok
-        finally:
-            await client.aclose()
-
-    try:
-        return {"ok": asyncio.run(_probe())}
-    except Exception as e:  # noqa: BLE001
-        log_event(logger, "ha.ready", outcome="error", error_type=type(e).__name__, level=logging.DEBUG)
-        return {"ok": False}
 
 
 def _profile_link(url: str) -> str:
@@ -832,16 +809,6 @@ def _post_discover(
     return {"instances": instances}
 
 
-def _post_ready(
-    cfg: dict[str, Any], _handler: BaseHTTPRequestHandler,
-) -> dict[str, Any]:
-    state = read_env_file(cfg["state_path"])
-    return ready_sync(
-        state.get(ENV_URL, ""), state.get(ENV_TOKEN, ""),
-        verify_ssl=_ha_mod.verify_ssl_from_state(state),
-    )
-
-
 def _post_verify(
     cfg: dict[str, Any], _handler: BaseHTTPRequestHandler,
 ) -> dict[str, Any]:
@@ -924,10 +891,7 @@ def _post_save(
     instance = result.get("instance_name") or "Home Assistant"
     version = result.get("version")
     label = f"{instance}" + (f" ({version})" if version else "")
-    # restarting=1 makes the page poll ./ready behind a "Configuring…" banner. Only
-    # when a restart happened, or the banner names one that never comes.
-    target = "./?restarting=1" if outcome is RestartOutcome.RAN else "./"
-    return Flash(f"Connected to {label}.", to=target, restart=outcome)
+    return Flash(f"Connected to {label}.", restart=outcome)
 
 
 def _post_disconnect(
@@ -948,7 +912,6 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
     }
     _POST_ROUTES = {
         "/discover": read_guarded(functools.partial(_post_discover, cfg)),
-        "/ready": read_guarded(functools.partial(_post_ready, cfg)),
         "/verify": read_guarded(functools.partial(_post_verify, cfg)),
         "/save": form_guarded(functools.partial(_post_save, cfg)),
         "/disconnect": form_guarded(functools.partial(_post_disconnect, cfg)),

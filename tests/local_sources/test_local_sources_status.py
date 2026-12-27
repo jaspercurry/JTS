@@ -123,7 +123,6 @@ def test_source_state_keeps_availability_independent_from_effective_off():
 
     assert state == {
         "enabled": False,
-        "desired": False,
         "effective": "off",
         "available": False,
         "unavailableReason": "hardware cannot provide this source",
@@ -155,17 +154,16 @@ def test_read_source_status_shape(stub_backends):
     )
     state = status.read_source_status()
     assert state["airplay"] == {
-        "enabled": True, "desired": True, "effective": "on", "available": True,
+        "enabled": True, "effective": "on", "available": True,
     }
-    assert state["spotify_connect"] == {
-        "enabled": True, "desired": True, "effective": "on", "available": True,
+    assert state["spotify"] == {
+        "enabled": True, "effective": "on", "available": True,
     }
     assert state["bluetooth"] == {
-        "enabled": True, "desired": True, "effective": "on", "available": True,
+        "enabled": True, "effective": "on", "available": True,
         "hasPairedHid": True,
     }
     assert state["usbsink"]["enabled"] is False
-    assert state["usbsink"]["desired"] is False
     assert state["usbsink"]["effective"] == "off"
     assert state["usbsink"]["available"] is False
     assert "output DAC" in str(state["usbsink"]["unavailableReason"])
@@ -180,7 +178,7 @@ def test_read_source_status_renderer_units_unavailable(stub_backends):
     assert state["airplay"]["effective"] == "unavailable"
     assert state["airplay"]["available"] is False
     assert "not installed on this speaker" in str(state["airplay"]["unavailableReason"])
-    assert state["spotify_connect"]["effective"] == "unavailable"
+    assert state["spotify"]["effective"] == "unavailable"
     assert state["usbsink"]["available"] is False
     unavailable = " ".join(
         str(item.get("unavailableReason") or "") for item in state.values()
@@ -239,7 +237,7 @@ def test_read_source_status_keeps_enabled_intent_when_runtime_is_degraded(
 
     state = status.read_source_status()
 
-    for key in ("airplay", "bluetooth", "spotify_connect"):
+    for key in ("airplay", "bluetooth", "spotify"):
         assert state[key]["enabled"] is True
         assert state[key]["effective"] == "degraded"
         assert state[key]["available"] is True
@@ -255,7 +253,7 @@ def test_read_source_status_bluetooth_off_remains_available(stub_backends):
     state = status.read_source_status()["bluetooth"]
 
     assert state == {
-        "enabled": False, "desired": False, "effective": "off",
+        "enabled": False, "effective": "off",
         "available": True, "hasPairedHid": False,
     }
 
@@ -270,7 +268,7 @@ def test_read_source_status_usbsink_uac2_card_is_effective_degradation(stub_back
     state = status.read_source_status()["usbsink"]
 
     assert state["available"] is True
-    assert state["desired"] is True
+    assert state["enabled"] is True
     assert state["effective"] == "degraded"
     assert "advertised" in str(state["degradedReason"])
 
@@ -284,7 +282,7 @@ def test_read_source_status_usbsink_bridge_without_uac2_is_degraded(stub_backend
 
     state = status.read_source_status()["usbsink"]
 
-    assert state["desired"] is True
+    assert state["enabled"] is True
     assert state["effective"] == "degraded"
     assert "not advertised" in str(state["degradedReason"])
 
@@ -325,7 +323,7 @@ def test_state_reports_parked_pair_without_rewriting_desired(stub_backends):
     for key, source in (
         ("airplay", Source.AIRPLAY),
         ("bluetooth", Source.BLUETOOTH),
-        ("spotify_connect", Source.SPOTIFY),
+        ("spotify", Source.SPOTIFY),
         ("usbsink", Source.USBSINK),
     ):
         assert state[key]["enabled"] is intents[source]
@@ -364,7 +362,7 @@ def test_read_source_status_reports_unit_state_unavailable_not_not_installed(
 
     state = status.read_source_status()
 
-    for key in ("airplay", "spotify_connect"):
+    for key in ("airplay", "spotify"):
         assert state[key]["available"] is False
         assert state[key]["effective"] == "unavailable"
         assert state[key]["unavailableReason"] == status.UNIT_STATE_UNAVAILABLE_REASON

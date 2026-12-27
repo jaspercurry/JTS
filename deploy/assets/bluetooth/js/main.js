@@ -12,6 +12,7 @@ import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
+import { renderSection } from "/assets/shared/js/ui.js";
 
 let state = {
   desired: false,
@@ -26,6 +27,7 @@ let devices = new Map(); // path → device
 let evtSrc = null;
 let pairs = new Map(); // mac → {device, events}: a pair attempt and its server events by stage
 let deviceMutations = new Map(); // mac → {action, mac, device}: an action that the server runs
+const lists = { _memo: {} };
 let stopPoll = null;
 let pollMs = 0;
 let scanIntentUntil = 0;  // ms; client-side window where we treat
@@ -318,20 +320,31 @@ function renderDevices() {
   paired.sort((a, b) => (b.d.connected - a.d.connected)
     || (a.d.name || a.d.address).localeCompare(b.d.name || b.d.address));
 
-  document.getElementById('paired-list').replaceChildren(...(paired.length
-    ? paired.map(({d, pending}) => deviceRow(d, pending))
-    : [h("div.empty", null, "No paired devices yet.")]));
-  document.getElementById('other-list').replaceChildren(...(other.length
-    ? other.map(({d, pending}) => deviceRow(d, pending))
-    : [h("div.empty", null, "Nothing nearby. Try scanning.")]));
+  renderList('paired-list', paired, "No paired devices yet.");
+  renderList('other-list', other, "Nothing nearby. Try scanning.");
+}
+
+// A new button loses the press and the keyboard focus of the old one, so a list is built
+// again only when something that it shows changes.
+function renderList(id, rows, empty) {
+  const shown = rows.map(({d, pending}) => [
+    {...d, rssi: d.rssi == null ? null : rssiBars(d.rssi)},
+    pending && pending.action,
+    [...(pairs.get(macKey(d))?.events.values() || [])],
+  ]);
+  const disabled = ['connect', 'disconnect', 'pair'].map(actionDisabled);
+  renderSection(lists, id, document.getElementById(id), [shown, disabled], () => (rows.length
+    ? rows.map(({d, pending}) => deviceRow(d, pending))
+    : h("div.empty", null, empty)));
+}
+
+function actionDisabled(action) {
+  return deviceActionDisabled(action, state, mutationInFlight || deviceMutations.size > 0);
 }
 
 function deviceRow(d, pending) {
   const isPaired = !!d.paired;
   const pair = pairs.get(macKey(d));
-  const disabled = action => deviceActionDisabled(
-    action, state, mutationInFlight || deviceMutations.size > 0,
-  );
   const canRemoveUnpaired = !isPaired && (
     !!d.connected || !!d.trusted || !!d.servicesResolved
   );
@@ -363,25 +376,25 @@ function deviceRow(d, pending) {
       d.connected
         ? h("button.btn.btn--default", {
             "data-action": "disconnect", "data-mac": d.address,
-            disabled: disabled('disconnect'),
+            disabled: actionDisabled('disconnect'),
           }, "Disconnect")
         : h("button.btn.btn--primary", {
             "data-action": "connect", "data-mac": d.address,
-            disabled: disabled('connect'),
+            disabled: actionDisabled('connect'),
           }, "Connect"),
       h("button.btn.btn--danger", {
         "data-action": "forget", "data-mac": d.address, "data-label": label,
-        disabled: disabled('forget'),
+        disabled: actionDisabled('forget'),
       }, "Forget"),
     ];
   } else {
     actions = [h("button.btn.btn--primary", {
-      "data-action": "pair", "data-mac": d.address, disabled: disabled('pair'),
+      "data-action": "pair", "data-mac": d.address, disabled: actionDisabled('pair'),
     }, "Pair")];
     if (canRemoveUnpaired) {
       actions.push(h("button.btn.btn--danger", {
         "data-action": "forget", "data-mac": d.address, "data-label": label,
-        disabled: disabled('forget'),
+        disabled: actionDisabled('forget'),
       }, "Remove"));
     }
   }

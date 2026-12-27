@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import math
 import subprocess
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any
 
 from jasper.active_speaker.tune.apply.status import read_active_speaker_setup_status
@@ -49,15 +49,7 @@ def _is_trim_only_grouping_change(before: GroupingConfig, after: GroupingConfig)
     )
 
 
-@dataclass(frozen=True)
-class _GroupingOptionalFields:
-    trim_db: float | None
-    client_latency_ms: int | None
-    left_delay_ms: float | None
-    right_delay_ms: float | None
-
-
-def _parse_grouping_optional_fields(body: dict[str, Any]) -> _GroupingOptionalFields:
+def _parse_grouping_optional_fields(body: dict[str, Any]) -> dict[str, Any]:
     """Parse the optional ``/grouping/set`` scalars; Python ``int``/``float``
     coercion is intended."""
     parsed: dict[str, Any] = {}
@@ -79,13 +71,7 @@ def _parse_grouping_optional_fields(body: dict[str, Any]) -> _GroupingOptionalFi
                 raise ValueError("not finite")
         except (OverflowError, TypeError, ValueError):
             raise Refused(error)
-
-    return _GroupingOptionalFields(
-        trim_db=parsed.get("trim_db"),
-        client_latency_ms=parsed.get("client_latency_ms"),
-        left_delay_ms=parsed.get("left_delay_ms"),
-        right_delay_ms=parsed.get("right_delay_ms"),
-    )
+    return parsed
 
 
 def _write_grouping(
@@ -194,11 +180,8 @@ class GroupingRoutes(ControlHandlerMixin):
         channel = str(body.get("channel", "")).strip()
         bond_id = str(body.get("bond_id", "")).strip()
         leader_addr = str(body.get("leader_addr", "")).strip()
-        optional_fields = _parse_grouping_optional_fields(body)
-        trim_db = optional_fields.trim_db
-        client_latency_ms = optional_fields.client_latency_ms
-        left_delay_ms = optional_fields.left_delay_ms
-        right_delay_ms = optional_fields.right_delay_ms
+        scalars = _parse_grouping_optional_fields(body)
+        trim_db = scalars.get("trim_db")
         peer_addr: str | None = None
         if "peer_addr" in body:
             peer_addr = str(body.get("peer_addr") or "").strip()
@@ -213,12 +196,10 @@ class GroupingRoutes(ControlHandlerMixin):
                 channel=channel,
                 bond_id=bond_id,
                 leader_addr=leader_addr,
-                trim_db=trim_db if trim_db is not None else 0.0,
-                client_latency_ms=(
-                    client_latency_ms if client_latency_ms is not None else 0
-                ),
-                left_delay_ms=left_delay_ms if left_delay_ms is not None else 0.0,
-                right_delay_ms=(right_delay_ms if right_delay_ms is not None else 0.0),
+                trim_db=scalars.get("trim_db", 0.0),
+                client_latency_ms=scalars.get("client_latency_ms", 0),
+                left_delay_ms=scalars.get("left_delay_ms", 0.0),
+                right_delay_ms=scalars.get("right_delay_ms", 0.0),
                 peer_addr=peer_addr or "",
                 peer_name=peer_name or "",
             )
@@ -241,10 +222,7 @@ class GroupingRoutes(ControlHandlerMixin):
                 channel=channel,
                 bond_id=bond_id,
                 leader_addr=leader_addr,
-                trim_db=trim_db,
-                client_latency_ms=client_latency_ms,
-                left_delay_ms=left_delay_ms,
-                right_delay_ms=right_delay_ms,
+                **scalars,
                 peer_addr=peer_addr,
                 peer_name=peer_name,
             )

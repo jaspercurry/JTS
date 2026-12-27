@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for jasper.control.debug_control — the write/restart side of the
-debug toggle. The real systemctl restart and the self-quiet timer are
-stubbed so the logic is exercised without side effects.
+debug toggle. The restart broker and the self-quiet timer are stubbed so the
+logic is exercised without side effects.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.platform import debug_mode
-from jasper.control import debug_control
+from jasper.control import debug_control, service_restart
 from jasper.platform.env_file import read_env_file
 
 from tests.control_server_fixtures import (
@@ -36,12 +36,17 @@ TTL = debug_mode.DEFAULT_TTL_SEC
 
 @pytest.fixture
 def dc(tmp_path, monkeypatch):
-    """Isolate debug_control: temp env file, recorded restarts, stubbed
-    self-quiet timer, restored 'jasper' logger level."""
+    """Isolate debug_control: temp env file, recorded restarts on a speaker where
+    voice may run, stubbed self-quiet timer, restored 'jasper' logger level."""
     path = str(tmp_path / "debug.env")
     monkeypatch.setattr(debug_mode, "DEBUG_FILE", path)
     restarts: list[str] = []
-    monkeypatch.setattr(debug_control, "_restart_unit", lambda u: restarts.append(u))
+    monkeypatch.setattr(service_restart, "read_active_provider", lambda: "openai")
+    monkeypatch.setattr(service_restart, "bonded_follower_active", lambda: False)
+    monkeypatch.setattr(
+        service_restart, "manage_units",
+        lambda *units, **_kwargs: restarts.extend(units) or {"ok": True},
+    )
     monkeypatch.setattr(
         debug_mode, "_make_timer",
         lambda d, fn: SimpleNamespace(start=lambda: None, cancel=lambda: None),
@@ -58,12 +63,24 @@ def _env(path) -> dict[str, str]:
 
 
 def test_set_debug_voice_writes_and_restarts(dc):
-    st, _restart_result = debug_control.set_debug("voice", True, now=NOW)
+    st, _restart = debug_control.set_debug("voice", True, now=NOW)
     env = _env(dc.path)
     assert env["JASPER_DEBUG_VOICE"] == "1"
     assert env[debug_mode.EXPIRES_KEY] == str(int(NOW + TTL))
     assert "voice" in st.active
     assert dc.restarts == ["jasper-voice.service"]
+
+
+@pytest.mark.parametrize(("provider", "parked"), [("", False), ("openai", True)])
+def test_set_debug_does_not_start_a_voice_daemon_that_must_stay_off(
+    dc, monkeypatch, provider, parked,
+):
+    monkeypatch.setattr(service_restart, "read_active_provider", lambda: provider)
+    monkeypatch.setattr(service_restart, "bonded_follower_active", lambda: parked)
+    st, restart = debug_control.set_debug("voice", True, now=NOW)
+    assert "voice" in st.active
+    assert restart is service_restart.RestartOutcome.SKIPPED
+    assert dc.restarts == []
 
 
 def test_set_debug_control_is_inprocess_no_restart(dc):
@@ -115,15 +132,12 @@ def test_snapshot_reports_nothing_active_after_expiry(dc):
     [(False, 502), (True, 202)],
 )
 def test_post_debug_answers_through_the_broker_result_helper(
-    monkeypatch, tmp_path, server_with_coordinator, broker_ok, expected_status,
+    dc, monkeypatch, server_with_coordinator, broker_ok, expected_status,
 ):
     """POST /debug's restart goes through the broker envelope: refused is 502
     with a code and ``intent_saved``, ok is 202 with the snapshot."""
-    monkeypatch.setattr(debug_mode, "DEBUG_FILE", str(tmp_path / "debug.env"))
     monkeypatch.setattr(
-        debug_control.restart_broker,
-        "manage_units",
-        lambda *units, **kwargs: {"ok": broker_ok, "units": list(units)},
+        service_restart, "manage_units", lambda *_units, **_kwargs: {"ok": broker_ok},
     )
 
     base, _fake = server_with_coordinator

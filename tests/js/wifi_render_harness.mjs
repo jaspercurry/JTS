@@ -124,6 +124,7 @@ globalThis.fetch = async (url) => {
     return { ok, status: ok ? 200 : 502, json: async () => fixtureScan };
   }
   if (url === "./connect") {
+    if (connectResponse instanceof Promise) return connectResponse;
     return { ok: connectResponse.ok, status: connectResponse.ok ? 200 : 502, json: async () => connectResponse };
   }
   if (url === "./forget") return forgetResponse;
@@ -388,39 +389,50 @@ for (const c of AVAIL_CASES) {
   }
 }
 
-// ---- connect failure renders errorPanel() ----
+// ---- a join that failed keeps the form and its password, also over a scan that misses its network ----
 const CONNECT_FAILURE_CASES = [
-  { name: "server-rejects-connect", response: { ok: false, message: "nope" } },
+  { name: "refused", settle: (yes) => yes({ ok: false, status: 502, json: async () => ({ message: "nope" }) }),
+    note: "banner--danger", text: "nope" },
+  { name: "answer-lost", settle: (_yes, no) => no(new TypeError("Failed to fetch")), note: "banner--info" },
 ];
 
-for (const c of CONNECT_FAILURE_CASES) {
-  fixtureState = {
-    adapterPresent: true, radioOn: true, hasEthernet: true,
-    lockoutRisk: "low", current: null, saved: [],
-  };
-  await fetchState();
-  fixtureScan = {
-    networks: ["OpenNet", "Other"].map((ssid) => (
-      { ssid, secured: false, channel: 6, signal: 40, inUse: false })),
-    scan: { degraded: false, suspect: false, debug: {} },
-  };
-  await rescan();
-  openConnect("OpenNet");
-  connectResponse = c.response;
-  await submitConnect("OpenNet", false);
-  connectResponse = null;
-  openConnect("Other");
+const scanOf = (...names) => ({
+  networks: names.map((ssid) => ({ ssid, secured: true, channel: 6, signal: 40, inUse: false })),
+  scan: { degraded: false, suspect: false, debug: {} },
+});
+const SCANS_DURING_JOIN = [scanOf("HomeNet", "Other"), scanOf("Other"), { ok: false, message: "nope" }];
 
-  const slot = document.getElementById(`av-panel-${cssIdSafe("OpenNet")}`);
-  const [panel] = slot.children;
-  assert.ok(panel, `${c.name}: a panel is rendered`);
-  assert.equal(hasClass(panel, "panel"), true, `${c.name}: .panel wrapper`);
-  const [errDiv] = findAll(panel, (n) => hasClass(n, "banner--danger"));
-  assert.equal(errDiv.textContent, c.response.message, `${c.name}: the server's reason`);
-  const [dismissBtn] = findAll(panel, (n) => n.tagName === "button" && hasClass(n, "btn--ghost"));
-  assert.ok(dismissBtn, `${c.name}: Dismiss button present`);
-  assert.equal(dismissBtn.getAttribute("data-action"), "dismiss-connect", `${c.name}: Dismiss data-action`);
-  assert.equal(dismissBtn.getAttribute("data-ssid"), "OpenNet", `${c.name}: Dismiss data-ssid`);
+for (const c of CONNECT_FAILURE_CASES.flatMap((f) => SCANS_DURING_JOIN.map((scan) => ({ ...f, scan })))) {
+  fixtureScan = scanOf("HomeNet", "Other");
+  await rescan();
+  const rows = () => elements.availList.children.filter((n) => n.id === `av-${cssIdSafe("HomeNet")}`);
+  const shown = () => rows()[0];
+  const submit = () => findAll(shown(), (n) => n.getAttribute("data-action") === "submit-connect").length;
+  const passwords = () => findAll(shown(), (n) => n.type === "password").map((n) => n.value);
+  openConnect("HomeNet");
+  document.getElementById(`pw-${cssIdSafe("HomeNet")}`).value = "correct horse";
+  let settle;
+  connectResponse = new Promise((...ends) => { settle = ends; });
+  const done = submitConnect("HomeNet", true);
+  fixtureScan = c.scan;
+  await rescan();
+  assert.equal(rows().length, 1, `${c.name}: a scan keeps the row of a running join`);
+  assert.equal(submit(), 0, `${c.name}: a scan gives a running join no second Connect`);
+  c.settle(...settle);
+  await done;
+  connectResponse = null;
+  fixtureScan = scanOf("HomeNet", "Other");
+  await rescan();
+  assert.equal(rows().length, 1, `${c.name}: one row for the network`);
+  const notes = findAll(shown(), (n) => hasClass(n, c.note));
+  assert.equal(notes.length, 1, `${c.name}: one .${c.note}`);
+  if (c.text) assert.equal(notes[0].textContent, c.text, `${c.name}: the server's reason`);
+  assert.deepEqual([submit(), passwords()], [1, ["correct horse"]], `${c.name}: the form stays`);
+  closeConnect("HomeNet");
+  assert.deepEqual([submit(), passwords()], [0, []], `${c.name}: Cancel drops the password`);
+  fixtureScan = scanOf("Other");
+  await rescan();
+  assert.equal(rows().length, 0, `${c.name}: a closed row goes when a scan misses its network`);
 }
 
 // ---- a good join closes its panel and scans again ----
