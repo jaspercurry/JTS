@@ -144,6 +144,7 @@ function makeHarness() {
   assert.match(h.statuses.at(-1), /peer offline/);
   h.controller.syncConfirmed(7);
   assert.equal(h.value, 7);
+  assert.match(h.statuses.at(-1), /peer offline/);
 }
 
 // Poll reconciliation updates the rollback target without moving a dirty
