@@ -376,6 +376,23 @@ for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', t
     assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/apply'] : []);
   });
 
+test('the question before “Save to speaker” says that the crossover stays only while its two drivers stay', async () => {
+  const initial = state('tune'), asked = [];
+  initial.draft.manual_settings.crossover_candidates = [{between_roles: ['woofer', 'tweeter'], frequency_hz: 2750}];
+  initial.draft.targets.push({target_id: 'main:woofer:rear', role: 'woofer', label: 'Rear woofer', front: 'main:woofer', model: 'W6', values: {}});
+  const ui = setup(initial, undefined, undefined, async message => {
+    asked.push(message.includes(initial.draft.labels.frequency_hz));
+    return false;
+  });
+  await flush();
+  const [front, rear] = nodes(ui.root).filter(n => n.tag === 'label' && text(n).startsWith('Manufacturer and model')).map(n => n.children[1]);
+  for (const [model, name] of [[rear, 'W8'], [front, 'W7'], [front, 'W6']]) {
+    enter(model, name);
+    await ui.button('Save to speaker').click();
+  }
+  assert.deepEqual(asked, [true, false, true]);
+});
+
 test('a change on a driver card and a save keep the focus, the place and the open sections, and a note opens its card', async () => {
   const initial = state('tune'), tweeter = side => ({target_id: `${side}:tweeter`, role: 'tweeter', label: side, model: 'T1', values: {}});
   initial.draft.targets = [tweeter('left'), tweeter('right')];
@@ -485,6 +502,31 @@ for (const stage of ['research', 'apply', 'tune']) test(`in the ${stage} stage a
   await ui.button('Load values').click();
   assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', '']);
   assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details', './setup/research', './setup/research']);
+});
+
+test('after a refused import the page neither shows nor posts the crossover that the save before it dropped', async () => {
+  const initial = state('tune'), row = {between_roles: ['woofer', 'tweeter'], frequency_hz: 2200}, pasted = 'Paste research result';
+  initial.draft.manual_settings.crossover_candidates = [row];
+  initial.draft.researched_crossovers = [{...row, frequency_hz: 2500}];
+  initial.draft.resolved.crossover_candidates = [row];
+  initial.base_preview.crossovers[0].proposed_frequency_hz = row.frequency_hz;
+  const ui = setup(initial, async path => {
+    if (path === './setup/research') throw new Error('Wrong model');
+    return {setup: state('tune')};
+  });
+  await flush();
+  typeText(ui, pasted, 'the complete reply');
+  for (const model of ['W7', 'W8']) {
+    type(ui, 'Manufacturer and model', model);
+    ui.button('Load values').focus();
+    await ui.button('Load values').click();
+    const crossover = control(ui, 'Crossover (Hz)');
+    assert.deepEqual([crossover.value, crossover.placeholder, editor(ui, pasted).value, focused],
+      ['', 'Not specified', 'the complete reply', ui.button('Load values')]);
+    assert.doesNotMatch(text(ui.root), /2200/);
+  }
+  assert.deepEqual(JSON.parse(editor(ui, 'Custom driver and crossover settings').value).crossover_candidates, []);
+  assert.deepEqual(ui.requests.flatMap(request => request.body.manual_settings?.crossover_candidates.length ?? []), [1, 0]);
 });
 
 test('a failed layout choice shows the stored choice, and the next one posts it', async () => {

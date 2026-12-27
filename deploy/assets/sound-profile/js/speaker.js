@@ -347,20 +347,29 @@ function researchForm() {
   const input = Object.assign(textEditor(RESEARCH, '', 'Paste research result', 6), { placeholder: 'Paste the JSON result here' });
   return h('div', {}, h('p', {}, 'Copy the prompt into your research assistant, then paste its result below.'),
     promptCopy(() => ({ prompt: view.draft.prompt })), input,
-    button(RESEARCH, () => customSettingsWait() || run(async () => {
-      const saved = await storeEdits();
-      if (needsAttention(saved)) return saved;
-      if (saved) {
-        // Without a new render: a refused import leaves the pasted text where it is.
-        view.draft.prompt = saved.setup.draft.prompt;
-        view.geometry = saved.setup.geometry;
-        const details = driverDetails();
-        unedited = JSON.stringify(details);
-        layoutDriverTypes(details.driver_styles);
-        if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
-      }
-      return storeText(RESEARCH, './setup/research', { text: input.value });
-    }, 'Starting values loaded.'), true));
+    button(RESEARCH, async () => {
+      if (customSettingsWait()) return;
+      const crossovers = manual.crossover_candidates.length;
+      await run(async () => {
+        const saved = await storeEdits();
+        if (needsAttention(saved)) return saved;
+        if (saved) {
+          // Without a new render: a refused import leaves the pasted text where it is.
+          const { prompt, resolved, researched_crossovers, manual_settings } = saved.setup.draft;
+          Object.assign(view.draft, { prompt, resolved, researched_crossovers });
+          view.geometry = saved.setup.geometry;
+          view.base_preview = saved.setup.base_preview;
+          manual.crossover_candidates = structuredClone(manual_settings.crossover_candidates || []);
+          const details = driverDetails();
+          unedited = JSON.stringify(details);
+          layoutDriverTypes(details.driver_styles);
+          if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
+        }
+        return storeText(RESEARCH, './setup/research', { text: input.value });
+      }, 'Starting values loaded.');
+      // The save dropped the stored crossover of a new driver: its field must not show or post the old one.
+      if (manual.crossover_candidates.length < crossovers) render();
+    }, true));
 }
 
 function cardioidLine() {
@@ -418,7 +427,9 @@ function startingCard() {
     !detailsIssues() && issueLines(),
     advancedSettings(),
     ['apply', 'tune'].includes(view.stage) && button('Save to speaker', () =>
-      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.' + (manual.crossover_candidates.length
+      // The save drops the stored crossover of a new driver. A rear woofer has no part in one.
+      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.' + (manual.crossover_candidates.length &&
+        view.draft.targets.every(target => target.front || inputs.target_models[target.target_id] === target.model)
         ? ` The crossover in “${view.draft.labels.frequency_hz}” stays. To use a researched one, first clear that field in “2. Driver details”.` : ''),
       'Base setup is active.'), true));
 }
