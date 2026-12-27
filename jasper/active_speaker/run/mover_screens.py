@@ -22,8 +22,6 @@ from jasper.active_speaker.run.words import CHOOSE_PROGRAM, RUN_ENDED, RUN_UNDER
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
 from jasper.platform.json_fields import as_mapping
 
-CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION = 20
-
 # A speaker with no active crossover still holds its measurement runs on this
 # page: the page names the run, not the crossover.
 NOT_APPLICABLE_LIVE = "Measurement running. Follow the card below for each microphone position."
@@ -123,7 +121,6 @@ def _envelope(
     alternate_actions: list[dict[str, Any]] | None = None,
     status: Mapping[str, Any],
     advertise_capture: bool = True,
-    terminal_status: str | None = None,
 ) -> dict[str, Any]:
     # The speaker round's packet is the one timing verdict; a live candidate is not judged twice (#5632).
     timing_action = dict(as_mapping(as_mapping(status.get("timing")).get("next_action"))) or None
@@ -135,10 +132,7 @@ def _envelope(
     next_action = next_action or timing_action
     actions = [next_action, *(alternate_actions or [])]
     return {
-        "schema_version": CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
-        "flow": "v2",
         "screen": screen,
-        "terminal_status": terminal_status,
         "active": True,
         "steps": _steps(active_step),
         "nudges": nudges or [],
@@ -213,7 +207,7 @@ def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
 def _failure_envelope(code: str, status: Mapping[str, Any], *, of_round: bool = True) -> dict[str, Any]:
     live = _capture_live(status)
     return _envelope(
-        screen="finished", active_step="measure", terminal_status=None if live else CAPTURE_FAILED,
+        screen="finished", active_step="measure",
         verdict=_failure_verdict(code, status),
         nudges=[] if live or not of_round else [{"code": "run_failed", "severity": "info", "text": ROUND_UNFINISHED}],
         next_action=_failure_action(code, live), alternate_actions=_undo_actions(status),
@@ -263,8 +257,6 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
         # A normal speaker has no driver limit to change in speaker setup: its level stop clears here.
         action = _reset_action() if code == REASON_SPL_CEILING_EXCEEDED else _failure_action(code, False)
     return {
-        "schema_version": CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
-        "flow": "v2",
         "screen": "not_applicable",
         "active": False,
         "steps": [],
@@ -323,7 +315,7 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
         verdict, action = (RUN_ENDED, {**_reset_action(), "label": "New measurement"}) \
             if terminal == CAPTURE_COMPLETE else ("Measurement stopped.", _reset_action())
         return _envelope(
-            screen="finished", active_step="done", terminal_status=str(terminal),
+            screen="finished", active_step="done",
             verdict=verdict, next_action=action, alternate_actions=_undo_actions(status),
             status=status, advertise_capture=False,
         )
