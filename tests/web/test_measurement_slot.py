@@ -30,7 +30,7 @@ from jasper.active_speaker.run.capture_analysis import resolve_setup_calibration
 from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY,
 )
-from jasper.active_speaker.run.capture_source import refusal_envelope
+from jasper.active_speaker.run.capture_source import CaptureStopped, refusal_envelope
 from jasper.active_speaker.run import host
 from jasper.active_speaker.tune.apply import status as apply_status
 from jasper.platform import systemd
@@ -219,7 +219,10 @@ def test_a_status_poll_names_the_applied_tune_and_its_round_and_compiles_no_grap
     assert (envelope["applied"]["state"], envelope["next_action"]["id"], compiled) == ("automatic", "reset_timing", [])
 
 def test_a_stop_while_the_run_opens_is_kept(slot):
-    run = prepared_run(opened=lambda: slot.stop())
+    async def walk():
+        raise CaptureStopped("capture stopped") if run.signals.stop.is_set() else AssertionError("the Stop was lost")
+
+    run = prepared_run(walk, opened=lambda: slot.stop())
     assert start(slot, run) == {"ok": True, "capture": {"status": "stopping"}}
     wait_until_sync(lambda: slot.active_run() is None)
     assert slot.snapshot()["status"] == "stopped"

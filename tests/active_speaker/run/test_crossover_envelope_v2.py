@@ -31,7 +31,7 @@ from jasper.active_speaker.refusals import (
 )
 from jasper.active_speaker.capture.program_transaction import StimulusCaptureStopped
 from jasper.audio_measurement.mic.wired_capture import WiredSplCeilingExceeded
-from jasper.active_speaker.run.words import RUN_ENDED, RUN_UNDER_WAY, round_lines
+from jasper.active_speaker.run.words import ROUND_SAVING, RUN_ENDED, RUN_UNDER_WAY, round_lines
 
 V2_STEP_IDS = ("speaker_setup", "microphone_check", "measure", "done")
 #: A run under way, as the capture slot holds it.
@@ -373,6 +373,12 @@ def test_no_two_programs_share_a_headline():
 @pytest.mark.parametrize("program", [None, "", "nearfield/each"])
 def test_a_walk_no_program_owns_gets_the_neutral_headline(program):
     assert _live_headline(program) == RUN_UNDER_WAY
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_a_run_that_saves_its_round_does_not_say_that_it_measures(active):
+    env = build_crossover_envelope_v2({**_status({**LIVE, "run": {"status": "complete"}}), "active": active})
+    assert env["verdict_text"] == ROUND_SAVING
 
 
 @pytest.mark.parametrize("active, recovery, idle", [

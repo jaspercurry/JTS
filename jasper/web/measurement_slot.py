@@ -180,8 +180,6 @@ class RunSlot:
         with held:
             try:
                 await walk()
-                if run.signals.stop.is_set():
-                    raise CaptureStopped("capture stopped")
                 self._end(run, CAPTURE_COMPLETE)
             except (asyncio.CancelledError, CaptureStopped):
                 self._end(run, CAPTURE_STOPPED, error="Measurement stopped safely.")
