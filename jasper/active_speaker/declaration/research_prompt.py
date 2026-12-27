@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping
 
+from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES
 from jasper.active_speaker.declaration.driver_protection import (
     driver_low_limit_plausibility_band_hz, driver_protection_profile,
 )
@@ -178,7 +179,7 @@ def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
             f'    "hard_excitation_band_hz": [{hard_low}, 20000],',
             f'    "measurement_band_hz": [{hp - 1000}, 18000],',
             f'    "level_duration_limits": {{"max_sweep_duration_s":{example_duration:g}}},',
-            '    "driver_class": "compression_horn|soft_dome|metal_dome|beryllium_diamond_dome|ribbon_amt|unknown",',
+            f'    "driver_class": "{"|".join(DRIVER_CLASSES)}",',
             '    "radiating_diameter_mm": 25,',
             '    "notes": "estimated keys, missing facts, source conflicts",',
             '    "sources": ["https://..."]',
