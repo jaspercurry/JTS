@@ -92,6 +92,7 @@ from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_curve import percent_to_db
 from jasper.camilla.volume_owner import install_volume_owner
 from jasper.platform.control_client import ControlError
+from jasper.platform.json_fields import CodedFieldError
 from jasper.volume.volume_persistence import VolumePersistence, configured_path
 from jasper.web import (
     _common,
@@ -3852,7 +3853,12 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert (view['kind'], view['stage'], view['issues'], view['draft'], view['base_preview']) == (
         'normal', 'tune', [], {'operator_inputs': {}, 'manual_settings': {}, 'targets': []}, {})
     assert [program['id'] for program in view['programs']] == list(programs_for_topology(normal))
+    assert [program['id'] for program in view['programs'] if program['next']] == ['room']
     assert not view['applied']['has_previous']
+    monkeypatch.setattr(tune_applied, 'load_applied_baseline_profile_state', lambda: {
+        'recomposition_snapshot': {'room_correction': {'filters': [1]}}})
+    assert not [program for program in setup.load_setup_view()['programs'] if program['next']]
+    monkeypatch.setattr(tune_applied, 'load_applied_baseline_profile_state', lambda: None)
     monkeypatch.setattr(tune_applied, 'load_baseline_profile_state', lambda: {
         'status': 'applied', 'previous': {'tune': 'f' * 64, 'at': '2026-12-01T08:30:00Z'}})
     assert setup.load_setup_view()['applied']['has_previous']
@@ -3883,6 +3889,67 @@ def test_a_pair_shares_a_card_while_its_typed_values_are_equal(tmp_path, monkeyp
         **{f'right:{output}': None if f'right:{output}' in own_cards else f'left:{output}' for output in outputs}}
     assert {target_id: target['front'] for target_id, target in targets.items() if 'front' in target} == {
         'left:woofer:rear': 'left:woofer'}
+
+
+def test_a_shared_card_says_that_the_research_differs_until_a_new_import_makes_it_one_set(tmp_path, monkeypatch):
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
+    save_output_topology(topology)
+    draft = standard_design_draft(topology)
+    next(row for row in draft['driver_research']['drivers'] if row['target_id'] == 'right:tweeter')['recommended_highpass_hz'] = 3000
+    (tmp_path / 'design_draft.json').write_text(json.dumps(draft))
+
+    def tweeters():
+        view = sound_speaker_setup.load_setup_view()['draft']
+        targets = [target for target in view['targets'] if target['role'] == 'tweeter']
+        return [target['target_id'] for target in view['targets'] if 'note' in target], {
+            target['values']['recommended_highpass_hz'] for target in targets}
+
+    assert tweeters() == (['left:tweeter'], {2500, 3000})
+    sound_speaker_setup.save_details({'operator_inputs': draft['operator_inputs'], 'manual_settings': {}})
+    assert tweeters() == (['left:tweeter'], {2500, 3000})
+    draft['driver_research']['drivers'] = [row for row in draft['driver_research']['drivers'] if row['target_id'].startswith('left:')]
+    sound_speaker_setup.import_research({'text': json.dumps(draft['driver_research'])})
+    assert tweeters() == ([], {2500})
+
+
+@pytest.mark.parametrize('typed,key,code', [
+    ({'nominal_impedance_ohm': 0}, 'nominal_impedance_ohm', 'field_not_positive'),
+    ({'pad': {'kind': 'series_resistor'}}, 'series_ohm', 'field_required'),
+    ({'pad': {'kind': 'direct_db', 'attenuation_db': 3}}, 'attenuation_db', 'pad_attenuation_positive'),
+    ({'recommended_highpass_slope_db_per_octave': 24}, 'recommended_highpass_slope_db_per_octave', 'field_required'),
+    ({'installation': {'supply_voltage_v': -1}}, 'supply_voltage_v', 'field_not_positive'),
+    ({'model': ''}, 'model', 'field_required'),
+    ({'driver_spacing_mm': 0}, 'driver_spacing_mm', 'field_not_positive'),
+    ({'target_id': 'gone:tweeter'}, '', 'manual_target_unknown'),
+], ids=lambda value: value if isinstance(value, str) else '')
+def test_a_refused_value_is_named_by_its_card_and_label_and_nothing_is_stored(tmp_path, monkeypatch, typed, key, code):
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
+    save_output_topology(topology)
+    (tmp_path / 'design_draft.json').write_text(json.dumps(standard_design_draft(topology)))
+    view = sound_speaker_setup.load_setup_view()
+    row = {'target_id': 'right:tweeter', 'role': 'tweeter', **typed}
+    models = {target['target_id']: target['model'] for target in view['draft']['targets']}
+    if 'model' in typed:
+        models['right:tweeter'] = typed['model']
+    with pytest.raises(CodedFieldError) as refused:
+        sound_speaker_setup.save_details({
+            'operator_inputs': {'target_models': models}, 'driver_styles': {'left:tweeter': 'dome_tweeter'},
+            'manual_settings': {'drivers': [row], 'driver_spacing_mm': typed.get('driver_spacing_mm')}})
+    label = sound_speaker_setup.FIELD_LABELS.get(key, '')
+    if key not in ('driver_spacing_mm', ''):
+        card = next(target for target in view['draft']['targets'] if target['target_id'] == 'left:tweeter')
+        label = f"{card['label']}: {label}"
+    assert str(refused.value).startswith(label)
+    assert refused.value.code == code
+    assert sound_speaker_setup.load_setup_view() == view
 
 
 def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, monkeypatch):

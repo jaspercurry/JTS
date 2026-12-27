@@ -10,10 +10,14 @@ import { badge } from '/assets/shared/js/ui.js';
 
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
-let view, layout, inputs, manual, driverStyles, geometry, customText, customEditor, unedited, busy = false;
+let view, layout, inputs, manual, driverStyles, geometry, layoutEditor, customEditor, customFrom, unedited, busy = false;
 const openSections = new Map();
+const LAYOUT = 'Save custom layout', RESEARCH = 'Load values', SETTINGS = 'Save custom settings';
+// The text that a person typed into an editor, by the button that stores it. It stays until that button did.
+const typed = new Map();
 
 function adopt(next) {
+  const placement = view ? openEdits(placementKeys()) : {};
   openSections.clear();
   if (globalThis.location?.hash === '#driver-safety-issues') openSections.set('2. Driver details', true);
   view = next;
@@ -23,8 +27,8 @@ function adopt(next) {
   driverStyles = Object.fromEntries(view.draft.targets.filter(t => t.role === 'tweeter').map(t => [t.target_id, t.driver_style || '']));
   manual = structuredClone(view.draft.manual_settings);
   manual.drivers ||= [];
-  customText = null;
-  geometry = shownGeometry();
+  typed.delete(SETTINGS);
+  geometry = { ...shownGeometry(), ...placement };
   render();
   unedited = JSON.stringify(driverDetails());
 }
@@ -111,14 +115,47 @@ function driverEdits(target) {
 }
 
 async function changeLayout(key, value) {
-  layout.choices[key] = value;
-  const response = await run(() => postJSON('./setup/layout', layout.choices));
-  if (response) { layout = response.layout; render(); }
+  const response = await run(() => postJSON('./setup/layout', { ...layout.choices, [key]: value }));
+  if (response) layout = response.layout;
+  render();
 }
+
+function textEditor(name, value, label, rows = 12) {
+  return h('textarea', { rows, value: typed.get(name) ?? value, 'aria-label': label,
+    oninput: event => { typed.set(name, event.target.value); } });
+}
+
+async function storeText(name, path, body) {
+  const response = await postJSON(path, body);
+  typed.delete(name);
+  return response;
+}
+
+// These would replace the values that the custom settings were typed from.
+function customSettingsWait() {
+  if (typed.has(SETTINGS)) message('The custom settings have changes. Press “Save custom settings” first.', true);
+  return typed.has(SETTINGS);
+}
+
+const detailsChanged = () => JSON.stringify(driverDetails()) !== unedited || edited(view.geometry.cabinet_fields).length > 0;
+
+// An import and an apply use the stored details, so what a person typed is stored first. A page without an edit
+// posts nothing: a tune can store a measured crossover while the page is open.
+const storeEdits = async () => detailsChanged() ? postDetails() : null;
+const needsAttention = response => response?.result?.save?.status === 'needs_attention';
+
+async function saveLayout(label, operation) {
+  if (customSettingsWait()) return;
+  if (detailsChanged() && !await jtsConfirm('The driver details have changes that are not saved. This save removes them.',
+    { title: `${label}?`, confirmLabel: label, danger: true })) return;
+  return run(operation, 'Layout saved.');
+}
+
+const layoutText = () => JSON.stringify(layout.topology, null, 2);
 
 function layoutCard() {
   const choices = layout.choices;
-  const editor = h('textarea', { rows: 12, value: JSON.stringify(layout.topology, null, 2), 'aria-label': 'Custom output layout' });
+  layoutEditor = textEditor(LAYOUT, layoutText(), 'Custom output layout');
   return section('1. Speaker layout', view.stage === 'layout',
     view.stage === 'layout' && issueLines(),
     field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
@@ -137,15 +174,15 @@ function layoutCard() {
       group.channels.map(channel => h('div.speaker-driver', {},
         field(channel.output_variant === 'rear' ? 'Rear woofer output' : `${channel.role.replaceAll('_', ' ')} output`,
           channel.physical_output_index, value => { channel.physical_output_index = Number(value); }, { options: layout.outputs }))))),
-    h('details', {}, h('summary', {}, 'Custom output layout'), editor,
-      button('Save custom layout', () => run(() => postJSON('./setup/save-layout', { output_topology: JSON.parse(editor.value) }), 'Layout saved.'))),
-    button('Save layout', () => run(async () => {
+    h('details', { open: typed.has(LAYOUT) }, h('summary', {}, 'Custom output layout'), layoutEditor,
+      button(LAYOUT, () => saveLayout(LAYOUT, () => storeText(LAYOUT, './setup/save-layout', { output_topology: JSON.parse(layoutEditor.value) })))),
+    button('Save layout', () => saveLayout('Save layout', async () => {
       if (!layout.topology.speaker_groups.length) {
         const response = await postJSON('./setup/layout', layout.choices);
         layout = response.layout;
       }
       return postJSON('./setup/save-layout', { output_topology: layout.topology });
-    }, 'Layout saved.'), true));
+    }), true));
 }
 
 // crossover_preview warns when a proposed crossover sits above this ceiling (#4990).
@@ -158,9 +195,9 @@ function usableRange(target, driver) {
 
 function driverCard(target) {
   const driver = driverEdits(target);
-  const pad = driver.pad || { kind: 'none' };
-  return h('fieldset', {}, h('legend', {}, target.label),
-    field('Manufacturer and model', inputs.target_models[target.target_id], value => { inputs.target_models[target.target_id] = value; },
+  const pad = driver.pad || { kind: 'none' }, { labels } = view.draft;
+  return h('fieldset', {}, h('legend', {}, target.label), target.note && h('p.form-hint', {}, target.note),
+    field(labels.model, inputs.target_models[target.target_id], value => { inputs.target_models[target.target_id] = value; },
       { placeholder: target.front ? SAME_AS_FRONT : '' }),
     target.role === 'tweeter' && field('High-frequency driver type', driverStyles[target.target_id],
       value => { driverStyles[target.target_id] = value; render(); }, { options: [
@@ -171,14 +208,15 @@ function driverCard(target) {
     driverStyles[target.target_id] === 'compression_driver' && field('Horn or waveguide (if known)', driver.installation?.horn_model,
       value => edit(driver, 'installation.horn_model', value)),
     field('Resistor or L-pad', pad.kind, value => { driver.pad = { kind: value }; render(); }, { options: view.draft.pads }),
-    pad.kind !== 'none' && field('Nominal impedance (ohms)', driver.nominal_impedance_ohm,
+    pad.kind !== 'none' && field(labels.nominal_impedance_ohm, driver.nominal_impedance_ohm,
       value => edit(driver, 'nominal_impedance_ohm', value), { type: 'number' }),
-    ['series_resistor', 'l_pad'].includes(pad.kind) && field('Series resistor (ohms)', pad.series_ohm,
+    ['series_resistor', 'l_pad'].includes(pad.kind) && field(labels.series_ohm, pad.series_ohm,
       value => edit(driver, 'pad.series_ohm', value), { type: 'number' }),
-    pad.kind === 'l_pad' && field('Shunt resistor (ohms)', pad.shunt_ohm,
+    pad.kind === 'l_pad' && field(labels.shunt_ohm, pad.shunt_ohm,
       value => edit(driver, 'pad.shunt_ohm', value), { type: 'number' }),
-    pad.kind === 'direct_db' && field('Attenuation (dB)', pad.attenuation_db,
-      value => edit(driver, 'pad.attenuation_db', value), { type: 'number' }),
+    pad.kind === 'direct_db' && field(labels.attenuation_db, pad.attenuation_db,
+      // A pad only makes a driver quieter: 6 and -6 are one fact.
+      value => edit(driver, 'pad.attenuation_db', value === '' ? value : -Math.abs(value)), { type: 'number' }),
     h('details', {}, h('summary', {}, 'More driver details'), usableRange(target, driver),
       Object.entries(view.draft.installation_fields).filter(([key, spec]) => key !== 'horn_model' &&
         (!spec.enclosure || spec.enclosure === driver.cabinet?.enclosure_kind)).map(([key, spec]) =>
@@ -196,6 +234,9 @@ const inMillimetres = (key, value) => typeof value === 'number' && view.geometry
 const shown = (key, value) => inMillimetres(key, value) ? Math.round(value * 1e4) / 10 : value;
 const shownGeometry = () => Object.fromEntries(Object.entries(view.geometry.values).map(([key, value]) => [key, shown(key, value)]));
 const edited = keys => keys.filter(key => geometry[key] !== shown(key, view.geometry.values[key]));
+const openEdits = keys => Object.fromEntries(edited(keys).map(key => [key, geometry[key]]));
+// The cabinet is stored with the driver details.
+const placementKeys = () => Object.keys(view.geometry.fields).filter(key => !view.geometry.cabinet_fields.includes(key));
 
 function geometryFields(keys) {
   return keys.map(key => field(view.geometry.fields[key], geometry[key], value => edit(geometry, key, value), { type: 'number' }));
@@ -223,16 +264,17 @@ async function postDetails(manual_settings = driverDetails().manual_settings) {
 
 function detailsCard() {
   const cabinet = view.geometry.cabinet_fields;
-  const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
+  const card = section('2. Driver details',
+    view.stage === 'details' || (detailsIssues() && view.issues.length > 0) || view.draft.targets.some(target => target.note),
     detailsIssues() && issueLines(),
     view.draft.targets.filter(target => !target.same_as).map(driverCard),
-    field('Distance between woofer and tweeter centres (mm)', manual.driver_spacing_mm,
+    field(view.draft.labels.driver_spacing_mm, manual.driver_spacing_mm,
       value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
     cabinet.length > 0 && cabinetCard(),
-    field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
-    button('Save details', () => run(postDetails, 'Details saved.'), true));
+    field(view.draft.labels.notes, inputs.notes, value => { inputs.notes = value; }),
+    button('Save details', () => customSettingsWait() || run(postDetails, 'Details saved.'), true));
   card.id = 'driver-safety-issues';
-  card.addEventListener('input', () => { if (customText === null) customEditor.value = manualText(); });
+  card.addEventListener('input', () => { if (!typed.has(SETTINGS)) customEditor.value = customFrom = manualText(); });
   return card;
 }
 
@@ -264,10 +306,26 @@ function promptCopy(getPrompt) {
 }
 
 function researchForm() {
-  const input = h('textarea', { rows: 6, 'aria-label': 'Paste research result', placeholder: 'Paste the JSON result here' });
+  const input = Object.assign(textEditor(RESEARCH, '', 'Paste research result', 6), { placeholder: 'Paste the JSON result here' });
   return h('div', {}, h('p', {}, 'Copy the prompt into your research assistant, then paste its result below.'),
     promptCopy(() => ({ prompt: view.draft.prompt })), input,
-    button('Load values', () => run(() => postJSON('./setup/research', { text: input.value }), 'Starting values loaded.'), true));
+    button(RESEARCH, () => customSettingsWait() || run(async () => {
+      const saved = await storeEdits();
+      if (needsAttention(saved)) return saved;
+      if (saved) {
+        // Without a new render: a refused import leaves the pasted text where it is.
+        view.draft.prompt = saved.setup.draft.prompt;
+        view.geometry = saved.setup.geometry;
+        const details = driverDetails();
+        unedited = JSON.stringify(details);
+        // “Save layout” posts the driver types too.
+        for (const { id, channels } of layout.topology.speaker_groups) for (const channel of channels) {
+          if (channel.role === 'tweeter') channel.driver_style = details.driver_styles[`${id}:tweeter`] || null;
+        }
+        if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
+      }
+      return storeText(RESEARCH, './setup/research', { text: input.value });
+    }, 'Starting values loaded.'), true));
 }
 
 function cardioidLine() {
@@ -302,18 +360,22 @@ function baseSummary() {
 const manualText = () => JSON.stringify(driverDetails().manual_settings, null, 2);
 
 function advancedSettings() {
-  customEditor = h('textarea', { rows: 12, value: customText ?? manualText(),
-    oninput: event => { customText = event.target.value; }, 'aria-label': 'Custom driver and crossover settings' });
-  return h('details', {}, h('summary', {}, 'Details and custom settings'),
+  customEditor = textEditor(SETTINGS, manualText(), 'Custom driver and crossover settings');
+  if (!typed.has(SETTINGS)) customFrom = manualText();
+  return h('details', { open: typed.has(SETTINGS) }, h('summary', {}, 'Details and custom settings'),
     h('p.form-hint', {}, 'Blank driver fields use research. Custom values take priority. Remove a custom value to use research again.'),
     h('details', {}, h('summary', {}, 'All resolved values'), h('pre', {}, JSON.stringify(view.draft.resolved, null, 2))),
-    customEditor, button('Save custom settings', () => run(() => postDetails(JSON.parse(customEditor.value)), 'Custom settings saved.')));
+    customEditor, button(SETTINGS, async () => {
+      if (typed.has(SETTINGS) && manualText() !== customFrom && !await jtsConfirm('The driver cards changed after you started to type here. This save removes those changes.',
+        { title: `${SETTINGS}?`, confirmLabel: SETTINGS, danger: true })) return;
+      return run(() => postDetails(JSON.parse(customEditor.value)), 'Custom settings saved.');
+    }));
 }
 
 function startingCard() {
-  return section('3. Starting configuration', ['research', 'apply'].includes(view.stage),
+  return section('3. Starting configuration', ['research', 'apply'].includes(view.stage) || typed.has(RESEARCH),
     !view.draft.prompt ? h('p', {}, 'Save the driver model names to prepare the research prompt.') :
-      view.stage === 'research' ? researchForm() : h('details', {}, h('summary', {}, 'Research driver values'), researchForm()),
+      view.stage === 'research' ? researchForm() : h('details', { open: typed.has(RESEARCH) }, h('summary', {}, 'Research driver values'), researchForm()),
     ['apply', 'tune'].includes(view.stage) && baseSummary(),
     !detailsIssues() && issueLines(),
     advancedSettings(),
@@ -322,18 +384,14 @@ function startingCard() {
 }
 
 async function applySetup(label, after, done) {
-  if (customText !== null) return message('The custom settings have changes. Press “Save custom settings” first.', true);
+  if (customSettingsWait()) return;
   // setup/apply rebuilds the declared base without its measured layers (#5925).
   if (view.stage === 'tune' && !await jtsConfirm(`This removes all corrections that came from your measurements.${after}`,
     { title: `${label}?`, confirmLabel: label, danger: true })) return;
   return run(async () => {
-    // The server applies the stored details, so what a person typed is stored first. A page without an edit
-    // posts nothing: a tune can store a measured crossover while the page is open.
-    if (JSON.stringify(driverDetails()) !== unedited || edited(view.geometry.cabinet_fields).length) {
-      const saved = await postDetails();
-      adopt(saved.setup);
-      if (saved.result?.save?.status === 'needs_attention') return saved;
-    }
+    const saved = await storeEdits();
+    if (saved) adopt(saved.setup);
+    if (needsAttention(saved)) return saved;
     const response = await postJSON('./setup/apply', {});
     if (response.result?.status !== 'applied') {
       if (response.setup) adopt(response.setup);
@@ -347,7 +405,7 @@ async function applySetup(label, after, done) {
 
 function placementForm() {
   const { fields, cabinet_fields: cabinet, placement_fields: placement, values, issue } = view.geometry;
-  const keys = Object.keys(fields).filter(key => !cabinet.includes(key));
+  const keys = placementKeys();
   const missing = placement.filter(key => !(key in values)).map(key => fields[key]);
   return h('details', { open: Boolean(issue) || missing.length > 0 }, h('summary', {}, 'Speaker and microphone placement'),
     h('fieldset', {}, issue && h('p.form-hint', {}, issue.message),
@@ -357,9 +415,9 @@ function placementForm() {
       button('Save placement', () => run(async () => {
         const { setup } = await postJSON('./setup/geometry', geometryEdits(keys));
         // Only the placement is stored: the open edits of the other cards stay.
-        const open = edited(cabinet).map(key => [key, geometry[key]]);
+        const open = openEdits(cabinet);
         view.geometry = setup.geometry;
-        geometry = { ...shownGeometry(), ...Object.fromEntries(open) };
+        geometry = { ...shownGeometry(), ...open };
         render();
         return {};
       }, 'Placement saved.'))));

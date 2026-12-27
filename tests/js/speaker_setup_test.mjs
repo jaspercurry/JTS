@@ -32,13 +32,19 @@ const start = buildFunction([
 ], { stripImports: true, stripExports: true,
   params: ['document', 'getJSON', 'postJSON', 'copyText', 'jtsConfirm'] });
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const control = (ui, label, tag = 'input') => nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n).startsWith(label))).find(n => n.tag === tag);
+const editor = (ui, label) => nodes(ui.root).find(n => n['aria-label'] === label);
+const enter = (node, value) => { node.value = value; node.on.input({target: node}); };
+const type = (ui, label, value) => enter(control(ui, label), value);
+const typeText = (ui, label, value) => enter(editor(ui, label), value);
 const state = stage => ({
   stage, issues: [],
   layout: {choices: {layout: 'mono', crossover: 'active', channels: 2, cardioid: false},
     topology: {speaker_groups: []}, outputs: [], driver_styles: []},
   draft: {operator_inputs: {}, manual_settings: {}, targets: [{target_id: 'main:woofer', role: 'woofer', label: 'Woofer', model: 'W6', values: {}}],
     prompt: 'Research the W6', enclosures: [], pads: [{value: 'none', label: 'No resistor or L-pad'}],
-    installation_fields: {}, driver_fields: {}, resolved: {}},
+    installation_fields: {}, driver_fields: {}, resolved: {},
+    labels: {model: 'Manufacturer and model', driver_spacing_mm: 'Distance between', notes: 'Build notes', attenuation_db: 'Attenuation (dB)'}},
   base_preview: {crossovers: [{between_roles: ['woofer', 'tweeter'], proposed_frequency_hz: 2500, issues: []}], trims: [{role: 'tweeter', gain_db: -23, source: 'Estimated'}]},
   applied: {config_path: '/var/lib/camilladsp/private-config.yml', candidate_fingerprint: 'opaque-identity'},
   programs: [{id: 'speaker', title: 'Driver linearization', description: 'Fit the drivers.'}, {id: 'room', title: 'Room', description: 'Fit the room.'}],
@@ -105,6 +111,14 @@ test('a crossover shows its own issues but not its confidence, once for a pair',
   assert.equal(lines.includes('The confidence is unknown.'), false);
 });
 
+test('a note on a driver card is visible without a tap', async () => {
+  const initial = state('apply');
+  initial.draft.targets[0].note = 'The two speakers differ.';
+  const ui = setup(initial);
+  await flush();
+  assert.match(visible(ui.root), /The two speakers differ\./);
+});
+
 for (const [source, values, drivers, shown] of [
   ['research', {usable_frequency_range_hz: [40, 3000]}, [], '40 Hz – 3.0 kHz (research)'],
   ['custom', {usable_frequency_range_hz: [45.4, 2800]},
@@ -152,6 +166,18 @@ for (const save of ['Save details', 'Save custom settings']) test(`one card stor
   assert.deepEqual(driver_styles, each(tweeters, 'dome_tweeter'));
   assert.deepEqual(Object.fromEntries(drivers.map(({target_id, ...row}) => [target_id, row])),
     {...each(woofers, {role: 'woofer', cabinet: {enclosure_kind: 'sealed'}}), ...each(tweeters, {role: 'tweeter'})});
+});
+
+test('a pad typed as 6 dB or as -6 dB is stored as an attenuation, and a blank clears it', async () => {
+  const initial = state('details');
+  initial.draft.manual_settings = {drivers: [{target_id: 'main:woofer', role: 'woofer', pad: {kind: 'direct_db'}}]};
+  const ui = setup(initial, async () => ({setup: initial}));
+  await flush();
+  for (const [typed, stored] of [['6', -6], ['-6', -6], ['', undefined]]) {
+    type(ui, 'Attenuation (dB)', typed);
+    await ui.button('Save details').click();
+    assert.equal(ui.requests.at(-1).body.manual_settings.drivers[0].pad.attenuation_db, stored);
+  }
 });
 
 const off = {on: false, source: null, stale: false}, on = {on: true, source: 'geometry', stale: false};
@@ -304,44 +330,120 @@ test('a value that a person typed stays through a placement save and is stored b
   const stored = state('tune');
   const ui = setup(state('tune'), async () => ({result: {status: 'applied'}, setup: stored}));
   await flush();
-  const input = label => nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n) === label)).find(n => n.tag === 'input');
-  const editor = () => nodes(ui.root).find(n => n['aria-label'] === 'Custom driver and crossover settings');
-  input('Manufacturer and model').on.input({target: {value: 'W7'}});
-  input('Speaker height (m)').on.input({target: {value: '1.2'}});
-  Object.assign(editor(), {value: '{"crossover_candidates": []}'}).on.input({target: editor()});
+  const custom = 'Custom driver and crossover settings';
+  type(ui, 'Manufacturer and model', 'W7');
+  type(ui, 'Speaker height (m)', '1.2');
+  typeText(ui, custom, '{"crossover_candidates": []}');
   nodes(ui.root).find(n => n.id === 'driver-safety-issues').on.input({target: {}});
-  assert.equal(editor().value, '{"crossover_candidates": []}');
+  assert.equal(editor(ui, custom).value, '{"crossover_candidates": []}');
   stored.geometry.values = {speaker_height_m: 1.2};
   await ui.button('Save placement').click();
-  assert.deepEqual([input('Speaker height (m)').value, input('Manufacturer and model').value, editor().value],
+  assert.deepEqual([control(ui, 'Speaker height (m)').value, control(ui, 'Manufacturer and model').value, editor(ui, custom).value],
     [1.2, 'W7', '{"crossover_candidates": []}']);
   await ui.button('Save to speaker').click();
   assert.deepEqual(ui.requests.splice(0).map(request => request.path), ['./setup/geometry']);
   await ui.button('Save custom settings').click();
-  input('Manufacturer and model').on.input({target: {value: 'W8'}});
+  type(ui, 'Manufacturer and model', 'W8');
   await ui.button('Save to speaker').click();
   assert.deepEqual(ui.requests.map(request => [request.path, request.body.operator_inputs?.target_models]),
     [['./setup/details', {'main:woofer': 'W7'}], ['./setup/details', {'main:woofer': 'W8'}], ['./setup/apply', undefined]]);
 });
 
-test('a details save that leaves the audio off is not applied', async () => {
+for (const label of ['Save to speaker', 'Load values']) test(`a details save that leaves the audio off stops “${label}”`, async () => {
   const save = {status: 'needs_attention', message: 'Audio remains off.'};
   const ui = setup(state('apply'), async () => ({result: {save}, setup: state('apply')}));
   await flush();
-  nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n) === 'Manufacturer and model')).find(n => n.tag === 'input').on.input({target: {value: 'W7'}});
-  await ui.button('Save to speaker').click();
+  type(ui, 'Manufacturer and model', 'W7');
+  await ui.button(label).click();
   assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details']);
   assert.equal(ui.status.textContent, save.message);
 });
 
-test('failed import keeps pasted text; failed apply never reports an active setup', async () => {
-  const ui = setup(undefined, async () => { throw new Error('Wrong driver target'); });
+for (const stage of ['research', 'apply', 'tune']) test(`in the ${stage} stage an import stores the typed details first, and a refused one keeps them and the pasted text`, async () => {
+  const stored = state(stage);
+  stored.draft.targets.push({target_id: 'main:tweeter', role: 'tweeter', label: 'Tweeter', model: 'T1', values: {}});
+  stored.layout.driver_styles = [{value: 'dome_tweeter', label: 'Dome tweeter'}];
+  stored.layout.topology.speaker_groups = [{id: 'main', label: 'Speaker', channels: [
+    {role: 'woofer', physical_output_index: 0}, {role: 'tweeter', driver_style: null, physical_output_index: 1}]}];
+  let refuse = true;
+  const ui = setup(structuredClone(stored), async (path, body) => {
+    if (path === './setup/research' && refuse) throw new Error('Wrong driver target');
+    if (path === './setup/details') {
+      stored.draft.operator_inputs = body.operator_inputs;
+      stored.draft.prompt = `Research with ${body.operator_inputs.notes}`;
+      stored.layout.topology.speaker_groups[0].channels[1].driver_style = body.driver_styles['main:tweeter'];
+    }
+    return {setup: structuredClone(stored)};
+  });
   await flush();
-  const input = nodes(ui.root).find(n => n['aria-label'] === 'Paste research result');
-  input.value = 'the complete rejected reply';
+  const pasted = 'Paste research result';
+  type(ui, 'Build notes', 'a sealed box');
+  control(ui, 'High-frequency driver type', 'select').on.change({target: {value: 'dome_tweeter'}});
+  typeText(ui, pasted, 'the complete reply');
+  const form = editor(ui, pasted);
   await ui.button('Load values').click();
-  assert.equal(input.value, 'the complete rejected reply');
   assert.equal(ui.status.textContent, 'Wrong driver target');
+  assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', 'the complete reply']);
+  assert.equal(editor(ui, pasted), form, 'a refused import does not draw the page again');
+  const customLayout = JSON.parse(editor(ui, 'Custom output layout').value);
+  await ui.button('Copy prompt').click();
+  assert.deepEqual(ui.copies, ['Research with a sealed box']);
+  await ui.button('Save layout').click();
+  for (const saved of [ui.requests.pop().body.output_topology, customLayout]) {
+    assert.equal(saved.speaker_groups[0].channels[1].driver_style, 'dome_tweeter');
+  }
+  refuse = false;
+  await ui.button('Load values').click();
+  assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', '']);
+  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details', './setup/research', './setup/research']);
+});
+
+test('a failed layout choice shows the stored choice, and the next one posts it', async () => {
+  let fail = true;
+  const ui = setup(undefined, async (path, choices) => {
+    if (fail) throw new Error('No answer');
+    return {layout: {...state('layout').layout, choices}};
+  });
+  await flush();
+  const choose = (label, value) => control(ui, label, 'select').on.change({target: {value}});
+  await choose('Amplifier channels', 3);
+  assert.equal(nodes(control(ui, 'Amplifier channels', 'select')).find(n => n.selected).value, 2);
+  fail = false;
+  await choose('Speakers', 'stereo');
+  assert.deepEqual(ui.requests.at(-1).body, {layout: 'stereo', crossover: 'active', channels: 2, cardioid: false});
+});
+
+test('a save of one card keeps or asks about the text that a person typed in another', async () => {
+  const asked = [], custom = 'Custom driver and crossover settings', topology = 'Custom output layout';
+  let answer = false;
+  const ui = setup(state('tune'), async () => ({setup: state('tune')}), undefined, async (_message, {title}) => { asked.push(title); return answer; });
+  await flush();
+  const paths = () => ui.requests.splice(0).map(request => request.path);
+  type(ui, 'Speaker height (m)', 1.2);
+  typeText(ui, topology, '{"speaker_groups": []}');
+  type(ui, 'Manufacturer and model', 'W7');
+  await ui.button('Save details').click();
+  assert.deepEqual([control(ui, 'Speaker height (m)').value, editor(ui, topology).value], [1.2, '{"speaker_groups": []}']);
+  assert.deepEqual(paths(), ['./setup/details']);
+
+  type(ui, 'Manufacturer and model', 'W8');
+  await ui.button('Save custom layout').click();
+  assert.deepEqual([paths(), asked.splice(0)], [[], ['Save custom layout?']]);
+
+  typeText(ui, custom, '{}');
+  for (const label of ['Save details', 'Load values', 'Save custom layout', 'Save to speaker']) await ui.button(label).click();
+  assert.deepEqual([paths(), asked, editor(ui, custom).value], [[], [], '{}']);
+  type(ui, 'Distance between', 90);
+  await ui.button('Save custom settings').click();
+  assert.deepEqual([paths(), asked.splice(0)], [[], ['Save custom settings?']]);
+  answer = true;
+  await ui.button('Save custom settings').click();
+  await ui.button('Save custom layout').click();
+  assert.deepEqual([paths(), asked], [['./setup/details', './setup/save-layout'], ['Save custom settings?']]);
+  assert.notEqual(editor(ui, topology).value, '{"speaker_groups": []}');
+});
+
+test('failed apply never reports an active setup', async () => {
   const failed = setup(state('apply'), async () => ({result: {status: 'blocked'}, setup: state('apply')}));
   await flush();
   await failed.button('Save to speaker').click();

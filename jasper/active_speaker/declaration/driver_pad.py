@@ -39,6 +39,10 @@ class DriverPadError(CodedFieldError):
 _fields = DriverFields(DriverPadError)
 
 
+def _required(field: str) -> DriverPadError:
+    return DriverPadError(f"{field} is required", code="field_required", field=field)
+
+
 def normalise_pad(
     raw: Any,
     *,
@@ -61,7 +65,7 @@ def normalise_pad(
         raise DriverPadError(f"{field_name} has unknown fields: {', '.join(unknown)}", code="unknown_pad_fields")
     kind = raw.get("kind")
     if kind is None:
-        raise DriverPadError(f"{field_name}.kind is required", code="field_required")
+        raise _required(f"{field_name}.kind")
     if kind not in PAD_KINDS:
         raise DriverPadError(f"{field_name}.kind must be one of {PAD_KINDS}", code="field_unsupported")
     if kind == "none":
@@ -79,25 +83,24 @@ def normalise_pad(
             raw.get("attenuation_db"), f"{field_name}.attenuation_db"
         )
         if direct_db is None:
-            raise DriverPadError(
-                f"{field_name}.attenuation_db is required for kind=direct_db", code="field_required"
-            )
+            raise _required(f"{field_name}.attenuation_db")
         if direct_db > 0:
-            raise DriverPadError(f"{field_name}.attenuation_db must be <= 0", code="pad_attenuation_positive")
+            raise DriverPadError(
+                f"{field_name}.attenuation_db must be 0 or less", code="pad_attenuation_positive",
+                field=f"{field_name}.attenuation_db",
+            )
         # Accepted so a saved record's own echo round-trips, but never stored.
         return {"kind": kind, "attenuation_db": direct_db}
 
     # attenuation_db and effective_impedance_ohm are OUTPUTS here, so a value present on input is never read.
     if series is None:
-        raise DriverPadError(f"{field_name}.series_ohm is required for kind={kind}", code="field_required")
+        raise _required(f"{field_name}.series_ohm")
     if kind == "series_resistor" and shunt is not None:
         raise DriverPadError(f"{field_name}.shunt_ohm is only valid for kind=l_pad", code="pad_field_not_applicable")
     if kind == "l_pad" and shunt is None:
-        raise DriverPadError(f"{field_name}.shunt_ohm is required for kind=l_pad", code="field_required")
+        raise _required(f"{field_name}.shunt_ohm")
     if nominal_impedance_ohm is None:
-        raise DriverPadError(
-            f"{field_name.rsplit('.', 1)[0]}.nominal_impedance_ohm is required", code="field_required"
-        )
+        raise _required(f"{field_name.rsplit('.', 1)[0]}.nominal_impedance_ohm")
 
     impedance = float(nominal_impedance_ohm)
     r_par = impedance * shunt / (impedance + shunt) if shunt is not None else impedance

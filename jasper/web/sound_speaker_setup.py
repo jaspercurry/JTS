@@ -22,7 +22,7 @@ from jasper.active_speaker.declaration.driver_safety import (
 from jasper.active_speaker.declaration.research_prompt import build_driver_research_prompt
 from jasper.active_speaker.declaration.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.declaration.level_trim import declared_driver_gains
-from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER, program_entries, programs_for_topology
+from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, program_entries, programs_for_topology
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.speaker_layout import physical_target_id
@@ -56,6 +56,14 @@ DRIVER_FIELDS = {
     "recommended_highpass_slope_db_per_octave": "Minimum slope (dB/octave)",
     "recommended_lowpass_hz": "Maximum crossover (Hz)",
     "gain_offset_db": "Custom level trim (dB)",
+}
+#: What the page calls each typed value; a refused one is named with the same words.
+FIELD_LABELS = {
+    **DRIVER_FIELDS, **{key: spec["label"] for key, spec in INSTALLATION_FIELDS.items()},
+    "model": "Manufacturer and model",
+    "series_ohm": "Series resistor (ohms)", "shunt_ohm": "Shunt resistor (ohms)", "attenuation_db": "Attenuation (dB)",
+    "driver_spacing_mm": "Distance between woofer and tweeter centres (mm)",
+    "notes": "Build notes (optional)",
 }
 DRIVER_STYLES = (
     ("dome_tweeter", "Dome tweeter"), ("compression_driver", "Compression driver"),
@@ -146,13 +154,17 @@ def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any
 
 def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, Any]) -> None:
     """One card holds both sides of a pair while nothing that a person typed differs (ADR-0477): the right side names
-    the card of the left one. A rear woofer names the card that fills what is left empty in its own."""
+    the card of the left one, which says if the research gave the two sides different values. A rear woofer names
+    the card that fills what is left empty in its own."""
     by_id, rows = {target["target_id"]: target for target in targets}, drivers_by_target(manual)
 
     def typed(target: Mapping[str, Any]) -> tuple[Any, ...]:
         row = rows.get(target["target_id"], {})
         return (target["model"], target["driver_style"],
                 {key: value for key, value in row.items() if key not in ("target_id", "role", "source")})
+
+    def values(target: Mapping[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in target["values"].items() if key not in ("target_id", "notes", "sources")}
 
     left = next((group.id for group in topology.speaker_groups if group.kind == "left"), "")
     for group in topology.speaker_groups:
@@ -163,6 +175,9 @@ def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, A
             if group.kind == "right" and target and card and typed(target) == typed(card):
                 target["same_as"] = card["target_id"]
                 card["label"] = target["label"].replace(group.label, "Both speakers", 1)
+                if values(target) != values(card):
+                    card["note"] = ("The research has different values for the two speakers. This card shows those of the "
+                                    "left one. To use one set for both, copy the research prompt again and load its result.")
             elif channel.output_variant == "rear" and target and front:
                 target["front"] = front.get("same_as") or front["target_id"]
 
@@ -186,7 +201,7 @@ def _run_refusals(topology) -> list[dict[str, Any]]:
             for entry in (issue("blocker", refusal.code, str(refusal)), *refusal.issues)]
 
 
-def _programs(topology, layers, next_program: str | None = None) -> list[dict[str, Any]]:
+def _programs(topology, layers, next_program: str | None) -> list[dict[str, Any]]:
     return [{**entry, "applied": layers[entry["id"]], "next": entry["id"] == next_program} for entry in program_entries(topology)]
 
 
@@ -199,8 +214,8 @@ def _normal_setup_view(topology, layers) -> SpeakerSetupView:
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
         "base_preview": {},
         "applied": {"layers": layers, "has_previous": applied_previous(load_baseline_profile_state()) is not None},
-        "programs": _programs(topology, layers), "geometry": _geometry_view(topology), "cardioid": None,
-        "issues": [],
+        "programs": _programs(topology, layers, None if layers[PURPOSE_ROOM] else PURPOSE_ROOM),
+        "geometry": _geometry_view(topology), "cardioid": None, "issues": [],
     }
 
 
@@ -269,7 +284,7 @@ def load_setup_view() -> SpeakerSetupView:
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
                   "manual_settings": manual,
                   "targets": targets, "resolved": resolved, "prompt": prompt,
-                  "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
+                  "labels": FIELD_LABELS, "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
                   "enclosures": [{"value": kind, "label": _label(kind)} for kind in sorted(SUPPORTED_ENCLOSURE_KINDS)],
                   "pads": [{"value": kind, "label": "No resistor or L-pad" if kind == "none" else _label(kind)} for kind in PAD_KINDS]},
         "base_preview": {"crossovers": crossovers,
@@ -283,10 +298,33 @@ def load_setup_view() -> SpeakerSetupView:
     }
 
 
+def _page_label(path: str, raw: Mapping[str, Any]) -> str:
+    """The card and the label of the typed value at ``path`` of the posted details."""
+    row = re.match(r"manual_settings\.drivers\[(\d+)\]", path)
+    target_id = (raw["manual_settings"]["drivers"][int(row[1])].get("target_id") if row
+                 else path.removeprefix("operator_inputs.target_models."))
+    cards = {target["target_id"]: target for target in load_setup_view()["draft"]["targets"]}
+    card = cards.get(target_id)
+    key = path.rpartition(".")[2] if row or not card else "model"
+    label = FIELD_LABELS.get(key, key)
+    return f"{cards.get(card.get('same_as'), card)['label']}: {label}" if card else label
+
+
 def save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        return _save_details(raw)
+    except CodedFieldError as exc:
+        if path := getattr(exc, "field", ""):
+            exc.args = (str(exc).replace(path, _page_label(path, raw)),)
+        raise
+
+
+def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     topology = load_output_topology()
     prior = declaration_draft.load_design_draft(computed=False)
-    inputs = declaration_draft.normalise_operator_inputs(raw.get("operator_inputs"))
+    # Built before the driver type is stored, so that a refused value stores nothing.
+    inputs = declaration_draft.build_design_draft(
+        topology, manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))["operator_inputs"]
     styles = raw.get("driver_styles") or {}
     changed = topology.to_dict()
     for group, group_data in zip(topology.speaker_groups, changed["speaker_groups"]):

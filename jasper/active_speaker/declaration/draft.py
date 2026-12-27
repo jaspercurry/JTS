@@ -259,7 +259,7 @@ def _normalise_manual_driver(raw: Any, prefix: str) -> dict[str, Any]:
     target_id = _text(raw.get("target_id"), f"{prefix}.target_id", max_chars=160)
     if target_id:
         driver["target_id"] = target_id
-    installation = normalise_installation(raw.get("installation"))
+    installation = normalise_installation(raw.get("installation"), f"{prefix}.installation")
     if installation:
         driver["installation"] = installation
     return driver
@@ -596,7 +596,7 @@ def build_design_draft(
     research = normalise_driver_research(driver_research)
     if research:
         research = finalise_research_result(
-            research, build_driver_research_context(topology, inputs),
+            research, build_driver_research_context(topology, inputs, manual),
         )
     evaluation = topology.evaluation()
     summary = _summary(topology, research, manual)

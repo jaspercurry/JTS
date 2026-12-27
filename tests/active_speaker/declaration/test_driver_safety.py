@@ -21,6 +21,7 @@ from jasper.active_speaker.declaration.draft import (
     normalise_manual_settings,
     save_design_draft,
 )
+from jasper.active_speaker.declaration.draft_inputs import drivers_by_target
 from jasper.active_speaker.declaration.driver_safety import (
     DRIVER_RESEARCH_KIND,
     DRIVER_SAFETY_PROFILE_KIND,
@@ -41,6 +42,7 @@ from jasper.active_speaker.declaration.excitation_limits import (
     resolve_driver_excitation_ceilings,
 )
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.declaration.layout import build_speaker_layout
 from jasper.active_speaker.tune.compile import load_tuning_declaration
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.declaration.sweep_bounds import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
@@ -244,7 +246,8 @@ def test_prompt_contains_drivers_and_build_notes_without_typed_limits() -> None:
     assert "17439" not in prompt
     assert "fingerprint" not in prompt
     assert "operator_declared_context" not in prompt
-    assert json.loads(_prompt_targets_block(prompt)) == context
+    asked = [{key: value for key, value in target.items() if key != "outputs"} for target in context["targets"]]
+    assert json.loads(_prompt_targets_block(prompt)) == {**context, "targets": asked}
     assert context["build_notes"] == _operator_inputs()["notes"]
     assert [target["target_id"] for target in context["targets"]] == [
         "mono:woofer", "mono:tweeter",
@@ -656,6 +659,63 @@ def test_stereo_research_request_uses_exact_target_models() -> None:
         target["target_id"]: target["manufacturer_and_model"]
         for target in request["targets"]
     } == _stereo_operator_inputs()["target_models"]
+
+
+@pytest.mark.parametrize("answers", [
+    {"left": {"recommended_highpass_hz": 6000}},
+    {"right": {"recommended_highpass_hz": 6000}},
+    {"left": {"sensitivity_db_2v83_1m": 92}, "right": {"sensitivity_db_2v83_1m": 110}},
+    {"left": {"level_duration_limits": {"max_sweep_duration_s": 3, "max_effective_peak_dbfs": -10}},
+     "right": {"level_duration_limits": {"max_sweep_duration_s": 3}}},
+], ids=["left_only", "right_only", "two_sensitivities", "one_level_cap"])
+def test_a_pair_asks_once_for_its_driver_and_an_answer_for_one_side_never_changes_the_other_ones(answers) -> None:
+    topology = _stereo_topology()
+    inputs = {"target_models": {"left:woofer": "W6", "right:woofer": "W6", "left:tweeter": "T1", "right:tweeter": " t1"}}
+    request = build_driver_research_context(topology, inputs)
+    assert [target["target_id"] for target in request["targets"]] == ["left:woofer", "left:tweeter"]
+    research = _research_result(request)
+    tweeter = research["drivers"].pop()
+    research["drivers"] += [{**tweeter, **answer, "target_id": f"{side}:tweeter"} for side, answer in answers.items()]
+    given = drivers_by_target(normalise_driver_research(research))
+    stored = drivers_by_target(build_design_draft(topology, driver_research=research, operator_inputs=inputs)["driver_research"])
+    only = given.get("left:tweeter") or given.get("right:tweeter")
+    assert stored == {
+        "left:woofer": given["left:woofer"], "right:woofer": {**given["left:woofer"], "target_id": "right:woofer"},
+        **{f"{side}:tweeter": given.get(f"{side}:tweeter") or {**only, "target_id": f"{side}:tweeter"} for side in ("left", "right")}}
+
+
+def test_an_output_without_an_answer_gets_that_of_the_same_driver_with_an_equal_installation_first() -> None:
+    topology = build_speaker_layout(mono_output_topology(), dict(layout="stereo", crossover="active", channels=3, cardioid=True))
+    fronts, rears, tweeters = (tuple(f"{side}:{output}" for side in ("left", "right")) for output in ("woofer", "woofer:rear", "tweeter"))
+    inputs = {"target_models": {**dict.fromkeys(fronts + rears, "W6"), **dict.fromkeys(tweeters, "T1")}}
+    manual = {"drivers": [{"target_id": target_id, "role": "woofer", "pad": {"kind": "direct_db", "attenuation_db": -3}}
+                          for target_id in rears]}
+    request = build_driver_research_context(topology, inputs, manual)
+    assert [target["target_id"] for target in request["targets"]] == ["left:woofer", "left:tweeter", "left:woofer:rear"]
+    research = _research_result(request)
+    for row, sensitivity in zip(research["drivers"], (86, 92, 90)):
+        row["sensitivity_db_2v83_1m"] = sensitivity
+
+    def stored() -> dict[str, float]:
+        draft = build_design_draft(topology, driver_research=research, manual_settings=manual, operator_inputs=inputs)
+        return {row["target_id"]: row["sensitivity_db_2v83_1m"] for row in draft["driver_research"]["drivers"]}
+
+    assert stored() == {**dict.fromkeys(fronts, 86), **dict.fromkeys(rears, 90), **dict.fromkeys(tweeters, 92)}
+    # The reply to a prompt that was copied before the pad was typed.
+    del research["drivers"][2]
+    assert stored() == {**dict.fromkeys(fronts + rears, 86), **dict.fromkeys(tweeters, 92)}
+
+
+@pytest.mark.parametrize("answers", [{"right": 100}, {"left": 5000, "right": 100}])
+def test_an_implausible_low_limit_is_refused_on_each_output_of_a_pair(answers) -> None:
+    topology = _stereo_topology()
+    inputs = {"target_models": {f"{side}:{role}": role for side in ("left", "right") for role in ("woofer", "tweeter")}}
+    research = _research_result(build_driver_research_context(topology, inputs))
+    tweeter = research["drivers"].pop()
+    research["drivers"] += [{**tweeter, "target_id": f"{side}:tweeter", "recommended_highpass_hz": hz} for side, hz in answers.items()]
+    with pytest.raises(DriverSafetyProfileError) as refused:
+        build_design_draft(topology, driver_research=research, operator_inputs=inputs)
+    assert refused.value.code == "research_low_limit_implausible"
 
 
 @pytest.mark.parametrize(
@@ -1131,9 +1191,6 @@ def test_prompt_asks_for_a_best_estimate_declared_as_one() -> None:
     # The operator keeps authority over installation choices.
     assert "Never infer physical installation choices" in prompt
 
-    # A constraint the researcher was never told about cannot be satisfied.
-    assert "Nest the bands" in prompt
-
 
 @pytest.mark.parametrize("style,expected_floor", _TWEETER_STYLE_FLOORS)
 def test_prompt_limits_are_read_from_code_policy_not_restated(
@@ -1429,12 +1486,11 @@ def test_prompt_asks_for_a_published_level_limit_or_none_at_all() -> None:
             {"max_effective_peak_dbfs": -20},
             "tweeter:max_sweep_duration_s_missing",
         ),
-        # The only nesting relationship. ``apply_driver_low_limit`` derives the
-        # window's lower edge, so only the upper edge can reach outside the hard
-        # excitation band.
+        # A window that only reaches outside the hard excitation band is clamped;
+        # one that does not touch it leaves nothing to analyse.
         (
             "measurement_band_hz",
-            [4500, 25000],
+            [21000, 25000],
             "tweeter:measurement_band_outside_hard_band",
         ),
     ],
@@ -1474,6 +1530,30 @@ def test_estimate_provenance_never_buys_past_a_code_policy_clamp(
 
     # The refused value is still exactly what was entered.
     assert next(t for t in profile["targets"] if t["role"] == "tweeter")[field] == mutation
+
+
+@pytest.mark.parametrize("role,published,window", [
+    ("woofer", [40, 8000], [90, 8000]), ("woofer", [100, 9000], [100, 8500]), ("woofer", [40, 9000], [90, 8500]),
+    ("tweeter", [1000, 25000], [4500, 20000]), ("tweeter", [5000, 18000], [5000, 18000]),
+])
+def test_a_published_range_is_analysed_inside_the_hard_band_and_moves_no_limit(role, published, window) -> None:
+    topology = _topology_with_tweeter_style("dome_tweeter")
+
+    def target(band: list | None) -> tuple[dict, tuple, list]:
+        drivers = [{"target_id": f"mono:{one}", "role": one, "model": _CX120_MODELS[one], **_cx120_safety(one)}
+                   for one in ("woofer", "tweeter")]
+        if band is not None:
+            next(row for row in drivers if row["role"] == role)["measurement_band_hz"] = band
+        profile = compute_driver_safety_profile(topology, manual_settings={"drivers": drivers}, driver_research=None)
+        entry = next(row for row in profile["targets"] if row["role"] == role)
+        return entry, resolve_driver_excitation_ceilings(profile, entry["target_fingerprint"]), profile["issues"]
+
+    entry, ceilings, issues = target(published)
+    nested, nested_ceilings, _issues = target(None)
+    assert (entry.pop("measurement_band_hz"), issues) == (window, [])
+    del nested["measurement_band_hz"]
+    assert (entry, ceilings) == (nested, nested_ceilings)
+    assert entry["hard_excitation_band_hz"] == _cx120_safety(role)["hard_excitation_band_hz"]
 
 
 @pytest.mark.parametrize("budget,accepted", [

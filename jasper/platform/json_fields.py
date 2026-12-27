@@ -239,12 +239,12 @@ class JsonFields:
         if value is None and default is not None:
             return default
         if not isinstance(value, str) or not value.strip():
-            raise self.error_type(f"{field_name} is required", code="field_required")
+            raise self.error_type(f"{field_name} is required", code="field_required", field=field_name)
         result = " ".join(value.split())
         if len(result) > max_length:
             raise self.error_type(
                 f"{field_name} must be <={self.length_limit_separator}"
-                f"{max_length} chars", code="field_too_long"
+                f"{max_length} chars", code="field_too_long", field=field_name
             )
         return result
 
@@ -321,9 +321,9 @@ class JsonFields:
         try:
             result = float(value)
         except (TypeError, ValueError, OverflowError) as exc:
-            raise self.error_type(f"{field_name} must be numeric", code="field_not_numeric") from exc
+            raise self.error_type(f"{field_name} must be numeric", code="field_not_numeric", field=field_name) from exc
         if not math.isfinite(result):
-            raise self.error_type(f"{field_name} must be finite", code="field_not_finite")
+            raise self.error_type(f"{field_name} must be finite", code="field_not_finite", field=field_name)
         return result
 
     def optional_number(self, value: Any, field_name: str) -> float | None:
