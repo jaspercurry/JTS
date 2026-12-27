@@ -21,6 +21,7 @@ class El {
   addEventListener(event, fn) { this.listeners[event] = fn; }
   fire(event) { return this.listeners[event](); }
   appendChild(child) { this.children.push(child); return child; }
+  replaceChildren(...children) { this.children = children; }
   setAttribute(key, value) { this.attributes[key] = String(value); }
   getAttribute(key) {
     return Object.prototype.hasOwnProperty.call(this.attributes, key)
@@ -76,8 +77,8 @@ const { refs } = await loadEsm(repoPath("deploy/assets/rooms/js/main.js"), {
     [/^import \{ jtsConfirm \} from "\/assets\/shared\/js\/dialog\.js";\n/m, ""],
     [/^import \{ localWebHost \} from "\/assets\/shared\/js\/local-web-host\.js";\n/m, ""],
     [/"\/assets\/shared\/js\/dom\.js"/, `"${domUrl}"`],
-    [/^import \{ badge, titledCard \} from "\/assets\/shared\/js\/ui\.js";\n/m,
-      "const { badge, titledCard } = globalThis.__ui;\n"],
+    [/^import \{ badge, renderSection, titledCard \} from "\/assets\/shared\/js\/ui\.js";\n/m,
+      "const { badge, renderSection, titledCard } = globalThis.__ui;\n"],
     [/"\.\/pair-balance-controller\.js"/, `"${pbcUrl}"`],
     [/"\.\/grouping-view\.js"/, `"${groupingUrl}"`],
   ],
@@ -136,13 +137,16 @@ const paired = {
   peers: [DEN],
 };
 
-// A poll with the same speakers leaves the picker alone: a rebuild closes it on a phone.
+// A poll with the same speakers leaves the list and the picker alone: a rebuild takes the
+// keyboard focus from the list, and closes the picker on a phone.
 const picker = byClass("bond-select");
 await poll(solo(DEN));
 const [option] = picker.children;
+const row = byClass("room-row");
 picker.value = DEN.address;
 await poll(solo(DEN));
 assert.equal(picker.children[0], option);
+assert.equal(byClass("room-row"), row);
 await poll(solo({ address: "192.168.1.20", name: "Attic" }, DEN));
 assert.deepEqual(picker.children.map((el) => el.value ?? el.attributes.value),
   ["192.168.1.20", DEN.address]);
