@@ -308,8 +308,6 @@ def test_session_open_refuses_the_preflight_candidate_code(monkeypatch):
     monkeypatch.setattr(host, "resolve_conductor_context", lambda _: SimpleNamespace(
         safety_profile={"targets": []}, role_targets={}, preset=_preset(), topology=mono_output_topology(),
     ))
-    monkeypatch.setattr(host, "create_evidence_store", lambda *_: pytest.fail("bundle opened before preflight"))
-    monkeypatch.setattr(host, "_wired_mic", lambda _session_id: object())
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kwargs: ready_facts(plan))
     with pytest.raises(refusals.CrossoverV2Refused) as exc:
         host.prepare({"request": {"program": "room", "candidates": ["unbanked"]}},
@@ -318,9 +316,7 @@ def test_session_open_refuses_the_preflight_candidate_code(monkeypatch):
     assert refusal_copy_for(exc.value.code)[1]
 
 
-def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
-    monkeypatch,
-):
+def test_prepare_refuses_unrepresentable_confirmed_protection(monkeypatch):
     class _Ready:
         needs_recovery = False
 
@@ -333,15 +329,13 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
     monkeypatch.setattr(session_volume, "_process_plan", _Ready())
     monkeypatch.setattr(host, "resolve_conductor_context", lambda _status: _inline_context(mono_output_topology()))
     monkeypatch.setattr(branch_chain, "confirmed_protection_sections", _unrepresentable)
-    monkeypatch.setattr(host, "create_evidence_store",
-                        lambda *_: pytest.fail("bundle opened before protection preflight"))
     with pytest.raises(refusals.CrossoverV2Refused) as refused:
         host.prepare(_inline_body(), status={}, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
     assert refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
 
 
-def test_prepare_refuses_two_sides_with_different_floors_before_bundle(monkeypatch):
+def test_prepare_refuses_two_sides_with_different_floors(monkeypatch):
     """See ADR-0477."""
     class _Ready:
         needs_recovery = False
@@ -350,7 +344,6 @@ def test_prepare_refuses_two_sides_with_different_floors_before_bundle(monkeypat
     monkeypatch.setattr(session_volume, "_process_plan", _Ready())
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
     monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: view)
-    monkeypatch.setattr(host, "create_evidence_store", lambda *_: pytest.fail("bundle opened"))
     with pytest.raises(refusals.CrossoverV2Refused) as refused:
         host.prepare(_inline_body(), status=status, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
@@ -1718,18 +1711,14 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
                       driver_bands={role.role: role.band for role in context.roles_bands})
     monkeypatch.setattr(host, "resolve_conductor_context", lambda _: context)
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
-    store, opened = _bundle_store(tmp_path), []
-    monkeypatch.setattr(host, "create_evidence_store", lambda _: opened.append(True) or store)
     body = {"request": {"program": "room/seat", "layout": "room_quick"}, **word}
 
     if code is None:
-        prepared = host.prepare(body, status={}, camilla_factory=None)
-        assert prepared.session_id and opened
+        assert host.prepare(body, status={}, camilla_factory=None).session_id
         return
     with pytest.raises(refusals.CrossoverV2Refused) as exc:
         host.prepare(body, status={}, camilla_factory=None)
     assert (exc.value.code, exc.value.next_action) == (code, REASON_REGISTRY[code].next_action)
-    assert not opened
 
 
 def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monkeypatch, tmp_path):
@@ -1755,8 +1744,6 @@ def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monke
         candidates={declared.fingerprint: declared.candidate}))
     monkeypatch.setattr(host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
-    store = _bundle_store(tmp_path / "bundle")
-    monkeypatch.setattr(host, "create_evidence_store", lambda _: store)
     with pytest.raises(CandidateBankRefusal):
         find_banked_candidate(declared.fingerprint)
     host.prepare({"request": {**_inline_body()["request"], "candidates": ["base", declared.fingerprint]}},

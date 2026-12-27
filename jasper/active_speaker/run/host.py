@@ -123,8 +123,6 @@ def prepare(raw: Mapping[str, Any], *, status: Mapping[str, Any], camilla_factor
     except ValueError as exc:
         raise CrossoverV2Refused("The confirmed driver protection cannot be used for this measurement.",
                                  code="driver_protection_invalid") from exc
-    evidence_store = create_evidence_store(context.topology)
-    bundle = Path(evidence_store.bundle_dir)
 
     signals = RunSignals()
     position_gate = PositionGate(mover=request.mover)
@@ -134,6 +132,8 @@ def prepare(raw: Mapping[str, Any], *, status: Mapping[str, Any], camilla_factor
 
     def _open() -> Callable[[], Awaitable[None]]:
         device = _wired_mic(session_id)
+        evidence_store = create_evidence_store(context.topology)
+        bundle = Path(evidence_store.bundle_dir)
         ceiling_s = wall_clock_ceiling_s(len(placements))
         session_volume_plan().set_wall_clock_ceiling_s(ceiling_s)
         refs: dict[str, Any] = {}

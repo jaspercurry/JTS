@@ -9,7 +9,6 @@ from jasper.active_speaker.run import state as run_state
 from jasper.active_speaker.capture import session_volume
 
 from dataclasses import replace
-from types import SimpleNamespace
 
 import logging
 from typing import Any
@@ -36,7 +35,6 @@ from jasper.output.topology import (
 from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.run import host
 from tests._log_events import event_fields
-from tests.measurement_session_fixtures import fake_measurement_mic
 from tests.active_speaker_fixtures import (
     _active_topology, current_research, epique_preset, _full_range_stereo, mono_output_topology,
     _rear_pair, _three_way_preset,
@@ -526,12 +524,6 @@ def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
-    # No machine that runs this suite has a microphone.
-    monkeypatch.setattr(
-        host, "_wired_mic", lambda _session_id: fake_measurement_mic(),
-    )
-    monkeypatch.setattr(host, "create_evidence_store", lambda topology: SimpleNamespace(
-        publish_json_artifact=lambda *a: None, session_id="sess-fake", bundle_dir="/bundle"))
 
     prepared = host.prepare(
         _inline_body(), status=_status(), camilla_factory=None

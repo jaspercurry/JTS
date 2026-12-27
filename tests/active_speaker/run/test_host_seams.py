@@ -10,7 +10,6 @@ from jasper.active_speaker.plan.stimuli import probe_fader_db
 from tests.measurement_session_fixtures import (
     SESSION_VOLUME_DB,
     _MINTED_CAPTURE_SESSION_ID,
-    _RecordingCheckStore,
     _inline_body,
     _open_prepared,
     _session_from_real_open,
@@ -189,8 +188,6 @@ def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeyp
         monkeypatch.setattr(owner, "resolve_conductor_context",
                             lambda status, **kwargs: with_rear_target(resolve(status, **kwargs)))
     choice = next(c for c in plan_choices.round_choices(_status(), "rear/pair") if c["id"] == "rear/pair")
-    store = _RecordingCheckStore()
-    monkeypatch.setattr(host, "create_evidence_store", lambda topology: store)
     admitted: list = []
     preflight = host.preflight
     monkeypatch.setattr(host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])

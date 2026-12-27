@@ -60,7 +60,7 @@ from tests.active_speaker_fixtures import (
 )
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES, mono_output_topology, standard_design_draft
 from tests.banked_round import bank_measure_round
-from tests.measurement_session_fixtures import _RecordingCheckStore, with_rear_target
+from tests.measurement_session_fixtures import with_rear_target
 from tests.slot_fixtures import post, prepared_run, slot as slot
 from tests.active_speaker.run.test_arm_walk import (
     FakeMover, FakeSession, FakeWalkClock, LiveThen, _COMPLETE, _STOPPED, _IN_FLIGHT_QUIET, _RecordingTrail, _own_signals,
@@ -216,13 +216,11 @@ def door(monkeypatch):
     topology, context = mono_output_topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
-    store = _RecordingCheckStore()
     for target, name, value in (
         (host, "resolve_conductor_context", lambda _status: context),
         (preflight_facts, "read_preflight_facts",
          lambda plan, *, context=None, **kw: tune_run.read_preflight_facts(plan, **kw)),
         (session_volume, "_process_plan", SimpleNamespace(needs_recovery=False)),
-        (host, "create_evidence_store", lambda _topology: store),
         (apply_status, "conductor_status", dict),
     ):
         monkeypatch.setattr(target, name, value)
@@ -242,7 +240,7 @@ def door(monkeypatch):
             opener.staged.append(json.loads(json.dumps(staged)))
             return _FakeResponse(json.dumps(staged))
 
-        opener.open, opener.staged, opener.store = stage, [], store
+        opener.open, opener.staged = stage, []
         return opener
 
     return serve
@@ -923,8 +921,6 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
     monkeypatch.setattr(host, "resolve_conductor_context", lambda _status: context)
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
-    store = _RecordingCheckStore()
-    monkeypatch.setattr(host, "create_evidence_store", lambda _topology: store)
 
     host.prepare(body, status={}, camilla_factory=None)
 
@@ -965,8 +961,6 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
     monkeypatch.setattr(host, "resolve_conductor_context", lambda _status: context)
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **_kw: ready_facts(plan))
     monkeypatch.setattr(session_volume, "_process_plan", SimpleNamespace(needs_recovery=False))
-    store = _RecordingCheckStore()
-    monkeypatch.setattr(host, "create_evidence_store", lambda _topology: store)
 
     session = host.prepare(body, status={}, camilla_factory=None)
 

@@ -18,6 +18,7 @@ from jasper.active_speaker.declaration import commission_preset, draft as design
 from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.active_speaker.plan import speaker_inputs
+from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.active_speaker.run import host, preflight_facts, runner as run_runner, state as run_state
 from jasper.active_speaker.run.capture_source import CaptureStopped
 from jasper.active_speaker.run.host import bind_walk
@@ -174,6 +175,20 @@ def test_the_spl_stop_kills_the_player_and_ends_the_run(speaker, slot, box):
     assert (slot.snapshot()["status"], slot.snapshot()["run"]["fault"]) == ("failed", "spl_ceiling_exceeded")
     assert [player.returncode for player in speaker.players] == [-signal.SIGKILL]
     assert (box.volume_db, box.live) == (HOUSEHOLD_DB, speaker.entry)
+
+
+def test_a_start_during_a_run_leaves_the_live_round_open(speaker, slot):
+    seen = []
+
+    def start_twice(_index):
+        slot.stage(speaker.prepare())
+        with pytest.raises(CrossoverV2Refused):
+            slot.stage(speaker.prepare())
+        seen.append(speaker.bundle_states())
+
+    speaker.run(on_placement=start_twice)
+    assert seen == [["open"]]
+    assert speaker.bundle_states() == ["closed"]
 
 
 @pytest.mark.parametrize("failure", [None, CaptureStopped, RuntimeError, asyncio.CancelledError, OSError])

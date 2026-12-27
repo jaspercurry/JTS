@@ -890,23 +890,6 @@ class _AcceptingStore:
         return SimpleNamespace(fingerprint=f"fp-{relpath}")
 
 
-class _RecordingCheckStore:
-    """An evidence store that keeps what was published through it."""
-
-    session_id = "bundle-check-pin"
-    bundle_dir = "/var/lib/jasper/bundle-check-pin"
-
-    def __init__(self) -> None:
-        self.published: list[tuple[str, Any]] = []
-
-    def publish_json_artifact(self, relpath: str, payload: Any) -> Any:
-        self.published.append((relpath, payload))
-        return SimpleNamespace(fingerprint="fp-check-pin", byte_size=0)
-
-    def identify_artifact(self, relpath: str) -> Any:
-        return SimpleNamespace(fingerprint="fp-check-pin")
-
-
 def _session_from_real_open(monkeypatch, fakes) -> Any:
     from jasper.active_speaker.capture.door import OpenMeasurementDoor
     from jasper.audio_measurement.mic.wired_capture import WiredSplMonitor
