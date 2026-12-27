@@ -30,7 +30,7 @@ from jasper.platform.env_load import (
 )
 from jasper.mics import xvf3800
 from jasper.platform.service_units import (
-    SYSTEMCTL_TIMEOUT_SEC, restart_for_change, run_systemctl, stop_for_change,
+    AEC_BRIDGE_SERVICE, JASPER_VOICE_SERVICE, SYSTEMCTL_TIMEOUT_SEC, restart_for_change, run_systemctl, stop_for_change,
 )
 from jasper.mics.input_presence import voice_input_absent_marker_path
 from jasper.platform.paths import (
@@ -157,7 +157,7 @@ class Reconcile:
             self.absent_marker.chmod(0o644)
         except OSError:
             self.log(f"event=aec_reconcile.voice_input_marker_write_failed marker={self.absent_marker} reason={code}")
-            self.system("disable", "jasper-voice.service")
+            self.system("disable", JASPER_VOICE_SERVICE)
             return
         self.log(f"event=aec_reconcile.voice_input_absent state=marked reason={code} detail={detail}")
 
@@ -166,7 +166,7 @@ class Reconcile:
             reason = _text(self.absent_marker).split("\n")[0].removeprefix("reason=")
             _unlink(self.absent_marker)
             self.log(f"event=aec_reconcile.voice_input_absent state=cleared reason={reason}")
-        self.system("enable", "jasper-voice.service")
+        self.system("enable", JASPER_VOICE_SERVICE)
 
     def voice_inputs(self) -> str:
         return f"accessory_mic_sources={','.join(self.facts.accessory_sources)}\ngrouping_voice_env:\n{(self.group_text or '').rstrip(chr(10))}"
@@ -177,12 +177,12 @@ class Reconcile:
             and self.facts.accessory_status == "resolved" and self.group_error is None
             and bool(_text(self.restart_stamp))
             and _text(self.restart_stamp) == self.voice_inputs().rstrip("\n")
-            and self.active_enabled("jasper-voice.service")
+            and self.active_enabled(JASPER_VOICE_SERVICE)
         )
 
     def aec_skip(self) -> bool:
         return (self.active_enabled("jasper-aec-init.service")
-                and self.active_enabled("jasper-aec-bridge.service") and self.voice_skip())
+                and self.active_enabled(AEC_BRIDGE_SERVICE) and self.voice_skip())
 
     def restart_voice(self) -> None:
         if self.voice_skip():
@@ -194,10 +194,10 @@ class Reconcile:
         provider_env = self.values | read_env_file(_path("JASPER_VOICE_PROVIDER_FILE", VOICE_PROVIDER_ENV_PATH))
         if not provider_env.get("JASPER_VOICE_PROVIDER"):
             # Reset only: the daemon's next start plays voice_not_set_up (non-negotiable 6).
-            self.system("reset-failed", "jasper-voice.service")
+            self.system("reset-failed", JASPER_VOICE_SERVICE)
             self.log("event=aec_reconcile.voice_provider_unset action=none owner=jasper-voice.service")
             return
-        self.restart("jasper-voice.service", no_block=True)
+        self.restart(JASPER_VOICE_SERVICE, no_block=True)
         try:
             self.restart_stamp.parent.mkdir(parents=True, exist_ok=True)
             self.restart_stamp.write_text(self.voice_inputs() + "\n")
@@ -239,11 +239,11 @@ class Reconcile:
         self.publish({"JASPER_AEC_CHIP_AEC_ENABLED": str(int(chip))} | output)
 
     def stop_aec(self) -> None:
-        if self.system("is-active", "--quiet", "jasper-aec-bridge.service"):
+        if self.system("is-active", "--quiet", AEC_BRIDGE_SERVICE):
             self.voice_restart_needed = True
         self.ready(False)
-        self.stop("jasper-aec-bridge.service", "jasper-aec-init.service")
-        self.system("disable", "jasper-aec-bridge.service", "jasper-aec-init.service")
+        self.stop(AEC_BRIDGE_SERVICE, "jasper-aec-init.service")
+        self.system("disable", AEC_BRIDGE_SERVICE, "jasper-aec-init.service")
         self.bridge_want(False)
         self.write_legs("0")
         self.outputd_restart()
@@ -251,7 +251,7 @@ class Reconcile:
     def park(self, code: str, reason: str) -> None:
         self.mark_absent(code, reason)
         self.ready(False)
-        self.stop("jasper-voice.service", "jasper-aec-bridge.service")
+        self.stop(JASPER_VOICE_SERVICE, AEC_BRIDGE_SERVICE)
         self.log(f"managed XVF parked: {reason}")
 
     def alignment(self, disposition: str, **kwargs: str) -> None:
@@ -296,19 +296,19 @@ class Reconcile:
 
     def activate_chip(self) -> None:
         # The outputd ordering race is the one disclosure that must re-run (ADR-0450).
-        settled = self.values.get("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS") == "ready" or (
-            self.values.get("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS") == "disclosed_stale"
+        settled = self.values.get(STATUS_KEY) == STATUS_READY or (
+            self.values.get(STATUS_KEY) == STATUS_DISCLOSED_STALE
             and self.values.get("JASPER_AEC_CHIP_AEC_ENABLED") == "1"
             and self.values.get(ACTION_KEY) != ACTION_WAIT_FOR_OUTPUTD
         )
         if settled and self.aec_skip():
             self.ready(True)
-            self.log(f"event=aec_reconcile.chip_aec_bounce_skipped reason=no_voice_relevant_change alignment={self.values.get('JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS')} mic={self.current_mic}")
+            self.log(f"event=aec_reconcile.chip_aec_bounce_skipped reason=no_voice_relevant_change alignment={self.values.get(STATUS_KEY)} mic={self.current_mic}")
             return
         self.voice_restart_needed = True
         self.alignment("checking")
         self.mark_absent("chip_aec_validating", "validating commissioned chip-AEC alignment")
-        self.stop("jasper-voice.service", "jasper-aec-bridge.service")
+        self.stop(JASPER_VOICE_SERVICE, AEC_BRIDGE_SERVICE)
         try:
             self.chip_lane()
         except Exception:  # re-raised below
@@ -318,8 +318,8 @@ class Reconcile:
             _unlink(self.absent_marker)
             voice = "stopped"
             if self.values.get("JASPER_MIC_DEVICE") == self.aec_mic:
-                self.system("enable", "jasper-voice.service")
-                voice = "restarted" if self.restart("jasper-voice.service", no_block=True) else "restart_failed"
+                self.system("enable", JASPER_VOICE_SERVICE)
+                voice = "restarted" if self.restart(JASPER_VOICE_SERVICE, no_block=True) else "restart_failed"
             self.log(f"event=aec_reconcile.chip_lane_failed voice={voice} mic={self.values.get('JASPER_MIC_DEVICE', '')}")
             raise
 
@@ -328,7 +328,7 @@ class Reconcile:
         if not self.outputd_restart(strict=True):
             self.fault("reference_producer_down")
             return
-        self.system("enable", "jasper-aec-init.service", "jasper-aec-bridge.service")
+        self.system("enable", "jasper-aec-init.service", AEC_BRIDGE_SERVICE)
         self.bridge_want(True)
         _unlink(self.alignment_path)
         init_ok = self.restart("jasper-aec-init.service")
@@ -337,7 +337,7 @@ class Reconcile:
         # lane with the chip bypassed. The bridge start below re-runs the
         # failed init unit through its Wants=; a later trigger is the fallback
         # (ADR-0450).
-        if not init_ok and not (published and self.values.get("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS") == "disclosed_stale"):
+        if not init_ok and not (published and self.values.get(STATUS_KEY) == STATUS_DISCLOSED_STALE):
             self.fault("reapply_failed")
             return
         if not published:
@@ -346,8 +346,8 @@ class Reconcile:
             # The re-run must publish its own record; no record is a fault.
             _unlink(self.alignment_path)
         self.ready(True)
-        if (not self.restart("jasper-aec-bridge.service")
-                or not self.system("is-active", "--quiet", "jasper-aec-bridge.service")):
+        if (not self.restart(AEC_BRIDGE_SERVICE)
+                or not self.system("is-active", "--quiet", AEC_BRIDGE_SERVICE)):
             self.fault("bridge_failed")
             return
         if not init_ok:
@@ -394,7 +394,7 @@ class Reconcile:
         code = "no_local_or_accessory_mic" if self.facts.accessory_status == "resolved" else "accessory_mic_unknown"
         detail = "no candidate microphone present and no accessory microphone paired" if code == "no_local_or_accessory_mic" else "no candidate microphone present; accessory microphone state could not be determined (probe failed)"
         self.mark_absent(code, detail)
-        self.stop("jasper-voice.service")
+        self.stop(JASPER_VOICE_SERVICE)
 
     def run(self) -> int:
         self.ready(False)
@@ -444,8 +444,8 @@ class Reconcile:
         if mic and not mic.present and self.values.get(STATUS_KEY):
             self.alignment("xvf_absent")
         if "JASPER_GROUPING_VOICE_PARK=1" in (self.group_text or "").splitlines():
-            self.system("disable", "jasper-voice.service")
-            self.stop("jasper-voice.service")
+            self.system("disable", JASPER_VOICE_SERVICE)
+            self.stop(JASPER_VOICE_SERVICE)
             self.stop_aec()
             return 0
         self.log(f"event=aec_reconcile.pass current_mic={self.current_mic or '<unset>'} aec_mic={self.aec_mic} candidates={' '.join(self.candidates)}")

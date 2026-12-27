@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_volume as v2volume
 
 import asyncio
@@ -28,6 +27,7 @@ from jasper.web import (
     correction_setup,
 )
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.run.capture_analysis import resolve_setup_calibration
 from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY,
 )
@@ -735,7 +735,7 @@ def test_setup_reference_resolves_the_remembered_calibration(tmp_path, monkeypat
     )
 
     record = _stored_umik2(tmp_path)
-    resolved = v2evidence.resolve_setup_calibration(_setup_reference(record), None)
+    resolved = resolve_setup_calibration(_setup_reference(record), None)
     assert resolved is not None
     assert resolved.calibration_id == record.calibration_id
 
@@ -763,7 +763,7 @@ def test_setup_reference_resolves_an_uploaded_calibration(tmp_path, monkeypatch)
         household_mic_from_calibration(record),
         path=tmp_path / "household_mic.json",
     )
-    resolved = v2evidence.resolve_setup_calibration(
+    resolved = resolve_setup_calibration(
         _setup_reference(record, model="other"), None,
     )
     assert resolved is not None
@@ -789,7 +789,7 @@ def test_setup_reference_refuses_a_different_mic(
     record = _stored_umik2(tmp_path)
     before = household_path.read_text()
 
-    resolved = v2evidence.resolve_setup_calibration(_setup_reference(record), device)
+    resolved = resolve_setup_calibration(_setup_reference(record), device)
 
     if expect_applied:
         assert resolved is not None
@@ -806,7 +806,7 @@ def test_setup_reference_mismatch_is_journalled(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.WARNING, logger="jasper.audio_measurement.mic.household")
 
     record = _stored_umik2(tmp_path)
-    v2evidence.resolve_setup_calibration(
+    resolve_setup_calibration(
         _setup_reference(record), {"label": "iMM-6C", "device_id": "dayton"},
     )
     fields = event_fields(caplog, "correction.calibration_device_identity_mismatch")
@@ -820,9 +820,9 @@ def test_setup_reference_without_a_calibration_resolves_to_nothing(
         "JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(tmp_path / "household_mic.json"),
     )
 
-    assert v2evidence.resolve_setup_calibration(None, None) is None
-    assert v2evidence.resolve_setup_calibration({}, None) is None
-    assert v2evidence.resolve_setup_calibration({"calibration": {"mode": "none"}}, None) \
+    assert resolve_setup_calibration(None, None) is None
+    assert resolve_setup_calibration({}, None) is None
+    assert resolve_setup_calibration({"calibration": {"mode": "none"}}, None) \
         is None
 
 def test_a_stale_setup_reference_is_a_named_rejection(tmp_path, monkeypatch):
@@ -831,7 +831,7 @@ def test_a_stale_setup_reference_is_a_named_rejection(tmp_path, monkeypatch):
     monkeypatch.setenv("JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(household_path))
 
     with pytest.raises(ValueError, match="no longer available"):
-        v2evidence.resolve_setup_calibration(
+        resolve_setup_calibration(
             {
                 "calibration": {
                     "mode": "stored",
@@ -850,7 +850,7 @@ def test_a_setup_reference_without_an_id_is_refused(tmp_path, monkeypatch):
     )
 
     with pytest.raises(ValueError, match="calibration_id is required"):
-        v2evidence.resolve_setup_calibration(
+        resolve_setup_calibration(
             {"calibration": {"mode": "stored", "model": "minidsp_umik2"}}, None,
         )
 

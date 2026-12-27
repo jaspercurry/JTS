@@ -16,7 +16,6 @@ from typing import Any, Mapping
 
 from ..output.usb_port_role import gadget_unavailable_detail
 from jasper.local_sources.bluetooth_availability import (
-    BLUETOOTH_CONTROL_PLANE_UNIT,
     BluetoothAvailability,
     bluetooth_unavailable_reason,
     probe_bluetooth_availability,
@@ -31,6 +30,7 @@ from jasper.local_sources.music_sources import SOURCE_SPECS, Source
 from jasper.output.classify import current_usb_data_role
 from jasper.platform.install_remedy import INSTALL_AGAIN
 from jasper.platform.service_units import read_unit_states, unit_active, unit_activating, unit_loaded
+from jasper.platform.source_intent_units import BLUETOOTH_SERVICE
 from jasper.local_sources.source_intent import read_source_intents
 from jasper.output.usbgadget import uac2_card_present
 from ..grouping.config import LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER
@@ -78,7 +78,7 @@ _STATE_UNITS = tuple(dict.fromkeys((
     *local_source_lifecycle(Source.SPOTIFY).runtime_units,
     USBSINK_UNIT,
     USBSINK_GADGET_UNIT,
-    BLUETOOTH_CONTROL_PLANE_UNIT,
+    BLUETOOTH_SERVICE,
     *_BLUETOOTH_LIFECYCLE.runtime_units,
 )))
 
@@ -231,7 +231,7 @@ async def _bt_state() -> tuple[bool | None, bool]:
 
 def _bluetooth_units() -> tuple[str, ...]:
     lifecycle = local_source_lifecycle(Source.BLUETOOTH)
-    return (BLUETOOTH_CONTROL_PLANE_UNIT, *lifecycle.runtime_units)
+    return (BLUETOOTH_SERVICE, *lifecycle.runtime_units)
 
 
 def _bluetooth_availability(

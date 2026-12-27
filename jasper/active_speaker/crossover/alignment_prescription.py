@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any, Mapping
 
-from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.plan.vocabulary import POLARITIES, POLARITY_INVERT
 from jasper.active_speaker.tune.section_rules import (
     PRESCRIPTION_MALFORMED as _PRESCRIPTION_MALFORMED, Advisory, BlendPrescriptionRefused, Header, advise, check_header,
     finite_number, read_artifacts,
@@ -169,19 +169,16 @@ def _read_delay_us(raw: Mapping[str, Any]) -> float:
     return delay_us
 
 
-_PINNABLE_POLARITIES = frozenset({POLARITY_KEEP, POLARITY_INVERT})
-
-
 def _read_polarity(value: Any) -> str | None:
     """The optional polarity pin, or ``None`` for the automatic path."""
     if value is None:
         return None
     # ``isinstance`` before membership: a JSON list is unhashable, so
     # ``value in frozenset`` would raise TypeError past every refusal handler.
-    if not isinstance(value, str) or value not in _PINNABLE_POLARITIES:
+    if not isinstance(value, str) or value not in POLARITIES:
         raise AlignmentPrescriptionRefused(
             PRESCRIPTION_POLARITY_INVALID,
-            f"polarity must be one of {sorted(_PINNABLE_POLARITIES)} or absent, "
+            f"polarity must be one of {sorted(POLARITIES)} or absent, "
             f"got {value!r}",
         )
     return value
@@ -282,7 +279,7 @@ def alignment_prescription_response_format() -> dict[str, Any]:
             "basis_note": "optional human line beside the artifacts",
             "polarity": (
                 "optional, one of "
-                + ", ".join(sorted(_PINNABLE_POLARITIES))
+                + ", ".join(sorted(POLARITIES))
                 + " — pins the basin the automatic objective would otherwise "
                 "solve; absent leaves it to the objective"
             ),

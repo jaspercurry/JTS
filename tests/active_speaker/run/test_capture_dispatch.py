@@ -9,15 +9,15 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from jasper.active_speaker.run import take_verdict as cd
+from jasper.active_speaker.run import take_binding, take_verdict as cd
 from jasper.active_speaker import refusals
 from jasper.active_speaker.crossover.alignment_evidence import round_alignment
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.plan.programs import SEAT_LEVEL, SPOT_LEVEL
 from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.run.take_binding import TakeBinding
 from jasper.active_speaker.takes.manifest import RunManifest
 from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S, WiredCaptureAnswer
-from jasper.web.correction_run_host import bind_plan_analysis, compose_plan_program
 from jasper.audio_measurement.response import snr_policy
 from jasper.audio_measurement.mic.frame_ledger import FrameLedger
 from jasper.audio_measurement.response.level import LevelReading
@@ -106,12 +106,12 @@ def test_check_run_host_reads_mute_once(monkeypatch, muted):
     manifest.begin({"index": 1, "candidate_id": "base", "purpose": "speaker", "purposes": ["speaker"], "pose": {"kind": "bearing", "azimuth_deg": 0, "elevation_deg": 0}},
                    attempt=1, pose_index=0)
     records = SimpleNamespace(enrich=None, after_bank=None)
-    analyze, assessor = bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
+    takes = TakeBinding(conductor, records, manifest, {})
     spec = MeasureSpec(kind="baseline", graph_scope="drivers", program_phase="check")
-    program = compose_plan_program(conductor, spec, None)
+    program = conductor.compose_program(spec, None)
     record = {"take_id": "take-1", "index": 1, "attempt": 1, "phase": "check", "program": program.to_dict()}
     records.enrich(WiredCaptureAnswer(wav=b"", program=program.to_dict()), record)
-    verdict = assessor(analyze(record), phase="check", program=program)
+    verdict = takes.grade(record)
     read.assert_called_once_with()
     assert (verdict.fault, verdict.next) == (
         ("measurement_output_muted", "stop") if muted else ("locate_failed", "fix_and_retake"))
@@ -278,12 +278,12 @@ def test_a_round_banks_the_branch_diagnostic_its_analysis_carried(diagnostic):
         index_phase_map={1: "measure"}, gain_plan_db=GAINS)
     manifest = RunManifest("branches", SimpleNamespace(bank=AsyncMock(return_value="manifest")))
     records = SimpleNamespace(enrich=None, after_bank=None)
-    bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
+    TakeBinding(conductor, records, manifest, {})
     manifest.begin({"index": 1, "candidate_id": "candidate", "purpose": "speaker", "purposes": ["speaker"],
                     "pose": {"kind": "bearing", "azimuth_deg": -20, "elevation_deg": 0}},
                    attempt=1, pose_index=0)
     spec = MeasureSpec(kind="baseline", graph_scope="drivers", program_phase="measure")
-    program = compose_plan_program(conductor, spec, None)
+    program = conductor.compose_program(spec, None)
     banked = records.enrich(
         WiredCaptureAnswer(wav=b"", program=program.to_dict()),
         {"take_id": "take-1", "index": 1, "attempt": 1, "phase": "measure",
@@ -452,14 +452,14 @@ async def test_round_retake_banks_played_levels_and_measured_shortfalls(
     conductor._measure_gain_ceiling_db.update(GAINS)
     manifest = RunManifest("alignment", SimpleNamespace(bank=AsyncMock(side_effect=lambda record: record.get("take_id", "manifest"))))
     records = SimpleNamespace(enrich=None, after_bank=None)
-    analyze, assessor = bind_plan_analysis(conductor, records, manifest=manifest, evidence={})
+    binding = TakeBinding(conductor, records, manifest, {})
     spec = MeasureSpec(kind="baseline", graph_scope="drivers", program_phase="measure")
     asked = None
     for index, attempt in ((1, 1), (1, 2)) if takes == 1 else ((1, 1), (2, 1)):
         first = (index, attempt) == (1, 1)
         manifest.begin({"index": index, "candidate_id": "candidate", "purpose": "speaker", "purposes": ["speaker"], "pose": {"kind": "bearing", "azimuth_deg": 0, "elevation_deg": 0}},
                        attempt=attempt, pose_index=0)
-        program = compose_plan_program(conductor, spec, asked)
+        program = conductor.compose_program(spec, asked)
         gain = program.segment("sweep_w").gain_db
         assert gain == pytest.approx(-30 + (0 if first else raise_db))
         assert all(seg.effective_peak_dbfs <= conductor._excitation.caps_dbfs[seg.role]
@@ -467,15 +467,14 @@ async def test_round_retake_banks_played_levels_and_measured_shortfalls(
         spl = {"max_window_db_spl": peak + gain + 30, "ceiling_db_spl": 85}
         capture = WiredCaptureAnswer(wav=b"", program=program.to_dict(), capture_integrity={"spl": spl})
         record = {"take_id": f"take-{index}-{attempt}", "index": index, "attempt": attempt,
-                  "phase": "measure", "program": program.to_dict()}
-        records.enrich(capture, record)
-        analysis = analyze(record)
-        verdict = assessor(analysis, phase="measure", program=program)
+                  "phase": "measure", "program": program.to_dict(), "capture_integrity": {"spl": spl}}
+        enriched = records.enrich(capture, record)
+        verdict = binding.grade(record)
         assert (verdict.next, verdict.charge) == (("retake_louder", "speaker") if first and takes == 1 else ("accept", "none"))
         assert verdict.ok and verdict.fault is None
         asked = verdict.next_gain_db
         manifest.judge = AsyncMock(return_value=(verdict, {}))
-        record_id = await manifest.bank({**record, "analysis": analysis_json(analysis)})
+        record_id = await manifest.bank({**record, "analysis": enriched["analysis"]})
         banked, _ = manifest.pending
         await manifest.append(banked, record_id, verdict, complete=True, level_observation={})
     rows, _ = round_alignment(manifest.joined(), {})
@@ -544,7 +543,7 @@ def test_a_check_take_is_kept_only_when_the_run_accepts_it(changes, fault, next_
     verdict = _run_phase(conductor, 1, 1)
 
     assert (verdict.ok, verdict.fault, verdict.next) == (fault is None, fault, next_step)
-    assert (conductor.gain_plan_db is not None) is verdict.ok
+    assert (conductor._gain_plan_db is not None) is verdict.ok
 
 
 @pytest.mark.parametrize("same_pose,delta,accepted", [(True, 1.9, True), (True, 2.1, False),
@@ -711,8 +710,6 @@ def test_a_stopped_probe_leaves_out_only_the_burst_its_stop_cut(heard, stopped_i
 
 
 def test_run_host_passes_the_excitation_caps_and_preset_spl_stop_unchanged(monkeypatch):
-    from jasper.web import correction_run_host
-
     conductor = _conductor(
         FakeSeams(), gain_plan_db=GAINS, index_phase_map={1: "measure"}
     )
@@ -720,8 +717,8 @@ def test_run_host_passes_the_excitation_caps_and_preset_spl_stop_unchanged(monke
         conductor.excitation, caps_dbfs={"woofer": -9.25, "tweeter": -51.75}
     )
     conductor.set_excitation(excitation)
-    assess = Mock(wraps=correction_run_host.assess)
-    monkeypatch.setattr(correction_run_host, "assess", assess)
+    assess = Mock(wraps=take_binding.assess)
+    monkeypatch.setattr(take_binding, "assess", assess)
 
     _run_phase(conductor, 1, 1)
 

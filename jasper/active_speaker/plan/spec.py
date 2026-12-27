@@ -10,12 +10,13 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
-from jasper.active_speaker.declaration.sweep_bounds import MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ
+from jasper.active_speaker.declaration.sweep_bounds import MIN_DRIVER_TEST_FREQUENCY_HZ
 from jasper.active_speaker.plan.phases import CAPTURE_PHASES
 from jasper.active_speaker.plan.programs import BRANCH_PAIR_FRONT_REAR, CANDIDATE_LAYERS, validated_stimulus
 from jasper.active_speaker.plan.vocabulary import DRIVER_ROLE_WOOFER, MEASURE_KIND_CANDIDATE, MEASURE_KINDS
 from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
 from jasper.audio_measurement.stimulus.excitation import SWEEPS_PER_TAKE
+from jasper.audio_measurement.stimulus.frequency_band import MAX_DRIVER_TEST_FREQUENCY_HZ
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.platform.json_fields import finite_float
 

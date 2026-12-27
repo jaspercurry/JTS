@@ -28,15 +28,14 @@ from jasper.active_speaker.capture.play_context import CaptureProvenance, Captur
 from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, place_wired_answer
 from jasper.active_speaker.takes.manifest import RunManifest
 from jasper.active_speaker.run.schedule import PlanCapture
-from jasper.active_speaker.run.runner import run_plan
+from jasper.active_speaker.run.capture_analysis import bind_production_analyze
+from jasper.active_speaker.run.take_binding import TakeBinding
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.refusals import TakeVerdict
-from jasper.web.correction_crossover_v2_evidence import bind_production_analyze
-from jasper.web.correction_run_host import bind_plan_analysis
 from tests.measurement_session_fixtures import (
     FakeSeams, _check_analysis, _conductor, _measure_analysis, _verify_analysis, smooth_pose_curve,
 )
-from tests.engine_twin import AnsweredGate, FakePlay, FakeSeams as TwinSeams, twin_door
+from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, run_twin, twin_door
 from jasper.audio_measurement.stimulus.program import ExcitationProgram, build_verify_program, render_program_pcm
 from jasper.audio_measurement.mic.wired_capture import encode_wav_s32
 from jasper.active_speaker.takes.bundle import open_bundle
@@ -565,8 +564,8 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
                     raise analysis_error
                 return analysis
             patch.setattr("jasper.audio_measurement.program_analysis.dispatch.analyze_program_capture", analyzed)
-            patch.setattr("jasper.web.correction_crossover_v2_evidence.bass_evidence", lambda *_args: None)
-            patch.setattr("jasper.web.correction_crossover_v2_evidence.distortion_evidence", lambda *_args: None)
+            patch.setattr("jasper.active_speaker.run.capture_analysis.bass_evidence", lambda *_args: None)
+            patch.setattr("jasper.active_speaker.run.capture_analysis.distortion_evidence", lambda *_args: None)
         info = open_bundle(mono_output_topology(), sessions_dir=root / "sessions")
         store = CommissioningEvidenceStore.open(Path(info["bundle_dir"]), expected_session_id=info["session_id"])
         manifest = RunManifest("executor", BankedRecordStore(store, "executor"))
@@ -601,24 +600,23 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
         conductor.analyze = bind_production_analyze(meta=refs)
         seams = TwinSeams(play=FakePlay(wav_path=answer.wav_path))
 
-        def assessor(*_args, **_kwargs):
+        def grade(record, **_level):
+            if "analysis_error" in record:
+                return takes.grade(record)  # It raises what the analysis raised.
             played = seams.play.calls[-1]["spec"]
             if played.level_probe and played.graph_scope == "timing":  # The run's probe (ADR-0403 §4).
                 return TakeVerdict(False, next="retake_quieter", charge="replay", next_gain_db=-40.0)
             return TakeVerdict(True)
 
-        def bound(run):
-            records = CapturedRecordStore(run, capture)
-            analyze, _ = bind_plan_analysis(conductor, records, manifest=run, evidence=refs, provenance=provenance)
-            return SimpleNamespace(bank=lambda record: records.bank({**record, **raw_record})), analyze
+        captured = CapturedRecordStore(manifest, capture)
+        takes = TakeBinding(conductor, captured, manifest, refs, provenance=provenance)
+        records = SimpleNamespace(bank=lambda record: captured.bank({**record, **raw_record}))
 
         async def bank():
-            records, analyze = bound(manifest)
             with suppress(type(analysis_error)):
-                await run_plan(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
+                await run_twin(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
                                door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
-                               manifest=manifest, analyze=analyze,
-                               captures=(PlanCapture(stop, spec),), assessor=assessor, gate=AnsweredGate())
+                               manifest=manifest, captures=(PlanCapture(stop, spec),), grade=grade)
             assert manifest.status == ("partial" if analysis_error is not None else "complete")
             _, record_id = manifest.pending
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())

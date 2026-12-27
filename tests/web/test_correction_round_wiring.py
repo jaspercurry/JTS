@@ -20,7 +20,6 @@ from tests.measurement_session_fixtures import (
     with_rear_target,
 )
 
-from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 
 
@@ -96,7 +95,7 @@ async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
     info = open_bundle(_topology(), sessions_dir=tmp_path / "sessions")
     bundle = Path(info["bundle_dir"])
     store = CommissioningEvidenceStore.open(bundle, expected_session_id=info["session_id"])
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda topology: (store, store.session_id))
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda topology: store)
     prepared = v2host.prepare_v2_session(
         _inline_body(), status=_status(), camilla_factory=None,
     )
@@ -181,7 +180,7 @@ def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeyp
                             lambda status, **kwargs: with_rear_target(resolve(status, **kwargs)))
     choice = next(c for c in plan_choices.round_choices(_status(), "rear/pair") if c["id"] == "rear/pair")
     store = _RecordingCheckStore()
-    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda topology: (store, store.session_id))
+    monkeypatch.setattr(v2host, "create_evidence_store", lambda topology: store)
     admitted: list = []
     preflight = v2host.preflight
     monkeypatch.setattr(v2host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])

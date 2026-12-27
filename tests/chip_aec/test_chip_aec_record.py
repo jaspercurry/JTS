@@ -60,9 +60,12 @@ def test_a_written_record_reads_back_and_projects_the_commission_object(
 
 def test_an_unusable_record_reads_as_absent(tmp_path: Path) -> None:
     # Missing/malformed/non-dict JSON is `atomic_io.read_json_mapping`'s own
-    # contract; this pins only that `read` propagates its `None`.
+    # contract; this pins that `read` propagates its `None`, and that it refuses
+    # a record that names no schema version.
     path = tmp_path / "chip-aec-commission.json"
 
+    assert read(path) is None
+    path.write_text('{"state": "passed"}')
     assert read(path) is None
     assert CommissionOutcome().to_public(running=False) == {
         "running": False,

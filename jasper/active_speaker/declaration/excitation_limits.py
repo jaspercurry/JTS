@@ -18,10 +18,10 @@ from jasper.active_speaker.declaration.driver_protection import (
     driver_protection_profile,
 )
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
-from jasper.active_speaker.declaration.sweep_bounds import (
-    MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ, driver_sweep_duration_s,
+from jasper.active_speaker.declaration.sweep_bounds import MIN_DRIVER_TEST_FREQUENCY_HZ, driver_sweep_duration_s
+from jasper.audio_measurement.stimulus.frequency_band import (
+    AUDIO_BAND_TOP_HZ, MAX_DRIVER_TEST_FREQUENCY_HZ, FrequencyBand,
 )
-from jasper.audio_measurement.stimulus.frequency_band import AUDIO_BAND_TOP_HZ, FrequencyBand
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.output.topology import OutputTopology
 from jasper.platform.json_fields import finite_float

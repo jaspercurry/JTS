@@ -91,7 +91,7 @@ def _terminal_persist(terminal: BaseException, **fields: Any) -> Iterator[None]:
 
 def build_v2_wired_run_and_consume(
     conductor: Any, *, signals: runner.RunSignals, ceiling_s: float,
-    door: runner.RunDoor, manifest: Any, request: Any, captures: Any, analyze: Any, assessor: Any,
+    door: runner.RunDoor, manifest: Any, request: Any, captures: Any, grade: runner.Grade,
     position_gate: PositionGate,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> Callable[[Any], Awaitable[Any]]:
@@ -130,10 +130,8 @@ def build_v2_wired_run_and_consume(
         try:
             try:
                 result = await runner.run_plan(
-                    request, door=door, manifest=manifest, analyze=analyze, assessor=assessor,
-                    gate=position_gate, captures=captures,
+                    request, door=door, manifest=manifest, grade=grade, gate=position_gate, captures=captures,
                     signals=signals, admit=admit,
-                    gain_ceiling_db=conductor.measure_gain_ceiling_db,
                 )
             except BaseException as exc:  # record the restore on every terminal arm
                 with _terminal_persist(exc, persist="execution_result", session_id=session_id):

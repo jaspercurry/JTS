@@ -37,7 +37,7 @@ from jasper.active_speaker.run.retakes import LEVEL_RETAKES as _LEVEL_RETAKES, S
 from jasper.active_speaker.run.schedule import PlanCapture, run_probe_index
 from jasper.active_speaker.run.stops import AngleCaptureRequest, LateralWalkRefused, level_sets, take_level
 from jasper.active_speaker.run.take_levels import TakeLevels, Work
-from jasper.active_speaker.run.take_verdict import assess, level_drift_verdict
+from jasper.active_speaker.run.take_verdict import level_drift_verdict
 from jasper.active_speaker.run.walk import Placement, announce_run, mark_distance_m, place_captures
 from jasper.active_speaker.run.words import PLACE_MICROPHONE, take_counts
 from jasper.active_speaker.takes.manifest import RunManifest, driver_level_mismatches
@@ -45,14 +45,14 @@ from jasper.active_speaker.tune import base as tune_base
 from jasper.active_speaker.tune.apply.restore_wait import resilient_restore
 from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
 from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S, WiredSplMonitor
-from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
 from jasper.audio_measurement.stimulus.program import KIND_PILOT, KIND_SUMMED_SWEEP, ExcitationProgram, is_level_probe
 from jasper.measurement_window.window import MeasurementWindowError
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 _OWN_CODE = (CaptureBeginRefused, StimulusCaptureStopped)
-Analyze = Callable[[Mapping[str, Any]], ProgramAnalysis]
+#: The verdict of one take's record, before it banks (``take_binding.TakeBinding.grade``).
+Grade = Callable[..., TakeVerdict]
 #: What a take's assessment may raise and still answer with a stop; any other ends the run.
 _ASSESSMENT_FAILURES = (ValueError, KeyError, OSError)
 
@@ -192,13 +192,9 @@ async def publish_sweeps(progress: dict[str, Any], gate: PositionGate, before: i
 
 async def run_plan(
     request: AngleCaptureRequest, *, manifest: RunManifest, door: RunDoor,
-    analyze: Analyze, gate: PositionGate,
-    signals: RunSignals | None = None,
+    grade: Grade, gate: PositionGate, signals: RunSignals, captures: Sequence[PlanCapture],
+    admit: Callable[[int, int, Any, SlotAttempts], None],
     clock: Callable[[], float] = time.monotonic,
-    gain_ceiling_db: Mapping[str, float] | None = None,
-    captures: Sequence[PlanCapture],
-    admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
-    assessor: Callable[..., TakeVerdict] | None = None,
 ) -> RunManifest:
     manifest.preset, manifest.layout = request.program, request.layout
     manifest.planned = [_planned_row(index, stop) for index, stop in enumerate(request.stops, 1)]
@@ -228,10 +224,8 @@ async def run_plan(
         for config, (index, spec) in enumerate(rows, 1):
             rule = take_level(captures[index].stop, scope=spec.graph_scope) if spec.level_probe else None
             work.append(Work(spec, manifest.planned[index], pose_index, config, len(rows), entries[index], rule, level_starts[index]))
-    return await _run(work, door=door, level=request.level.level_db, manifest=manifest, analyze=analyze, gate=gate,
-                      mover=request.mover, signals=signals or RunSignals(), clock=clock, gain_ceiling_db=gain_ceiling_db,
-                      admit=admit or (lambda _index, _attempt, _entry, ledger: ledger.admit()),
-                      assessor=assessor or assess)
+    return await _run(work, door=door, level=request.level.level_db, manifest=manifest, grade=grade, gate=gate,
+                      mover=request.mover, signals=signals, clock=clock, admit=admit)
 
 
 class _Control(Exception):
@@ -267,9 +261,8 @@ def _failure_reason(exc: BaseException) -> str:
 class _TakeJudge:
     """Grades each take before the bank writes its record (ADR-0383)."""
 
-    def __init__(self, manifest: RunManifest, analyze: Analyze, assessor: Callable[..., TakeVerdict],
-                 gain_ceiling_db: Mapping[str, float] | None) -> None:
-        self._manifest, self._analyze, self._assessor, self._ceiling = manifest, analyze, assessor, gain_ceiling_db
+    def __init__(self, manifest: RunManifest, grade: Grade) -> None:
+        self._manifest, self._grade_record = manifest, grade
         self._run_task = asyncio.current_task()
         self._drift: dict[str, TakeVerdict] = {}
         self.failures: dict[str, Exception] = {}
@@ -286,15 +279,11 @@ class _TakeJudge:
 
     def _grade(self, item: Work, spec: MeasureSpec, record: Mapping[str, Any], drift: TakeVerdict) -> TakeVerdict:
         try:
-            analysis = self._analyze(record)
-            program = ExcitationProgram.from_dict(record["program"]) if record.get("program") else None
-            assessed = self._assessor(
-                analysis, phase=program.phase if program else spec.program_phase or "verify",
-                spl=(record.get("capture_integrity") or {}).get("spl"), program=program,
-                gain_ceiling_db=self._ceiling, level_verdict=drift, level_asked_dbfs=spec.level_dbfs,
+            assessed = self._grade_record(
+                record, level_verdict=drift, level_asked_dbfs=spec.level_dbfs,
                 # A branch take is levelled by its branches' probes, never by its own reading (ADR-0403 §3).
                 pose_level=None if spec.graph_scope == "candidate_branches" else item.pose_level)
-            if program is not None and is_level_probe(program):
+            if record.get("program") and is_level_probe(ExcitationProgram.from_dict(record["program"])):
                 log_event(logger, "active_speaker.level_probe", fields={
                     "pose": item.pose_index + 1, "driver": solo_target(spec) or None,
                     "distance_m": item.stop["pose"].get("distance_m"), "fault": assessed.fault,
@@ -380,16 +369,15 @@ async def _finish(manifest: RunManifest, gate: PositionGate, progress: Mapping[s
 
 
 async def _run(
-    work: Sequence[Work], *, manifest: RunManifest, analyze: Analyze,
+    work: Sequence[Work], *, manifest: RunManifest, grade: Grade,
     door: RunDoor, level: float | None, mover: str,
-    gate: PositionGate, signals: RunSignals,
-    clock: Callable[[], float], gain_ceiling_db: Mapping[str, float] | None,
-    admit: Callable[[int, int, Any, SlotAttempts], None], assessor: Callable[..., TakeVerdict],
+    gate: PositionGate, signals: RunSignals, clock: Callable[[], float],
+    admit: Callable[[int, int, Any, SlotAttempts], None],
 ) -> RunManifest:
     def attempt_record() -> tuple[Mapping[str, Any], str]:
         return manifest.pending or ({"take_id": manifest.allocate_take_id()}, "")
 
-    judge = _TakeJudge(manifest, analyze, assessor, gain_ceiling_db)
+    judge = _TakeJudge(manifest, grade)
     ledgers = {item.pose_index: SlotAttempts() for item in work}
     attempts = [0] * len(work)
     offset, grant_epoch = 0, 0

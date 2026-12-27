@@ -29,7 +29,6 @@ from jasper.audio_measurement.stimulus.program import (
     KIND_SUMMED_SWEEP,
     KIND_SWEEP,
     KNOWN_AUDIBLE_KINDS,
-    MEASURE_SWEEP_F_HI_HZ,
     MESM_GAP_FLOOR_S,
     PROGRAM_PHASE_CHECK,
     PROGRAM_PHASE_MEASURE,
@@ -163,13 +162,6 @@ def test_measure_sweep_window_widened_to_23khz():
     prog = build_measure_program(_gain_plan(), roles)
     sweep_t = prog.segment("sweep_t")
     assert sweep_t.f2_hz == pytest.approx(23_000.0)
-
-
-def test_measure_sweep_ceiling_constant_is_in_lockstep_with_test_signal_plan():
-    """Both constants name the one "no driver test signal goes above this" ceiling."""
-    from jasper.active_speaker.declaration.sweep_bounds import MAX_DRIVER_TEST_FREQUENCY_HZ
-
-    assert MEASURE_SWEEP_F_HI_HZ == MAX_DRIVER_TEST_FREQUENCY_HZ
 
 
 def test_measure_composer_refuses_a_sweep_band_past_nyquist():

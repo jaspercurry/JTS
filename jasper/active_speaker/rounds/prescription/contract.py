@@ -35,6 +35,7 @@ from jasper.active_speaker.graph.emit.filters import PROGRAM_HEADROOM_BINDING, P
 from jasper.active_speaker.graph.emit.ledger import MAX_PROGRAM_HEADROOM_DB
 from jasper.active_speaker.plan.phases import PHASE_MEASURE
 from jasper.active_speaker.plan.programs import PROGRAM_DOCUMENT_ORDER, programs_for_topology
+from jasper.active_speaker.plan.vocabulary import POLARITIES
 from jasper.active_speaker.room import limits as rl, prescription as room
 from jasper.active_speaker.room.analysis import room_analysis_bounds
 from jasper.active_speaker.takes.curves import curve_band, take_curves
@@ -340,7 +341,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                                       alignment.ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
                                       {"delay_us": _number()},
                                       {**shared, "basis_delay_us": _number(), "basis_note": {"type": "string"},
-                                       "polarity": {"enum": sorted(alignment._PINNABLE_POLARITIES)}}),
+                                       "polarity": {"enum": sorted(POLARITIES)}}),
             "bounds": {"max_delay_magnitude_us": alignment.MAX_DSP_DELAY_US,
                        "fc_hz": corner, "lobe_us": alignment.half_period_us(corner) if corner else None,
                        "lobe_applies_to": "abs(delay_us - basis_delay_us), disclosure only"},

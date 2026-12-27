@@ -33,9 +33,6 @@ class CommissionOutcome:
     state: str = ""
     detail: str = ""
     updated_at: str = ""
-    # None when the record on disk declared no usable version: a later
-    # read-modify-write must not stamp an unknown record as this schema.
-    schema_version: int | None = SCHEMA_VERSION
 
     @classmethod
     def now(cls, *, state: str, detail: str) -> CommissionOutcome:
@@ -52,16 +49,14 @@ class CommissionOutcome:
 
 
 def read(path: Path) -> CommissionOutcome | None:
-    """None when the record is absent or unreadable."""
+    """None when the record is absent, unreadable, or not of this schema."""
     data = read_json_mapping(path)
-    if data is None:
+    if data is None or data.get("schema_version") != SCHEMA_VERSION:
         return None
-    version = data.get("schema_version")
     return CommissionOutcome(
         state=_text(data.get("state")),
         detail=_text(data.get("detail")),
         updated_at=_text(data.get("updated_at")),
-        schema_version=version if isinstance(version, int) else None,
     )
 
 
@@ -70,7 +65,7 @@ def write(path: Path, outcome: CommissionOutcome) -> None:
     atomic_write_json(
         path,
         {
-            "schema_version": outcome.schema_version,
+            "schema_version": SCHEMA_VERSION,
             "state": outcome.state,
             "detail": outcome.detail,
             "updated_at": outcome.updated_at,

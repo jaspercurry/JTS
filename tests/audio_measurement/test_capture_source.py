@@ -5,13 +5,13 @@
 """The capture-source seam's contract (#2662, decision 13)."""
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_evidence as v2evidence
 
 import io
 import wave
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from jasper.active_speaker.run import capture_analysis
 from jasper.active_speaker.run.capture_source import CaptureAnswer
 from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
@@ -58,7 +58,7 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
         return "analysis"
 
     monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
-    monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
+    monkeypatch.setattr(capture_analysis, "bass_evidence", lambda *_args: None)
 
     resolved: list = []
 
@@ -75,7 +75,7 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
     )
     assert isinstance(answer, CaptureAnswer)
 
-    analyze = v2evidence.bind_production_analyze(
+    analyze = capture_analysis.bind_production_analyze(
         resolve_calibration=resolver, meta={},
     )
     out = analyze(

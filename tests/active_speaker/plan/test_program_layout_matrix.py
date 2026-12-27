@@ -13,7 +13,7 @@ from jasper.active_speaker.run.stops import LevelPolicy, request_for_preset
 from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
 from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
 from jasper.active_speaker.plan.spec import branch_channels_for
-from jasper.active_speaker.plan.stimuli import SessionExcitation
+from jasper.active_speaker.plan.stimuli import SessionExcitation, program_for_spec
 from jasper.active_speaker.declaration.excitation_limits import (
     effective_sweep_duration_limit_s, resolve_driver_excitation_ceilings,
 )
@@ -30,7 +30,6 @@ from jasper.active_speaker.run.preflight import preflight
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles
 from jasper.active_speaker.capture.admission import readmit_program_from_wav, readmit_summed_program_from_wav
 from jasper.audio_measurement.stimulus.program import BASE_STIMULUS_PEAK_DBFS, RoleBand, write_program_wav
-from jasper.web.correction_run_host import compose_plan_program
 from tests.active_speaker.declaration.test_excitation_safety_plan import _profile_and_targets as _three_way_safety
 from tests.active_speaker_fixtures import _rear_document, _rear_pair, _three_way_preset, _two_way_preset
 from tests.active_speaker.capture.test_program_admission import _profile_and_targets
@@ -102,8 +101,7 @@ def speaker(request, tmp_path_factory):
     return SimpleNamespace(
         name=name, topology=topology, safety_profile=safety, role_targets=targets, profile=profile,
         candidate=candidate, roles_bands=tuple(bands), graphs={}, rendered={}, admitted={}, directory=tmp_path_factory.mktemp(name),
-        conductor=SimpleNamespace(excitation=excitation, gain_plan_db=dict.fromkeys(roles, BASE_STIMULUS_PEAK_DBFS),
-                                  set_program=lambda *args: None),
+        excitation=excitation, gain_plan_db=dict.fromkeys(roles, BASE_STIMULUS_PEAK_DBFS),
     )
 
 
@@ -125,7 +123,7 @@ def _outcome(speaker, selected, candidates, mover=None, side='', safety_profile=
     for capture in captures:
         spec, stage = capture.spec, 'compose'
         try:
-            program = compose_plan_program(speaker.conductor, spec, None)
+            program = program_for_spec(spec, speaker.excitation, speaker.gain_plan_db, None)
             stage = 'graph'
             branches = branch_channels_for(spec)
             graph_side, admit_side = sides or (spec.side, spec.side)

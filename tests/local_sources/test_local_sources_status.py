@@ -14,6 +14,7 @@ from jasper.local_sources.bluetooth_availability import BluetoothAvailability
 from jasper.local_sources import status
 from jasper.local_sources.registry import local_source_lifecycle
 from jasper.local_sources.music_sources import Source
+from jasper.platform.source_intent_units import BLUETOOTH_SERVICE
 
 AIRPLAY_UNIT = local_source_lifecycle(Source.AIRPLAY).intent_unit
 SPOTIFY_UNIT = local_source_lifecycle(Source.SPOTIFY).intent_unit
@@ -53,7 +54,7 @@ def stub_backends(monkeypatch):
             available_units = {
                 *local_source_lifecycle(Source.AIRPLAY).runtime_units,
                 *status.BLUETOOTH_RUNTIME_UNITS,
-                status.BLUETOOTH_CONTROL_PLANE_UNIT,
+                BLUETOOTH_SERVICE,
                 SPOTIFY_UNIT,
                 status.USBSINK_UNIT,
                 status.USBSINK_GADGET_UNIT,
@@ -289,7 +290,7 @@ def test_read_source_status_usbsink_unavailable_when_gadget_unit_missing(stub_ba
         available_units={
             AIRPLAY_UNIT,
             *status.BLUETOOTH_RUNTIME_UNITS,
-            status.BLUETOOTH_CONTROL_PLANE_UNIT,
+            BLUETOOTH_SERVICE,
             SPOTIFY_UNIT,
             status.USBSINK_UNIT,
         },
