@@ -6,6 +6,7 @@
 from typing import Any, Mapping
 
 from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT, SUPPORTED_LAYOUTS
+from jasper.camilla.emit import FLAT_PROGRAM_WIDTH
 from jasper.output.classify import detected_hardware_adoption_precondition, load_state
 from jasper.output.speaker_layout import (
     MAIN_DRIVER_ROLES_BY_MODE, OUTPUT_VARIANT_SCHEMA_VERSION, PASSIVE_MAIN_MODE, physical_target_id,
@@ -72,8 +73,8 @@ def build_speaker_layout(topology: OutputTopology, choices: Mapping[str, Any]) -
             channel = dict(previous.get(target_id) or {"role": role, "output_variant": variant,
                            "startup_muted": True, "protection_required": role == "tweeter"})
             index = channel.get("physical_output_index")
-            # CamillaDSP drives outputs 0 to N-1, so a number above that is of no use to a smaller layout.
-            if index is None or index in used or index >= required:
+            # An active graph drives outputs 0 to N-1 and the flat one is two wide, so no layout can use a number above.
+            if index is None or index in used or index >= max(required, FLAT_PROGRAM_WIDTH):
                 pending.append(channel)
             else:
                 used.add(index)

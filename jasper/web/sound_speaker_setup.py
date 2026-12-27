@@ -13,7 +13,9 @@ from typing import Any, Callable, Mapping, TypedDict
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.run import state as run_state
 from jasper.active_speaker.declaration import draft as declaration_draft
-from jasper.active_speaker.declaration.crossover import CROSSOVER_BELOW_DECLARED_FLOOR
+from jasper.active_speaker.declaration.crossover import (
+    CROSSOVER_BELOW_DECLARED_FLOOR, CrossoverGeometry, declared_crossover_geometry,
+)
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.driver_fields import DRIVER_FIELD_LABELS
 from jasper.active_speaker.declaration.draft_inputs import declared_crossovers, drivers_by_target, resolve_design_inputs
@@ -25,7 +27,6 @@ from jasper.active_speaker.declaration.research_prompt import build_driver_resea
 from jasper.active_speaker.declaration.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.declaration.level_trim import KEPT_TRIM, declared_driver_gains
 from jasper.active_speaker.declaration.replaced_driver import without_replaced_drivers
-from jasper.active_speaker.declaration.vocabulary import declaration_slope_db_per_octave, same_declared_filter_type
 from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, plays_untuned, program_entries, programs_for_topology
 from jasper.active_speaker.refusals import REASON_SPEAKER_SHAPE_UNSUPPORTED
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
@@ -91,7 +92,7 @@ GEOMETRY_FIELDS = {
 #: The card that a driver issue opens, for each one that no field of the driver details solves.
 ISSUE_CARDS = {"frequency_limits_missing": "research", "required_lowpass_missing": "research", "model_missing": "starting",
                "measurement_band_outside_hard_band": "starting", "lowpass_cutoff_outside_hard_band": "starting",
-               "output_device_changed": "reset"}
+               "output_device_changed": "reset", "crossover_preview_outputs_gap": "layout"}
 EARLIER_SETUP = issue("blocker", "earlier_setup_plays", "The speaker still plays its earlier setup. Press \"Save to speaker\" in "
                       "\"3. Starting configuration\" to play the values on this page.")
 MILLIMETRE_FIELDS = ("cabinet_back_wall_m", "cabinet_depth_m", "cabinet_width_m", "cabinet_height_m")
@@ -215,12 +216,12 @@ def _unreadable_layout() -> list[dict[str, Any]]:
     return []
 
 
-def _holds_another_crossover(crossovers: list[Mapping[str, Any]], profile: Mapping[str, Any] | None) -> bool:
+def _holds_another_crossover(draft: Mapping[str, Any], profile: Mapping[str, Any] | None) -> bool:
     preset = ((profile or {}).get("recomposition_snapshot") or {}).get("preset") or {}
-    applied = {(region["lower_driver"], region["upper_driver"]): region for region in preset.get("crossover_regions") or ()}
-    return any((region["fc_hz"], declaration_slope_db_per_octave(region["order"])) != (row["proposed_frequency_hz"], row["slope_db_per_octave"])
-               or not same_declared_filter_type(region["target_type"], row["filter_type"])
-               for row in crossovers if (region := applied.get(tuple(row["between_roles"]))))
+    return any(
+        (declared := declared_crossover_geometry(draft, (region["lower_driver"], region["upper_driver"]))) is not None
+        and not declared.matches(CrossoverGeometry(region["fc_hz"], region["target_type"], region["order"] * 6.0))
+        for region in preset.get("crossover_regions") or ())
 
 
 def _asks_for_save(coordinator: Mapping[str, Any], layers: Mapping[str, bool], cardioid: Mapping[str, Any] | None,
@@ -363,7 +364,7 @@ def load_setup_view() -> SpeakerSetupView:
             *(entry for entry in coordinator["review"]["issues"]
               if not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused")),
             *own, *([] if works and not untuned else lacks)]
-        if stage == "tune" and _asks_for_save(coordinator, layers, cardioid, _holds_another_crossover(crossovers, profile)):
+        if stage == "tune" and _asks_for_save(coordinator, layers, cardioid, _holds_another_crossover(draft, profile)):
             issues.insert(0 if works else len(issues), {**EARLIER_SETUP, "card": "starting"})
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),

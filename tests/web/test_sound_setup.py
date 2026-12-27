@@ -3754,6 +3754,14 @@ def test_setup_layout_choices_number_the_driver_outputs_without_a_gap(before, la
     assert ('rear' in programs_for_topology(topology)) is cardioid
 
 
+def test_a_normal_mono_speaker_stays_on_the_second_output_through_another_look_at_the_layouts():
+    choices = dict(layout='mono', crossover='passive')
+    raw = build_speaker_layout(mono_output_topology(), choices).to_dict()
+    raw['speaker_groups'][0]['channels'][0]['physical_output_index'] = 1
+    again = build_speaker_layout(OutputTopology.from_mapping(raw), choices)
+    assert again.speaker_groups[0].channels[0].physical_output_index == 1
+
+
 def test_setup_research_import_uses_one_draft_writer_and_preserves_edits(tmp_path, monkeypatch):
     from jasper.web import sound_speaker_setup as setup
     from jasper.active_speaker.declaration.draft_inputs import resolved_draft_inputs
@@ -4397,6 +4405,25 @@ def test_after_a_layout_change_the_page_names_what_the_save_refuses(tmp_path, mo
     if not saved:
         type_values(topology)
         assert view_and_save() == ('apply', [], True)
+
+
+@pytest.mark.parametrize('typed_hz,asks', [(2137.456, False), (2137.46, False), (2138, True)])
+def test_the_page_asks_for_no_save_of_the_crossover_that_plays(monkeypatch, typed_hz, asks):
+    region = {'lower_driver': 'woofer', 'upper_driver': 'tweeter', 'fc_hz': 2137.456, 'target_type': 'LinkwitzRiley', 'order': 4}
+    draft = {'manual_settings': {'crossover_candidates': [
+        {'between_roles': ['woofer', 'tweeter'], 'frequency_hz': typed_hz, 'filter_type': 'LR', 'slope_db_per_octave': 24}]}}
+    assert sound_speaker_setup._holds_another_crossover(
+        draft, {'recomposition_snapshot': {'preset': {'crossover_regions': [region]}}}) == asks
+
+
+def test_outputs_with_a_gap_lead_to_the_layout_card(tmp_path, monkeypatch):
+    topology, outputs = _active_setup(tmp_path, monkeypatch, TWO_WAY)
+    raw = topology.to_dict()
+    raw['speaker_groups'][0]['channels'][1]['physical_output_index'] = 3
+    save_output_topology(OutputTopology.from_mapping(raw))
+    sound_speaker_setup.save_details(_typed_details(outputs, 'Old', 2000, 2500))
+    view = sound_speaker_setup.load_setup_view()
+    assert (view['stage'], view['issues'][0]['code'], view['issues'][0]['card']) == ('apply', 'crossover_preview_outputs_gap', 'layout')
 
 
 @pytest.mark.parametrize('stored', ['{', '[]'])

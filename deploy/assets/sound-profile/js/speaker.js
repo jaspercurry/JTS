@@ -226,7 +226,7 @@ const layoutText = () => JSON.stringify(layout.topology, null, 2);
 function layoutCard() {
   const choices = layout.choices;
   layoutEditor = textEditor(LAYOUT, layoutText(), 'Custom output layout');
-  return section('1. Speaker layout', view.stage === 'layout' || typed.has(OUTPUTS) || typed.has(LAYOUT),
+  return section('1. Speaker layout', view.stage === 'layout' || typed.has(OUTPUTS) || typed.has(LAYOUT) || opens('layout'),
     field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
       { value: 'passive', label: 'Normal speaker — a finished speaker, passive or powered. JTS sends it the whole signal.' },
       { value: 'active', label: 'Active speaker — JTS is the crossover. One amplifier channel for each driver.' }] }),

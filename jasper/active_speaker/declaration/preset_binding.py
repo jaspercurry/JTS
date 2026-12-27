@@ -213,6 +213,12 @@ def compile_preset_from_crossover_preview(
                 ))
                 continue
             outputs.append(_output_channel(group.kind, channel, channel.physical_output_index))
+    if not issues and {output.index for output in outputs} != set(range(len(outputs))):
+        issues.append(_issue(
+            "blocker",
+            "crossover_preview_outputs_gap",
+            f'The drivers need outputs 1 to {len(outputs)}, without a gap. Choose them in "1. Speaker layout".',
+        ))
 
     regions: list[CrossoverRegion] = []
     # Both sides of a pair name the same crossover.
