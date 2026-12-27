@@ -10,6 +10,7 @@ import { renderLiveGraph } from "/assets/sound-profile/js/eq-graph.js";
 import {
   applied,
   ingestState,
+  notePlaying,
   profileMutate,
   requestLiveSource,
   scheduleLiveDraft,
@@ -87,7 +88,7 @@ el('view-body').addEventListener('click', function(ev) {
   else if (act === 'begin-rename') { eqEditor.naming = true; eqEditor.nameMode = 'rename'; eqEditor.nameDraft = eqEditor.editing.name || ''; render(); focusNameInput(); }
   else if (act === 'cancel-name') { resetEqEditor(); render(); }
   else if (act === 'finalize-name') { finalizeName(); }
-  else if (act === 'overwrite') { overwrite(); }
+  else if (act === 'overwrite') { saveDraft(eqEditor.editing.id, eqEditor.editing.name, 'Updated'); }
   else if (act === 'reset-draft') { resetDraft(); }
 });
 el('view-body').addEventListener('click', function(ev) {
@@ -236,26 +237,19 @@ async function finalizeName() {
     render();
     return;
   }
-  var name = (eqEditor.nameDraft || '').trim() || defaultName();
-  var payload = await profileMutate('./profiles/save', {id: null, name: name, profile: eqEditor.draft});
-  if (payload && payload.profile_entry) {
-    resetEqEditor();
-    var entry = payload.profile_entry;
-    eqEditor.library = payload.profile_library || eqEditor.library;
-    eqEditor.selectedId = entry.id; eqEditor.view = 'saved';
-    await requestLiveSource({okMsg: 'Saved ' + entry.name + '.', immediate: true});
-    render();
-  } else { render(); }
+  saveDraft(null, (eqEditor.nameDraft || '').trim() || defaultName(), 'Saved');
 }
-async function overwrite() {
-  if (eqEditor.editing.kind !== 'user') return;
-  var payload = await profileMutate('./profiles/save', {id: eqEditor.editing.id, name: eqEditor.editing.name, profile: eqEditor.draft});
-  if (payload && payload.profile_entry) {
-    var entry = payload.profile_entry;
-    eqEditor.selectedId = entry.id; eqEditor.view = 'saved';
-    await requestLiveSource({okMsg: 'Updated ' + entry.name + '.', immediate: true});
-    render();
+async function saveDraft(id, name, done) {
+  var payload = await profileMutate('./profiles/save', {id: id, name: name, profile: eqEditor.draft});
+  var entry = payload && payload.profile_entry;
+  if (entry) {
+    resetEqEditor();
+    eqEditor.editing = {kind: 'user', id: entry.id, name: entry.name};
+    eqEditor.selectedId = entry.id;
+    if (eqEditor.view === 'draft') eqEditor.view = 'saved';
+    await requestLiveSource({okMsg: done + ' ' + entry.name + '.', immediate: true});
   }
+  render();
 }
 async function deleteEntry(id) {
   var entry = entryById(id);
@@ -280,11 +274,8 @@ async function loadState() {
     eqEditor.draft = flatProfile();
     eqEditor.selectedId = findIdFor(applied);
     // Off when nothing plays: filter_count is 0 for a disabled or flat profile.
-    if (payload.filter_count > 0) {
-      eqEditor.view = 'saved';
-    } else {
-      eqEditor.view = 'off';
-    }
+    eqEditor.view = payload.filter_count > 0 ? 'saved' : 'off';
+    notePlaying(eqEditor.view, eqEditor.selectedId);
     render();
     bindPage();
   } catch (e) {
