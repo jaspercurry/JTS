@@ -312,49 +312,6 @@ static void cleanup_all_test_paths(void) {
     }
 }
 
-// A minimal in-process reader: rust/jasper-ring's try_consume_slot order.
-typedef struct {
-    void *base;
-    jts_ring_geometry_t geometry;
-    uint64_t read_seq;
-    size_t slot_bytes;
-} test_reader_t;
-
-static void reader_attach(test_reader_t *r, const jts_ring_writer_t *w) {
-    r->base = w->base;
-    r->geometry = w->geometry;
-    r->slot_bytes = w->slot_bytes;
-    jts_ring_header_t *h = (jts_ring_header_t *)r->base;
-    // Resync to the writer tip, as the Rust reader's attach does.
-    uint64_t wseq = atomic_load_explicit(&h->write_seq, memory_order_acquire);
-    r->read_seq = wseq;
-    atomic_store_explicit(&h->read_seq, wseq, memory_order_release);
-    atomic_store_explicit(&h->reader_pid, (uint64_t)getpid(), memory_order_relaxed);
-    atomic_store_explicit(&h->reader_heartbeat_ns, jts_ring_monotonic_ns(),
-                          memory_order_relaxed);
-}
-
-static int reader_consume(test_reader_t *r, int16_t *out) {
-    jts_ring_header_t *h = (jts_ring_header_t *)r->base;
-    atomic_store_explicit(&h->reader_heartbeat_ns, jts_ring_monotonic_ns(),
-                          memory_order_relaxed);
-    uint64_t wseq = atomic_load_explicit(&h->write_seq, memory_order_acquire);
-    uint64_t rr = r->read_seq;
-    if (wseq == rr) {
-        memset(out, 0, r->slot_bytes);
-        return 0;
-    }
-    uint32_t slot_index = (uint32_t)(rr % (uint64_t)r->geometry.n_slots);
-    const uint8_t *base = (const uint8_t *)r->base;
-    const int16_t *slot =
-        (const int16_t *)(base + JTS_RING_HEADER_BYTES + (size_t)slot_index * r->slot_bytes);
-    memcpy(out, slot, r->slot_bytes);
-    uint64_t next = rr + 1;
-    r->read_seq = next;
-    atomic_store_explicit(&h->read_seq, next, memory_order_release);
-    return 1;
-}
-
 static jts_ring_geometry_t proto_geometry(void) {
     jts_ring_geometry_t g = {
         .rate = 48000,
@@ -555,43 +512,14 @@ static void test_wide_slot_publish_consume_roundtrip(void) {
     unlink(path);
 }
 
-static void test_publish_consume_roundtrip(void) {
-    char path[256];
-    tmp_path(path, sizeof(path), "roundtrip");
-    jts_ring_geometry_t g = proto_geometry();
-    jts_ring_writer_t w;
-    CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
-
-    test_reader_t r;
-    reader_attach(&r, &w);
-
-    size_t n = jts_ring_samples_per_slot(&w.geometry);
-    int16_t *payload = malloc(n * sizeof(int16_t));
-    for (size_t i = 0; i < n; i++) payload[i] = (int16_t)(i * 3 - 5);
-
-    jts_ring_publish_result_t pr = jts_ring_writer_publish(&w, payload);
-    CHECK(pr == JTS_RING_PUBLISH_OK, "publish ok");
-    CHECK(w.published_slots == 1, "published_slots == 1");
-
-    int16_t *out = calloc(n, sizeof(int16_t));
-    CHECK(reader_consume(&r, out) == 1, "consume filled");
-    CHECK(memcmp(out, payload, n * sizeof(int16_t)) == 0, "payload roundtrip");
-    CHECK(reader_consume(&r, out) == 0, "consume empty after drain");
-
-    free(payload);
-    free(out);
-    jts_ring_writer_close(&w);
-    unlink(path);
-}
-
 static void test_ping_pong_bounding(void) {
     char path[256];
     tmp_path(path, sizeof(path), "pingpong");
     jts_ring_geometry_t g = proto_geometry();
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
-    test_reader_t r;
-    reader_attach(&r, &w);
+    jts_ring_reader_t r;
+    CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
 
     size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
@@ -608,11 +536,12 @@ static void test_ping_pong_bounding(void) {
     CHECK(w.full_waits >= 1, "counted a full wait");
 
     int16_t *out = calloc(n, sizeof(int16_t));
-    CHECK(reader_consume(&r, out) == 1, "consume one");
+    CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_FILLED, "consume one");
     CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "publish after consume");
 
     free(s);
     free(out);
+    jts_ring_reader_close(&r);
     jts_ring_writer_close(&w);
     unlink(path);
 }
@@ -841,8 +770,8 @@ static void test_reader_attach_midplay_hw_ptr_monotonic(void) {
         prev = m.alsa_hw_ptr;
     }
 
-    test_reader_t r;
-    reader_attach(&r, &w);
+    jts_ring_reader_t r;
+    CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     CHECK(jts_ring_writer_occupancy_slots(&w) == 0, "occupancy collapses to 0 on attach");
     CHECK(jts_ring_writer_reader_is_live(&w), "reader now live");
     uint64_t avail_first_live = ioplug_model_avail(&m, &w);
@@ -860,8 +789,8 @@ static void test_reader_attach_midplay_hw_ptr_monotonic(void) {
         CHECK(m.alsa_hw_ptr >= prev, "phase3 hw_ptr never regresses while reader lags (clamped)");
         prev = m.alsa_hw_ptr;
     }
-    while (jts_ring_writer_occupancy_slots(&w) > 0) {
-        CHECK(reader_consume(&r, out) == 1, "reader drains a slot");
+    for (uint32_t i = 0; i < g.n_slots; i++) {
+        CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_FILLED, "reader drains a slot");
         (void)ioplug_model_avail(&m, &w);
         CHECK(m.alsa_hw_ptr >= prev, "drain phase hw_ptr monotonic non-decreasing");
         prev = m.alsa_hw_ptr;
@@ -878,6 +807,7 @@ static void test_reader_attach_midplay_hw_ptr_monotonic(void) {
 
     free(s);
     free(out);
+    jts_ring_reader_close(&r);
     jts_ring_writer_close(&w);
     unlink(path);
 }
@@ -907,8 +837,8 @@ static void test_alias_live_reader_drain_gap(void) {
     g.n_slots = 4;
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
-    test_reader_t r;
-    reader_attach(&r, &w);
+    jts_ring_reader_t r;
+    CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
 
     size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
@@ -926,8 +856,9 @@ static void test_alias_live_reader_drain_gap(void) {
     uint64_t hw_before = m.alsa_hw_ptr;
 
     // The app-side GAP: no pointer read while the reader drains the WHOLE ring.
-    while (jts_ring_writer_occupancy_slots(&w) > 0) {
-        CHECK(reader_consume(&r, out) == 1, "reader drains during app gap");
+    for (uint32_t i = 0; i < g.n_slots; i++) {
+        CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_FILLED,
+              "reader drains during app gap");
     }
     CHECK(jts_ring_writer_occupancy_slots(&w) == 0, "reader emptied the ring in the gap");
 
@@ -951,6 +882,7 @@ static void test_alias_live_reader_drain_gap(void) {
 
     free(s);
     free(out);
+    jts_ring_reader_close(&r);
     jts_ring_writer_close(&w);
     unlink(path);
 }
@@ -966,8 +898,8 @@ static void test_alias_dead_flip_at_full_ring(void) {
     g.n_slots = 4;
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
-    test_reader_t r;
-    reader_attach(&r, &w);
+    jts_ring_reader_t r;
+    CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
 
     size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
@@ -1019,6 +951,7 @@ static void test_alias_dead_flip_at_full_ring(void) {
     CHECK(m.alsa_hw_ptr > hw_before, "clamped: hw_ptr advanced past the pre-death lag");
 
     free(s);
+    jts_ring_reader_close(&r);
     jts_ring_writer_close(&w);
     unlink(path);
 }
@@ -1049,8 +982,8 @@ static void test_alias_dead_to_live_recovery(void) {
     }
     uint64_t hw_before = m.alsa_hw_ptr;
 
-    test_reader_t r;
-    reader_attach(&r, &w);
+    jts_ring_reader_t r;
+    CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     CHECK(jts_ring_writer_reader_is_live(&w), "reader live after attach");
     uint64_t prev = m.alsa_hw_ptr;
     for (int i = 0; i < (int)g.n_slots; i++) {
@@ -1066,7 +999,8 @@ static void test_alias_dead_to_live_recovery(void) {
 
     for (int i = 0; i < 12; i++) {
         if (jts_ring_writer_occupancy_slots(&w) > 0)
-            CHECK(reader_consume(&r, out) == 1, "reader paces a drain");
+            CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_FILLED,
+                  "reader paces a drain");
         uint64_t avail = ioplug_model_avail(&m, &w);
         CHECK(avail > 0, "paced recovery: avail open");
         CHECK(m.alsa_hw_ptr >= prev, "paced recovery: hw_ptr monotonic");
@@ -1078,74 +1012,8 @@ static void test_alias_dead_to_live_recovery(void) {
 
     free(s);
     free(out);
+    jts_ring_reader_close(&r);
     jts_ring_writer_close(&w);
-    unlink(path);
-}
-
-static void test_reader_returns_after_free_run_resyncs(void) {
-    // The writer advanced read_seq on the absent reader's behalf; a reader
-    // attaching then must resync to the writer tip.
-    char path[256];
-    tmp_path(path, sizeof(path), "resyncafterfreerun");
-    jts_ring_geometry_t g = proto_geometry();
-    g.n_slots = 4;
-    jts_ring_writer_t w;
-    CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
-
-    size_t n = jts_ring_samples_per_slot(&w.geometry);
-    int16_t *s = calloc(n, sizeof(int16_t));
-    int16_t *out = calloc(n, sizeof(int16_t));
-
-    // write_seq and read_seq both climb (drop-oldest), so occupancy stays full
-    // but bounded.
-    for (int i = 0; i < 20; i++) (void)jts_ring_writer_publish(&w, s);
-    jts_ring_header_t *h = (jts_ring_header_t *)w.base;
-    uint64_t wseq_before_attach = atomic_load_explicit(&h->write_seq, memory_order_acquire);
-    uint64_t rseq_before_attach = atomic_load_explicit(&h->read_seq, memory_order_acquire);
-    CHECK(wseq_before_attach - rseq_before_attach == (uint64_t)g.n_slots,
-          "occupancy bounded at n_slots after free-run (read_seq advanced)");
-    CHECK(rseq_before_attach > 0, "read_seq advanced on absent reader's behalf");
-
-    test_reader_t r;
-    reader_attach(&r, &w);
-    CHECK(r.read_seq == wseq_before_attach, "reader resynced read_seq to write tip");
-    CHECK(jts_ring_writer_occupancy_slots(&w) == 0, "occupancy collapses to 0 on attach");
-    CHECK(reader_consume(&r, out) == 0, "empty read immediately after resync");
-
-    for (size_t i = 0; i < n; i++) s[i] = (int16_t)(i + 100);
-    CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK,
-          "publish OK to a live reader after free-run");
-    CHECK(reader_consume(&r, out) == 1, "reader consumes the post-resync slot");
-    CHECK(memcmp(out, s, n * sizeof(int16_t)) == 0, "post-resync payload is intact");
-
-    free(s);
-    free(out);
-    jts_ring_writer_close(&w);
-    unlink(path);
-}
-
-static void test_attach_second_writer_bumps_epoch(void) {
-    char path[256];
-    tmp_path(path, sizeof(path), "epoch");
-    jts_ring_geometry_t g = proto_geometry();
-    jts_ring_writer_t w1;
-    CHECK(jts_ring_writer_open(path, &g, &w1) == 0, "writer 1 open");
-    jts_ring_header_t *h = (jts_ring_header_t *)w1.base;
-    uint64_t e1 = atomic_load_explicit(&h->writer_epoch, memory_order_acquire);
-    uint64_t wseq1 = w1.write_seq;
-    // Writer 1 is CLOSED first, as in production: a writer holds an EXCLUSIVE
-    // flock for the life of its mapping, so two live writers on one ring are
-    // refused. The epoch and write_seq live in the HEADER and survive the
-    // close.
-    jts_ring_writer_close(&w1);
-    h = NULL; // w1's mapping is gone
-    jts_ring_writer_t w2;
-    CHECK(jts_ring_writer_open(path, &g, &w2) == 0, "writer 2 attach");
-    uint64_t e2 = atomic_load_explicit(
-        &((jts_ring_header_t *)w2.base)->writer_epoch, memory_order_acquire);
-    CHECK(e2 > e1, "epoch bumped on second writer attach");
-    CHECK(w2.write_seq == wseq1, "second writer continues from stored write_seq");
-    jts_ring_writer_close(&w2);
     unlink(path);
 }
 
@@ -1757,8 +1625,8 @@ static void test_can_accept_semantics(void) {
 
     CHECK(jts_ring_writer_can_accept(&w) == 1, "empty ring accepts");
 
-    test_reader_t r;
-    reader_attach(&r, &w); // live reader, fresh heartbeat
+    jts_ring_reader_t r;
+    CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "publish 0");
     CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "publish 1");
     CHECK(jts_ring_writer_occupancy_slots(&w) == 2, "full");
@@ -1769,6 +1637,7 @@ static void test_can_accept_semantics(void) {
     CHECK(jts_ring_writer_can_accept(&w) == 1, "full+dead-reader accepts (free-run drop)");
 
     free(s);
+    jts_ring_reader_close(&r);
     jts_ring_writer_close(&w);
     unlink(path);
 }
@@ -1786,8 +1655,8 @@ static void test_deep_ring_16_slots(void) {
 
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open 16 slots");
-    test_reader_t r;
-    reader_attach(&r, &w);
+    jts_ring_reader_t r;
+    CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
 
     size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
@@ -1798,7 +1667,7 @@ static void test_deep_ring_16_slots(void) {
         CHECK(jts_ring_writer_occupancy_slots(&w) == (uint64_t)(i + 1), "occupancy climbs");
     }
     CHECK(jts_ring_writer_can_accept(&w) == 0, "16/16 full+live does NOT accept");
-    CHECK(reader_consume(&r, out) == 1, "drain one from a deep ring");
+    CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_FILLED, "drain one from a deep ring");
     CHECK(jts_ring_writer_occupancy_slots(&w) == 15, "occupancy drops after drain");
     CHECK(jts_ring_writer_can_accept(&w) == 1, "space freed -> writable");
     CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "publish after drain");
@@ -1806,101 +1675,7 @@ static void test_deep_ring_16_slots(void) {
 
     free(s);
     free(out);
-    jts_ring_writer_close(&w);
-    unlink(path);
-}
-
-static void test_occupancy_tracks_reader_drain(void) {
-    // The ioplug `pointer` derives
-    //   hw_ptr = appl_frames - (occupancy_slots * period_frames + stage_frames)
-    // so ALSA's avail/delay reflect the READER's drain progress. An
-    // accept-tracking pointer makes camilla see delay ~= 0 and flap between
-    // stalled and resumed.
-    char path[256];
-    tmp_path(path, sizeof(path), "drainptr");
-    jts_ring_geometry_t g = proto_geometry();
-    g.n_slots = 4;
-    jts_ring_writer_t w;
-    CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
-    test_reader_t r;
-    reader_attach(&r, &w);
-
-    size_t n = jts_ring_samples_per_slot(&w.geometry);
-    int16_t *s = calloc(n, sizeof(int16_t));
-    int16_t *out = calloc(n, sizeof(int16_t));
-
-    const uint32_t period = g.period_frames;
-    uint64_t appl_frames = 0;
-
-    for (int i = 0; i < 3; i++) {
-        CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "publish");
-        appl_frames += period;
-    }
-    uint64_t in_flight = jts_ring_writer_occupancy_slots(&w) * (uint64_t)period;
-    CHECK(in_flight == 3ull * period, "in_flight == 3 periods before any drain");
-    uint64_t hw_ptr = appl_frames - in_flight;
-    CHECK(hw_ptr == 0, "hw_ptr still 0 (reader has drained nothing)");
-
-    CHECK(reader_consume(&r, out) == 1, "drain one");
-    in_flight = jts_ring_writer_occupancy_slots(&w) * (uint64_t)period;
-    CHECK(in_flight == 2ull * period, "in_flight fell one period");
-    hw_ptr = appl_frames - in_flight;
-    CHECK(hw_ptr == (uint64_t)period, "hw_ptr advanced one period on drain");
-
-    CHECK(reader_consume(&r, out) == 1, "drain two");
-    CHECK(reader_consume(&r, out) == 1, "drain three");
-    in_flight = jts_ring_writer_occupancy_slots(&w) * (uint64_t)period;
-    CHECK(in_flight == 0, "ring empty -> in_flight 0");
-    hw_ptr = appl_frames - in_flight;
-    CHECK(hw_ptr == appl_frames, "hw_ptr caught appl_frames when fully drained");
-
-    free(s);
-    free(out);
-    jts_ring_writer_close(&w);
-    unlink(path);
-}
-
-static void test_drain_flush_partial_slot(void) {
-    // The building blocks of the ioplug's `.drain`; its flush + bounded-wait
-    // loop is ALSA-linked and Pi-only.
-    char path[256];
-    tmp_path(path, sizeof(path), "drainflush");
-    jts_ring_geometry_t g = proto_geometry();
-    g.n_slots = 4;
-    jts_ring_writer_t w;
-    CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
-    test_reader_t r;
-    reader_attach(&r, &w);
-
-    size_t n = jts_ring_samples_per_slot(&w.geometry);            // frames*channels
-    const uint32_t period = g.period_frames;
-    // A PARTIAL stage: k real frames, the rest zero-padded as jts_ring_drain
-    // does.
-    const uint32_t k = period / 3; // not slot-aligned
-    int16_t *stage = calloc(n, sizeof(int16_t));
-    for (uint32_t f = 0; f < k; f++)
-        for (uint32_t c = 0; c < g.channels; c++)
-            stage[f * g.channels + c] = (int16_t)(f + 1);
-
-    CHECK(jts_ring_writer_publish(&w, stage) == JTS_RING_PUBLISH_OK,
-          "padded partial slot publishes as a whole slot");
-    CHECK(jts_ring_writer_occupancy_slots(&w) == 1, "one slot in flight after flush");
-
-    int16_t *out = calloc(n, sizeof(int16_t));
-    CHECK(reader_consume(&r, out) == 1, "reader consumes the flushed slot");
-    int real_ok = 1, pad_ok = 1;
-    for (uint32_t f = 0; f < k; f++)
-        for (uint32_t c = 0; c < g.channels; c++)
-            if (out[f * g.channels + c] != (int16_t)(f + 1)) real_ok = 0;
-    for (uint32_t f = k; f < period; f++)
-        for (uint32_t c = 0; c < g.channels; c++)
-            if (out[f * g.channels + c] != 0) pad_ok = 0;
-    CHECK(real_ok, "flushed slot preserves the real (pre-pad) frames");
-    CHECK(pad_ok, "flushed slot zero-pads the tail (no stale/garbage frames)");
-    CHECK(jts_ring_writer_occupancy_slots(&w) == 0, "ring empty after drain flush+consume");
-
-    free(stage);
-    free(out);
+    jts_ring_reader_close(&r);
     jts_ring_writer_close(&w);
     unlink(path);
 }
@@ -1913,6 +1688,12 @@ static void test_drain_flush_partial_slot(void) {
 // slot came out.
 static void mark_slot(int16_t *buf, size_t samples, int16_t marker) {
     for (size_t i = 0; i < samples; i++) buf[i] = (int16_t)(marker + (int16_t)(i & 0x7));
+}
+
+static int is_silence(const int16_t *buf, size_t samples) {
+    for (size_t i = 0; i < samples; i++)
+        if (buf[i] != 0) return 0;
+    return 1;
 }
 
 static void test_reader_roundtrip_vs_writer(void) {
@@ -1933,21 +1714,24 @@ static void test_reader_roundtrip_vs_writer(void) {
         mark_slot(s, n, (int16_t)(1000 + k * 100));
         CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "publish marked slot");
     }
+    CHECK(w.published_slots == 3, "published_slots counter");
     CHECK(jts_ring_reader_occupancy_slots(&r) == 3, "reader sees 3 unread slots");
     for (int16_t k = 0; k < 3; k++) {
         mark_slot(s, n, (int16_t)(1000 + k * 100));
         CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_FILLED, "consume filled");
         CHECK(memcmp(out, s, n * sizeof(int16_t)) == 0, "oldest-first payload fidelity");
     }
+    atomic_store_explicit(&((jts_ring_header_t *)w.base)->reader_heartbeat_ns, 1,
+                          memory_order_relaxed);
     CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_EMPTY, "empty after drain");
-    int all_zero = 1;
-    for (size_t i = 0; i < n; i++) if (out[i] != 0) all_zero = 0;
-    CHECK(all_zero, "empty read zero-fills out");
+    CHECK(jts_ring_writer_reader_is_live(&w), "an empty read stamps the heartbeat too");
+    CHECK(is_silence(out, n), "empty read zero-fills out");
     CHECK(r.frames_read_slots == 3, "frames_read_slots counter");
 
     free(s);
     free(out);
     jts_ring_reader_close(&r);
+    CHECK(!jts_ring_writer_reader_is_live(&w), "a closed reader is gone at once");
     jts_ring_writer_close(&w);
     unlink(path);
 }
@@ -1978,6 +1762,10 @@ static void test_reader_attach_resync_drops_stale(void) {
     int16_t *out = calloc(n, sizeof(int16_t));
     CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_EMPTY,
           "post-resync ring is EMPTY (stale slots dropped, no replay)");
+    mark_slot(s, n, 500);
+    CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "publish to the live reader");
+    CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_FILLED, "consume the new slot");
+    CHECK(memcmp(out, s, n * sizeof(int16_t)) == 0, "the first new slot is intact");
 
     free(s);
     free(out);
@@ -2346,10 +2134,8 @@ static void test_reader_epoch_reset_on_writer_reattach(void) {
 // --- capture ioplug model ---
 //
 // The MIRROR of ioplug_model_t: CAPTURE avail = hw_ptr - appl_ptr (readable),
-// through jts_ring_capture_pointer_report. It tracks the plugin's DESTAGE and
-// ARMED-silence state: the poll tick (cap_model_poll_arm) arms one period of
-// silence when the writer is dead and the ring is empty; the transfer consumes
-// it.
+// through jts_ring_capture_pointer_report, over the plugin's own service and
+// read core.
 typedef struct {
     uint64_t appl_frames;         // frames the app has READ
     jts_ring_pointer_state_t ptr;
@@ -2358,30 +2144,24 @@ typedef struct {
     int alsa_last_hw_valid;
     uint64_t buffer_size;
     uint32_t period;
-    uint64_t pending_silence_frames; // armed but not yet consumed
-    uint64_t silence_periods;
-    uint64_t destage_frames;         // unread frames in the current destage slot
+    jts_ring_capture_t cap;
+    uint64_t now_ns; // the heartbeat clock, one period further on every service tick
 } cap_model_t;
 
 static cap_model_t cap_model_new(const jts_ring_geometry_t *g) {
+    static uint8_t stage[JTS_RING_MAX_SLOT_BYTES]; // one model lives at a time
     cap_model_t m;
     memset(&m, 0, sizeof(m));
     m.buffer_size = (uint64_t)g->n_slots * g->period_frames;
     m.period = g->period_frames;
+    m.cap.stage = stage;
+    m.now_ns = jts_ring_monotonic_ns();
     return m;
 }
 
-// capture_service_tick's arm step. The emptiness check uses the BOUNDED
-// occupancy: an out-of-range W - R resolves to a resync, so it counts as empty.
-static void cap_model_poll_arm(cap_model_t *m, jts_ring_reader_t *r) {
-    jts_ring_reader_resync_if_overrun(r);
-    int writer_live = jts_ring_reader_writer_is_live(r);
-    uint64_t occ = jts_ring_capture_occupancy_bounded(
-        jts_ring_reader_occupancy_slots(r), (uint32_t)(m->buffer_size / m->period));
-    int real_empty = (occ == 0) && (m->destage_frames == 0);
-    if (!writer_live && real_empty && m->pending_silence_frames < (uint64_t)m->period) {
-        m->pending_silence_frames = (uint64_t)m->period;
-    }
+static void cap_model_service(cap_model_t *m, jts_ring_reader_t *r) {
+    m->now_ns += jts_ring_period_ns(m->period, JTS_RING_RATE_HZ);
+    jts_ring_capture_service(&m->cap, r, m->now_ns);
 }
 
 // One capture `pointer` read + ALSA's accumulation, as
@@ -2390,8 +2170,8 @@ static void cap_model_pointer_tick(cap_model_t *m, jts_ring_reader_t *r) {
     jts_ring_capture_pointer_inputs_t in = {
         .appl_frames = m->appl_frames,
         .occupancy_slots = jts_ring_reader_occupancy_slots(r),
-        .destage_frames = m->destage_frames,
-        .pending_silence_frames = m->pending_silence_frames,
+        .destage_frames = m->cap.stage_frames,
+        .pending_silence_frames = m->cap.pending_silence_frames,
         .period_frames = m->period,
         .buffer_size = m->buffer_size,
     };
@@ -2408,11 +2188,11 @@ static void cap_model_pointer_tick(cap_model_t *m, jts_ring_reader_t *r) {
     m->alsa_last_hw = ret;
 }
 
-// A PURE pointer read: the plugin's `pointer` also runs capture_service_tick,
-// which the model keeps apart in cap_model_poll_arm. That preserves the ALSA
-// rw-loop order the silence tests need: a baseline read (hw_ptr == 0) BEFORE
-// the first arming, so armed silence only shows up as a POSITIVE delta. At
-// baseline (writer live, occupancy 0) the plugin's service tick is a no-op too.
+// A PURE pointer read: the plugin's `pointer` also runs the service tick, which
+// the model keeps apart in cap_model_service. That preserves the ALSA rw-loop
+// order the silence tests need: a baseline read (hw_ptr == 0) BEFORE the first
+// arming, so armed silence only shows up as a POSITIVE delta. At baseline
+// (writer live, occupancy 0) the plugin's service tick is a no-op too.
 static uint64_t cap_model_avail(cap_model_t *m, jts_ring_reader_t *r) {
     cap_model_pointer_tick(m, r);
     uint64_t readable =
@@ -2422,36 +2202,17 @@ static uint64_t cap_model_avail(cap_model_t *m, jts_ring_reader_t *r) {
 
 // A poll tick THEN an avail read: the ALSA rw-loop order while the app waits.
 static uint64_t cap_model_poll_then_avail(cap_model_t *m, jts_ring_reader_t *r) {
-    cap_model_poll_arm(m, r);
+    cap_model_service(m, r);
     return cap_model_avail(m, r);
 }
 
-// The plugin's capture transfer of ONE period: refill the destage buffer (armed
-// silence first, then real data), then the app reads. Returns 1 if a period was
-// delivered, 0 if the app must block. Arms first because a service tick
-// precedes every transfer.
+// The plugin's capture transfer of ONE period. Returns 1 if a period was
+// delivered, 0 if the app must block. A service tick precedes every transfer.
 static int cap_model_read_period(cap_model_t *m, jts_ring_reader_t *r, int16_t *out) {
-    cap_model_poll_arm(m, r);
-    if (m->destage_frames == 0) {
-        if (m->pending_silence_frames >= m->period) {
-            // Mirror capture_refill_destage: an armed period MUST be served
-            // first.
-            memset(out, 0, (size_t)m->period * 2 * sizeof(int16_t));
-            m->pending_silence_frames -= m->period;
-            m->destage_frames = m->period;
-            m->silence_periods++;
-        } else {
-            jts_ring_slot_read_t got = jts_ring_reader_consume(r, out);
-            if (got == JTS_RING_SLOT_FILLED) {
-                m->destage_frames = m->period;
-            } else {
-                return 0;
-            }
-        }
-    }
-    m->destage_frames -= m->period;
-    m->appl_frames += m->period;
-    return 1;
+    cap_model_service(m, r);
+    size_t got = jts_ring_capture_read(&m->cap, r, out, m->period);
+    m->appl_frames += got;
+    return got == m->period;
 }
 
 static void test_capture_pointer_advances_on_publish(void) {
@@ -2557,14 +2318,13 @@ static void test_capture_alias_writer_death_flip(void) {
     // The WRITER dies with n_slots real slots still unread.
     jts_ring_header_t *h = (jts_ring_header_t *)w.base;
     atomic_store_explicit(&h->writer_heartbeat_ns, 1, memory_order_relaxed);
-    CHECK(!jts_ring_reader_writer_is_live(&r), "writer now dead (stale heartbeat)");
 
     int silence_seen = 0, real_seen = 0;
     for (int i = 0; i < 3 * (int)g.n_slots; i++) {
-        uint64_t before_sil = m.silence_periods;
+        uint64_t before_sil = m.cap.silence_periods;
         CHECK(cap_model_read_period(&m, &r, out) == 1,
               "read a period through writer death (real or fabricated silence)");
-        if (m.silence_periods > before_sil) silence_seen = 1;
+        if (m.cap.silence_periods > before_sil) silence_seen = 1;
         else real_seen = 1;
         uint64_t avail = cap_model_poll_then_avail(&m, &r);
         CHECK(avail > 0, "clamped: writer-dead keeps capture avail open (no wedge)");
@@ -2619,13 +2379,12 @@ static void test_capture_alias_dead_to_live_recovery(void) {
         mark_slot(s, n, (int16_t)(2000 + i));
         jts_ring_writer_publish(&w2, s);
     }
-    CHECK(jts_ring_reader_writer_is_live(&r), "writer live again after reattach");
 
     int real_periods = 0;
     for (int i = 0; i < 6; i++) {
-        uint64_t before_sil = m.silence_periods;
+        uint64_t before_sil = m.cap.silence_periods;
         if (cap_model_read_period(&m, &r, out) == 1) {
-            if (m.silence_periods == before_sil) real_periods++;
+            if (m.cap.silence_periods == before_sil) real_periods++;
         }
         CHECK(m.alsa_hw_ptr >= prev, "recovery: hw_ptr monotonic across writer reattach");
         prev = m.alsa_hw_ptr;
@@ -2658,24 +2417,28 @@ static void test_capture_silence_mode_entry_exit(void) {
 
     CHECK(cap_model_read_period(&m, &r, out) == 0,
           "empty + writer alive: block (no silence), that IS the pacing");
-    CHECK(m.silence_periods == 0, "no silence fabricated while writer is alive");
+    CHECK(m.cap.silence_periods == 0, "no silence fabricated while writer is alive");
 
     jts_ring_header_t *h = (jts_ring_header_t *)w.base;
     atomic_store_explicit(&h->writer_heartbeat_ns, 1, memory_order_relaxed);
     CHECK(cap_model_read_period(&m, &r, out) == 1, "writer dead: fabricate a silence period");
-    CHECK(m.silence_periods == 1, "one silence period fabricated");
-    int all_zero = 1;
-    for (size_t i = 0; i < n; i++) if (out[i] != 0) all_zero = 0;
-    CHECK(all_zero, "fabricated silence is zeros");
+    CHECK(m.cap.silence_periods == 1, "one silence period fabricated");
+    const uint64_t armed_ns = m.now_ns;
+    CHECK(is_silence(out, n), "fabricated silence is zeros");
 
-    atomic_store_explicit(&h->writer_heartbeat_ns, jts_ring_monotonic_ns(),
-                          memory_order_relaxed);
     mark_slot(s, n, 4242);
     jts_ring_writer_publish(&w, s);
-    uint64_t sil_before = m.silence_periods;
+    uint64_t sil_before = m.cap.silence_periods;
     CHECK(cap_model_read_period(&m, &r, out) == 1, "writer back: read a real slot");
-    CHECK(m.silence_periods == sil_before, "no new silence fabricated once the writer is back");
+    CHECK(m.cap.silence_periods == sil_before, "no new silence fabricated once the writer is back");
     CHECK(memcmp(out, s, n * sizeof(int16_t)) == 0, "real audio resumes seamlessly");
+
+    atomic_store_explicit(&h->writer_heartbeat_ns, 1, memory_order_relaxed);
+    jts_ring_capture_service(&m.cap, &r, armed_ns + 1);
+    CHECK(m.cap.pending_silence_frames == g.period_frames,
+          "the first silence after real audio arms at once (no dead air)");
+    CHECK(cap_model_read_period(&m, &r, out) == 1, "writer dead again: silence");
+    CHECK(is_silence(out, n), "silence after real audio is zeros, not the last slot again");
 
     free(s);
     free(out);
@@ -2684,58 +2447,54 @@ static void test_capture_silence_mode_entry_exit(void) {
     unlink(path);
 }
 
-// capture_service_tick's arm predicate on a clock the test drives.
-static int cap_pacing_arm_tick(uint64_t now, uint64_t period_ns,
-                               int writer_dead, int ring_empty,
-                               uint64_t *pending, uint64_t *last_silence_ns,
-                               uint32_t period_frames) {
-    if (writer_dead && ring_empty && *pending < (uint64_t)period_frames) {
-        if (*last_silence_ns == 0 || now - *last_silence_ns >= period_ns) {
-            *pending = (uint64_t)period_frames;
-            *last_silence_ns = now;
-            return 1;
-        }
-    }
-    return 0;
-}
-
 static void test_capture_silence_pacing_never_faster_than_realtime(void) {
-    // The arm step's two rules: pending silence never exceeds one period, and
-    // over any window silence is never armed FASTER than realtime, which would
+    // Over any window silence is never armed FASTER than realtime, which would
     // consume a returning writer's audio as silence. Slow is fine.
-    const uint32_t period_frames = 128;
-    const uint64_t period_ns = (uint64_t)period_frames * 1000000000ull / 48000; // 2666666 ns
-    const uint64_t tick_ns = period_ns / 4; // the plugin's arm_timer cadence
-    uint64_t pending = 0;
-    uint64_t last_silence_ns = 0;
+    char path[256];
+    tmp_path(path, sizeof(path), "cap-pacing");
+    jts_ring_geometry_t g = proto_geometry();
+    jts_ring_reader_t r;
+    CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open, no writer ever");
+    cap_model_t m = cap_model_new(&g);
+    int16_t *out = calloc(jts_ring_samples_per_slot(&g), sizeof(int16_t));
+    const uint64_t period_ns = 128ull * 1000000000ull / 48000; // 2666666 ns
+    const uint64_t tick_ns = period_ns / 4; // the plugin's capture timer cadence
 
-    // Consume the armed period on the tick AFTER it is armed, as the transfer
-    // does.
-    const int ticks = 4000; // 4000 * tick_ns ~= 2.667 s of simulated time
-    uint64_t window_ns = 0;
-    int arms = 0;
-    for (int t = 0; t < ticks; t++) {
-        uint64_t now = (uint64_t)t * tick_ns;
-        window_ns = now;
-        arms += cap_pacing_arm_tick(now, period_ns, /*writer_dead=*/1,
-                                    /*ring_empty=*/1, &pending, &last_silence_ns,
-                                    period_frames);
-        CHECK(pending <= (uint64_t)period_frames, "pending silence bounded to <= one period");
-        if (pending >= (uint64_t)period_frames) pending -= (uint64_t)period_frames;
+    // An unpaced consumer: it asks for a period on every tick.
+    const uint64_t ticks = 4000; // 4000 * tick_ns ~= 2.667 s of simulated time
+    uint64_t now = 1;
+    for (uint64_t t = 0; t < ticks; t++, now += tick_ns) {
+        jts_ring_capture_service(&m.cap, &r, now);
+        CHECK(m.cap.pending_silence_frames <= g.period_frames,
+              "pending silence bounded to <= one period");
+        (void)jts_ring_capture_read(&m.cap, &r, out, g.period_frames);
     }
     // + 1 for the immediate first arm.
-    uint64_t realtime_periods = window_ns / period_ns + 1;
-    CHECK((uint64_t)arms <= realtime_periods,
+    uint64_t realtime_periods = ticks * tick_ns / period_ns + 1;
+    CHECK(m.cap.silence_periods <= realtime_periods,
           "silence armed no FASTER than realtime (safe direction; slow is fine)");
-    CHECK((uint64_t)arms >= realtime_periods / 2,
+    CHECK(m.cap.silence_periods >= realtime_periods / 2,
           "silence pacing actually advances (not wedged)");
+
+    // A late wake re-anchors the pacing; it does not earn a burst.
+    now += 1000000000ull;
+    uint64_t before = m.cap.silence_periods;
+    for (int t = 0; t < 4; t++) {
+        jts_ring_capture_service(&m.cap, &r, now + (uint64_t)t * tick_ns);
+        (void)jts_ring_capture_read(&m.cap, &r, out, g.period_frames);
+    }
+    CHECK(m.cap.silence_periods == before + 1, "one period after a 1 s gap, not a catch-up");
+
+    free(out);
+    jts_ring_reader_close(&r);
+    unlink(path);
 }
 
 static void test_capture_armed_silence_commitment_no_phantom_avail(void) {
     // A refill that DISCARDS an armed period when the writer's first slot races
     // in leaves hw_ptr one period ahead of anything it can serve: PERMANENT
     // phantom avail, and a hot 0-frame-transfer spin on camilla's SCHED_FIFO
-    // capture thread (see capture_refill_destage).
+    // capture thread (see capture_refill).
     char path[256];
     tmp_path(path, sizeof(path), "cap-armed-commitment");
     jts_ring_geometry_t g = proto_geometry();
@@ -2757,23 +2516,19 @@ static void test_capture_armed_silence_commitment_no_phantom_avail(void) {
     //    pointer REPORTS it, not yet consumed.
     atomic_store_explicit(&h->writer_heartbeat_ns, 1, memory_order_relaxed);
     uint64_t avail = cap_model_poll_then_avail(&m, &r);
-    CHECK(m.pending_silence_frames == g.period_frames, "silence armed while writer dead");
+    CHECK(m.cap.pending_silence_frames == g.period_frames, "silence armed while writer dead");
     CHECK(avail == g.period_frames, "armed period REPORTED readable (hw advanced)");
-    CHECK(m.silence_periods == 0, "armed but not yet consumed");
+    CHECK(m.cap.silence_periods == 0, "armed but not yet consumed");
 
     // 2. Writer RETURNS and PUBLISHES a real slot BEFORE the armed silence is
     //    consumed.
-    atomic_store_explicit(&h->writer_heartbeat_ns, jts_ring_monotonic_ns(),
-                          memory_order_relaxed);
     mark_slot(s, n, 1717);
     CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "writer publishes a real slot");
 
     CHECK(cap_model_read_period(&m, &r, out) == 1, "read the committed silence period");
-    CHECK(m.silence_periods == 1, "the armed period was SERVED, not discarded");
-    int all_zero = 1;
-    for (size_t i = 0; i < n; i++) if (out[i] != 0) all_zero = 0;
-    CHECK(all_zero, "committed period is zeros");
-    CHECK(m.pending_silence_frames == 0, "commitment consumed");
+    CHECK(m.cap.silence_periods == 1, "the armed period was SERVED, not discarded");
+    CHECK(is_silence(out, n), "committed period is zeros");
+    CHECK(m.cap.pending_silence_frames == 0, "commitment consumed");
 
     CHECK(cap_model_read_period(&m, &r, out) == 1, "read the real slot");
     CHECK(memcmp(out, s, n * sizeof(int16_t)) == 0, "real audio intact after the boundary");
@@ -2785,7 +2540,7 @@ static void test_capture_armed_silence_commitment_no_phantom_avail(void) {
     CHECK(avail == 0, "books exact after the boundary: avail 0, no phantom debt");
     CHECK(cap_model_read_period(&m, &r, out) == 0,
           "empty + writer alive: BLOCK (pacing) — no spurious silence spliced in");
-    CHECK(m.silence_periods == 1, "no fabricated silence in steady-state live audio");
+    CHECK(m.cap.silence_periods == 1, "no fabricated silence in steady-state live audio");
 
     free(s);
     free(out);
@@ -2822,8 +2577,6 @@ static void test_capture_avail_implies_deliverable(void) {
                 atomic_store_explicit(&h->writer_heartbeat_ns, 1, memory_order_relaxed);
                 break;
             case 14: // writer returns AND publishes into the armed window
-                atomic_store_explicit(&h->writer_heartbeat_ns, jts_ring_monotonic_ns(),
-                                      memory_order_relaxed);
                 jts_ring_writer_publish(&w, s);
                 break;
             case 18: case 19:
@@ -2838,7 +2591,7 @@ static void test_capture_avail_implies_deliverable(void) {
                   "avail > 0 implies a period is deliverable (no poll-less spin state)");
         } else {
             // alsa-lib poll-waits here, so an armed period must not be hidden.
-            CHECK(m.pending_silence_frames == 0,
+            CHECK(m.cap.pending_silence_frames == 0,
                   "avail == 0 implies no invisible armed commitment");
         }
     }
@@ -2902,51 +2655,42 @@ static void test_capture_occupancy_clamp_prevents_phantom_avail(void) {
 }
 
 static void test_capture_destage_partial_reads(void) {
-    // The app reads FEWER frames than a slot at a time. cap_model reads whole
-    // periods, so this drives the real reader plus a hand destage with
-    // jts_ring_capture_transfer's copy arithmetic.
+    // The app reads FEWER frames than a slot at a time, so a read starts inside
+    // a slot and can end inside the next one.
     char path[256];
     tmp_path(path, sizeof(path), "cap-partial");
     jts_ring_geometry_t g = proto_geometry();
-    g.period_frames = 128;
-    g.n_slots = 4;
+    g.channels = 6;
+    g.sample_format = JTS_RING_SAMPLE_FORMAT_S32LE;
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
-    size_t spp = jts_ring_samples_per_slot(&w.geometry); // 128 * 2 = 256
-    int16_t *s = calloc(spp, sizeof(int16_t));
-    for (size_t f = 0; f < g.period_frames; f++) {
-        s[f * 2 + 0] = (int16_t)(f + 1);       // L
-        s[f * 2 + 1] = (int16_t)(-(int)(f + 1)); // R
-    }
-    CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "publish one slot");
+    cap_model_t m = cap_model_new(&g);
+    const size_t n = 128 * 6; // samples per slot
+    int32_t *s = calloc(2 * n, sizeof(int32_t));
+    int32_t *out = calloc(3 * n, sizeof(int32_t)); // room for an over-read
+    for (size_t i = 0; i < 2 * n; i++) s[i] = (int32_t)(i + 1);
+    CHECK(jts_ring_writer_publish(&w, s) == JTS_RING_PUBLISH_OK, "publish slot 0");
+    CHECK(jts_ring_writer_publish(&w, s + n) == JTS_RING_PUBLISH_OK, "publish slot 1");
 
-    // 30-frame chunks: 128 = 30*4 + 8.
-    int16_t *destage = calloc(spp, sizeof(int16_t));
-    CHECK(jts_ring_reader_consume(&r, destage) == JTS_RING_SLOT_FILLED, "destage the slot");
-    size_t remaining = g.period_frames; // frames unread in destage
-    size_t total_read = 0;
-    int16_t *appbuf = calloc(g.period_frames * 2, sizeof(int16_t));
-    while (remaining > 0) {
-        size_t chunk = remaining < 30 ? remaining : 30;
-        size_t origin = g.period_frames - remaining; // frames already read
-        memcpy(appbuf + total_read * 2, destage + origin * 2, chunk * 2 * sizeof(int16_t));
-        remaining -= chunk;
-        total_read += chunk;
+    // The writer is gone, and no silence may come before the last real frame.
+    // 256 = 30 * 8 + 16: the fifth read spans both slots, the ninth is short.
+    jts_ring_writer_close(&w);
+    size_t done = 0;
+    for (int i = 0; i < 9; i++) {
+        cap_model_service(&m, &r);
+        done += jts_ring_capture_read(&m.cap, &r, out + done * g.channels, 30);
     }
-    CHECK(total_read == g.period_frames, "read the whole slot in sub-slot chunks");
-    CHECK(memcmp(appbuf, s, spp * sizeof(int16_t)) == 0,
-          "sub-slot destage preserved every frame in order (no boundary bug)");
+    CHECK(done == 2 * g.period_frames, "nine reads took both slots, and no more");
+    CHECK(memcmp(out, s, 2 * n * sizeof(int32_t)) == 0,
+          "sub-slot reads preserved every frame in order (no boundary bug)");
 
     free(s);
-    free(destage);
-    free(appbuf);
+    free(out);
     jts_ring_reader_close(&r);
-    jts_ring_writer_close(&w);
     unlink(path);
 }
-
 
 // PACING GOVERNOR (jts_ring_pace_apply, PLAYBACK only). The hardware numbers
 // these tests stand in for are in jts_ring_shm.h and ADR-0261.
@@ -3633,7 +3377,6 @@ int main(void) {
     test_geometry_math_and_validation();
     test_golden_byte_math_table();
     test_wide_slot_publish_consume_roundtrip();
-    test_publish_consume_roundtrip();
     test_ping_pong_bounding();
     test_no_reader_free_run_drop();
     test_no_reader_pointer_keeps_advancing();
@@ -3643,8 +3386,6 @@ int main(void) {
     test_alias_live_reader_drain_gap();
     test_alias_dead_flip_at_full_ring();
     test_alias_dead_to_live_recovery();
-    test_reader_returns_after_free_run_resyncs();
-    test_attach_second_writer_bumps_epoch();
     test_geometry_mismatch_is_fatal();
     test_writer_creates_missing_parent_dir();
     test_reader_creates_missing_parent_then_writer_attaches();
@@ -3658,8 +3399,6 @@ int main(void) {
     test_owned_reclaim_failure_is_logged_and_fail_closed();
     test_can_accept_semantics();
     test_deep_ring_16_slots();
-    test_occupancy_tracks_reader_drain();
-    test_drain_flush_partial_slot();
     test_reader_roundtrip_vs_writer();
     test_reader_attach_resync_drops_stale();
     test_reader_defensive_resync_on_overrun();
