@@ -14,7 +14,6 @@ function input(dataset, checked) {
   return {
     dataset,
     checked,
-    disabled: false,
     matches: () => true,
   };
 }
@@ -76,8 +75,7 @@ function harness(overrides = {}) {
   const h = harness({ postJSON: async () => { throw new Error("offline"); } });
   const target = input({ tool: "weather" }, true);
   await h.onToggle({ target });
-  assert(target.checked === false && target.disabled === false,
-    "failed toggle should restore the control");
+  assert(target.checked === false, "failed toggle should restore the control");
   assert(h.alerts[0] === "Couldn't save: offline", "toggle error copy drifted");
 }
 

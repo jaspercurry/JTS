@@ -60,6 +60,7 @@ const mount = {
     if (!row) return current.editor;
     return { querySelector: (part) => (part === ".tool-row__actions" ? row.actions : row.title) };
   },
+  querySelectorAll: () => [],
   addEventListener(event, fn) { this.listeners[event] = fn; },
   removeAttribute() {},
 };
@@ -91,7 +92,7 @@ const current = makeEditor();
 const page = (name) => repoPath(`deploy/assets/tools/js/${name}.js`);
 const api = buildFunction(
   [
-    repoPath("deploy/assets/shared/js/escape.js"),
+    repoPath("deploy/assets/shared/js/dom.js"), repoPath("deploy/assets/shared/js/escape.js"),
     page("catalog"), page("actions"), page("render"),
     page("detail"),
   ],
@@ -156,7 +157,7 @@ elements["tools-apply"].hidden = true;
 const input = { matches: () => true, checked: true, dataset: { tool: "spotify_next" } };
 await mount.listeners.change({ target: input });
 if (mount.builds !== 1) fail("a failed read replaced the page and its typed text");
-if (input.disabled || !input.checked) fail("the saved switch should stay on and usable", input);
+if (mount.inert || !input.checked) fail("the saved switch should stay on and usable", input);
 if (elements["tools-apply"].hidden) fail("a failed read should leave Apply on offer");
 if (!elements.status.textContent.includes("boom")) fail("a failed read should say why");
 

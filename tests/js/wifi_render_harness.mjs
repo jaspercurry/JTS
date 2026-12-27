@@ -73,9 +73,13 @@ class El {
       ? this.attributes[key] : null;
   }
   addEventListener() {}
+  querySelectorAll(tags) { return findAll(this, (n) => tags.split(", ").includes(n.tagName)); }
+  getBoundingClientRect() { return { top: 0 }; }
+  focus() { document.activeElement = this; }
 }
 
 globalThis.Node = El;
+globalThis.window = { scrollBy() {} };
 globalThis.document = {
   visibilityState: "visible",
   createElement: (tag) => new El(tag),
@@ -217,6 +221,12 @@ for (const c of CURRENT_CASES) {
     }
   }
 }
+
+// A poll with another signal leaves the focus on the radio switch.
+document.getElementById("radio-toggle").focus();
+fixtureState = { ...fixtureState, current: { ...fixtureState.current, signal: 40 } };
+await fetchState();
+assert.equal(document.activeElement, document.getElementById("radio-toggle"));
 
 // ---- saved networks list ----
 const SAVED_CASES = [
