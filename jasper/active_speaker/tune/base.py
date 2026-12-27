@@ -13,7 +13,9 @@ from typing import Any, Literal
 from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.declaration.driver_safety import driver_research_targets
 from jasper.active_speaker.declaration.level_trim import declared_driver_gains
 from jasper.active_speaker.declaration.preset import required_driver_roles
 from jasper.active_speaker.graph.emit.filters import ProgramHeadroomExhausted
@@ -171,9 +173,10 @@ def declared_tune_is_ready() -> bool:
     finishes the speaker's page first."""
     if not declared_layer_fingerprints():
         return False
-    profile = load_design_draft(topology=load_output_topology_strict()).get("driver_safety_profile") or {}
-    return all(target["role"] == "full_range" or target["target_values_binding"] != "missing"
-               for target in profile.get("targets") or [])
+    topology, draft = load_output_topology_strict(), load_design_draft(computed=False)
+    declared = drivers_by_target(resolve_design_inputs(topology, draft.get("manual_settings"), draft.get("driver_research")))
+    return all(target["role"] == "full_range" or target["target_id"] in declared
+               for target in driver_research_targets(topology))
 
 
 def declared_layer_fingerprints() -> dict[str, str]:

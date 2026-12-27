@@ -269,15 +269,18 @@ def _normal_setup_view(topology, profile: Mapping[str, Any] | None) -> SpeakerSe
     layers = applied_layers(playing_profile(profile))
     untuned = plays_untuned(topology)
     return {
-        # With no program the layout card is the one card of the page: open, it shows the issues.
+        # With no program the layout card is the one card of the page, so it starts open.
         "kind": "normal", "stage": "layout" if untuned else "tune", "layout": layout_view(topology),
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
         "base_preview": {},
         "applied": {"layers": layers, "has_previous": applied_previous(load_baseline_profile_state()) is not None},
         "programs": [] if untuned else _programs(topology, layers, None if layers[PURPOSE_ROOM] else PURPOSE_ROOM),
         "geometry": _geometry_view(topology), "cardioid": None,
-        "issues": [issue("warning", REASON_SPEAKER_SHAPE_UNSUPPORTED, "Tuning is not built yet for one mono speaker.")]
-        if untuned else [],
+        "issues": _page_issues([
+            *_device_issues(topology, reconnect=any(applied_layers(profile).values())),
+            *([issue("warning", REASON_SPEAKER_SHAPE_UNSUPPORTED, "Tuning is not built yet for one mono speaker.")]
+              if untuned else []),
+        ], {}, "layout"),
     }
 
 
@@ -286,11 +289,9 @@ def load_setup_view() -> SpeakerSetupView:
 
     topology = load_output_topology()
     profile = load_applied_baseline_profile_state()
-    layers = applied_layers(profile)
     if topology.speaker_groups and PURPOSE_SPEAKER not in programs_for_topology(topology):
-        view = _normal_setup_view(topology, profile)
-        return {**view, "issues": [*_page_issues(_device_issues(topology, reconnect=any(layers.values())), {}, ""), *view["issues"]]}
-    untuned = plays_untuned(topology)
+        return _normal_setup_view(topology, profile)
+    layers, untuned = applied_layers(profile), plays_untuned(topology)
     draft = declaration_draft.load_design_draft(computed=False)
     refused: list[dict[str, Any]] = []
     try:

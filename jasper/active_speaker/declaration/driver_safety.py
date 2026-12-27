@@ -426,18 +426,18 @@ _LISTED_ROW_FIELDS = tuple(key for key in MANUAL_DRIVER_FIELDS
 
 
 def _unplaced_row(
-    index: int, row: Mapping[str, Any], role: str, outputs: Sequence[str], problem: str, code: str,
+    row: Mapping[str, Any], role: str, outputs: Sequence[str], problem: str, code: str,
 ) -> DriverSafetyProfileError:
     """A row the page cannot place; its refusal carries the row's values so none is lost unseen (#2902)."""
     declared = {key: row[key] for key in _LISTED_ROW_FIELDS if row.get(key) is not None}
-    listed = ", ".join(f"{key} {value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool)
-                       else f"{key} {json.dumps(value)}" for key, value in declared.items())
+    listed = ", ".join(f"{key.replace('_', ' ')} {value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool)
+                       else f"{key.replace('_', ' ')} {json.dumps(value)}" for key, value in declared.items())
     card = (f"the {role} output's driver card" if len(outputs) == 1 else f"each {role} output's driver card"
             if outputs else "the driver card they belong to")
     error = DriverSafetyProfileError(
-        f"manual_settings.drivers[{index}] ({role}{'; ' + listed if listed else ''}) {problem}: "
-        + (f"enter these values in {card} at /sound/speaker/, then save details" if listed
-           else "save details at /sound/speaker/ to drop it"),
+        f"The saved {role} values{f' ({listed})' if listed else ''} {problem}. "
+        + (f'On /sound/speaker/, enter them in {card} and press "Save details".' if listed
+           else 'On /sound/speaker/, press "Save details" to drop them.'),
         code=code,
     )
     error.declared = declared
@@ -475,12 +475,12 @@ def validate_manual_target_bindings(
         outputs = by_role.get(role, [])
         if not target_id:
             if not outputs:
-                raise _unplaced_row(index, driver, role, outputs, f"names no output, and this layout has no {role} output",
+                raise _unplaced_row(driver, role, outputs, f"name no output, and this layout has no {role} output",
                                     "manual_role_unknown")
-            raise _unplaced_row(index, driver, role, outputs, "names no output", "manual_target_missing")
+            raise _unplaced_row(driver, role, outputs, "name no output", "manual_target_missing")
         target = by_id.get(target_id)
         if target is None:
-            raise _unplaced_row(index, driver, role, outputs, f"names output {target_id}, which this layout does not have",
+            raise _unplaced_row(driver, role, outputs, f"name output {target_id}, which this layout does not have",
                                 "manual_target_unknown")
         if role != target.get("role"):
             raise DriverSafetyProfileError(
@@ -488,7 +488,7 @@ def validate_manual_target_bindings(
                 code="manual_target_role_mismatch",
             )
         if target_id in resolved_targets:
-            raise _unplaced_row(index, driver, role, [target_id], f"names output {target_id} a second time",
+            raise _unplaced_row(driver, role, [target_id], f"name output {target_id} a second time",
                                 "manual_target_bound_twice")
         resolved_targets.add(target_id)
 
