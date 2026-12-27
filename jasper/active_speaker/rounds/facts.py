@@ -77,11 +77,11 @@ def round_facts(
     With no ``stage``, the round's own stage. Raises :class:`StageNotHeld` for a stage the round does not hold.
     ``unviewed`` maps each set no view takes (a timing set, a level probe) to the manifest's word for it: the
     answer names that word, never the set's id, so every id it prints is one a view accepts. A stage names its fit
-    call first, unless ``missing`` names it; the rear stage has none, since ``fit rear`` needs no round.
+    calls first, unless ``missing`` names one; the rear stage has none, since ``fit rear`` needs no round.
     ``enclosures`` maps each target the bass extension boosts to its declared box
     (:func:`~jasper.active_speaker.bass.fit.bass_enclosures`).
     A speaker stage prints ``measured_at``, the crossover its round was measured with, when one is given; it names
-    ``fit topology`` when the round can price a corner (``priced``), else ``schema topology``.
+    ``fit topology`` first when the round can price a corner (``priced``), else ``schema topology``.
     """
     held = held_stages(packet)
     stage = stage or _own_stage(packet)
@@ -95,6 +95,9 @@ def round_facts(
     # The bass target is chosen before a room fit is accepted (reference/bass.md).
     if stage == PURPOSE_ROOM and any(entry.get("takes") for entry in packet.get("bass") or ()):
         fit.insert(0, _fit_call(packet, PURPOSE_BASS, round_id))
+    # The corner is chosen before the driver filters (reference/speaker.md).
+    if stage == PURPOSE_SPEAKER and priced:
+        fit.insert(0, _call("fit", "topology", "--round", round_id, why="prices each crossover corner from this round"))
     answer: dict[str, Any] = {
         "round": _header(packet, banked_at), "applied": _applied(packet.get("applied") or {}),
         **({"measured_at": dict(measured_at)} if measured_at and stage == PURPOSE_SPEAKER else {}),
@@ -103,11 +106,8 @@ def round_facts(
         "next": [*(one for one in fit if one["call"] not in {row.get("call") for row in missing}),
                  _call("schema", section, "--round", round_id,
                        why=f"prints what the {section} section may hold, its bounds read on this round"),
-                 *(([_call("fit", "topology", "--round", round_id, why="prices each crossover corner from this round")]
-                    if priced else
-                    [_call("schema", "topology", "--round", round_id,
-                           why="the crossover bounds; no corner to price")])
-                   if stage == PURPOSE_SPEAKER else []),
+                 *([_call("schema", "topology", "--round", round_id, why="the crossover bounds; no corner to price")]
+                   if stage == PURPOSE_SPEAKER and not priced else []),
                  *([view] if view else [])],
     }
     if detail:

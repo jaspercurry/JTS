@@ -229,7 +229,7 @@ def test_a_speaker_round_with_corner_evidence_walks_through_the_table_by_next_al
 
     walk.call(["status"])
     walk.next("facts")
-    table = walk.next("fit", having="topology")
+    table = walk.next("fit")
     corner = {"fc_hz": table["table"]["rows"][1][0], "order": table["base"]["order"]}
     walk.next("fit", having=DOCUMENT, brief=json.dumps({"fc_hz": corner["fc_hz"]}))
     fitted = walk.next("fit", having=str(walk.document))
