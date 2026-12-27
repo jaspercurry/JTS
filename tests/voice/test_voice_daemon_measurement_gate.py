@@ -206,38 +206,44 @@ async def test_due_timers_wait_for_the_speaker_then_sound_in_turn(
     assert cues.played == []
 
 
-@pytest.mark.parametrize(("paused", "slug"), [
-    (True, "cant_connect"), (False, "internal_error"),
+@pytest.mark.parametrize(("paused", "played", "event", "field"), [
+    (True, ["cant_connect"], "timer.announced", {"cue": "cant_connect"}),
+    (False, [], "timer.dropped", {"reason": "no_words"}),
 ])
-async def test_a_timer_whose_words_cannot_be_made_plays_a_baked_cue(
-    monkeypatch, paused: bool, slug: str,
+async def test_a_timer_whose_words_cannot_be_made_plays_only_a_true_cue(
+    monkeypatch, caplog, paused: bool, played: list[str], event: str, field: dict,
 ) -> None:
     cues = SpyCues()
     cues.prerender_text = AsyncMock(return_value=False)
     wl = wake_loop_for_tests(cues=cues)
     monkeypatch.setattr(wl._connection, "is_paused", lambda: paused)
 
-    await wl.announce_timer(_timer())
+    with caplog.at_level(logging.INFO, logger="jasper.voice"):
+        await wl.announce_timer(_timer())
 
-    assert (cues.spoken, cues.played) == ([], [slug])
+    assert (cues.spoken, cues.played) == ([], played)
+    assert field.items() <= event_fields(caplog, event).items()
 
 
-async def test_a_timer_that_nobody_could_hear_is_tried_again(monkeypatch) -> None:
+async def test_a_timer_that_was_cut_off_is_spoken_again_before_a_later_one(
+    monkeypatch,
+) -> None:
     """Fan-in restarts on a layout save, and takes no audio meanwhile."""
-    _skip_sleeps(monkeypatch)
+    monkeypatch.setattr("jasper.voice.wake_loop.TIMER_RETRY_SEC", 0.05)
     cues = SpyCues()
     speak = cues.speak_text
     cues.speak_text = AsyncMock(return_value=False)
-    cues.play = AsyncMock(return_value=False)
     wl = wake_loop_for_tests(cues=cues)
 
-    announcing = asyncio.create_task(wl.announce_timer(_timer()))
-    await settle(200)
-    assert not announcing.done()
+    first = asyncio.create_task(wl.announce_timer(_timer()))
+    await settle(20)
+    cues.speak_text.assert_awaited_once()
 
     cues.speak_text = speak
-    await announcing
-    assert cues.spoken == ["Your pasta timer is up."]
+    await wl.announce_timer(_timer(id="t2", label="eggs"))
+    await first
+    assert cues.spoken == ["Your pasta timer is up.", "Your eggs timer is up."]
+    assert cues.played == []
 
 
 async def test_a_turn_that_takes_the_output_from_a_timer_goes_first(monkeypatch) -> None:
@@ -265,7 +271,10 @@ async def test_a_turn_that_takes_the_output_from_a_timer_goes_first(monkeypatch)
     assert (cues.spoken, cues.played) == (["Your pasta timer is up."], [])
 
 
-async def test_prerender_race_cannot_admit_timer_after_pause(monkeypatch) -> None:
+@pytest.mark.parametrize("by", ["assistant-output", "measurement"])
+async def test_a_slow_synthesis_holds_up_nobody_and_the_timer_waits(
+    monkeypatch, by: str,
+) -> None:
     """A timer past its wait is still stopped at atomic admission."""
 
     monkeypatch.setattr("jasper.voice.wake_loop.TIMER_RETRY_SEC", 0.0)
@@ -283,13 +292,11 @@ async def test_prerender_race_cannot_admit_timer_after_pause(monkeypatch) -> Non
     announce = asyncio.create_task(wl.announce_timer(_timer()))
     await asyncio.wait_for(prerender_started.wait(), timeout=1.0)
 
-    assert (await wl.measurement_hold.pause_response())["result"] == "ok"
-    finish_prerender.set()
-    await settle(20)
-    assert cues.spoken == []
-    assert wl._output_gate.admission_paused
+    async with asyncio.timeout(2.0), _speaker_taken(wl, by):
+        finish_prerender.set()
+        await settle(20)
+        assert cues.spoken == []
 
-    await wl.measurement_hold.resume()
     await asyncio.wait_for(announce, timeout=2.0)
     assert cues.spoken == ["Your pasta timer is up."]
 

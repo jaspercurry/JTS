@@ -250,15 +250,13 @@ class AssistantOutput:
         )
         return "ok" if played else "play_failed"
 
-    async def play_dynamic_text(self, text: str, *, fallback_cue: str) -> bool:
-        """Speak `text`, or play `fallback_cue` when the words cannot be made
-        or read. False when nothing sounded: the caller can ask again."""
+    async def play_dynamic_text(self, text: str) -> bool:
+        """Speak `text`. Prerender it first: a slow synthesis in here holds up
+        a turn. False when it did not sound: the caller can ask again."""
         cues = self._cues
         if cues is None:
             logger.warning("dynamic text play skipped: cues unavailable")
             return False
-        # Before the episode, so a slow synthesis cannot hold up a turn.
-        rendered = await cues.prerender_text(text)
         episode = await self._output_gate.begin_if_idle("proactive")
         if episode is None:
             log_event(
@@ -272,12 +270,10 @@ class AssistantOutput:
         def _episode_current() -> bool:
             return self._output_gate.is_current(episode)
 
-        async def _speak() -> bool:
-            if rendered and await cues.speak_text(text, _episode_current):
-                return True
-            return _episode_current() and await cues.play(fallback_cue)
-
-        return await self._play_owned(episode, _speak, kind="dynamic_text")
+        return await self._play_owned(
+            episode, lambda: cues.speak_text(text, _episode_current),
+            kind="dynamic_text",
+        )
 
     async def play_cue(self, slug: str) -> bool:
         cues = self._cues

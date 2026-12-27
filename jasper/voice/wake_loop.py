@@ -331,9 +331,11 @@ class WakeLoop:
     async def announce_timer(self, timer: "Timer") -> None:
         """Speak a timer that fired; the `TimerScheduler` hook.
 
-        Returns only when the timer has sounded. It waits for the end of a
-        conversation, of other assistant output and of a measurement, however
-        long. Due timers speak one after the other, the first due first.
+        It waits for the end of a conversation, of other assistant output and
+        of a measurement, however long, and tries again until the timer has
+        sounded. Due timers speak one after the other, the first due first.
+        When the words cannot be made, the cue of the current outage sounds.
+        Without an outage no cue is true, and the timer is dropped.
         """
         text = announcement_text(timer)
         async with self._timer_announcement:
@@ -341,10 +343,23 @@ class WakeLoop:
                 while self._timer_must_wait():
                     await asyncio.sleep(0.5)
                 late_sec = round(time.time() - timer.fire_at)
-                if await self._play_dynamic_text(text):
+                cue = None
+                if self._cues is not None and await self._cues.prerender_text(text):
+                    sounded = await self._play_dynamic_text(text)
+                elif cue := self._outage_cue_slug():
+                    sounded = await self._play_cue(cue)
+                else:
+                    log_event(
+                        logger, "timer.dropped", id=timer.id, late_sec=late_sec,
+                        reason="no_words", level=logging.WARNING,
+                    )
+                    return
+                if sounded:
                     break
                 await asyncio.sleep(TIMER_RETRY_SEC)
-        log_event(logger, "timer.announced", id=timer.id, late_sec=late_sec)
+        log_event(
+            logger, "timer.announced", id=timer.id, late_sec=late_sec, cue=cue,
+        )
 
     def _timer_must_wait(self) -> bool:
         return (
@@ -359,9 +374,7 @@ class WakeLoop:
         self._conversation_capture.close()
 
     async def _play_dynamic_text(self, text: str) -> bool:
-        return await self._assistant_output.play_dynamic_text(
-            text, fallback_cue=self._connection_failure_cue_slug(),
-        )
+        return await self._assistant_output.play_dynamic_text(text)
 
     async def _play_cue(self, slug: str) -> bool:
         return await self._assistant_output.play_cue(slug)
@@ -631,13 +644,15 @@ class WakeLoop:
     def bind_tool_dispatch(self) -> Callable[[str, str], Awaitable[None]]:
         return self._wake_telemetry.bind_tool_dispatch()
 
+    def _outage_cue_slug(self) -> str | None:
+        """None on a healthy connection."""
+        if self._connection.is_paused() or self._connection.last_failure_detail():
+            return self._connection.wake_cue()
+        return None
+
     def _connection_failure_cue_slug(self) -> str:
         """An acquire error on a healthy connection is usually local."""
-        return (
-            self._connection.wake_cue()
-            if self._connection.is_paused() or self._connection.last_failure_detail()
-            else INTERNAL_ERROR_CUE_SLUG
-        )
+        return self._outage_cue_slug() or INTERNAL_ERROR_CUE_SLUG
 
     async def _cleanup_failed_begin_logged(self) -> None:
         """Cleanup errors must not skip the refusal cue and leave a press

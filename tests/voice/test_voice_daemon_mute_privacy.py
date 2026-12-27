@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections import deque
 from unittest.mock import AsyncMock
@@ -186,9 +185,6 @@ async def test_dynamic_text_prepares_loudness_context_before_duck_and_speak() ->
             self._ducked = False
 
     class _Cues:
-        async def prerender_text(self, _text: str) -> bool:
-            return True
-
         async def speak_text(self, _text: str, should_play=None) -> bool:
             if not should_play():
                 return False
@@ -229,34 +225,6 @@ async def test_a_failed_duck_silences_nothing(play: str) -> None:
 
     assert cues.played + cues.spoken == ["cant_connect"]
     ducker.restore.assert_awaited_once()
-
-
-async def test_dynamic_text_prerender_does_not_block_turn_claim() -> None:
-
-    events: list[str] = []
-    turn_task: asyncio.Task | None = None
-
-    class _Cues:
-        async def prerender_text(self, _text: str) -> bool:
-            nonlocal turn_task
-            events.append("rendered")
-            turn_task = asyncio.create_task(wl._turns.begin_output_episode())
-            await asyncio.sleep(0)
-            events.append(f"turn_active={wl._output_gate.active_kind}")
-            return True
-
-        async def speak_text(self, _text: str, _should_play=None) -> bool:
-            raise AssertionError("stale dynamic text must not write")
-
-    wl = wake_loop_for_tests(cues=_Cues())
-
-    assert await wl._play_dynamic_text("Your timer is up.") is False
-    assert events == ["rendered", "turn_active=turn"]
-    assert turn_task is not None
-    await asyncio.wait_for(turn_task, timeout=1.0)
-
-    await wl._output_gate.end_turn(wl._turns.output_episode)
-    wl._turns.output_episode = None
 
 
 async def test_mute_click_prepares_loudness_context_before_write() -> None:

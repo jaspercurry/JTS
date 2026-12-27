@@ -172,9 +172,10 @@ class TimerScheduler:
     def set_pre_render(
         self, pre_render: Callable[[Timer], Awaitable[None]] | None,
     ) -> None:
-        """Wire the background callback that runs for each added or restored
-        timer. It lets the daemon cache the announcement WAV ahead of time, so
-        the fire has no synthesis latency. Its errors are caught and logged."""
+        """Wire the background callback that runs for each added timer and each
+        restored one that is not due yet. It lets the daemon cache the
+        announcement WAV ahead of time, so the fire has no synthesis latency.
+        Its errors are caught and logged."""
         self._pre_render = pre_render
 
     async def start(self) -> None:
