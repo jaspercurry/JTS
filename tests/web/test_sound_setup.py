@@ -4192,8 +4192,8 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
 @pytest.mark.parametrize('shape,rear_woofer_db', [
     (dict(tweeter_peak=None, sensitivities={'woofer': 84.0}), None),
     (dict(tweeter_peak=None, sensitivities={'woofer': 84.0, 'tweeter': 100.0}), 85.0),
-    (dict(max_sweep_duration_s=None), None),
-], ids=['tweeter_sensitivity_undeclared', 'woofer_outputs_disagree', 'sweep_duration_missing'])
+    (dict(declared=False), None),
+], ids=['tweeter_sensitivity_undeclared', 'woofer_outputs_disagree', 'frequency_limits_missing'])
 def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, rear_woofer_db):
     """The run door's own refusal comes first, so that it is fixed before a run opens
     (ADR-0323 §2, ADR-0382)."""

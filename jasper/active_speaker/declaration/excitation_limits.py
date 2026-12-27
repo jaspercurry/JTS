@@ -134,10 +134,8 @@ def _target_for_request(
 
 
 def _level_duration_limits(target: Mapping[str, Any]) -> Mapping[str, Any]:
-    """The declared ``level_duration_limits``; a full-range target may declare none (ADR-0485)."""
-    limits = target.get("level_duration_limits")
-    if limits is None and target.get("role") in FULL_RANGE_ROLES:
-        return {}
+    """The declared ``level_duration_limits``; a target may declare none."""
+    limits = target.get("level_duration_limits", {})
     if not isinstance(limits, Mapping):
         raise ExcitationSafetyPlanError(
             ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
@@ -148,17 +146,14 @@ def _level_duration_limits(target: Mapping[str, Any]) -> Mapping[str, Any]:
 def effective_sweep_duration_limit_s(
     safety_profile: Mapping[str, Any], target_fingerprint: str
 ) -> float:
-    """How long ONE sweep of this target may run, s: the tighter of its declared limit and the protocol duration of its
-    role; a full-range target that declares none takes the protocol duration (ADR-0485).
+    """How long ONE sweep of this target may run, s: the protocol duration of its role, or its declared limit when
+    that is shorter.
 
     Admission compares a segment's realized duration with this, so a composer must fit the SAME number (#2921).
     """
     target = _target_for_request(safety_profile, target_fingerprint)
-    role = str(target.get("role") or "")
-    protocol = driver_sweep_duration_s(role)
-    declared = _level_duration_limits(target).get("max_sweep_duration_s")
-    if declared is None and role in FULL_RANGE_ROLES:
-        return protocol
+    protocol = driver_sweep_duration_s(str(target.get("role") or ""))
+    declared = _level_duration_limits(target).get("max_sweep_duration_s", protocol)
     if isinstance(declared, bool) or not isinstance(declared, (int, float)):
         raise ExcitationSafetyPlanError(
             ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
