@@ -636,10 +636,12 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
         ("before_start", {"active": False, "owner": None}, [], ["skipped_hold_inactive"]),
         ("before_start", {"active": True, "owner": "seat-level"}, [], ["skipped_hold_other_owner"]),
         ("before_start", None, [], ["skipped_hold_unreadable"]),
+        # A restore that failed waits for the person at the recovery button.
+        ("unresolved", {"active": True, "owner": MEASUREMENT_GATE_OWNER}, [], []),
         # The start must not freeze the process's plan before a later crash.
         ("after_start", {"active": True, "owner": MEASUREMENT_GATE_OWNER}, [], []),
     ],
-    ids=["own_hold", "no_hold", "other_owner", "hold_unreadable", "crash_after_start"],
+    ids=["own_hold", "no_hold", "other_owner", "hold_unreadable", "unresolved", "crash_after_start"],
 )
 def test_service_start_restores_the_fader_a_killed_run_left(
     monkeypatch, tmp_path, caplog, crashed, hold, restored_to, results,
@@ -683,6 +685,8 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     )
     if crashed == "before_start":
         crash_a_run_at_minus_20_db()
+    if crashed == "unresolved":
+        state.write_text("not a plan")
     monkeypatch.setattr(session_volume, "_process_plan", None)
     with caplog.at_level(logging.INFO, logger=measurement_setup.logger.name):
         measurement_setup._recover_crossover_state()
