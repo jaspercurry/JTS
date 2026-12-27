@@ -536,9 +536,9 @@ function render(keepOpen = true) {
     view.draft.targets.length > 0 && detailsCard(),
     view.draft.targets.length > 0 && startingCard(),
     view.stage === 'tune' && view.programs.length > 0 && tuningCard(),
-    h('details', {}, h('summary', {}, 'Reset setup'), h('p.form-hint', {}, 'Clear the speaker layout and tune. Audio will stop.'),
+    h('details', { open: blocked() && opens('reset') }, h('summary', {}, 'Reset setup'), h('p.form-hint', {}, 'Clear the speaker layout, all driver values and the tune. Audio will stop.'),
       button('Reset speaker setup', async () => {
-        if (await jtsConfirm('This clears the layout and tune and stops audio.', { title: 'Reset speaker setup?', confirmLabel: 'Reset setup', danger: true })) {
+        if (await jtsConfirm('This clears the layout, all driver values and the tune, and stops audio.', { title: 'Reset speaker setup?', confirmLabel: 'Reset setup', danger: true })) {
           await run(() => storeText(OUTPUTS, './setup/reset', {}), 'Speaker setup cleared.');
         }
       }))].filter(Boolean)), { keepOpen });

@@ -1528,6 +1528,23 @@ def test_without_an_output_device_the_page_opens_with_the_words_that_refuse_a_la
     assert sound_speaker_setup.preview_layout(opened["layout"]["choices"])["topology"]["speaker_groups"]
 
 
+@pytest.mark.parametrize("mode,tuned,severity", [
+    ("active_2_way", False, "blocker"), ("full_range_passive", True, "blocker"), ("full_range_passive", False, "warning"),
+])
+def test_another_dac_than_the_one_of_the_layout_is_the_first_step(monkeypatch, mode, tuned, severity):
+    hardware = {"device_id": "apple_usb_c_dongle", "device_label": "Old DAC", "physical_output_count": 2}
+    save_output_topology(OutputTopology.from_mapping({**mono_output_topology(mode=mode).to_dict(), "hardware": hardware}))
+    monkeypatch.setattr("jasper.active_speaker.tune.applied.applied_layers",
+                        lambda profile: dict.fromkeys(("speaker", "rear", "bass", "room"), tuned))
+    assert "reset" not in [issue["card"] for issue in sound_speaker_setup.load_setup_view()["issues"]]
+    _record_dac8x()
+    step = sound_speaker_setup.load_setup_view()["issues"][0]
+    assert (step["severity"], step["code"], step["card"]) == (severity, "output_device_changed", "reset")
+    with pytest.raises(OutputTopologyError) as refused:
+        sound_speaker_setup.preview_layout({"layout": "stereo", "crossover": "active"})
+    assert all(name in str(refused.value) for name in ("Old DAC", "HiFiBerry DAC8x"))
+
+
 @pytest.mark.parametrize("path", ["/setup/save-layout", "/setup/reset"])
 def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch, tmp_path: Path, path):
     """Audio always stops first: nothing says what the old layout plays."""

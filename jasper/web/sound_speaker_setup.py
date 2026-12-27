@@ -31,7 +31,7 @@ from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.speaker_layout import physical_target_id
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import load_output_topology, load_output_topology_strict
-from jasper.active_speaker.declaration.layout import NO_OUTPUT_DEVICE, build_speaker_layout, layout_choices
+from jasper.active_speaker.declaration.layout import NO_OUTPUT_DEVICE, build_speaker_layout, layout_choices, output_device_remedy
 from jasper.audio_measurement.geometry import rig
 from jasper.platform.json_fields import CodedFieldError, issue
 
@@ -95,7 +95,8 @@ GEOMETRY_FIELDS = {
     "side_wall_m": "Nearest side wall (m)",
 }
 #: The card that a driver issue opens, for each one that no field of the driver details solves.
-ISSUE_CARDS = {"frequency_limits_missing": "research", "required_lowpass_missing": "research", "model_missing": "starting"}
+ISSUE_CARDS = {"frequency_limits_missing": "research", "required_lowpass_missing": "research", "model_missing": "starting",
+               "output_device_changed": "reset"}
 EARLIER_SETUP = issue("blocker", "earlier_setup_plays", "The speaker still plays its earlier setup. Press \"Save to speaker\" in "
                       "\"3. Starting configuration\" to play the values on this page.")
 MILLIMETRE_FIELDS = ("cabinet_back_wall_m", "cabinet_depth_m", "cabinet_width_m", "cabinet_height_m")
@@ -169,7 +170,7 @@ def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any
 
 def _shown_card(cards: Mapping[str, Mapping[str, Any]], target_id: str) -> Mapping[str, Any]:
     card = cards[target_id]
-    return cards.get(card.get("same_as"), card)
+    return cards.get(card.get("same_as") or "", card)
 
 
 def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, Any]) -> None:
@@ -202,16 +203,20 @@ def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, A
                 target["front"] = front.get("same_as") or front["target_id"]
 
 
-def _layout_issues(topology) -> list[dict[str, Any]]:
-    """What stops a speaker that opens with no layout: no output device, or a stored layout that cannot be read."""
-    issues = [] if topology.hardware.physical_output_count else [
-        issue("blocker", "output_device_missing", NO_OUTPUT_DEVICE)]
+def _device_issues(topology, *, reconnect: bool = True) -> list[dict[str, Any]]:
+    """No output device, or another one than the layout names. Only a normal speaker without a tune plays on that one."""
+    text = output_device_remedy(topology, reconnect=reconnect)
+    return [issue("blocker" if reconnect else "warning",
+                  "output_device_missing" if text == NO_OUTPUT_DEVICE else "output_device_changed", text)] if text else []
+
+
+def _unreadable_layout() -> list[dict[str, Any]]:
     try:
         load_output_topology_strict()
     except OutputTopologyError:
-        issues.append(issue("blocker", "output_topology_unreadable",
-                            "The saved speaker layout could not be read. Choose the speaker type and the outputs again."))
-    return issues
+        return [issue("blocker", "output_topology_unreadable",
+                      "The saved speaker layout could not be read. Choose the speaker type and the outputs again.")]
+    return []
 
 
 def _plays_earlier_setup(coordinator: Mapping[str, Any], layers: Mapping[str, bool], cardioid: Mapping[str, Any] | None) -> bool:
@@ -270,7 +275,8 @@ def load_setup_view() -> SpeakerSetupView:
     profile = load_applied_baseline_profile_state()
     layers = applied_layers(profile)
     if topology.speaker_groups and PURPOSE_SPEAKER not in programs_for_topology(topology):
-        return _normal_setup_view(topology, layers)
+        view = _normal_setup_view(topology, layers)
+        return {**view, "issues": [*_page_issues(_device_issues(topology, reconnect=any(layers.values())), {}, ""), *view["issues"]]}
     untuned = plays_untuned(topology)
     draft = declaration_draft.load_design_draft(computed=False)
     refused: list[dict[str, Any]] = []
@@ -323,7 +329,7 @@ def load_setup_view() -> SpeakerSetupView:
     gains, provenance, _, _ = declared_driver_gains(tuple(drivers), drivers)
     crossovers = [crossover for group in preview.get("groups", []) for crossover in group["crossovers"]]
     cardioid = _cardioid_view(topology, profile)
-    issues = _layout_issues(topology) if stage == "layout" else refused
+    issues = _unreadable_layout() if stage == "layout" else refused
     if stage in ("apply", "tune"):
         # A save refuses each of these. The crossover's own issue says what is missing or too low, so it replaces the
         # general one.
@@ -350,7 +356,7 @@ def load_setup_view() -> SpeakerSetupView:
         "applied": {**applied, "layers": layers},
         "programs": [] if untuned else _programs(topology, layers, coordinator.get("next_action", {}).get("program")),
         "geometry": _geometry_view(topology), "cardioid": cardioid,
-        "issues": _page_issues(issues, {target["target_id"]: target for target in targets},
+        "issues": _page_issues([*_device_issues(topology), *issues], {target["target_id"]: target for target in targets},
                                "details" if stage in ("apply", "tune") else stage),
     }
 

@@ -310,7 +310,9 @@ for (const [stage, issue, ...open] of [
   ['tune', {code: 'tweeter:frequency_limits_missing', card: 'research'}, 'starting', 'research'],
   ['tune', {code: 'earlier_setup_plays', card: 'starting'}, 'starting'],
   ['apply', {code: 'crossover_candidate_missing', card: 'details'}, 'details', 'starting'],
-]) test(`the ${stage} stage says the first step once, at the top, and opens its card: ${issue.code}`, async () => {
+  ['tune', {code: 'output_device_changed', card: 'reset'}, 'reset'],
+  ['tune', {code: 'output_device_changed', card: 'reset', severity: 'warning'}, 'tuning'],
+]) test(`the ${stage} stage says the first step once, at the top, and opens its card: ${issue.severity ?? 'blocker'} ${issue.code}`, async () => {
   const initial = state(stage);
   initial.programs = [{id: 'room', title: 'Room', description: ''}];
   initial.issues = [issue, {code: 'other', card: 'layout'}].map((each, index) => ({severity: 'blocker', message: `Step ${index + 1}.`, ...each}));
@@ -320,7 +322,7 @@ for (const [stage, issue, ...open] of [
   assert.equal(text(ui.root.children[0]), 'Step 1.');
   assert.equal(nodes(ui.root).filter(n => n.tag === 'p' && text(n).includes('Step ')).length, 1);
   const cards = {layout: '1. Speaker layout', details: '2. Driver details', starting: '3. Starting configuration',
-    research: 'Research driver values', tuning: '4. Tuning'};
+    research: 'Research driver values', tuning: '4. Tuning', reset: 'Reset setup'};
   const isOpen = title => nodes(ui.root).find(n => n.tag === 'details' && text(n.children[0]) === title)?.open ?? false;
   assert.deepEqual(Object.keys(cards).filter(card => isOpen(cards[card])), open);
 });
