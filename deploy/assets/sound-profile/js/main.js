@@ -257,6 +257,7 @@ async function deleteEntry(id) {
   if (!await jtsConfirm('Delete profile "' + entry.name + '"?', { danger: true })) return;
   var payload = await profileMutate('./profiles/delete', {id: id});
   if (payload) {
+    if (eqEditor.editing.id === id) { eqEditor.editing = {kind: 'new'}; resetEqEditor(); }
     status('Deleted ' + entry.name + '.');
     if (eqEditor.selectedId === id) {
       eqEditor.selectedId = fallbackSavedId();
