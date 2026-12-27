@@ -27,24 +27,18 @@ export function createToolActions({
     const isPack = !!input.dataset.pack;
     const key = isPack ? input.dataset.pack : input.dataset.tool;
     const enabled = input.checked;
-    input.disabled = true;
     statusEl.textContent = (enabled ? "Enabling " : "Disabling ") + key + "…";
     try {
       await postJSON(endpoint(basePath, isPack ? "toggle-pack" : "toggle"), isPack
         ? { id: key, enabled }
         : { name: key, enabled });
       const view = await reload();
-      if (!view) {
-        // reload() says why, and this switch can still be on the page.
-        input.disabled = false;
-        return;
-      }
+      if (!view) return;  // reload() says why
       statusEl.textContent = view.pending
         ? (enabled ? "Enabled " : "Disabled ") + key +
           " — Apply to restart the assistant."
         : "Saved.";
     } catch (err) {
-      input.disabled = false;
       input.checked = !enabled;
       statusEl.textContent = "";
       await showAlert("Couldn't save: " + err.message);

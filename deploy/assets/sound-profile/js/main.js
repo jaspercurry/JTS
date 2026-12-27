@@ -33,7 +33,6 @@ import {
   refreshActiveCount,
   refreshDraftActionState,
   render,
-  renderDraft,
 } from "/assets/sound-profile/js/eq-view.js";
 import { clamp, fmtDb, fmtFreq, fmtQ } from "/assets/sound-profile/js/format.js";
 import { el, eqEditor, resetEqEditor, status } from "/assets/sound-profile/js/state.js";
@@ -67,7 +66,7 @@ function editEntry(id) {
   eqEditor.activeBand = 0; resetEqEditor(); eqEditor.view = 'draft';
   status('Editing ' + entry.name + '.'); render(); requestLiveSource({immediate: true});
 }
-function onDraftChanged(immediate) { renderDraft(); renderLiveGraph(); requestLiveSource({immediate: immediate}); }
+function onDraftChanged(immediate) { render(); requestLiveSource({immediate: immediate}); }
 
 el('view-body').addEventListener('click', function(ev) {
   var t = ev.target.closest('[data-act]');
@@ -82,11 +81,11 @@ el('view-body').addEventListener('click', function(ev) {
   else if (act === 'delete') { deleteEntry(id); }
   else if (act === 'add-band') { addBand(); }
   else if (act === 'del-band') { delBand(index); }
-  else if (act === 'toggle-band') { eqEditor.activeBand = (eqEditor.activeBand === index && !eqEditor.allCollapsed) ? -1 : index; eqEditor.allCollapsed = false; renderDraft(); renderLiveGraph(); }
-  else if (act === 'toggle-collapse') { eqEditor.allCollapsed = !eqEditor.allCollapsed; renderDraft(); }
-  else if (act === 'begin-name') { eqEditor.naming = true; eqEditor.nameMode = 'save'; eqEditor.nameDraft = defaultName(); renderDraft(); focusNameInput(); }
-  else if (act === 'begin-rename') { eqEditor.naming = true; eqEditor.nameMode = 'rename'; eqEditor.nameDraft = eqEditor.editing.name || ''; renderDraft(); focusNameInput(); }
-  else if (act === 'cancel-name') { resetEqEditor(); renderDraft(); }
+  else if (act === 'toggle-band') { eqEditor.activeBand = (eqEditor.activeBand === index && !eqEditor.allCollapsed) ? -1 : index; eqEditor.allCollapsed = false; render(); }
+  else if (act === 'toggle-collapse') { eqEditor.allCollapsed = !eqEditor.allCollapsed; render(); }
+  else if (act === 'begin-name') { eqEditor.naming = true; eqEditor.nameMode = 'save'; eqEditor.nameDraft = defaultName(); render(); focusNameInput(); }
+  else if (act === 'begin-rename') { eqEditor.naming = true; eqEditor.nameMode = 'rename'; eqEditor.nameDraft = eqEditor.editing.name || ''; render(); focusNameInput(); }
+  else if (act === 'cancel-name') { resetEqEditor(); render(); }
   else if (act === 'finalize-name') { finalizeName(); }
   else if (act === 'overwrite') { overwrite(); }
   else if (act === 'reset-draft') { resetDraft(); }
@@ -172,7 +171,7 @@ el('view-body').addEventListener('change', function(ev) {
 el('view-body').addEventListener('keydown', function(ev) {
   if (ev.target.id !== 'name-input') return;
   if (ev.key === 'Enter') { ev.preventDefault(); finalizeName(); }
-  else if (ev.key === 'Escape') { ev.preventDefault(); resetEqEditor(); renderDraft(); }
+  else if (ev.key === 'Escape') { ev.preventDefault(); resetEqEditor(); render(); }
 });
 
 function switchMode(next) {

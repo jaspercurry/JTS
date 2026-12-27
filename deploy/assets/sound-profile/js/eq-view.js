@@ -47,9 +47,7 @@ function render() {
   }
   renderTabs();
   renderLiveGraph();
-  if (eqEditor.view === 'off') renderOff();
-  else if (eqEditor.view === 'saved') renderSaved();
-  else renderDraft();
+  redraw(el('view-body'), {off: renderOff, saved: renderSaved, draft: renderDraft}[eqEditor.view]);
 }
 
 // The whole page when the loaded graph cannot host EQ: every save would be refused.
@@ -235,10 +233,8 @@ function renderDraft() {
       (eqEditor.allCollapsed ? 'Expand all' : 'Collapse all') + '</button>' : '') +
     '</div></div>' + bandsContent + '</section>';
 
-  redraw(el('view-body'), () => {
-    el('view-body').innerHTML = '<div>' + modeSection + bandsSection +
-      '<section class="draft-footer">' + footerHtml() + '</section></div>';
-  });
+  el('view-body').innerHTML = '<div>' + modeSection + bandsSection +
+    '<section class="draft-footer">' + footerHtml() + '</section></div>';
 }
 function footerHtml() {
   if (eqEditor.naming) {
@@ -299,5 +295,4 @@ export {
   refreshActiveCount,
   refreshDraftActionState,
   render,
-  renderDraft,
 };

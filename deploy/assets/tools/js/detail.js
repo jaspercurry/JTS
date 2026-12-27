@@ -7,6 +7,7 @@
 
 import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsAlert } from "/assets/shared/js/dialog.js";
+import { holdInput, redraw } from "/assets/shared/js/dom.js";
 import { escapeHtml } from "/assets/shared/js/escape.js";
 import { createToolActions } from "./actions.js";
 import { EMPTY_CATALOG, nextCatalog } from "./catalog.js";
@@ -56,13 +57,15 @@ function render() {
     return;
   }
   // Only the switches and badges: a prompt editor on the page may hold typed text.
-  actions.innerHTML = packActions(pack);
-  for (const tool of tools) {
-    const row = rowFor(tool.name);
-    if (!row) continue;
-    row.querySelector(".tool-row__summary-title").innerHTML = toolTitle(tool);
-    row.querySelector(".tool-row__actions").innerHTML = toolControl(tool);
-  }
+  redraw(mount, () => {
+    actions.innerHTML = packActions(pack);
+    for (const tool of tools) {
+      const row = rowFor(tool.name);
+      if (!row) continue;
+      row.querySelector(".tool-row__summary-title").innerHTML = toolTitle(tool);
+      row.querySelector(".tool-row__actions").innerHTML = toolControl(tool);
+    }
+  });
 }
 
 async function load({ keepStale = false } = {}) {
@@ -191,7 +194,7 @@ const { onToggle, onApply } = createToolActions({
   showAlert: jtsAlert,
 });
 
-mount.addEventListener("change", onToggle);
+mount.addEventListener("change", (e) => holdInput(mount, () => onToggle(e)));
 mount.addEventListener("click", onPromptClick);
 mount.addEventListener("input", onPromptInput);
 applyBtn.addEventListener("click", onApply);

@@ -11,6 +11,7 @@
 
 import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsAlert } from "/assets/shared/js/dialog.js";
+import { holdInput, redraw } from "/assets/shared/js/dom.js";
 import { createToolActions } from "./actions.js";
 import { EMPTY_CATALOG, nextCatalog } from "./catalog.js";
 import { toolList } from "./render.js";
@@ -25,7 +26,7 @@ let catalog = EMPTY_CATALOG;
 
 function render() {
   const q = (searchEl.value || "").trim().toLowerCase();
-  listEl.innerHTML = toolList(catalog, { query: q });
+  redraw(listEl, () => { listEl.innerHTML = toolList(catalog, { query: q }); });
   listEl.removeAttribute("aria-busy");
   applyBar.hidden = !catalog.pending;
 }
@@ -59,7 +60,7 @@ const { onToggle, onApply } = createToolActions({
 });
 
 searchEl.addEventListener("input", render);
-listEl.addEventListener("change", onToggle);
+listEl.addEventListener("change", (e) => holdInput(listEl, () => onToggle(e)));
 applyBtn.addEventListener("click", onApply);
 
 // The assistant writes the catalog when it starts.
