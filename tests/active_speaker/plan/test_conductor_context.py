@@ -160,6 +160,7 @@ def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_p
 
     assert (context.preset.way_count, context.preset.crossover_regions, context.fc_hz) == (1, (), None)
     assert [rb.role for rb in context.roles_bands] == ["full_range"]
+    assert context.role_channels == {"full_range": 0}
     assert context.driver_caps_dbfs == {"full_range": 0.0}
     assert context.driver_sweep_duration_limits_s == {"full_range": 6.0}
     assert {key: (band.lower_hz, band.upper_hz) for key, band in context.driver_bands.items()} == {
