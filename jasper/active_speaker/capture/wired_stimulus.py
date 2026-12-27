@@ -102,8 +102,6 @@ class WiredStimulusCapture:
                     except asyncio.CancelledError:
                         continue
                 raise
-            except WiredSplCeilingExceeded as exc:
-                raise _capture_stopped(exc, PlaybackObservation(emission="not_started")) from exc
             except WiredCaptureError as exc:
                 raise _capture_stopped(exc, PlaybackObservation(emission="not_started")) from exc
             except (OSError, ValueError) as exc:

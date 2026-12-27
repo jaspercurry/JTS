@@ -35,14 +35,6 @@ if TYPE_CHECKING:
     from jasper.active_speaker.plan.speaker_inputs import V2ConductorContext
     from jasper.audio_measurement.mic.calibration import MicSensitivity
 
-# Rechecked at participation; a dry run reserves none of these resources.
-LIVE_ADMISSION = (
-    "wired_capture.require_wired_mic",
-    "session_volume.live_measurement_session",
-    "door.level_window",
-    "volume_claim.MeasurementVolumeClaim.prove",
-)
-
 
 @dataclass(frozen=True)
 class PreflightIssue:
@@ -131,7 +123,6 @@ class PreflightReport:
             "price": dict(self.price),
             "spl_ceiling_db_spl": self.spl_ceiling_db_spl,
             "level": self.plan.level.to_dict(),
-            "live_admission": list(LIVE_ADMISSION),
             "driver_caps": {target: dict(cap) for target, cap in self.driver_caps.items()},
         }
 

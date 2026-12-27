@@ -362,7 +362,7 @@ def _run_door(tmp_path, box, fakes, manifest, records=None):
     from jasper.active_speaker.capture.door import isolation_hold
     from jasper.active_speaker.run.runner import RunDoor
     from jasper.audio_measurement.mic.calibration import MicSensitivity
-    from tests.engine_twin import tuning_session
+    from tests.engine_twin import one_sweep, tuning_session
 
     def build(door, allocate):
         return tuning_session(replace(fakes, graph=door.graph, volume=door.claim,
@@ -372,7 +372,7 @@ def _run_door(tmp_path, box, fakes, manifest, records=None):
     return RunDoor(
         isolation_hold(graph=fakes.graph, camilla_factory=lambda: box, action="test",
                        volume_state_path=tmp_path / "volume.json"),
-        build, MicSensitivity(-12, 18, "1234"), _device(), 85, {"woofer": 0.0, "tweeter": 0.0},
+        build, MicSensitivity(-12, 18, "1234"), _device(), 85, {"woofer": 0.0, "tweeter": 0.0}, one_sweep,
     )
 
 

@@ -98,8 +98,8 @@ class RunDoor:
     ceiling_db_spl: float | None
     #: The session's driver caps: a run's fader is found under them (ADR-0403 §4).
     caps_dbfs: Mapping[str, float]
+    program_for_spec: Callable[..., ExcitationProgram]
     isolation: IsolationHold | None = None
-    program_for_spec: Callable[..., ExcitationProgram] | None = None
 
 
 def _pose(stop: Any) -> dict[str, Any]:
@@ -394,11 +394,11 @@ async def _run(
     levels = TakeLevels(work, caps_dbfs=door.caps_dbfs, level_db=level, run=manifest.level["run"])
     moved: set[int] = set()
     verdict: TakeVerdict | None = None
-    schedule: dict[str, Any] = schedule_facts(
+    schedule = schedule_facts(
         [(item.stop["pose"], levels.playing[index] if index == levels.probe_at else item.spec)
          for index, item in enumerate(work)], door.program_for_spec,
-        mover=mover, program=manifest.preset or "") if door.program_for_spec else {"poses": len(ledgers)}
-    sweep_offsets = list(accumulate(schedule.get("work_sweeps", [0] * len(work)), initial=0))
+        mover=mover, program=manifest.preset or "")
+    sweep_offsets = list(accumulate(schedule["work_sweeps"], initial=0))
     progress: dict[str, Any] = {}
     stack, window = AsyncExitStack(), AsyncExitStack()
     session: TuningSession | None = None

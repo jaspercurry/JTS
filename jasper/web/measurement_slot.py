@@ -173,7 +173,7 @@ class RunSlot:
             run.position_gate.abandon_hold()
             run.position_gate.publish({"status": CAPTURE_FAILED, "fault": envelope["code"],
                                        "next_action": envelope["next_action"]})
-            self._end(run, CAPTURE_FAILED, run=None, **envelope)
+            self._end(run, CAPTURE_FAILED, **envelope)
             raise
 
     async def _work(self, run: PreparedRun, walk: Callable[[], Awaitable[None]], held: ExitStack) -> None:

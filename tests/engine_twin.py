@@ -27,7 +27,7 @@ from jasper.active_speaker.run.take_verdict import assess
 from jasper.active_speaker.capture.session_volume import SessionVolumeOpenResult, SessionVolumeRestoreResult
 from jasper.active_speaker.takes.manifest import RunManifest
 from jasper.audio_measurement.mic.calibration import MicSensitivity
-from jasper.audio_measurement.stimulus.program import ExcitationProgram
+from jasper.audio_measurement.stimulus.program import KIND_SUMMED_SWEEP, ExcitationProgram
 
 __all__ = [
     "AnsweredGate",
@@ -39,6 +39,7 @@ __all__ = [
     "PlayScript",
     "SeamFailure",
     "graded",
+    "one_sweep",
     "run_twin",
     "tuning_session",
     "twin_door",
@@ -236,8 +237,14 @@ class AnsweredGate(PositionGate):
             super().gate(index, attempt, entry)
 
 
+def one_sweep(_spec: MeasureSpec, **_: Any) -> Any:
+    """The program of each take, as the run's schedule counts it: one summed sweep that takes no time."""
+    sweep = SimpleNamespace(role="", kind=KIND_SUMMED_SWEEP)
+    return SimpleNamespace(segments=(), stimulus_segments=lambda: (sweep,), total_samples=0, sample_rate_hz=1)
+
+
 def twin_door(fakes: FakeSeams, *, session_id: str = SESSION_ID, caps_dbfs: Mapping[str, float] | None = None,
-              **kwargs: Any) -> RunDoor:
+              program_for_spec: Callable[..., Any] = one_sweep) -> RunDoor:
     """A run's door over the twin: the real level window holds the twin's fader and graph."""
     def build(opened: Any, allocate_take_id: Any) -> TuningSession:
         return tuning_session(fakes, session_id=session_id, measurement_level_db=opened.measurement_volume_db,
@@ -245,7 +252,7 @@ def twin_door(fakes: FakeSeams, *, session_id: str = SESSION_ID, caps_dbfs: Mapp
 
     return RunDoor(_twin_hold(fakes), build, MicSensitivity(-12, 18, "1234"),
                    SimpleNamespace(model_key="minidsp_umik2"), 85.0,
-                   {"woofer": 0.0, "tweeter": 0.0} if caps_dbfs is None else caps_dbfs, **kwargs)
+                   {"woofer": 0.0, "tweeter": 0.0} if caps_dbfs is None else caps_dbfs, program_for_spec)
 
 
 def graded(analyze: Callable[[Mapping[str, Any]], Any], assessor: Callable[..., TakeVerdict] = assess) -> Grade:
