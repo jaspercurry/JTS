@@ -32,9 +32,10 @@ def test_each_take_is_graded_by_the_phase_its_own_plan_row_gives_it(monkeypatch)
         assert records.enrich(None, banked[phase])["capture_calibration"] == named[phase]
         assert manifest.calibration["id"] == phase
 
+    levels = {"level_verdict": TakeVerdict(True), "level_asked_dbfs": -20.0, "pose_level": object()}
     gains, anchors = {}, {}
     for phase in ("lateral", "verify", "measure", "timing", "check"):
-        takes.grade(banked[phase])
+        takes.grade(banked[phase], **levels)
         records.after_bank(banked[phase], "")
         gains[phase] = conductor.compose_program(MeasureSpec(kind="baseline"), None).segment("sweep_w").gain_db
         anchors[phase] = conductor.timing_prior
@@ -44,5 +45,6 @@ def test_each_take_is_graded_by_the_phase_its_own_plan_row_gives_it(monkeypatch)
         ("measure", True, False), ("verify", False, False), ("measure", True, False), ("verify", False, False),
         ("check", False, True)]
     assert all(inputs["gain_ceiling_db"] is conductor.measure_gain_ceiling_db for inputs in asked)
+    assert all(levels.items() <= inputs.items() for inputs in asked)
     assert (gains["lateral"], gains["measure"]) == (-30.0, -40.0)
     assert anchors == {"lateral": None, "verify": None, "measure": None, "timing": "timing", "check": "timing"}
