@@ -46,6 +46,7 @@ from jasper.audio_measurement.geometry import rig as geometry_rig
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.tune.apply import candidate as candidate_apply
 from jasper.active_speaker.tune.apply.converge import PARK_SKIPPED, park_and_commit_topology
+from jasper.active_speaker.tune.apply.select import safe_graph_for_current_topology
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_UNCONFIGURED
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
@@ -72,7 +73,8 @@ from jasper.output.classify import (
     classify_output_cards,
     write_state as write_output_hardware_state,
 )
-from jasper.active_speaker.graph.emit.flat import emit_sound_config
+from jasper.active_speaker.graph.emit.flat import emit_sound_config, render_flat_cutover_config
+from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
 from jasper.sound.profile import (
     ParametricBand,
     SimpleEq,
@@ -108,6 +110,8 @@ from jasper.web import (
 from tests.active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_ID,
     PASSIVE_ONLY_DAC_LABEL,
+    _full_range_mono,
+    _full_range_stereo,
     register_passive_only_dac,
     epique_preset,
     mono_output_topology,
@@ -1159,8 +1163,13 @@ def test_topology_save_parks_before_replacing_saved_layout(
     assert saved["output_topology"]["name"] != original.name
 
 
-@pytest.mark.parametrize("applied", [False, True])
-def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog, applied):
+@pytest.mark.parametrize("applied, reconcile, loads, status", [
+    (True, {"ok": True}, 1, "saved"),
+    (False, {"ok": True}, 2, "needs_attention"),  # tried once more after the reconciler's pass
+    (False, RECONCILE_STILL_CONVERGING, 1, "converging"),
+])
+def test_topology_resave_converges_without_parking(
+        monkeypatch, tmp_path, caplog, applied, reconcile, loads, status):
     raw = _active_speaker_mono_topology_payload()
     save_output_topology(OutputTopology.from_mapping(raw))
     prior_path = str(tmp_path / "baseline.yml")
@@ -1176,7 +1185,7 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
         "jasper.active_speaker.tune.apply.converge.park_and_commit_topology",
         park_and_commit_topology,
     )
-    _stub_reconcile(monkeypatch, {"ok": True})
+    _stub_reconcile(monkeypatch, reconcile)
     caplog.set_level(logging.INFO, logger=sound_active_speaker.logger.name)
 
     result = sound_active_speaker._save_output_topology_payload({"output_topology": raw})
@@ -1185,11 +1194,11 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
     assert controller.mock_calls == [
         call.get_config_file_path(best_effort=True),
         call.set_config_file_path(prior_path, best_effort=True),
-    ]
+    ] * loads
     assert PARK_SKIPPED.to_dict() == {
         "ok": False, "decision": None, "live_applied": False, "error": None,
     }
-    assert result["save"]["status"] == ("saved" if applied else "needs_attention")
+    assert result["save"]["status"] == status
     assert result["runtime_convergence"]["ok"] is applied
     assert result["runtime_convergence"]["live_applied"] is applied
     assert result["runtime_convergence"]["decision"]["status"] == "preserve_current"
@@ -1197,6 +1206,39 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
     _, fields = _event_record(caplog, "sound.output_topology_save")
     assert fields["parked"] == "false"
     assert fields["live_applied"] == str(applied).lower()
+
+
+@pytest.mark.parametrize("before", [None, _full_range_stereo], ids=["first_save", "from_stereo"])
+def test_a_normal_mono_save_ends_on_the_flat_graph_that_the_reconciler_writes(monkeypatch, tmp_path, before):
+    """The flat file holds the old layout until the reconciler's pass, so the first load of a mono save is refused."""
+    flat = render_flat_cutover_config(config_dir=tmp_path, topology=_full_range_stereo()).path
+    if before is not None:
+        save_output_topology(before())
+    camilla = FakeCamilla(str(flat) if before is not None else "")
+    camilla._graph_mutation_lock_path = tmp_path / "graph.lock"
+    outputd_stops: list[str] = []
+
+    def reconcile(**_kwargs):
+        render_flat_cutover_config(config_dir=tmp_path, topology=load_output_topology())
+        return {"ok": True}
+
+    monkeypatch.setattr(
+        "jasper.platform.restart_broker.manage_units",
+        lambda unit, **kwargs: outputd_stops.append(f"{kwargs['verb']} {unit}") or {"ok": True})
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: camilla)
+    monkeypatch.setitem(safe_graph_for_current_topology.__kwdefaults__, "flat_config_path", flat)
+    monkeypatch.setattr("jasper.active_speaker.tune.apply.converge.compose_selected_flat_graph",
+                        lambda decision, **_kwargs: decision)
+    monkeypatch.setattr("jasper.active_speaker.tune.apply.converge.park_and_commit_topology", park_and_commit_topology)
+    monkeypatch.setattr(sound_active_speaker, "trigger_reconcile", reconcile)
+
+    saved = sound_active_speaker._save_output_topology_payload({"output_topology": _full_range_mono().to_dict()})
+
+    assert saved["save"]["status"] == "saved"
+    assert len(camilla.active_raw_values) == 1  # the park before the commit
+    assert camilla.set_calls == [str(flat)]
+    assert classify_camilla_graph(topology=_full_range_mono(), text=flat.read_text()).allowed
+    assert outputd_stops == ["stop jasper-outputd.service"]
 
 
 def test_topology_save_does_not_restore_old_graph_for_a_post_write_read_failure(
@@ -1533,7 +1575,7 @@ def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch
     """Audio always stops first: nothing says what the old layout plays."""
     from jasper.active_speaker.run import state as run_state
 
-    layout = _passive_left_topology_payload()
+    layout = _full_range_stereo().to_dict()
     (tmp_path / "output_topology.json").write_text("{not json")
     _record_dac8x()
     monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
@@ -4004,7 +4046,7 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert (before['kind'], [target['target_id'] for target in before['draft']['targets']]) == (
         'active', ['mono:woofer', 'mono:tweeter'])
 
-    normal = mono_output_topology(mode='full_range_passive')
+    normal = _full_range_stereo()
     monkeypatch.setattr(setup, 'load_output_topology', lambda: normal)
     view = setup.load_setup_view()
     assert (view['kind'], view['stage'], view['issues'], view['draft'], view['base_preview']) == (
@@ -4019,6 +4061,11 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     monkeypatch.setattr(tune_applied, 'load_baseline_profile_state', lambda: {
         'status': 'applied', 'previous': {'tune': 'f' * 64, 'at': '2026-12-01T08:30:00Z'}})
     assert setup.load_setup_view()['applied']['has_previous']
+
+    monkeypatch.setattr(setup, 'load_output_topology', lambda: mono_output_topology(mode='full_range_passive'))
+    untuned = setup.load_setup_view()
+    assert (untuned['kind'], untuned['stage'], untuned['programs'], [issue['code'] for issue in untuned['issues']]) == (
+        'normal', 'layout', [], ['speaker_shape_unsupported'])
 
     monkeypatch.setattr(setup, 'load_output_topology', lambda: active)
     assert setup.load_setup_view() == before

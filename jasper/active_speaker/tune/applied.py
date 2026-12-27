@@ -15,6 +15,7 @@ from jasper.active_speaker.plan.programs import PROGRAM_DOCUMENT_ORDER, PURPOSE_
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.camilla.apply import same_config_file
+from jasper.grouping.config import is_active_member, load_config
 from jasper.output.topology import canonical_fingerprint as _fingerprint
 
 SCHEMA_VERSION = 1
@@ -235,3 +236,11 @@ def applied_profile_displacement(
     if not running:
         return APPLIED_PROFILE_RUNNING_UNKNOWN
     return "" if same_config_file(running, recorded) else APPLIED_PROFILE_DISPLACED
+
+
+def playing_profile(applied: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """``applied`` while the speaker plays it, else None: after a layout change the record stays, and the speaker plays
+    another file. A member of a pair plays its group's file, which keeps the tune's layers. An unknown file counts as
+    playing."""
+    displaced = applied_profile_displacement(applied) == APPLIED_PROFILE_DISPLACED and not is_active_member(load_config())
+    return None if displaced else applied

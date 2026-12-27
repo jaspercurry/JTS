@@ -20,6 +20,7 @@ from jasper.active_speaker.declaration.excitation_limits import (
 )
 from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY, required_driver_roles
 from jasper.active_speaker.graph.output_route import resolve_active_playback_device
+from jasper.active_speaker.plan.programs import plays_untuned
 from jasper.active_speaker.refusals import (
     REASON_DRIVER_SENSITIVITY_UNDECLARED, REASON_MEASUREMENT_TARGETS_MISSING, REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
     REASON_REGISTRY, REASON_SPEAKER_SHAPE_UNSUPPORTED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
@@ -198,8 +199,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         draft = declaration_draft.load_design_draft(topology=topology)
         preview = ensure_crossover_preview_ready(draft)
     preset = commission_preset.resolve_commission_preset(topology, preview)
-    if preset.way_count not in (1, 2):
-        # Remove once the measurement programs support three driver roles (#5396).
+    if preset.way_count not in (1, 2) or plays_untuned(topology):
         code = (REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS
                 if set(preset.drivers) == set(DRIVER_ROLES_BY_WAY[3]) else REASON_SPEAKER_SHAPE_UNSUPPORTED)
         raise CrossoverV2Refused(REASON_REGISTRY[code].message, code=code)

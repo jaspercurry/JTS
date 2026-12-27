@@ -139,38 +139,26 @@ def _passive_status(topology: OutputTopology) -> dict[str, Any]:
 
 @pytest.fixture
 def _passive_topology(monkeypatch) -> OutputTopology:
-    topology = mono_output_topology(mode="full_range_passive")
+    topology = _full_range_stereo()
     _patch_topology(monkeypatch, topology)
     # Not the 2-way preset of the autouse stub.
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     return topology
 
 
-def test_a_subless_passive_speaker_opens_a_session(monkeypatch, _passive_topology):
-    # A passive box has no crossover preview, so asking for one would refuse it.
-    monkeypatch.setattr(
-        speaker_inputs, "ensure_crossover_preview_ready",
-        lambda design_draft=None: pytest.fail("a passive topology must not need a crossover preview"),
-    )
-
-    context = speaker_inputs.resolve_conductor_context(_passive_status(_passive_topology))
-
-    assert context.preset.way_count == 1
-    assert context.preset.crossover_regions == ()
-    assert context.fc_hz is None
-    assert [rb.role for rb in context.roles_bands] == ["full_range"]
-    assert context.role_channels == {"full_range": 0}
-    assert set(context.driver_caps_dbfs) == {"full_range"}
-
-
-@pytest.mark.parametrize("layout", ["stereo", "mono"])
-def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_path, layout):
+def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_path):
     """See ADR-0485 and ADR-0486."""
-    topology = _full_range_stereo() if layout == "stereo" else mono_output_topology(mode="full_range_passive")
+    topology = _full_range_stereo()
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "draft.json"))
+    # A passive box has no crossover preview, so asking for one would refuse it.
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready",
+                        lambda design_draft=None: pytest.fail("a passive topology must not need a crossover preview"))
     context = _open_with_real_readers(monkeypatch, topology, None, _passive_status(topology))
 
+    assert (context.preset.way_count, context.preset.crossover_regions, context.fc_hz) == (1, (), None)
+    assert [rb.role for rb in context.roles_bands] == ["full_range"]
+    assert context.role_channels == {"full_range": 0}
     assert context.driver_caps_dbfs == {"full_range": 0.0}
     assert context.driver_sweep_duration_limits_s == {"full_range": 6.0}
     assert {key: (band.lower_hz, band.upper_hz) for key, band in context.driver_bands.items()} == {
@@ -183,6 +171,7 @@ def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_p
     [
         pytest.param("preset", REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, id="no_walk"),
         pytest.param("unsupported", REASON_SPEAKER_SHAPE_UNSUPPORTED, id="unsupported_way_count"),
+        pytest.param("one_output", REASON_SPEAKER_SHAPE_UNSUPPORTED, id="one_full_range_output"),
         pytest.param(
             "targets", REASON_MEASUREMENT_TARGETS_MISSING, id="nothing_to_measure",
         ),
@@ -196,6 +185,8 @@ def test_the_session_refuses_by_a_registered_code(
         preset = (ActiveSpeakerPreset.from_mapping(_three_way_preset("mono")) if mutate == "preset"
                   else replace(epique_preset(), way_count=4))
         monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
+    elif mutate == "one_output":
+        _patch_topology(monkeypatch, mono_output_topology(mode="full_range_passive"))
     else:
         status["targets"] = {"drivers": []}
 

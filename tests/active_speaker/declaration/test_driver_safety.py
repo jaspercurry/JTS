@@ -444,6 +444,21 @@ def test_a_declaration_that_holds_retired_fields_is_read_as_if_it_did_not() -> N
     assert stored["driver_safety_profile"] == design_draft_view(draft)["driver_safety_profile"]
 
 
+def test_the_driver_rows_of_an_active_layout_wait_while_the_speaker_is_a_normal_one() -> None:
+    """A normal speaker has no driver cards to correct them on; its own row still counts, and a subwoofer has cards."""
+    active, normal = mono_output_topology(card_id=None), partial(mono_output_topology, card_id=None, mode="full_range_passive")
+    draft = build_design_draft(active, manual_settings=_manual_settings(), created_at="2026-07-13T12:00:00Z")
+    own = {"target_id": "mono:full_range", "role": "full_range", "hard_excitation_band_hz": [90, 18000]}
+    mixed = {**draft, "manual_settings": {**draft["manual_settings"], "drivers": [*draft["manual_settings"]["drivers"], own]}}
+
+    target, = design_draft_view(mixed, topology=normal())["driver_safety_profile"]["targets"]
+    assert (target["target_id"], target["hard_excitation_band_hz"]) == ("mono:full_range", [90, 18000])
+    assert design_draft_view(draft, topology=active) == design_draft_view(draft)
+    with pytest.raises(DriverSafetyProfileError) as caught:
+        design_draft_view(draft, topology=normal(with_subwoofer=True))
+    assert caught.value.code == "manual_target_unknown"
+
+
 def test_pasted_reply_and_edited_visible_value_both_survive_save(tmp_path: Path) -> None:
     topology = mono_output_topology(card_id=None)
     research = _research_result(build_driver_research_context(topology, _operator_inputs()))

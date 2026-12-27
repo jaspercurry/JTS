@@ -171,9 +171,12 @@ CANDIDATE_LAYERS = tuple(row.candidate_fields[0].name for row in PROGRAM_DOCUMEN
 
 
 def plays_untuned(topology: OutputTopology) -> bool:
-    """A three-way speaker plays on its declared crossover, and no program can tune it."""
-    # Remove once the measurement programs support three driver roles (#5396).
-    return any(group.mode == "active_3_way" for group in topology.speaker_groups)
+    """No program can tune this speaker: a three-way one plays on its declared crossover, one full-range output flat."""
+    # Remove the first once the measurement programs support three driver roles (#5396), the second once a tuned graph
+    # can drive one output: the ring takes two channels or more.
+    return any(group.mode == "active_3_way" for group in topology.speaker_groups) or (
+        topology_is_subless_passive_mains(topology)
+        and sum(len(group.channels) for group in topology.speaker_groups) == 1)
 
 
 def program_entries(topology: OutputTopology) -> tuple[dict[str, Any], ...]:
