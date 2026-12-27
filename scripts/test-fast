@@ -17,7 +17,7 @@ source "${_lane_dir}/_test_lane.sh"
 
 # Registered before resolve_lane_tool runs, so that every exit gives one verdict (#1850). The names
 # are set empty, because the trap can fire under `set -u` before their mktemp lines.
-phase_tmp=""
+pytest_output_tmp=""
 selected_test_tmp=""
 _lane_passed_total=0
 # Set true as the LAST statement: see lane_emit_verdict.
@@ -27,39 +27,19 @@ cleanup() {
   local exit_status=$?
   # `|| true`: under `set -e` a missing `rm` would end this function before the verdict. The test
   # sandbox has no coreutils on PATH.
-  rm -f "${phase_tmp}" "${selected_test_tmp}" 2>/dev/null || true
+  rm -f "${pytest_output_tmp}" "${selected_test_tmp}" 2>/dev/null || true
   lane_emit_verdict test-fast "${exit_status}"
 }
 trap cleanup EXIT
 
 base_ref="${TEST_BASE:-origin/main}"
 pytest_bin="$(resolve_lane_tool test-fast pytest PYTEST)" || exit 1
-
-export JASPER_VOICE_PROVIDER="${JASPER_VOICE_PROVIDER:-gemini}"
-
-phase_tmp="$(mktemp "${TMPDIR:-/tmp}/jts-test-fast-phase.XXXXXX")"
-
-echo "==> pytest CI routing policy"
-if ! routing_policy_output="$(
-  python3 scripts/ci-classify.py --routing-policy-pytest-targets
-)"; then
-  echo "FATAL: could not resolve CI routing-policy tests" >&2
-  exit 1
-fi
-routing_policy_tests=()
-while IFS= read -r target; do
-  [[ -n "${target}" ]] && routing_policy_tests+=("${target}")
-done <<< "${routing_policy_output}"
-if (( ${#routing_policy_tests[@]} == 0 )); then
-  echo "FATAL: CI routing policy returned no pytest targets" >&2
-  exit 1
-fi
-lane_pipe_pytest "${phase_tmp}" "${pytest_bin}" -q --tb=short "${routing_policy_tests[@]}"
-_lane_passed_total=$(( _lane_passed_total + $(lane_extract_passed_count "${phase_tmp}") ))
-
 ruff_bin="$(resolve_lane_tool test-fast ruff RUFF)" || exit 1
 lint_imports_bin="$(resolve_lane_tool test-fast lint-imports LINT_IMPORTS)" || exit 1
 
+export JASPER_VOICE_PROVIDER="${JASPER_VOICE_PROVIDER:-gemini}"
+
+pytest_output_tmp="$(mktemp "${TMPDIR:-/tmp}/jts-test-fast-output.XXXXXX")"
 selected_test_tmp="$(mktemp "${TMPDIR:-/tmp}/jts-test-fast-tests.XXXXXX")"
 
 collect_changed_files() {
@@ -81,105 +61,16 @@ echo "==> ruff"
 echo "==> lint-imports (layers contract from pyproject.toml)"
 "${lint_imports_bin}"
 
-echo "==> pytest last failures"
-
-# When EVERY cached --last-failed id is stale, pytest silently runs the FULL suite in one process:
-# `--last-failed-no-failures none` guards only an EMPTY cache (#1758). So check the ids here, with one
-# --collect-only for all, and one per id only when that fails.
-lastfailed_file=".pytest_cache/v/cache/lastfailed"
-lastfailed_ids=()
-if [[ -f "${lastfailed_file}" ]]; then
-  while IFS= read -r node_id; do
-    [[ -n "${node_id}" ]] && lastfailed_ids+=("${node_id}")
-  done < <(python3 -c '
-import json, sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8") as fh:
-        data = json.load(fh)
-except (OSError, ValueError):
-    data = {}
-for key in data:
-    print(key)
-' "${lastfailed_file}")
-fi
-
-resolved_lastfailed_ids=()
-if (( ${#lastfailed_ids[@]} > 0 )); then
-  if "${pytest_bin}" --collect-only -q "${lastfailed_ids[@]}" >/dev/null 2>&1; then
-    resolved_lastfailed_ids=("${lastfailed_ids[@]}")
-  else
-    stale_ids=()
-    for node_id in "${lastfailed_ids[@]}"; do
-      if "${pytest_bin}" --collect-only -q "${node_id}" >/dev/null 2>&1; then
-        resolved_lastfailed_ids+=("${node_id}")
-      else
-        stale_ids+=("${node_id}")
-      fi
-    done
-    if (( ${#stale_ids[@]} > 0 )); then
-      echo "==> pruning ${#stale_ids[@]} stale last-failed id(s) (renamed/removed test?):"
-      printf '  %s\n' "${stale_ids[@]}"
-    fi
-    # Write the cache again, for a tool that reads it when the pytest run below does not finish.
-    if (( ${#resolved_lastfailed_ids[@]} > 0 )); then
-      python3 -c '
-import json, sys
-
-path = sys.argv[1]
-keep = set(sys.argv[2:])
-try:
-    with open(path, encoding="utf-8") as fh:
-        data = json.load(fh)
-except (OSError, ValueError):
-    data = {}
-data = {k: v for k, v in data.items() if k in keep}
-with open(path, "w", encoding="utf-8") as fh:
-    json.dump(data, fh)
-' "${lastfailed_file}" "${resolved_lastfailed_ids[@]}"
-    else
-      python3 -c '
-import json, sys
-
-with open(sys.argv[1], "w", encoding="utf-8") as fh:
-    json.dump({}, fh)
-' "${lastfailed_file}"
-    fi
-  fi
-fi
-
-if (( ${#resolved_lastfailed_ids[@]} > 0 )); then
-  printf '%s\n' "${resolved_lastfailed_ids[@]}" >> "${selected_test_tmp}"
-else
-  echo "no last-failed tests recorded"
-fi
-
-sort -u "${selected_test_tmp}" -o "${selected_test_tmp}"
 echo "==> pytest selected tests and always-on fast guards"
-sed 's/^/  /' "${selected_test_tmp}"
 selected_tests=()
-while IFS= read -r path; do
-  selected_tests+=("${path}")
+while IFS= read -r target; do
+  selected_tests+=("${target}")
 done < "${selected_test_tmp}"
-# pytest >=9.1.1 merges overlapping file, directory and node-id arguments. The options of a caller can
-# change the collection, so only a call without options can rely on the pass of the policy phase.
-if (( $# == 0 )); then
-  for target in "${routing_policy_tests[@]}"; do
-    selected_tests+=("--deselect=${target}")
-  done
-fi
-status=0
-lane_pipe_pytest "${phase_tmp}" "${pytest_bin}" -q --tb=short \
-  "${selected_tests[@]}" "$@" || status=$?
-if [[ "${status}" -ne 0 ]]; then
-  # Exit 5 can mean that all matches of the caller's filter passed in the policy phase. The probe tells
-  # that from a filter that matches nothing.
-  if [[ "${status}" -ne 5 || $# -ne 0 ]] || ! "${pytest_bin}" --collect-only -q \
-    "${routing_policy_tests[@]}" "$@" >/dev/null 2>&1; then
-    exit "${status}"
-  fi
-fi
-_lane_passed_total=$(( _lane_passed_total + $(lane_extract_passed_count "${phase_tmp}") ))
+printf '  %s\n' "${selected_tests[@]}"
+# The options of the caller come last, so that they win.
+lane_pipe_pytest "${pytest_output_tmp}" "${pytest_bin}" -q --tb=short -n 4 --dist worksteal \
+  "${selected_tests[@]}" "$@"
+_lane_passed_total="$(lane_extract_passed_count "${pytest_output_tmp}")"
 
 # Keep this the LAST statement: the EXIT trap may now print a verdict.
 _lane_finished=true

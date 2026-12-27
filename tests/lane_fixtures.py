@@ -56,8 +56,8 @@ def git(repo: Path, *args: str) -> None:
 
 def scratch_lane_repo(tmp_path: Path) -> Path:
     """Creates tmp_path/repo with scripts/test-fast and its two siblings
-    (the tool resolver test-fast sources, and ci-classify.py the routing
-    policy phase imports) copied in and committed as the repo's base state.
+    (the tool resolver that it sources, and ci-classify.py) copied in and
+    committed as the repo's base state.
     """
 
     repo = tmp_path / "repo"

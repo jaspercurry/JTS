@@ -57,8 +57,6 @@ RUST_PATHS = frozenset((
     "scripts/check-rust.sh",
 ))
 
-ROUTING_POLICY_PYTEST_TARGETS = ("tests/repo/test_ci_classifier.py",)
-
 DOCS_PROSE_FILES = frozenset((
     ".github/PULL_REQUEST_TEMPLATE.md",
     "AGENTS.md",
@@ -96,14 +94,14 @@ DOCS_TEST_FILES = (
 # The bundle RUNS the routing-policy test, so every docs PR re-validates its
 # own registration guard.  Admitting it as a COMPANION as well would let a
 # docs PR weaken the guard with only the weakened guard running.
-DOCS_POLICY_TEST_FILES = frozenset(ROUTING_POLICY_PYTEST_TARGETS)
-DOCS_COMPANION_TEST_FILES = frozenset(DOCS_TEST_FILES) - DOCS_POLICY_TEST_FILES
+DOCS_COMPANION_TEST_FILES = frozenset(DOCS_TEST_FILES) - {"tests/repo/test_ci_classifier.py"}
 
 # Scanners of the whole repository. No file owns one, so no changed file selects one.
 # test_lazy_imports is one too, but slow: only the merge lane runs it.
 ALWAYS_ON_TEST_FILES = (
     "tests/install/test_deploy_wiring_guards.py",
     "tests/platform/test_shell_env_source_convention.py",
+    "tests/repo/test_ci_classifier.py",
     "tests/repo/test_dependency_groups.py",
     "tests/repo/test_lint_contracts.py",
     "tests/repo/test_log_event_conventions.py",
@@ -162,16 +160,17 @@ GUARDED_PATHS = (
             "uv.lock",
         ),
         (
-            "tests/repo/test_check_rust_script.py",
+            "tests/repo/test_build_and_ci_contracts.py",
             "tests/repo/test_dependency_groups.py",
             "tests/repo/test_test_lane_tool_resolution.py",
         ),
     ),
     (
         ("deploy/assets/*/js/*.js", "tests/js/*.mjs"),
-        ("tests/web/test_dialog_helper.py", "tests/web/test_local_web_host_js.py"),
+        ("tests/web/test_landing_page_html.py", "tests/web/test_local_web_host_js.py"),
     ),
     (("deploy/index.html", "deploy/assets/*"), LANDING_PYTEST_TARGETS),
+    (("deploy/polkit/*",), ("tests/platform/test_polkit_rules.py",)),
     (("deploy/systemd/jasper-wifi-guardian*",), ("tests/net/test_wifi_guardian_script.py",)),
     # The static guards of the Rust sources: not every machine can run cargo.
     (
@@ -195,18 +194,6 @@ def is_docs_subject(path: str) -> bool:
 
 def is_docs_lane_path(path: str) -> bool:
     return is_docs_subject(path) or path in DOCS_COMPANION_TEST_FILES
-
-
-TARGET_REGISTRIES = {
-    "docs-pytest-targets": (
-        DOCS_TEST_FILES,
-        "registered documentation-contract pytest targets",
-    ),
-    "routing-policy-pytest-targets": (
-        ROUTING_POLICY_PYTEST_TARGETS,
-        "CI-routing policy pytest targets",
-    ),
-}
 
 
 _FROM_IMPORT = re.compile(
@@ -283,6 +270,12 @@ def _tests_of(path: str) -> set[str]:
         if any(fnmatchcase(path, pattern) for pattern in patterns):
             found.update(targets)
             break
+    if path.startswith("deploy/systemd/"):
+        found |= {test for test in _suite() if "systemd" in test or "restart_classes" in test}
+    elif path.startswith("deploy/nginx"):
+        found |= _holders("tests.nginx_site")
+    elif path.endswith((".js", ".mjs")):
+        found |= _holders(".mjs")
     if fnmatchcase(path, "jasper/*.py"):
         found |= _tests_of_module(path)
     elif fnmatchcase(path, "tests/*.py"):
@@ -524,10 +517,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", ""))
     parser.add_argument("--base", default=os.environ.get("GITHUB_BASE_SHA", ""))
     parser.add_argument("--head", default=os.environ.get("GITHUB_HEAD_SHA", ""))
-    for flag, (_, label) in TARGET_REGISTRIES.items():
-        parser.add_argument(
-            f"--{flag}", action="store_true", help=f"print the {label} and exit"
-        )
+    parser.add_argument(
+        "--docs-pytest-targets",
+        action="store_true",
+        help="print the registered documentation-contract pytest targets and exit",
+    )
     parser.add_argument(
         "--changed-pytest-targets",
         action="store_true",
@@ -545,9 +539,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    for flag, (targets, _) in TARGET_REGISTRIES.items():
-        if getattr(args, flag.replace("-", "_")):
-            return _print_pytest_targets(targets)
+    if args.docs_pytest_targets:
+        return _print_pytest_targets(DOCS_TEST_FILES)
     if args.changed_pytest_targets:
         return _print_pytest_targets(changed_pytest_targets(sys.stdin.read().splitlines()))
     if args.pytest_shard:

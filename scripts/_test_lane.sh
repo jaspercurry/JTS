@@ -75,19 +75,17 @@ resolve_lane_tool() {
 
 # The functions below print one `==> <lane>: ...` verdict as the LAST line of stdout, from an EXIT
 # trap, so on every exit path (#1850): a caller that pipes through `tail -N` without pipefail still
-# sees it. N counts the passed tests of all phases, from pytest's summaries.
+# sees it. N is the count of passed tests in pytest's summary.
 
-# The phases with a readable pytest summary. Without one, `0 passed` would read like "nothing to
-# run".
+# 1 after a readable pytest summary. Without one, `0 passed` would read like "nothing to run".
 _lane_summary_seen=0
 
 # lane_pipe_pytest <output-file> <command...>
 #
 # Runs pytest through `tee`, live, and keeps the output for the count. Both pipeline statuses are
-# checked: a caller's condition turns `set -e` off, and a failed tee must not leave the summary of an
-# earlier phase to look like a pass.
+# checked: a caller's condition turns `set -e` off.
 #
-# Counts _lane_summary_seen here, in the CURRENT shell: lane_extract_passed_count runs in a
+# Sets _lane_summary_seen here, in the CURRENT shell: lane_extract_passed_count runs in a
 # subshell, whose variables die with it.
 lane_pipe_pytest() {
   local output_file="$1"
@@ -103,7 +101,7 @@ lane_pipe_pytest() {
   if grep -Eq \
     '[0-9]+ (passed|failed|errors?|skipped|xfailed|xpassed|deselected|warnings?)|no tests ran' \
     "${output_file}" 2>/dev/null; then
-    _lane_summary_seen=$(( ${_lane_summary_seen:-0} + 1 ))
+    _lane_summary_seen=1
   fi
   return 0
 }

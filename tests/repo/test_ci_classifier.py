@@ -294,20 +294,19 @@ def _path_parts(node: ast.AST, calls: frozenset[str]) -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=None)
 def _parsed_tests(tests_root: Path) -> tuple[tuple[str, tuple[ast.AST, ...]], ...]:
-    """Parse the tree once; three scans share it."""
+    """Parse once, for three scans, the files that can name a document or the landing page."""
 
     return tuple(
         (
             str(path.relative_to(tests_root.parent)),
             tuple(
                 node
-                for node in ast.walk(
-                    ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-                )
+                for node in ast.walk(ast.parse(text, filename=str(path)))
                 if isinstance(node, (ast.BinOp, ast.Call))
             ),
         )
         for path in sorted(tests_root.rglob("test_*.py"))
+        if ".md" in (text := path.read_text(encoding="utf-8")) or "index.html" in text
     )
 
 
@@ -364,8 +363,7 @@ def test_landing_bundle_is_exactly_the_tests_that_read_the_landing_page() -> Non
     files = ci_classifier.LANDING_TEST_FILES
 
     assert _scan(_reads_landing, _READ_CALLS) == files
-    # Plus exactly one function-scoped node id (an install contract), which
-    # scripts/test-fast splits on `::` before its existence check.
+    # Plus exactly one function-scoped node id (an install contract).
     assert ci_classifier.LANDING_PYTEST_TARGETS[: len(files)] == files
     extra = ci_classifier.LANDING_PYTEST_TARGETS[len(files) :]
     assert len(extra) == 1 and "::" in extra[0]
@@ -417,7 +415,7 @@ def test_each_test_has_a_folder_and_each_registry_names_tests_that_exist() -> No
 def test_the_registration_guard_is_a_bundle_member_not_a_companion() -> None:
     policy = "tests/repo/test_ci_classifier.py"
 
-    assert ci_classifier.ROUTING_POLICY_PYTEST_TARGETS == (policy,)
+    assert policy in ci_classifier.ALWAYS_ON_TEST_FILES
     assert policy in ci_classifier.DOCS_TEST_FILES
     assert policy not in ci_classifier.DOCS_COMPANION_TEST_FILES
     assert not ci_classifier.is_docs_lane_path(policy)
@@ -432,30 +430,20 @@ def test_the_prose_registries_still_name_things_that_exist() -> None:
     assert list((ROOT / "docs").rglob("*.md")), "no prose left under docs/"
 
 
-def test_cli_target_flags_print_their_registry(
-    capsys: pytest.CaptureFixture[str],
+def test_the_docs_flag_prints_the_bundle(capsys: pytest.CaptureFixture[str]) -> None:
+    """The workflow consumes this flag verbatim."""
+
+    assert ci_classifier.main(["--docs-pytest-targets"]) == 0
+    assert tuple(capsys.readouterr().out.splitlines()) == ci_classifier.DOCS_TEST_FILES
+
+
+@pytest.mark.parametrize(
+    "targets", [(), ("tests/test_a.py", "tests/voice_eval/regression/test_b.py")]
+)
+def test_an_empty_or_paid_selection_never_reaches_a_pytest_command_line(
+    targets: tuple[str, ...], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """scripts/test-fast and the workflow consume these flags verbatim."""
-
-    for flag, targets in (
-        ("--docs-pytest-targets", ci_classifier.DOCS_TEST_FILES),
-        (
-            "--routing-policy-pytest-targets",
-            ci_classifier.ROUTING_POLICY_PYTEST_TARGETS,
-        ),
-    ):
-        assert ci_classifier.main([flag]) == 0
-        assert capsys.readouterr().out.splitlines() == list(targets)
-
-
-def test_a_paid_test_never_reaches_a_pytest_command_line(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(
-        ci_classifier,
-        "pytest_shard",
-        lambda index, count: ("tests/test_a.py", "tests/voice_eval/regression/test_b.py"),
-    )
+    monkeypatch.setattr(ci_classifier, "pytest_shard", lambda index, count: targets)
 
     assert ci_classifier.main(["--pytest-shard", "0", "1"]) != 0
     assert capsys.readouterr().out == ""
@@ -590,32 +578,32 @@ _JOB_RESULTS = frozenset({
 })
 
 
-def _run_aggregate(lane: str, results: dict[str, str]) -> int:
+def _aggregate_accepts(lane: str, shapes: list[dict[str, str]]) -> list[bool]:
+    """Run the step on each result shape: one bash, and one subshell for each shape."""
+
     ci = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]["ci"]
     [script] = [step["run"] for step in ci["steps"] if "run" in step]
-    rendered = re.sub(
-        r"\$\{\{ needs\.([\w-]+)\.result \}\}",
-        lambda match: results[match[1]],
-        ci["env"]["RESULTS"],
-    )
-    return subprocess.run(
-        ["bash", "-c", script],
-        env={**os.environ, "LANE": lane, "RESULTS": rendered},
-        check=False,
-        capture_output=True,
-    ).returncode
+    rendered = [
+        re.sub(
+            r"\$\{\{ needs\.([\w-]+)\.result \}\}",
+            lambda match: shape[match[1]],
+            ci["env"]["RESULTS"],
+        )
+        for shape in shapes
+    ]
+    loop = 'for RESULTS; do (eval "$SCRIPT") >/dev/null 2>&1; echo $?; done'
+    env = {**os.environ, "LANE": lane, "SCRIPT": script}
+    codes = subprocess.check_output(["bash", "-c", loop, "bash", *rendered], env=env, text=True)
+    return [code == "0" for code in codes.split()]
 
 
 @pytest.mark.parametrize("lane", sorted(_AGGREGATE_SHAPES))
 def test_ci_aggregate_accepts_only_its_lane_complete_result_shape(lane: str) -> None:
     shape = _AGGREGATE_SHAPES[lane]
-    assert _run_aggregate(lane, shape) == 0
-
-    for job, expected in shape.items():
-        for mutated in _JOB_RESULTS - {expected}:
-            assert _run_aggregate(lane, {**shape, job: mutated}) != 0, (job, mutated)
+    wrong = [{**shape, job: result} for job in shape for result in _JOB_RESULTS - {shape[job]}]
+    assert _aggregate_accepts(lane, [shape, *wrong]) == [True] + [False] * len(wrong)
 
 
 @pytest.mark.parametrize("lane", ["", "unexpected"])
 def test_ci_aggregate_rejects_an_unknown_lane(lane: str) -> None:
-    assert _run_aggregate(lane, _AGGREGATE_SHAPES["full"]) != 0
+    assert _aggregate_accepts(lane, [_AGGREGATE_SHAPES["full"]]) == [False]

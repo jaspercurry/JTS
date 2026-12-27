@@ -1079,7 +1079,7 @@ _CI_SCHEDULING_JITTER_ALLOWANCE_S = 1.0
 async def test_wall_budget_aborts_each_attempt_and_bounds_retry(monkeypatch):
     monkeypatch.setattr(camilla_module, "CAMILLA_ATTEMPT_BUDGET_S", 0.05)
     clients: list[types.SimpleNamespace] = []
-    calls = 0
+    events: list[str] = []
     controller = CamillaController("127.0.0.1", 1234)
 
     def ensure(_cancelled=None):
@@ -1091,9 +1091,10 @@ async def test_wall_budget_aborts_each_attempt_and_bounds_retry(monkeypatch):
         return client
 
     def operation(client) -> None:
-        nonlocal calls
-        calls += 1
+        events.append("start")
         assert client.release.wait(2.0)
+        time.sleep(0.05)
+        events.append("end")
         raise OSError("aborted by watchdog")
 
     monkeypatch.setattr(controller, "_ensure", ensure)
@@ -1102,7 +1103,8 @@ async def test_wall_budget_aborts_each_attempt_and_bounds_retry(monkeypatch):
         await controller._call(operation)
     elapsed = asyncio.get_running_loop().time() - started
 
-    assert calls == 2
+    # A retry waits until the thread of the attempt before it has ended.
+    assert events == ["start", "end"] * 2
     assert len(clients) == 2
     assert [client._ws.abort_count for client in clients] == [1, 1]
     assert (
