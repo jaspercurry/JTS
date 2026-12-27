@@ -4112,6 +4112,10 @@ def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_pa
     (tmp_path / 'design_draft.json').write_text(json.dumps(research_design_draft(topology, research)))
     view = sound_speaker_setup.load_setup_view()
     assert view['stage'] == 'apply'
+    # The page draws its crossover field from these two.
+    assert [row['frequency_hz'] for row in view['draft']['researched_crossovers']] == [
+        row['frequency_hz'] for row in research['crossover_candidates']]
+    assert view['draft']['labels']['frequency_hz']
     assert [issue['target_id'] for issue in view['issues'] if issue['code'] == 'tweeter:required_highpass_missing'] == tweeters
     assert not {'crossover_preview_not_ready', 'compose_refused'} & {issue['code'] for issue in view['issues']}
     for crossover in view['base_preview']['crossovers']:

@@ -16,6 +16,7 @@ from jasper.active_speaker.declaration.crossover import CROSSOVER_BELOW_DECLARED
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.driver_fields import MINIMUM_CROSSOVER_LABEL
 from jasper.active_speaker.declaration.draft_inputs import declared_crossovers, drivers_by_target, resolve_design_inputs
+from jasper.active_speaker.declaration.driver_pad import PAD_KINDS
 from jasper.active_speaker.declaration.driver_safety import (
     build_driver_research_context, driver_research_targets, SUPPORTED_ENCLOSURE_KINDS,
 )
@@ -70,10 +71,10 @@ DRIVER_STYLES = (
     ("amt_tweeter", "AMT tweeter"), ("ribbon_tweeter", "Ribbon tweeter"),
     ("planar_tweeter", "Planar tweeter"), ("supertweeter", "Supertweeter"),
 )
-PADS = (
-    ("none", "No resistor or L-pad"), ("series_resistor", "Series resistor"), ("l_pad", "L-pad (two resistors)"),
-    ("direct_db", "I know the attenuation in dB"),
-)
+PAD_LABELS = {
+    "none": "No resistor or L-pad", "series_resistor": "Series resistor", "l_pad": "L-pad (two resistors)",
+    "direct_db": "I know the attenuation in dB",
+}
 #: Every field of the declared rig, in the units of ``jts-tune setup geometry``. The rig stores metres.
 GEOMETRY_FIELDS = {
     "speaker_height_m": "Speaker height (m)",
@@ -296,7 +297,7 @@ def load_setup_view() -> SpeakerSetupView:
                   "researched_crossovers": declared_crossovers({}, draft.get("driver_research") or {}),
                   "labels": FIELD_LABELS, "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
                   "enclosures": [{"value": kind, "label": _label(kind)} for kind in sorted(SUPPORTED_ENCLOSURE_KINDS)],
-                  "pads": [{"value": kind, "label": label} for kind, label in PADS]},
+                  "pads": [{"value": kind, "label": PAD_LABELS[kind]} for kind in PAD_KINDS]},
         "base_preview": {"crossovers": crossovers,
                          "trims": [{"role": role, "gain_db": gain, "source": "Custom" if provenance.get(role) == "operator_pinned" else "Estimated"}
                                    for role, gain in gains.items()]},
