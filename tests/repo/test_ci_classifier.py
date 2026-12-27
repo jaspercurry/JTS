@@ -364,8 +364,7 @@ def test_landing_bundle_is_exactly_the_tests_that_read_the_landing_page() -> Non
     files = ci_classifier.LANDING_TEST_FILES
 
     assert _scan(_reads_landing, _READ_CALLS) == files
-    # Plus exactly one function-scoped node id (an install contract), which
-    # scripts/test-fast splits on `::` before its existence check.
+    # Plus exactly one function-scoped node id (an install contract).
     assert ci_classifier.LANDING_PYTEST_TARGETS[: len(files)] == files
     extra = ci_classifier.LANDING_PYTEST_TARGETS[len(files) :]
     assert len(extra) == 1 and "::" in extra[0]
@@ -417,7 +416,7 @@ def test_each_test_has_a_folder_and_each_registry_names_tests_that_exist() -> No
 def test_the_registration_guard_is_a_bundle_member_not_a_companion() -> None:
     policy = "tests/repo/test_ci_classifier.py"
 
-    assert ci_classifier.ROUTING_POLICY_PYTEST_TARGETS == (policy,)
+    assert policy in ci_classifier.ALWAYS_ON_TEST_FILES
     assert policy in ci_classifier.DOCS_TEST_FILES
     assert policy not in ci_classifier.DOCS_COMPANION_TEST_FILES
     assert not ci_classifier.is_docs_lane_path(policy)
@@ -432,20 +431,11 @@ def test_the_prose_registries_still_name_things_that_exist() -> None:
     assert list((ROOT / "docs").rglob("*.md")), "no prose left under docs/"
 
 
-def test_cli_target_flags_print_their_registry(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """scripts/test-fast and the workflow consume these flags verbatim."""
+def test_the_docs_flag_prints_the_bundle(capsys: pytest.CaptureFixture[str]) -> None:
+    """The workflow consumes this flag verbatim."""
 
-    for flag, targets in (
-        ("--docs-pytest-targets", ci_classifier.DOCS_TEST_FILES),
-        (
-            "--routing-policy-pytest-targets",
-            ci_classifier.ROUTING_POLICY_PYTEST_TARGETS,
-        ),
-    ):
-        assert ci_classifier.main([flag]) == 0
-        assert capsys.readouterr().out.splitlines() == list(targets)
+    assert ci_classifier.main(["--docs-pytest-targets"]) == 0
+    assert tuple(capsys.readouterr().out.splitlines()) == ci_classifier.DOCS_TEST_FILES
 
 
 def test_a_paid_test_never_reaches_a_pytest_command_line(

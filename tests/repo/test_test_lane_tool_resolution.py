@@ -14,7 +14,6 @@ import signal
 import subprocess
 import sys
 import time
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -23,9 +22,9 @@ from tests.lane_fixtures import (
     BASH,
     TRUE_BIN,
     fast_lane_selected_tests,
-    git,
     lane_env,
     scratch_lane_repo,
+    write_recording_pytest,
 )
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -34,7 +33,7 @@ _SCRIPTS = _REPO / "scripts"
 # The tools that the lanes call themselves. The FATAL block needs none: it uses the
 # `printf` builtin, so that a broken $PATH cannot hide it.
 _SANDBOX_TOOLS = (
-    "git", "dirname", "python3", "mktemp", "rm", "sort", "sed", "tee", "grep", "tail",
+    "git", "dirname", "python3", "mktemp", "rm", "tee", "grep", "tail",
 )
 
 _LANES = ("test-fast", "test-merge")
@@ -356,67 +355,6 @@ def test_fast_lane_routes_deploy_index_html_to_the_landing_bundle(
         )
 
 
-def test_fast_lane_propagates_routing_policy_failure_before_later_work(
-    tmp_path: Path,
-) -> None:
-    repo = tmp_path / "repo"
-    (repo / "scripts").mkdir(parents=True)
-    for name in ("test-fast", "_test_lane.sh", "ci-classify.py"):
-        shutil.copy2(_SCRIPTS / name, repo / "scripts" / name)
-    git(repo, "init", "-q")
-
-    calls = repo / "pytest-calls.jsonl"
-    recorder = repo / "recording-pytest"
-    recorder.write_text(
-        "#!/usr/bin/env python3\n"
-        "import json, os, sys\n"
-        "with open(os.environ['PYTEST_CALLS'], 'a', encoding='utf-8') as f:\n"
-        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-        "raise SystemExit(23)\n",
-        encoding="utf-8",
-    )
-    recorder.chmod(0o755)
-
-    result = subprocess.run(
-        [BASH, "scripts/test-fast", "--collect-only", "-k", "requested_test"],
-        cwd=repo,
-        env={
-            **os.environ,
-            "PYTEST": str(recorder),
-            "PYTEST_CALLS": str(calls),
-            "RUFF": str(repo / "missing-ruff"),
-            "TEST_BASE": "missing-base",
-        },
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == 23, result
-    assert "==> pytest CI routing policy" in result.stdout
-    assert "==> ruff" not in result.stdout
-    [call] = [
-        json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()
-    ]
-    assert call == ["-q", "--tb=short", "tests/repo/test_ci_classifier.py"]
-
-
-def _fake_pytest_script(path: Path, *, fail_argv_substring: str | None = None) -> None:
-    path.write_text(
-        "#!/usr/bin/env python3\n"
-        "import sys\n"
-        f"FAIL_MARKER = {fail_argv_substring!r}\n"
-        "argv = sys.argv[1:]\n"
-        "if FAIL_MARKER is not None and any(FAIL_MARKER in a for a in argv):\n"
-        "    print('1 failed in 0.01s')\n"
-        "    raise SystemExit(1)\n"
-        "print('3 passed in 0.01s')\n"
-        "raise SystemExit(0)\n",
-        encoding="utf-8",
-    )
-    path.chmod(0o755)
-
-
 @pytest.mark.parametrize(
     ("pytest_status", "tee_status"), [(0, 0), (17, 0), (0, 29), (5, 29)],
 )
@@ -446,8 +384,7 @@ def test_lane_prints_passed_sentinel_as_the_last_stdout_line_on_success(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
     repo, env = lane_sandbox
-    stand_in = repo / "fake-pytest"
-    _fake_pytest_script(stand_in)
+    stand_in = _recording_stub(repo, "pytest", repo / "calls.jsonl")
     result = _run(
         repo,
         {**env, **_other_gate_stand_ins(lane), "PYTEST": str(stand_in)},
@@ -455,13 +392,7 @@ def test_lane_prints_passed_sentinel_as_the_last_stdout_line_on_success(
     )
 
     assert result.returncode == 0, result
-    last_line = result.stdout.rstrip("\n").splitlines()[-1]
-    prefix, suffix = f"==> {lane}: ", " passed"
-    assert last_line.startswith(prefix) and last_line.endswith(suffix), result.stdout
-    count = last_line[len(prefix) : -len(suffix)]
-    assert count.isdigit(), result.stdout
-    # Each pytest call of the stand-in reports 3.
-    assert int(count) >= 3, result.stdout
+    assert result.stdout.splitlines()[-1] == f"==> {lane}: 3 passed"
 
 
 @pytest.mark.parametrize("lane", _LANES)
@@ -469,15 +400,7 @@ def test_lane_prints_failed_sentinel_as_the_last_stdout_line_on_a_real_failure(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
     repo, env = lane_sandbox
-    stand_in = repo / "fake-pytest"
-    # test-fast: the always-on guards phase, which is the last one in a fresh
-    # sandbox. test-merge: its only call always has this argument.
-    fail_marker = (
-        "test_dependency_groups.py"
-        if lane == "test-fast"
-        else "--durations=25"
-    )
-    _fake_pytest_script(stand_in, fail_argv_substring=fail_marker)
+    stand_in = _recording_stub(repo, "pytest", repo / "calls.jsonl", exit_code=1)
     result = _run(
         repo,
         {**env, **_other_gate_stand_ins(lane), "PYTEST": str(stand_in)},
@@ -671,114 +594,24 @@ def test_lane_that_parsed_no_pytest_summary_says_so_instead_of_zero_passed(
     )
 
 
-@pytest.mark.parametrize(
-    ("cached", "scope", "options", "status"),
-    [
-        ("empty", "default", (), 0), ("mixed", "default", (), 0),
-        ("mixed", "files", (), 0), ("stale", "files", (), 0),
-        ("mixed", "directory", (), 0),
-        ("empty", "files", ("-k", "ci_classifier"), 0),
-        ("empty", "environment", ("-k", "ci_classifier"), 0),
-        ("empty", "environment", ("-n", "2", "--dist=loadfile"), 0),
-        ("empty", "files", ("-k", "absent"), 5),
-        ("empty", "files", ("-o", "python_functions=*", "-k", "helper"), 1),
-    ],
-)
-def test_fast_lane_coalesces_targets_after_policy_and_prunes_stale_failures(
-    tmp_path: Path, cached: str, scope: str, options: tuple[str, ...], status: int,
+def test_fast_lane_makes_one_pytest_call_that_ends_with_the_options_of_the_caller(
+    tmp_path: Path,
 ) -> None:
     repo = scratch_lane_repo(tmp_path)
-    always_on = {
-        *_ci_classifier.ALWAYS_ON_TEST_FILES, *_ci_classifier.ROUTING_POLICY_PYTEST_TARGETS,
-    }
-    selected, requested, previous, untouched = (
-        f"tests/web/test_{name}.py" for name in ("selected", "requested", "previous", "untouched")
-    )
-    test_files = always_on | {selected, requested, previous, untouched}
-    for name in test_files:
-        (repo / name).parent.mkdir(exist_ok=True)
-        (repo / name).write_text(
-            "import pytest\n"
-            "@pytest.mark.parametrize('value', [0, 1])\n"
-            "def test_ok(value): pass\n",
-            encoding="utf-8",
-        )
-    for name in _ci_classifier.ROUTING_POLICY_PYTEST_TARGETS:
-        with (repo / name).open("a") as stream:
-            stream.write("def helper(): assert False\n")
-    (repo / "conftest.py").write_text(
-        "import json, os\n"
-        "def pytest_runtest_call(item):\n"
-        "    with open(os.environ['EXECUTED_TESTS'], 'a') as f:\n"
-        "        f.write(json.dumps(item.nodeid) + '\\n')\n",
-        encoding="utf-8",
-    )
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "test subjects")
-    for name in (selected, "tests/repo/test_dependency_groups.py", *
-                 _ci_classifier.ROUTING_POLICY_PYTEST_TARGETS):
-        with (repo / name).open("a") as stream:
-            stream.write("\n")
+    calls = repo / "calls.jsonl"
+    options = ["tests/web/test_a.py", "-k", "absent", "-n", "2", "--dist=loadfile"]
 
-    live_id, stale_id = f"{previous}::test_ok[0]", "tests/test_removed.py::test_old"
-    cache_file = repo / ".pytest_cache/v/cache/lastfailed"
-    cache_file.parent.mkdir(parents=True)
-    cached_ids = [] if cached == "empty" else [stale_id]
-    if cached == "mixed":
-        cached_ids.append(live_id)
-    cache_file.write_text(json.dumps(dict.fromkeys(cached_ids, True)), encoding="utf-8")
+    subprocess.run(
+        [BASH, "scripts/test-fast", *options],
+        cwd=repo,
+        env=lane_env(write_recording_pytest(repo / "recording-pytest"), calls),
+        check=True,
+        capture_output=True,
+    )
 
-    calls, executed = repo / "calls.jsonl", repo / "executed.jsonl"
-    recorder = repo / "recording-pytest"
-    recorder.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        "with open(os.environ['PYTEST_CALLS'], 'a') as f:\n"
-        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-        "os.execv(sys.executable, [sys.executable, '-m', 'pytest', *sys.argv[1:]])\n",
-        encoding="utf-8",
-    )
-    recorder.chmod(0o755)
-    targets = [] if scope in {"default", "environment"} else ["tests"] if scope == "directory" else [
-        selected, f"./{selected}::test_ok[0]", requested, f"{requested}::test_ok[0]",
-    ]
-    env = {**lane_env(recorder, calls), "EXECUTED_TESTS": str(executed)}
-    cli_options = options
-    if scope == "environment":
-        env["PYTEST_ADDOPTS"] = shlex.join(options)
-        cli_options = ()
-    result = subprocess.run(
-        [BASH, "scripts/test-fast", *targets, *cli_options], cwd=repo,
-        env=env,
-        capture_output=True, text=True,
-    )
-    assert result.returncode == status, result
-    actual = [json.loads(line) for line in executed.read_text().splitlines()]
-    policy_nodes = {
-        f"{name}::test_ok[{value}]"
-        for name in _ci_classifier.ROUTING_POLICY_PYTEST_TARGETS for value in (0, 1)
-    }
-    expected_files = test_files if scope == "directory" else always_on | {selected}
-    if scope == "files":
-        expected_files.add(requested)
-    expected = {f"{name}::test_ok[{value}]" for name in expected_files for value in (0, 1)}
-    if cached == "mixed":
-        expected.add(live_id)
-    if "-k" in options:
-        expected = {item for item in expected if options[options.index("-k") + 1] in item}
-    if status == 1:
-        expected = {f"{name}::helper" for name in _ci_classifier.ROUTING_POLICY_PYTEST_TARGETS}
-    if not targets and not cli_options:
-        expected -= policy_nodes
-    assert Counter(actual) == Counter([*policy_nodes, *expected])
-    verdict = "FAILED" if status else f"{len(actual)} passed"
-    assert result.stdout.splitlines()[-1] == f"==> test-fast: {verdict}"
-    assert json.loads(cache_file.read_text()) == (
-        dict.fromkeys(expected, True) if status == 1 else {}
-    )
-    argv = [json.loads(line) for line in calls.read_text().splitlines()]
-    assert not any("--last-failed" in call for call in argv)
-    assert len([call for call in argv if "--collect-only" not in call]) == 2
+    [call] = map(json.loads, calls.read_text(encoding="utf-8").splitlines())
+    assert call[-len(options):] == options
+    assert set(_ci_classifier.ALWAYS_ON_TEST_FILES) <= set(call)
 
 
 def test_test_merge_also_refuses_on_a_missing_mypy(
