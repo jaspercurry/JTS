@@ -376,9 +376,10 @@ for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', t
     assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/apply'] : []);
   });
 
-test('the question before “Save to speaker” says that the crossover stays only while its two drivers stay', async () => {
+for (const [upper, stays] of [['tweeter', [true, false, true]], ['mid', [false, false, false]]]) test(
+  `the question before “Save to speaker” says that a woofer / ${upper} crossover stays only while a two-way speaker keeps its two drivers`, async () => {
   const initial = state('tune'), asked = [];
-  initial.draft.manual_settings.crossover_candidates = [{between_roles: ['woofer', 'tweeter'], frequency_hz: 2750}];
+  initial.draft.manual_settings.crossover_candidates = [{between_roles: ['woofer', upper], frequency_hz: 2750}];
   initial.draft.targets.push({target_id: 'main:woofer:rear', role: 'woofer', label: 'Rear woofer', front: 'main:woofer', model: 'W6', values: {}});
   const ui = setup(initial, undefined, undefined, async message => {
     asked.push(message.includes(initial.draft.labels.frequency_hz));
@@ -390,7 +391,7 @@ test('the question before “Save to speaker” says that the crossover stays on
     enter(model, name);
     await ui.button('Save to speaker').click();
   }
-  assert.deepEqual(asked, [true, false, true]);
+  assert.deepEqual(asked, stays);
 });
 
 test('a change on a driver card and a save keep the focus, the place and the open sections, and a note opens its card', async () => {

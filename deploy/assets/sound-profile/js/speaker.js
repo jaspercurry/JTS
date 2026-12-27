@@ -465,9 +465,8 @@ function startingCard() {
     !detailsIssues() && issueLines(),
     advancedSettings(),
     ['apply', 'tune'].includes(view.stage) && button('Save to speaker', () =>
-      // The save drops the stored crossover of a new driver. A rear woofer has no part in one.
-      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.' + (manual.crossover_candidates.length &&
-        view.draft.targets.every(target => target.front || inputs.target_models[target.target_id] === target.model)
+      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.' + (
+        driverDetails().manual_settings.crossover_candidates.some(row => view.base_preview.crossovers.some(shown => sameRoles(row, shown.between_roles)))
         ? ` The crossover in “${view.draft.labels.frequency_hz}” stays. To use a researched one, first clear that field in “2. Driver details”.` : ''),
       'Base setup is active.'), true));
 }
