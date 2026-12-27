@@ -117,17 +117,12 @@ class Interruptible(Protocol):
 class ProviderTurn(Protocol):
     """What a provider adapter implements on top of `_base.BaseLiveTurn`.
 
-    The base does not enforce these five members: the isinstance checks in
+    The base has a `release` that an adapter can replace. It does not enforce
+    the other members: the isinstance checks in
     tests/voice/test_voice_barge_in_contract.py are the only pin, so this Protocol
     must stay `runtime_checkable`."""
 
     async def send_audio(self, pcm_16khz_int16: bytes) -> None:
-        ...
-
-    async def send_text_context(self, text: str) -> None:
-        """Add a text-only context item to the current turn without asking
-        the provider to generate yet. The normal wake path does not call
-        this."""
         ...
 
     async def end_input(self) -> None:

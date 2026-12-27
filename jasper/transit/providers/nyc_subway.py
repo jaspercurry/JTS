@@ -13,7 +13,7 @@ import logging
 from collections.abc import Mapping
 
 from .._mta_stations import Station, load_stations
-from ..base import ProviderKind, Stop, haversine_miles
+from ..base import Stop, haversine_miles
 from ._nyc import NYC_BBOX
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,6 @@ def _format_display(s: Station) -> str:
 class _NycSubway:
     id = "nyc_subway"
     label = "NYC Subway"
-    kind: ProviderKind = "subway"
     help_url = (
         "https://data.ny.gov/Transportation/MTA-Subway-Stations/39hk-dx4f"
     )

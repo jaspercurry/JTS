@@ -149,7 +149,7 @@ def test_absent_key_reads_as_unresolved(monkeypatch) -> None:
 
 def test_published_verdict_reaches_the_leg_planner(monkeypatch) -> None:
     """The value that the reconciler publishes drops the primary wake leg."""
-    from jasper.voice.wake_detect import configured_wake_legs
+    from jasper.voice.wake_detect import wake_leg_configured
 
     cfg = _config_with(
         monkeypatch,
@@ -158,7 +158,7 @@ def test_published_verdict_reaches_the_leg_planner(monkeypatch) -> None:
             "JASPER_MANUAL_MIC_SOURCES": "wiim_remote_2=udp:9892",
         },
     )
-    assert configured_wake_legs(cfg) == []
+    assert not wake_leg_configured(cfg)
 
     # Control: with the local mic present the primary leg stays, so the accessory source
     # alone does not drop it.
@@ -169,7 +169,7 @@ def test_published_verdict_reaches_the_leg_planner(monkeypatch) -> None:
             "JASPER_MANUAL_MIC_SOURCES": "wiim_remote_2=udp:9892",
         },
     )
-    assert [s.token for s, _ in configured_wake_legs(cfg_with_mic)] == ["on"]
+    assert wake_leg_configured(cfg_with_mic)
 
 
 def test_voice_parked_no_mic_reads_marker(tmp_path, monkeypatch) -> None:

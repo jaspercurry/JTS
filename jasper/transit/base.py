@@ -12,12 +12,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Literal, Protocol, runtime_checkable
-
-
-# Declared by every provider but read by nothing yet: wizard card dispatch is by
-# `p.id`. Open set.
-ProviderKind = Literal["subway", "bus", "rail", "ferry", "bike", "metro"]
+from typing import Protocol, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -97,10 +92,7 @@ class TransitProvider(Protocol):
     help_url: str
     bbox: BoundingBox
 
-    # Properties, so providers may declare narrower literals and tuples.
-    @property
-    def kind(self) -> ProviderKind: ...
-
+    # Properties, so providers may declare narrower tuples.
     @property
     def env_keys(self) -> tuple[str, ...]: ...
 

@@ -20,10 +20,10 @@ import wave
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from jasper.voice.assistant_loudness import AssistantLoudnessProfile, measure_pcm_24k_mono
 from jasper.platform.json_fields import age_seconds
 from jasper.platform.log_event import log_event
 from jasper.platform.owned_task import await_cleanup_owned
+from ..earcons import synthetic_audio_profile
 from .generator import (
     CHIME_MODEL,
     backend_model,
@@ -39,9 +39,6 @@ from .generator import (
 from .registry import CUES, CueDef, find as find_cue
 
 logger = logging.getLogger(__name__)
-
-_CUE_AUDIO_PROFILE_PROVIDER = "jts"
-_CUE_AUDIO_PROFILE_UPDATED_AT = "static"
 
 # Cue-delivery outcomes (closed set) — the terminal result of one play()/
 # speak_text() attempt, tracked by _record() for /state and jasper-doctor.
@@ -99,49 +96,6 @@ def _profile_token(value: str, fallback: str) -> str:
     token = "".join(ch if ch.isascii() and not ch.isspace() else "_" for ch in value)
     token = token.strip("_")
     return token or fallback
-
-
-def _cue_source_profile(
-    *,
-    model: str,
-    voice: str,
-    pcm: bytes,
-    fallback_source_lufs: float = -24.0,
-    fallback_peak_dbfs: float = -6.0,
-) -> AssistantLoudnessProfile:
-    """What loudness/peak this exact WAV starts with. The final gain decision
-    belongs to fan-in/outputd."""
-    model = _profile_token(model, "cue")
-    voice = _profile_token(voice, "voice")
-    try:
-        measurement = measure_pcm_24k_mono(pcm)
-        source_lufs = measurement.source_lufs
-        source_peak_dbfs = measurement.source_peak_dbfs
-        confidence = 1.0
-    except (ImportError, RuntimeError, ValueError) as e:
-        log_event(
-            logger,
-            "cue.source_profile",
-            result="fallback",
-            model=model,
-            voice=voice,
-            exc_type=type(e).__name__,
-            err=str(e),
-            level=logging.WARNING,
-        )
-        source_lufs = fallback_source_lufs
-        source_peak_dbfs = fallback_peak_dbfs
-        confidence = 0.0
-    return AssistantLoudnessProfile(
-        provider=_CUE_AUDIO_PROFILE_PROVIDER,
-        model=model,
-        voice=voice,
-        source_lufs=round(float(source_lufs), 2),
-        source_peak_dbfs=round(float(source_peak_dbfs), 2),
-        confidence=confidence,
-        updated_at=_CUE_AUDIO_PROFILE_UPDATED_AT,
-        method="cue_wav",
-    )
 
 
 class AudioCueManager:
@@ -501,8 +455,10 @@ class AudioCueManager:
             if await write_segment(
                 pcm,
                 segment_kind="cue",
-                source_profile=_cue_source_profile(
-                    model=model, voice=self._voice, pcm=pcm,
+                source_profile=synthetic_audio_profile(
+                    model=_profile_token(model, "cue"),
+                    voice=_profile_token(self._voice, "voice"),
+                    pcm=pcm, fallback_peak_dbfs=-6.0,
                 ),
             ) is False:
                 raise OSError("cue output was not accepted")

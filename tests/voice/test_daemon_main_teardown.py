@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.aec.wake_ports import ON_LEG
 from jasper.voice.mic_capture import InputDeviceUnavailable
 from jasper.voice import daemon_main
 
@@ -234,9 +233,7 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
     patch("_make_connection", _connection)
 
     # --- resources opened inside the stack ---
-    patch("configured_wake_legs", lambda *a, **k: [
-        (ON_LEG, "udp:9876"),
-    ])
+    patch("wake_leg_configured", lambda *a, **k: True)
     patch("make_mic_capture", lambda device, **k: _traced_cm(trace, "mic"))
     patch("TtsPlayout", lambda **k: _traced_cm(trace, "tts"))
 
@@ -362,10 +359,14 @@ async def test_schedulers_stop_before_the_playout_they_announce_through(
 async def test_a_raising_release_does_not_replace_the_park_exception(
     teardown_trace, monkeypatch, caplog,
 ) -> None:
-    """NN-6."""
-    def _mic_open_fails(_device, **_kw):
+    """NN-6. The park names the configured mic, which is the one that was opened."""
+    opened: list[str] = []
+
+    def _mic_open_fails(device, **_kw):
+        opened.append(device)
         raise OSError("no such input device")
 
+    monkeypatch.setenv("JASPER_MIC_DEVICE", "udp:9876")
     monkeypatch.setattr(daemon_main, "make_mic_capture", _mic_open_fails)
 
     async def _aclose_raises() -> None:
@@ -379,8 +380,9 @@ async def test_a_raising_release_does_not_replace_the_park_exception(
     monkeypatch.setattr(daemon_main, "WeatherClient", _weather)
 
     with caplog.at_level(logging.WARNING, logger="jasper.voice"):
-        with pytest.raises(InputDeviceUnavailable):
+        with pytest.raises(InputDeviceUnavailable) as park:
             await _run_daemon_once(teardown_trace)
+    assert (opened, park.value.device) == (["udp:9876"], "udp:9876")
 
     failed = event_fields(caplog, "voice.teardown_failed")
     assert failed["resource"] == "weather"

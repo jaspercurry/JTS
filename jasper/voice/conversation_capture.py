@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
 
+from jasper.platform.json_fields import utc_now_iso
 from jasper.voice.conversation_history import (
     ConversationSettings,
     ConversationStore,
@@ -21,15 +21,6 @@ from jasper.voice.conversation_history import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _conversation_ts_utc() -> str:
-    return (
-        datetime.now(timezone.utc)
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
 
 
 class ConversationCapture:
@@ -116,7 +107,7 @@ class ConversationCapture:
         if user_text is None and assistant_text is None and data_text is None:
             return
 
-        ts_utc = _conversation_ts_utc()
+        ts_utc = utc_now_iso()
         self.turn_seq = (self.turn_seq % 999) + 1
         turn = ConversationTurn(
             id=make_turn_id(ts_utc, self.turn_seq),

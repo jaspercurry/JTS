@@ -15,7 +15,7 @@ from collections.abc import Mapping
 
 from jasper.platform.env_load import parse_bool_value
 from .. import citibike
-from ..base import BoundingBox, ProviderKind, Stop, haversine_miles
+from ..base import BoundingBox, Stop, haversine_miles
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,6 @@ CITIBIKE_BBOX = BoundingBox(
 class _CitiBike:
     id = "citibike"
     label = "Citi Bike"
-    kind: ProviderKind = "bike"
     help_url = "https://citibikenyc.com/system-data"
     bbox = CITIBIKE_BBOX
     env_keys = (

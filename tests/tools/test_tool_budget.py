@@ -66,7 +66,7 @@ def test_representative_tools_keep_rich_docs_and_short_model_text():
     for name in LLM_DESCRIPTION_TOOLS:
         t = reg.get(name)
         assert t is not None, name
-        assert t.llm_description, name
+        assert t.definition.llm_description, name
         assert t.description != t.model_facing_description(), name
         assert len(t.model_facing_description()) < len(t.description), name
 

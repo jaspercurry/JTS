@@ -81,7 +81,7 @@ def test_a_shipped_pack_crosses_the_explicit_tool_boundary(pack_name, tool_name,
     tool = reg.get(tool_name)
     assert isinstance(tool.definition, ToolDefinition) and isinstance(tool.executor, PythonExecutor)
     parameters = {"type": "object", "properties": properties}
-    assert (tool.parameters, tool.labels, tool.providers, tool.timeout) == (
+    assert (tool.parameters, tool.definition.labels, tool.providers, tool.timeout) == (
         parameters, (pack_name, "utility"), None, 12.0)
 
     declared = {"name": tool_name, "description": tool.model_facing_description(), "parameters": parameters}

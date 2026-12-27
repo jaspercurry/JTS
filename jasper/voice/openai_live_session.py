@@ -188,9 +188,6 @@ class OpenAILiveTurn(BaseLiveTurn):
             silence_at = loop.time() + len(pcm) / 32000 + (jitter_grace if captured else 0.0)
             await self._send_input(pcm)
 
-    async def send_text_context(self, text: str) -> None:
-        await self._conn._send({"type": "session.instructions.append", "content": text, "delegation_id": None})
-
     async def end_input(self) -> None:
         # Live needs silence as well as speech to advance its audio timeline.
         self._end_input_at_monotonic = time.monotonic()

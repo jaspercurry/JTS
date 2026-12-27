@@ -50,9 +50,9 @@ def test_gmail_tools_declare_untrusted_output_risk_flag(monkeypatch):
     """Gmail is an injection SOURCE, and it takes no real-world action."""
     clients, _ = _make_clients(monkeypatch)
     for fn in make_gmail_tools(clients):
-        built = build_tool(fn)
-        assert built.untrusted_output is True
-        assert built.consequential is False
+        declared = build_tool(fn).definition
+        assert declared.untrusted_output is True
+        assert declared.consequential is False
 
 
 def test_decode_body_prefers_text_plain():
@@ -408,7 +408,7 @@ async def test_unread_summary_marks_untrusted_monitor_on_content(monkeypatch):
     [unread, _read] = make_gmail_tools(clients, monitor=monitor)
 
     # A tool that marks taint must also carry the declarative flag.
-    assert build_tool(unread).untrusted_output is True
+    assert build_tool(unread).definition.untrusted_output is True
 
     assert monitor.is_tainted() is False
     await unread()

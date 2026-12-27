@@ -224,7 +224,7 @@ def test_get_status_filters_by_a_part_of_the_name(gbfs, spoken, found):
 
 def test_provider_metadata():
     assert isinstance(PROVIDER, TransitProvider)
-    assert (PROVIDER.id, PROVIDER.label, PROVIDER.kind, PROVIDER.credentials) == ("citibike", "Citi Bike", "bike", ())
+    assert (PROVIDER.id, PROVIDER.label, PROVIDER.credentials) == ("citibike", "Citi Bike", ())
     assert {"JASPER_CITIBIKE_STATIONS", "JASPER_CITIBIKE_EBIKE_ONLY"} <= set(PROVIDER.env_keys)
     assert PROVIDER.validate_credentials({}) is None
     assert PROVIDER.validate_credentials({"WHATEVER": "foo"}).keys() == {"WHATEVER"}

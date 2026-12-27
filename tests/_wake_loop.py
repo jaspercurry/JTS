@@ -15,18 +15,17 @@ from jasper.voice.conversation_history import ConversationStore
 from jasper.voice.catalog import InterruptReconcile
 from jasper.voice.wake_detect import CAPTURE_RING_FRAMES, LegRuntime
 from jasper.voice.wake_loop import WakeEventStore, WakeLoop
-from jasper.aec.wake_ports import ON_LEG
 from tests._playout import FakeTts
 
 # Sentinel for `wake_loop_for_tests` constructor-time knobs, so a test can
-# pass an explicit empty list (no legs) and have it mean "none" rather than
-# "use the default".
+# pass an explicit None (no leg) and have it mean "none" rather than "use the
+# default".
 _UNSET = object()
 
 
 def wake_loop_for_tests(
     *,
-    legs=_UNSET,
+    leg=_UNSET,
     manual_mics=None,
     tts=None,
     cfg=None,
@@ -162,14 +161,7 @@ def wake_loop_for_tests(
             volume_coordinator=(
                 _TestVolumeCoordinator() if volume_coordinator is None else volume_coordinator
             ),
-            legs=[
-                LegRuntime(
-                    ON_LEG,
-                    mic,
-                    detector,
-                    on_ring,
-                ),
-            ] if legs is _UNSET else legs,
+            leg=LegRuntime(mic, detector, on_ring) if leg is _UNSET else leg,
             manual_mics=manual_mics,
             vad=_TestVad() if vad is _UNSET else vad,
             conversation_store=conversation_store,

@@ -115,7 +115,7 @@ def test_record_enforces_retention_max_rows(capture, monkeypatch) -> None:
     ])
     monkeypatch.setattr(
         conversation_capture,
-        "_conversation_ts_utc",
+        "utc_now_iso",
         lambda: next(timestamps),
     )
 
@@ -142,7 +142,7 @@ def test_record_enforces_retention_days(capture, monkeypatch) -> None:
     )
     monkeypatch.setattr(
         conversation_capture,
-        "_conversation_ts_utc",
+        "utc_now_iso",
         lambda: "2026-06-21T20:00:00Z",
     )
 

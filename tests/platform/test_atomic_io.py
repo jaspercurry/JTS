@@ -896,7 +896,7 @@ def test_both_env_readers_resolve_one_written_file_identically(tmp_path, value):
     path = tmp_path / "shared.env"
     path.write_text(format_env_text({"K": value}), encoding="utf-8")
 
-    via_atomic_io = locked_update_env_file(path, {})
+    via_atomic_io = locked_transform_env_file(path, dict)
     via_env_file = read_env_file(path)
 
     assert via_atomic_io == via_env_file

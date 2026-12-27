@@ -68,7 +68,6 @@ def test_haversine_known_distance():
 def test_nyc_subway_provider_metadata():
     p = nyc_subway.PROVIDER
     assert p.id == "nyc_subway"
-    assert p.kind == "subway"
     assert p.credentials == ()
     assert "JASPER_SUBWAY_STATION_ID" in p.env_keys
 
@@ -109,7 +108,6 @@ def _bus_with_handler(handler) -> nyc_bus._NycBus:
 def test_nyc_bus_provider_metadata():
     p = nyc_bus.PROVIDER
     assert p.id == "nyc_bus"
-    assert p.kind == "bus"
     assert len(p.credentials) == 1
     assert p.credentials[0].env_key == "JASPER_MTA_BUSTIME_KEY"
 

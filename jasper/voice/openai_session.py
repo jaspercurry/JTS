@@ -124,20 +124,6 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
         except Exception as e:  # noqa: BLE001
             self._on_send_failed(e, operation="audio")
 
-    async def send_text_context(self, text: str) -> None:
-        if self._released or self._turn_lost or self._committed:
-            return
-        try:
-            await self._conn._send_event({
-                "type": "conversation.item.create",
-                "item": {
-                    "type": "message", "role": "user",
-                    "content": [{"type": "input_text", "text": text}],
-                },
-            }, turn=self)
-        except Exception as e:  # noqa: BLE001
-            self._on_send_failed(e, operation="text_context")
-
     async def end_input(self) -> None:
         """Commit the user audio buffer and trigger a response. Idempotent."""
         if self._committed or self._released or self._turn_lost:
@@ -148,16 +134,6 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
             await self._conn._commit_and_create_response(self)
         except Exception as e:  # noqa: BLE001
             self._on_send_failed(e, operation="end_input")
-
-    async def release(self) -> None:
-        if self._released:
-            return
-        self._released = True
-        self._cancel_tools()
-        self.drop_pending_audio()
-        self._audio_q.put_nowait(None)
-        self._log_release()
-        await self._conn._on_turn_released(self)
 
     def _release_fields(self) -> dict[str, Any]:
         """Shows front-loaded vs uniform delivery. 24 kHz mono pcm16 =

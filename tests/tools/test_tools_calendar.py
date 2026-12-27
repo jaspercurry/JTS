@@ -80,9 +80,9 @@ def test_calendar_tools_declare_untrusted_output_risk_flag(monkeypatch):
     carry the declarative `untrusted_output` flag (and take no action)."""
     clients, _ = _make_clients(monkeypatch)
     for fn in make_calendar_tools(clients):
-        built = build_tool(fn)
-        assert built.untrusted_output is True
-        assert built.consequential is False
+        declared = build_tool(fn).definition
+        assert declared.untrusted_output is True
+        assert declared.consequential is False
 
 
 async def test_today_summary_marks_untrusted_monitor_on_events(monkeypatch):
@@ -99,7 +99,7 @@ async def test_today_summary_marks_untrusted_monitor_on_events(monkeypatch):
 
     # S2: tie the declarative flag to the actual marking behaviour, so neither
     # can drift without the other — a tool that marks taint must be flagged.
-    assert build_tool(today).untrusted_output is True
+    assert build_tool(today).definition.untrusted_output is True
 
     assert monitor.is_tainted() is False
     await today()

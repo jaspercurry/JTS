@@ -263,7 +263,6 @@ async def test_live_opens_on_wake_dispatches_local_tools_and_finalizes_usage():
     assert socket.sent == []
     turn = await conn.acquire_turn()
     try:
-        await turn.send_text_context("The user wants the timer.")
         await delegate(turn, "d1", "r1", "timer", {"seconds": 30})
         await wait_until(lambda: any(e["type"] == "response.create" for e in socket.sent))
         assert calls == [30]

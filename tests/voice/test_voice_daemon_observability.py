@@ -22,11 +22,11 @@ def test_tts_ready_detail_reports_outputd_socket() -> None:
     assert detail == f"tts_socket={FANIN_TTS_SOCKET}"
 
 
-def test_wake_ready_detail_names_the_model_when_legs_are_planned() -> None:
+def test_wake_ready_detail_names_the_model_when_a_leg_is_planned() -> None:
     from jasper.voice.daemon_main import _wake_ready_detail
 
     cfg = SimpleNamespace(wake_model="jarvis_v2")
-    assert _wake_ready_detail(cfg, [("on", "Array")]) == "jarvis_v2"
+    assert _wake_ready_detail(cfg, True) == "jarvis_v2"
 
 
 def test_wake_ready_detail_says_disabled_when_no_leg_is_planned() -> None:
@@ -34,7 +34,7 @@ def test_wake_ready_detail_says_disabled_when_no_leg_is_planned() -> None:
     from jasper.voice.daemon_main import _wake_ready_detail
 
     cfg = SimpleNamespace(wake_model="jarvis_v2")
-    assert _wake_ready_detail(cfg, []) == "disabled(no wake leg)"
+    assert _wake_ready_detail(cfg, False) == "disabled(no wake leg)"
 
 
 def test_require_usable_input_raises_when_nothing_opened() -> None:
@@ -45,20 +45,20 @@ def test_require_usable_input_raises_when_nothing_opened() -> None:
     from jasper.voice.daemon_main import _require_usable_input
 
     with pytest.raises(InputDeviceUnavailable) as exc:
-        _require_usable_input([], [], ["udp:9892"])
+        _require_usable_input(None, [], ["udp:9892"])
     # The journal must say which source was expected.
     assert exc.value.device == "udp:9892"
 
     with pytest.raises(InputDeviceUnavailable) as exc:
-        _require_usable_input([], [], [])
+        _require_usable_input(None, [], [])
     assert exc.value.device == "<none>"
 
 
 def test_require_usable_input_accepts_either_input_alone() -> None:
     from jasper.voice.daemon_main import _require_usable_input
 
-    _require_usable_input([object()], [], [])
-    _require_usable_input([], [object()], ["udp:9892"])
+    _require_usable_input(object(), [], [])
+    _require_usable_input(None, [object()], ["udp:9892"])
 
 
 def _arm_turn(wl, *, wake: bool) -> None:
@@ -316,22 +316,18 @@ async def test_stop_cancels_a_still_dialling_connect() -> None:
     assert cancelled.is_set()
 
 
-def _wake_loop_with_legs(*tokens):
+def _wake_leg():
     from unittest.mock import MagicMock
 
     from jasper.voice.wake_detect import LegRuntime
-    from jasper.aec.wake_ports import ON_LEG
 
-    return wake_loop_for_tests(legs=[
-        LegRuntime(ON_LEG, MagicMock(), MagicMock(), None)
-        for _ in tokens
-    ])
+    return LegRuntime(MagicMock(), MagicMock(), None)
 
 
-@pytest.mark.parametrize(("tokens", "armed"), [(("on",), ["on"]), ((), [])])
-def test_session_status_reports_the_armed_wake_leg(tokens, armed):
+@pytest.mark.parametrize(("leg", "armed"), [(_wake_leg(), ["on"]), (None, [])])
+def test_session_status_reports_the_armed_wake_leg(leg, armed):
     """jasper-doctor's ``Wake leg`` row reads this."""
-    wl = _wake_loop_with_legs(*tokens)
+    wl = wake_loop_for_tests(leg=leg)
     assert wl.session_status()["wake_legs"] == armed
 
 
@@ -344,7 +340,7 @@ async def test_wake_leg_death_ends_run_so_the_unit_restarts():
             raise OSError("capture died")
             yield None
 
-    wl = _wake_loop_with_legs("on")
+    wl = wake_loop_for_tests(leg=_wake_leg())
     wl._heartbeat = None
     wl._mic = _DeadMic()
     with pytest.raises(OSError):
@@ -357,16 +353,12 @@ async def test_wake_leg_death_ends_run_so_the_unit_restarts():
 )
 async def test_manual_mic_task_death_logs_leg_died(case, caplog):
     import logging
-    from unittest.mock import MagicMock
-
-    from jasper.voice.wake_detect import LegRuntime
-    from jasper.aec.wake_ports import ON_LEG
     from tests._log_events import event_fields, event_records
     from tests._manual_mics import remote_mic
 
     caplog.set_level(logging.INFO, logger="jasper.voice")
     wl = wake_loop_for_tests(
-        legs=[LegRuntime(ON_LEG, MagicMock(), MagicMock(), None)],
+        leg=_wake_leg(),
         manual_mics=[remote_mic()],
     )
     wl._heartbeat = None
@@ -444,7 +436,7 @@ async def test_manual_mic_task_death_logs_leg_died(case, caplog):
 
 def test_session_status_surfaces_tool_pack_outcomes():
     """A pack that failed to build must show outside the journal too."""
-    wl = _wake_loop_with_legs("on")
+    wl = wake_loop_for_tests(leg=_wake_leg())
     packs = [
         {"name": "audio", "status": "registered", "tool_count": 5,
          "error": None},
@@ -456,7 +448,7 @@ def test_session_status_surfaces_tool_pack_outcomes():
 
 
 def test_session_status_tool_packs_defaults_empty():
-    wl = _wake_loop_with_legs("on")
+    wl = wake_loop_for_tests(leg=_wake_leg())
     assert wl.session_status()["tool_packs"] == []
 
 

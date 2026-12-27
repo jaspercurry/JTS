@@ -151,7 +151,6 @@ async def test_one_connection_serves_turn_after_turn(caplog, start):
     await turn.end_input()
     # The input is closed now.
     await turn.send_audio(b"late")
-    await turn.send_text_context("late")
     await turn.end_input()
     assert _kinds(session) == ["activity_start", "audio", "audio", "activity_end"]
     session.feed(Response(server_content=types.LiveServerContent(turn_complete=True)))
@@ -175,28 +174,6 @@ async def test_one_connection_serves_turn_after_turn(caplog, start):
         (record,) = event_records(caplog, event)
         assert record.levelno == logging.INFO
     assert event_fields(caplog, "provider.connected")["resumption"] == "false"
-
-
-@pytest.mark.parametrize("model", ["gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-preview-12-2025"])
-async def test_confirmation_context_uses_manual_realtime_input_after_a_completed_turn(start, model):
-    conn, factory = await start(model=model)
-    session = factory.sessions[0]
-    previous = await conn.acquire_turn()
-    await previous.end_input()
-    session.feed(_content(turn_complete=True))
-    await _until(previous.server_turn_complete)
-    await previous.release()
-    session.sent_realtime.clear()
-
-    turn = await conn.acquire_turn()
-    await turn.send_text_context("Answer yes or no about the pending question.")
-    await turn.send_audio(b"\x00\x00")
-    await turn.end_input()
-
-    assert len(factory.sessions) == 1
-    assert session.sent_client_content == []
-    assert _kinds(session) == ["activity_start", "text", "audio", "activity_end"]
-    assert session.sent_realtime[1] == {"text": "Answer yes or no about the pending question."}
 
 
 @pytest.mark.parametrize("accepted", [False, True])
@@ -519,7 +496,7 @@ async def test_tool_await_cannot_cross_a_gemini_turn_boundary(start, boundary):
 # --- what belongs to which turn -----------------------------------------------------
 
 
-@pytest.mark.parametrize("send", ["audio", "text", "end_input", "cancel"])
+@pytest.mark.parametrize("send", ["audio", "end_input", "cancel"])
 @pytest.mark.parametrize("boundary", ["release", "reconnect"])
 async def test_queued_input_cannot_cross_a_gemini_turn_boundary(start, send, boundary):
     conn, factory = await start()
@@ -531,7 +508,6 @@ async def test_queued_input_cannot_cross_a_gemini_turn_boundary(start, send, bou
     await conn._send_lock.acquire()
     tasks = [asyncio.create_task({
         "audio": lambda: old.send_audio(b"pcm"),
-        "text": lambda: old.send_text_context("old instruction"),
         "end_input": old.end_input,
         "cancel": lambda: old.cancel_response("barge_in"),
     }[send]())]

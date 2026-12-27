@@ -110,7 +110,7 @@ class WakeLoop:
         stop_event: asyncio.Event,
         volume_coordinator: "VolumeCoordinator",
         *,
-        legs: "list[LegRuntime]",
+        leg: LegRuntime | None,
         cues: AudioCueManager | None = None,
         heartbeat: "Heartbeat | None" = None,
         wake_event_store: WakeEventStore | None = None,
@@ -129,7 +129,7 @@ class WakeLoop:
         self._connection = connection
         self._content_activity = content_activity
         self._wake_legs = WakeLegs(
-            legs,
+            leg,
             music_dbfs=self._read_music_dbfs,
             mic_muted=lambda: self._mic_muted,
         )
@@ -1193,7 +1193,6 @@ class WakeLoop:
         self,
         *,
         pre_roll: bool = True,
-        text_context: str | None = None,
         listening_feedback: bool = False,
         anchor_at: float = 0.0,
     ) -> None:
@@ -1205,7 +1204,6 @@ class WakeLoop:
                 self._check_input_admission(self._acquire_input_epoch)
             await self._turns.begin_inner(
                 pre_roll=pre_roll,
-                text_context=text_context,
                 anchor_at=anchor_at,
                 listening_feedback=listening_feedback,
             )

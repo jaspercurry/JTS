@@ -141,13 +141,6 @@ class Tool:
         return self.definition.description
 
     @property
-    def fn(self) -> Callable[..., Any]:
-        fn = getattr(self.executor, "fn", None)
-        if fn is None:
-            raise AttributeError("tool executor has no Python function")
-        return fn
-
-    @property
     def parameters(self) -> dict[str, Any]:
         return self.definition.parameters
 
@@ -166,26 +159,6 @@ class Tool:
     @property
     def log_args(self) -> bool:
         return self.definition.log_args
-
-    @property
-    def llm_description(self) -> str | None:
-        return self.definition.llm_description
-
-    @property
-    def user_description_override(self) -> str | None:
-        return self.definition.user_description_override
-
-    @property
-    def labels(self) -> tuple[str, ...]:
-        return self.definition.labels
-
-    @property
-    def untrusted_output(self) -> bool:
-        return self.definition.untrusted_output
-
-    @property
-    def consequential(self) -> bool:
-        return self.definition.consequential
 
     def default_model_facing_description(self) -> str:
         return self.definition.default_model_facing_description()
@@ -347,9 +320,9 @@ def tool(
     name: str | None = None,
     *,
     providers: Iterable[str] | None = None,
-    timeout: float | None = None,
+    timeout: float = DEFAULT_TOOL_TIMEOUT_SEC,
     llm_description: str | None = None,
-    labels: Iterable[str] | None = None,
+    labels: Iterable[str] = (),
     log_payload: bool = True,
     log_args: bool = True,
     untrusted_output: bool = False,
@@ -360,20 +333,23 @@ def tool(
     `timeout` bounds queue and execution wait in the shared registry, in
     seconds. See `ToolDefinition` for the rest."""
 
+    # `build_tool` fills in the empty fields from the function itself.
+    declared = ToolDefinition(
+        name=name or "",
+        description="",
+        parameters={},
+        providers=None if providers is None else frozenset(providers),
+        timeout=timeout,
+        log_payload=log_payload,
+        log_args=log_args,
+        llm_description=llm_description,
+        labels=tuple(labels),
+        untrusted_output=untrusted_output,
+        consequential=consequential,
+    )
+
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-        fn.__jasper_tool_name__ = name or fn.__name__  # type: ignore[attr-defined]
-        if providers is not None:
-            fn.__jasper_tool_providers__ = frozenset(providers)  # type: ignore[attr-defined]
-        if timeout is not None:
-            fn.__jasper_tool_timeout__ = timeout  # type: ignore[attr-defined]
-        if llm_description is not None:
-            fn.__jasper_tool_llm_description__ = llm_description  # type: ignore[attr-defined]
-        if labels:
-            fn.__jasper_tool_labels__ = tuple(labels)  # type: ignore[attr-defined]
-        fn.__jasper_tool_log_payload__ = log_payload  # type: ignore[attr-defined]
-        fn.__jasper_tool_log_args__ = log_args  # type: ignore[attr-defined]
-        fn.__jasper_tool_untrusted_output__ = untrusted_output  # type: ignore[attr-defined]
-        fn.__jasper_tool_consequential__ = consequential  # type: ignore[attr-defined]
+        fn.__jasper_tool__ = declared  # type: ignore[attr-defined]
         return fn
 
     return decorator
@@ -384,17 +360,8 @@ def build_tool(fn: Callable[..., Any], *, name: str | None = None) -> Tool:
 
     The return shape is not validated: a tool returns
     ``{error: <speakable string>}`` on a hard failure by convention."""
-    declared = name or getattr(fn, "__jasper_tool_name__", None) or fn.__name__
-    desc = (inspect.getdoc(fn) or "").strip() or declared
-    params = _params_schema(fn)
-    decl_providers = getattr(fn, "__jasper_tool_providers__", None)
-    decl_timeout = getattr(fn, "__jasper_tool_timeout__", DEFAULT_TOOL_TIMEOUT_SEC)
-    decl_llm_desc = getattr(fn, "__jasper_tool_llm_description__", None)
-    decl_labels = getattr(fn, "__jasper_tool_labels__", ())
-    decl_log_payload = getattr(fn, "__jasper_tool_log_payload__", True)
-    decl_log_args = getattr(fn, "__jasper_tool_log_args__", True)
-    decl_untrusted_output = getattr(fn, "__jasper_tool_untrusted_output__", False)
-    decl_consequential = getattr(fn, "__jasper_tool_consequential__", False)
+    declared = getattr(fn, "__jasper_tool__", None) or ToolDefinition("", "", {})
+    name = name or declared.name or fn.__name__
     if not asyncio.iscoroutinefunction(fn):
         # `dispatch_tool` runs a non-coroutine fn INLINE on the voice event
         # loop, and the timeout cannot preempt a sync body that never yields,
@@ -402,22 +369,15 @@ def build_tool(fn: Callable[..., Any], *, name: str | None = None) -> Tool:
         log_event(
             logger,
             "tool.sync_fn",
-            tool=declared,
+            tool=name,
             dispatch_timeout_sec=DEFAULT_TOOL_TIMEOUT_SEC,
             level=logging.WARNING,
         )
-    definition = ToolDefinition(
-        name=declared,
-        description=desc,
-        parameters=params,
-        providers=decl_providers,
-        timeout=decl_timeout,
-        log_payload=decl_log_payload,
-        log_args=decl_log_args,
-        llm_description=decl_llm_desc,
-        labels=decl_labels,
-        untrusted_output=decl_untrusted_output,
-        consequential=decl_consequential,
+    definition = replace(
+        declared,
+        name=name,
+        description=(inspect.getdoc(fn) or "").strip() or name,
+        parameters=_params_schema(fn),
     )
     return Tool(definition=definition, executor=PythonExecutor(fn))
 

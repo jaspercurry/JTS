@@ -16,7 +16,7 @@ from tests._wake_loop import wake_loop_for_tests
 @pytest.mark.parametrize(
     "for_tests_kwargs, expected_only",
     [
-        pytest.param({"legs": []}, True, id="zero_wake_legs"),
+        pytest.param({"leg": None}, True, id="zero_wake_legs"),
         pytest.param({}, False, id="with_a_wake_leg"),
     ],
 )
@@ -56,7 +56,7 @@ def test_zero_leg_wakeloop_has_no_primary_mic_or_detector():
 
     from tests._manual_mics import remote_mic
 
-    wl = wake_loop_for_tests(legs=[], manual_mics=[remote_mic()])
+    wl = wake_loop_for_tests(leg=None, manual_mics=[remote_mic()])
     assert wl._mic is None
     assert isinstance(wl._wake_legs.capture_ring_on, deque)
 
@@ -75,7 +75,7 @@ def _zero_leg_loop_with_fast_keepalive(monkeypatch):
             await asyncio.Event().wait()
             yield b""  # unreachable; keeps this an async generator
 
-    wl = wake_loop_for_tests(legs=[], manual_mics=[remote_mic(_IdleMic())])
+    wl = wake_loop_for_tests(leg=None, manual_mics=[remote_mic(_IdleMic())])
     ticked = asyncio.Event()
     bumps = []
 

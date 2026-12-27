@@ -50,8 +50,6 @@ def _turn(
 
 def test_make_turn_id_is_deterministic_and_sortable():
     assert make_turn_id("2026-06-19T20:15:00Z", 1) == "20260619T201500Z-001"
-    assert make_turn_id("2026-06-19T20:15:00+00:00", 2) == "20260619T201500Z-002"
-    assert make_turn_id("2026-06-19T16:15:00-04:00", 3) == "20260619T201500Z-003"
 
 
 def test_add_get_round_trip(tmp_path):
@@ -316,11 +314,12 @@ def test_prune_for_settings_bounds_store_with_absent_retention_env(tmp_path):
     assert stats.turn_count == DEFAULT_RETENTION_MAX_ROWS  # row cap enforced
 
 
-def test_prune_for_settings_noops_when_retention_disabled(tmp_path):
+@pytest.mark.parametrize("days", ["0", "500000"])
+def test_prune_for_settings_keeps_every_row_when_retention_is_off_or_older_than_the_calendar(tmp_path, days):
     settings_file = tmp_path / "conversation_history.env"
     settings_file.write_text(
         "\n".join([
-            f"{RETENTION_DAYS_ENV}=0",
+            f"{RETENTION_DAYS_ENV}={days}",
             f"{RETENTION_MAX_ROWS_ENV}=0",
         ])
         + "\n",

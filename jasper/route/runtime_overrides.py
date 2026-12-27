@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jasper.platform.atomic_io import atomic_write_text
+from jasper.platform.json_fields import utc_iso
 
 
 SCHEMA_VERSION = 1
@@ -77,20 +78,9 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _format_dt(value: datetime) -> str:
-    return value.astimezone(UTC).replace(microsecond=0).isoformat().replace(
-        "+00:00", "Z"
-    )
-
-
 def _parse_dt(raw: str) -> datetime | None:
-    text = raw.strip()
-    if not text:
-        return None
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
     try:
-        value = datetime.fromisoformat(text)
+        value = datetime.fromisoformat(raw.strip())
     except ValueError:
         return None
     if value.tzinfo is None:
@@ -218,7 +208,7 @@ def set_runtime_override(
     if ttl_seconds is not None:
         if ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be > 0")
-        expiry = _format_dt(current + timedelta(seconds=ttl_seconds))
+        expiry = utc_iso((current + timedelta(seconds=ttl_seconds)).timestamp())
     elif expiry and _parse_dt(expiry) is None:
         raise ValueError("expires_at must be ISO-8601")
     existing = load_runtime_overrides(path, allowed_keys=allowed_keys, now=current)
@@ -227,7 +217,7 @@ def set_runtime_override(
         key=key,
         value=value,
         reason=reason,
-        created_at=_format_dt(current),
+        created_at=utc_iso(current.timestamp()),
         expires_at=expiry,
     )
     updated = RuntimeOverrides(entries=tuple(by_key.values()))
