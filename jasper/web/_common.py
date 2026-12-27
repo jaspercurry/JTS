@@ -703,15 +703,15 @@ class WizardHandler(QuietReads):
     post_run: ClassVar[Runner | None] = None
     max_json_bytes: ClassVar[int] = 4096
 
-    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+    def log_message(self, fmt: str, *args: Any) -> None:
         logging.getLogger(type(self).__module__).info(
             "%s - %s", self.address_string(), _QUERY_STRING_RE.sub("", fmt % args),
         )
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         dispatch_get(self, self.get_routes, resolve=type(self).get_resolve)
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         dispatch_post(
             self, self.post_routes, guard=self.post_guard, run=type(self).post_run,
         )

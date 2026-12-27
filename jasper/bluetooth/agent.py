@@ -46,13 +46,13 @@ class NoCodeAgent(ServiceInterface):
         self._on_release = on_release
 
     @method()
-    def Release(self):  # noqa: N802
+    def Release(self):
         log_event(logger, "bluetooth_agent.release")
         if self._on_release is not None:
             self._on_release()
 
     @method()
-    def RequestPinCode(self, device: "o") -> "s":  # type: ignore  # noqa: N802
+    def RequestPinCode(self, device: "o") -> "s":  # type: ignore
         log_event(
             logger,
             "bluetooth_agent.reject",
@@ -63,7 +63,7 @@ class NoCodeAgent(ServiceInterface):
         _reject("JTS does not support PIN-code pairing")
 
     @method()
-    def DisplayPinCode(  # noqa: N802
+    def DisplayPinCode(
         self, device: "o", pincode: "s",  # type: ignore
     ):
         log_event(
@@ -76,7 +76,7 @@ class NoCodeAgent(ServiceInterface):
         _reject("JTS does not display PIN codes")
 
     @method()
-    def RequestPasskey(self, device: "o") -> "u":  # type: ignore  # noqa: N802
+    def RequestPasskey(self, device: "o") -> "u":  # type: ignore
         log_event(
             logger,
             "bluetooth_agent.reject",
@@ -87,7 +87,7 @@ class NoCodeAgent(ServiceInterface):
         _reject("JTS does not support passkey pairing")
 
     @method()
-    def DisplayPasskey(  # noqa: N802
+    def DisplayPasskey(
         self, device: "o", passkey: "u", entered: "q",  # type: ignore
     ):
         log_event(
@@ -100,7 +100,7 @@ class NoCodeAgent(ServiceInterface):
         _reject("JTS does not display passkeys")
 
     @method()
-    def RequestConfirmation(  # noqa: N802
+    def RequestConfirmation(
         self, device: "o", passkey: "u",  # type: ignore
     ):
         log_event(
@@ -113,7 +113,7 @@ class NoCodeAgent(ServiceInterface):
         _reject("JTS does not support numeric comparison pairing")
 
     @method()
-    async def RequestAuthorization(self, device: "o"):  # type: ignore  # noqa: N802
+    async def RequestAuthorization(self, device: "o"):  # type: ignore
         log_event(
             logger,
             "bluetooth_agent.authorize_pairing",
@@ -122,7 +122,7 @@ class NoCodeAgent(ServiceInterface):
         await self._trust_device(device)
 
     @method()
-    async def AuthorizeService(  # noqa: N802
+    async def AuthorizeService(
         self, device: "o", uuid: "s",  # type: ignore
     ):
         log_event(
@@ -134,7 +134,7 @@ class NoCodeAgent(ServiceInterface):
         await self._trust_device(device)
 
     @method()
-    def Cancel(self):  # noqa: N802
+    def Cancel(self):
         log_event(logger, "bluetooth_agent.cancel")
 
     async def _trust_device(self, device: str) -> None:
@@ -188,7 +188,7 @@ async def register_agent(
     """Export `agent` and request default-agent ownership."""
     try:
         bus.export(agent_path, agent)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         detail = str(exc).lower()
         already_exported = "already" in detail and (
             "export" in detail or agent_path.lower() in detail

@@ -331,7 +331,7 @@ def main() -> None:
             cfg, core_only=args.core, only=args.only, probe=args.probe,
             config_row=config_row,
         ))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         if args.json:
             detail = exception_detail(e)
             _emit_json(

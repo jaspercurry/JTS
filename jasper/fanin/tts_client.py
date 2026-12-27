@@ -61,7 +61,7 @@ async def run_io(
                 current.uncancel()
     try:
         result = worker.result()
-    except Exception:  # noqa: BLE001
+    except Exception:
         if cancelled:
             raise asyncio.CancelledError from None
         raise
@@ -534,7 +534,7 @@ async def connect(socket_path: str) -> TtsStream:
             "TTS IPC connect timed out after "
             f"{CONNECT_TIMEOUT_SEC:.1f}s"
         ) from None
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         sock.close()
         logger.error(
             "fan-in TTS IPC connect failed: socket=%s exc=%s: %s",

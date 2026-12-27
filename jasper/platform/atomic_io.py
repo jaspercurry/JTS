@@ -414,7 +414,7 @@ def atomic_write_bytes(
                     path=parent,
                     error=exc,
                 )
-    except Exception:  # noqa: BLE001
+    except Exception:
         try:
             os.unlink(tmp)
         except OSError as cleanup_exc:

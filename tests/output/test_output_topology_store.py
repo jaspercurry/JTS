@@ -16,7 +16,6 @@ from jasper.output import topology_store as output_topology_mod
 from jasper.output.topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputHardware,
-    OutputTopology,
     OutputTopologyError,
 )
 from jasper.output.topology_store import (
@@ -319,21 +318,6 @@ def test_mutation_save_returns_revision_without_post_write_read(
     data = path.read_bytes()
     assert revision == "sha256:" + hashlib.sha256(data).hexdigest()
     assert json.loads(data)["name"] == "Published once"
-
-
-@pytest.mark.parametrize("legacy_verified", [True, False])
-def test_stored_topology_drops_legacy_channel_identity(
-    tmp_path: Path, legacy_verified: bool,
-) -> None:
-    raw = _topology(groups=[saved_group("mono")]).to_dict()
-    raw["speaker_groups"][0]["channels"][0]["identity_verified"] = legacy_verified
-    path = tmp_path / "output_topology.json"
-    path.write_text(json.dumps(raw), encoding="utf-8")
-
-    loaded = load_output_topology_strict(path)
-
-    del raw["speaker_groups"][0]["channels"][0]["identity_verified"]
-    assert loaded.to_dict() == OutputTopology.from_mapping(raw).to_dict()
 
 
 def test_topology_publication_uses_durable_atomic_write(

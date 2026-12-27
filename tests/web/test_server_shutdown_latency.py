@@ -17,7 +17,7 @@ from tests.conftest import SERVER_POLL_INTERVAL_SEC
 
 
 class _Handler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802 - stdlib callback name
+    def do_GET(self) -> None:  # stdlib callback name
         body = b"ok"
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))

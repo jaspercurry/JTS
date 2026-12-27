@@ -365,7 +365,7 @@ def _peer_cred(conn: socket.socket) -> tuple[int, int, int]:
 class _BrokerHandler(StreamRequestHandler):
     timeout = 5.0  # socket read timeout; a stalled client can't pin a thread
 
-    def handle(self) -> None:  # noqa: D401
+    def handle(self) -> None:
         try:
             pid, uid, _gid = _peer_cred(self.connection)
         except OSError as exc:

@@ -85,7 +85,7 @@ async def serve(
             await writer.drain()
         except asyncio.TimeoutError:
             logger.warning("peering UDS: client read timed out")
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("peering UDS: handler failed")
             try:
                 writer.write(b'{"result":"ERROR","error":"handler exception"}\n')

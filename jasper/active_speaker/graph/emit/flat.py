@@ -34,6 +34,7 @@ from jasper.camilla.stereo_prefix import build_stereo_prefix
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT, RING_CAMILLA_GEOMETRY
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.biquad import PeqFilter
+from jasper.platform.log_event import log_event
 from jasper.sound.profile import SoundProfile, build_sound_filter_slots
 
 if TYPE_CHECKING:  # keep the runtime edge out of this hot emitter module
@@ -522,11 +523,13 @@ def extract_room_peqs_from_config_text(text: str) -> list[PeqFilter]:
     if any(
         re.fullmatch(r"(?:room_)?peq_r\d+", name) for name, _ in blocks
     ):
-        logger.warning(
-            "event=sound.extract_room_peqs result=right_channel_ignored "
-            "detail=leader-bake right-channel (*_r*) filters present and "
-            "NOT extracted; re-emitting from this extraction alone would "
-            "drop the follower's correction — compose from stored profiles"
+        log_event(
+            logger,
+            "sound.extract_room_peqs",
+            level=logging.WARNING,
+            result="right_channel_ignored",
+            detail="right-channel (*_r*) filters present and not extracted; a re-emit "
+            "from this extraction alone would drop the follower's correction",
         )
 
     peqs: list[PeqFilter] = []

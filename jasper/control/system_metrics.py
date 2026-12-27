@@ -282,13 +282,13 @@ class SystemSampler:
             sample_start = time.monotonic()
             try:
                 self._tick()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("system sampler tick failed")
             now_mono = time.monotonic()
             if now_mono - last_vcgencmd_at >= self._vcgencmd_interval:
                 try:
                     self._tick_vcgencmd()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.exception("vcgencmd tick failed")
                 last_vcgencmd_at = now_mono
             elapsed = time.monotonic() - sample_start

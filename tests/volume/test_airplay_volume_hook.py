@@ -137,7 +137,7 @@ class _Recorder(BaseHTTPRequestHandler):
     delivered: int | None = None
     changed = threading.Condition()
 
-    def do_POST(self) -> None:  # noqa: N802 — BaseHTTPRequestHandler contract
+    def do_POST(self) -> None:  # BaseHTTPRequestHandler contract
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode("utf-8")
         type(self).times.append(time.monotonic())

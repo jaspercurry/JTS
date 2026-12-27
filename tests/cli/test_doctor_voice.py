@@ -210,7 +210,7 @@ def test_spotify_connect_device_consumes_build_result(monkeypatch, tmp_path: Pat
         sp=SimpleNamespace(devices=lambda: {"devices": [{"name": "Kitchen JTS"}]}),
     )
 
-    def fake_build_clients(_registry, *, client_id, redirect_uri):  # noqa: ARG001
+    def fake_build_clients(_registry, *, client_id, redirect_uri):
         return BuildResult(
             clients={"jasper": fake_client},
             statuses=[AccountStatus(name="jasper", state=ACCOUNT_OK)],

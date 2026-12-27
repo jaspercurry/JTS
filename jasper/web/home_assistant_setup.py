@@ -184,7 +184,7 @@ def discover_sync(timeout: float = DISCOVERY_TIMEOUT_SEC) -> list[dict[str, str]
                 "url": url,
             })
         return out
-    except Exception:  # noqa: BLE001 — discovery is best-effort; never 500 /discover
+    except Exception:  # discovery is best-effort; never 500 /discover
         logger.exception("ha discover: scan failed")
         return []
 

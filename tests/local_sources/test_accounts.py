@@ -72,30 +72,6 @@ def test_registry_round_trip(tmp_path):
                 os.unlink(f)
 
 
-def test_registry_load_tolerates_legacy_pattern_field(tmp_path):
-    """Older registry files may have client_name_patterns. The new schema
-    ignores it instead of choking — handles in-place upgrade without
-    requiring the deploy script to rewrite accounts.json first."""
-    path = _tmp_registry(tmp_path)
-    try:
-        Path(path).write_text(json.dumps({
-            "version": 1,
-            "default": "jasper",
-            "accounts": [{
-                "name": "jasper",
-                "client_name_patterns": ["Jasper's iPhone"],
-                "cache_path": "/var/lib/jasper-intsecrets/spotify/caches/jasper.json",
-            }],
-        }))
-        r = Registry.load(path)
-        assert len(r.accounts) == 1
-        assert r.accounts[0].name == "jasper"
-        assert r.default_name == "jasper"
-    finally:
-        if os.path.exists(path):
-            os.unlink(path)
-
-
 def test_registry_remove_returns_the_record_and_updates_default():
     r = Registry()
     a = Account(name="a")

@@ -194,7 +194,6 @@ def test_explicit_install_profile_resolution(
     marker = tmp_path / "install_profile"
     marker.write_text(f"{persisted}\n")
     result = _run_install_helper(
-        "unset JASPER_ACCEPT_INSTALL_PROFILE_CHANGE; "
         f"JASPER_INSTALL_PROFILE={shlex.quote(requested)} "
         f"resolve_install_profile {shlex.quote(str(marker))}"
     )

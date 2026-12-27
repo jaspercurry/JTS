@@ -171,7 +171,7 @@ class _WizardRequest:
         h.log_message = lambda *a, **k: None
         self._handler = h
 
-    def _record_status(self, status, *args, **kwargs):  # noqa: ANN001
+    def _record_status(self, status, *args, **kwargs):
         if self.status is not None:
             raise AssertionError(
                 f"handler responded twice: {self.status} then {int(status)} "

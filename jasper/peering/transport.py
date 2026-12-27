@@ -274,5 +274,5 @@ class MulticastTransport:
                 continue
             try:
                 self._on_message(msg)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("peering: on_message callback raised")

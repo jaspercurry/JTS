@@ -87,7 +87,7 @@ def _get_index(handler: _Handler) -> None:
 def _get_state(_handler: _Handler) -> dict[str, Any]:
     try:
         return wifi.gather_state()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         log_event(
             logger,
             "wifi.state_failed",

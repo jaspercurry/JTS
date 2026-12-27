@@ -69,7 +69,7 @@ def play_park_cue(slug: str, *, logger: logging.Logger) -> str:
             return "timeout"
         logger.exception("park cue play failed")
         return "play_error"
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("park cue play failed")
         return "play_error"
     except BaseException:  # noqa: BLE001

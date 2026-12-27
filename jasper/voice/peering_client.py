@@ -50,7 +50,7 @@ class PeeringClient:
             logger.warning("peering %s failed: %s; treating as solo",
                            cmd.split(maxsplit=1)[0], e)
             return None
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception(
                 "peering %s raised; treating as solo",
                 cmd.split(maxsplit=1)[0],
@@ -69,7 +69,7 @@ class PeeringClient:
         `self._epoch` is the round that `session_*` reports.
         """
         self._epoch = ""
-        import json as _json  # noqa: PLC0415
+        import json as _json
         payload = _json.dumps({
             "score": float(score),
             "snr_db": snr_db,

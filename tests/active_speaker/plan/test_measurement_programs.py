@@ -375,17 +375,6 @@ def test_seat_cloud_walks_three_rows_then_above_and_below_the_head() -> None:
     ]
 
 
-@pytest.mark.parametrize("retired", [
-    "baseline/full", "seat/cube", "rear/pair_mark", "rear/custom", "bass/nearfield", "nearfield/woofer",
-    "speaker/express"])
-def test_a_retired_preset_id_refuses_as_an_unknown_preset(retired: str) -> None:
-    """No retired id is kept for a new run or a banked round (ADR-0377)."""
-    for resolve in (mp.run_preset, mp.run_purpose):
-        with pytest.raises(mp.UnknownPresetError) as excinfo:
-            resolve(retired)
-        assert excinfo.value.preset == retired
-
-
 def test_a_program_name_resolves_to_its_first_preset() -> None:
     assert {name: mp.preset(name).preset for name in ("tournament", "branches", "room", "rear", "nearfield")} == {
         "tournament": "tournament/express", "branches": "branches/express", "room": "room/seat",

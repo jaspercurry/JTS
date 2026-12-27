@@ -503,7 +503,7 @@ class RunOwnedArm:
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         try:
             self.finish()
-        except BaseException:  # noqa: BLE001 -- cleanup must preserve an in-flight exception
+        except BaseException:  # cleanup must preserve an in-flight exception
             if exc is None:
                 raise
 

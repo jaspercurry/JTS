@@ -137,7 +137,7 @@ _REQUEST_FAILED = (
 
 
 class QuietReads(BaseHTTPRequestHandler):
-    def log_request(  # noqa: A003
+    def log_request(
         self, code: int | str = "-", size: int | str = "-",
     ) -> None:
         # Every open page polls GETs, some of them each 500 ms, so log only a

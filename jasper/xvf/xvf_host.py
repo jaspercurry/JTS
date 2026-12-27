@@ -257,7 +257,7 @@ class ReSpeaker:
 
         try:
             value = self.dev.serial_number
-        except Exception as exc:  # noqa: BLE001 - PyUSB backend errors vary
+        except Exception as exc:  # PyUSB backend errors vary
             raise XvfControlError(f"XVF3800 USB iSerial read failed: {exc}") from exc
         if not isinstance(value, str) or not value.strip():
             raise XvfControlError("XVF3800 USB iSerial is unavailable")

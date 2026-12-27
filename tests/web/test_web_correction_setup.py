@@ -15,7 +15,6 @@ import json
 import logging
 import re
 from contextlib import nullcontext
-from http import HTTPStatus
 from types import SimpleNamespace
 
 import pytest
@@ -640,6 +639,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
                         lambda handler, idle_hold: opened.append("session") or {"ok": True})
     monkeypatch.setattr(correction_handlers, "_handle_crossover_capture_cancel",
                         lambda raw: {"status": "stopping"})
+    monkeypatch.setattr(correction_handlers, "_handle_crossover_reset", lambda: ({"status": "cleared"}, 200))
     monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {"crossover_v2": {}})
     correction_setup._recover_crossover_state()
     status, _ = correction_crossover_flow.handle_status()
@@ -651,10 +651,12 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
 
     v2volume.set_volume_plan_for_tests(_CleanSessionVolumePlan())
     try:
-        assert post("/crossover/recover-volume")[1].get("reason") == "crossover_volume_recovery_not_required"
+        code, body = post("/crossover/recover-volume")
+        assert (code, body["reason"]) == (409, "crossover_volume_recovery_not_required")
     finally:
         v2volume.set_volume_plan_for_tests(None)
     assert post("/crossover/capture-cancel") == (200, {"status": "stopping"})
+    assert post("/crossover/reset") == (200, {"status": "cleared"})
     code, body = post("/crossover/v2/session")
     assert (code, body["code"], opened) == (409, refusals.REASON_GRAPH_RESTORE_FAILED, [])
     camilla["up"] = True
@@ -826,70 +828,6 @@ def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
         assert drained == [True]
     finally:
         v2volume.set_volume_plan_for_tests(None)
-
-
-def _write_legacy_volume_safety_file(tmp_path) -> None:
-    import json
-
-    (tmp_path / "active_speaker_crossover_volume_safety.json").write_text(
-        json.dumps({
-            "schema_version": 1,
-            "kind": "jts_crossover_volume_safety",
-            "status": "active",
-            "reason": None,
-            "source": "driver_sweep",
-            "speaker_group_id": "mono",
-            "role": "woofer",
-            "original_main_volume_db": -27.0,
-            "emergency_volume_db": -60.0,
-        }),
-        encoding="utf-8",
-    )
-
-
-def test_crossover_reset_ignores_a_legacy_volume_safety_file(
-    monkeypatch, tmp_path,
-) -> None:
-    """The file has no writer now; a box that still holds it must not refuse the
-    reset forever."""
-    import json
-
-    _write_legacy_volume_safety_file(tmp_path)
-    monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
-    monkeypatch.setattr(
-        correction_handlers,
-        "_handle_crossover_reset",
-        lambda: ({"status": "cleared"}, HTTPStatus.OK),
-    )
-
-    reset_resp = _drive("/crossover/reset", "POST", body=b"{}")
-
-    assert b"200" in reset_resp.split(b"\r\n", 1)[0]
-    assert json.loads(reset_resp.split(b"\r\n\r\n", 1)[1])["status"] == "cleared"
-
-
-def test_recover_volume_ignores_a_legacy_volume_safety_file(
-    monkeypatch, tmp_path,
-) -> None:
-    """Only the v2 session-volume plan decides this route."""
-    import json
-
-
-    _write_legacy_volume_safety_file(tmp_path)
-    monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
-
-    v2volume.set_volume_plan_for_tests(_CleanSessionVolumePlan())
-    try:
-        recover_resp = _drive(
-            "/crossover/recover-volume", method="POST", body=b"{}"
-        )
-    finally:
-        v2volume.set_volume_plan_for_tests(None)
-
-    assert b"409" in recover_resp.split(b"\r\n", 1)[0]
-    recover_body = json.loads(recover_resp.split(b"\r\n\r\n", 1)[1])
-    assert recover_body["status"] == "refused"
-    assert recover_body["reason"] == "crossover_volume_recovery_not_required"
 
 
 def test_apply_bank_refusal_returns_a_refusal_envelope(monkeypatch, tmp_path):

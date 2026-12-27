@@ -77,7 +77,7 @@ from tests.active_speaker.capture.test_program_admission import _profile_and_tar
 from tests.active_speaker.run.test_preflight import (
     _REAR_SUM_DB, _cardioid_trial, ready_facts,
 )
-from tests.active_speaker.capture.test_measurement_door import box as box  # noqa: F401
+from tests.active_speaker.capture.test_measurement_door import box as box
 from tests.active_speaker.tune.test_tuning_scope import tuning_profile as tuning_profile
 
 

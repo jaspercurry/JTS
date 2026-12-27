@@ -996,11 +996,6 @@ def _seed_baseline_apply_environment(monkeypatch, tmp_path):
 
     preview = ensure_crossover_preview_ready()
 
-    # No driver-test measurements: the apply uses only the measured candidate.
-    monkeypatch.setenv(
-        "JASPER_ACTIVE_SPEAKER_MEASUREMENTS_STATE",
-        str(tmp_path / "measurements_missing.json"),
-    )
     monkeypatch.setenv(
         "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE",
         str(tmp_path / "baseline_profile.json"),

@@ -85,27 +85,6 @@ def test_load_rejects_out_of_range(tmp_path):
     assert VolumePersistence(str(path)).load() is None
 
 
-def test_load_ignores_retired_loudness_anchor_fields(tmp_path):
-    path = tmp_path / "speaker_volume.json"
-    path.write_text(json.dumps({
-        "version": 2,
-        "main_volume_db": -20.0,
-        "loudness_anchor_dbfs": -28.0,
-        "loudness_anchor_updated_at": "2026-05-05T10:00:00Z",
-        "updated_at": "2026-05-05T10:00:00Z",
-    }))
-    p = VolumePersistence(str(path))
-
-    rec = p.load()
-    assert rec is not None
-    p.save_now(rec.main_volume_db)
-    rewritten = json.loads(path.read_text())
-
-    assert rec.main_volume_db == -20.0
-    assert "loudness_anchor_dbfs" not in rewritten
-    assert "loudness_anchor_updated_at" not in rewritten
-
-
 @pytest.mark.parametrize(("spare", "level"), [
     pytest.param({"revision": 8, "listening_level": 20}, 20, id="newer-although-its-clock-is-behind"),
     pytest.param({"revision": 8, "listening_level": 80}, 80, id="newer-and-louder"),

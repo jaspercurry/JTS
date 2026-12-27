@@ -85,7 +85,7 @@ async def find_mdns_conflicts(
                 )
                 conflicts[(protocol, candidate.casefold(), full_name)] = conflict
 
-    def _on_change(zeroconf, service_type, name, state_change):  # noqa: ANN001
+    def _on_change(zeroconf, service_type, name, state_change):
         if state_change not in (ServiceStateChange.Added, ServiceStateChange.Updated):
             return
 

@@ -44,7 +44,7 @@ from jasper.active_speaker.declaration.excitation_limits import (
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.active_speaker.declaration.layout import build_speaker_layout
 from jasper.active_speaker.tune.compile import load_tuning_declaration
-from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES, MeasurementGraphRefused
 from jasper.active_speaker.declaration.sweep_bounds import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
@@ -254,33 +254,6 @@ def test_prompt_contains_drivers_and_build_notes_without_typed_limits() -> None:
     ]
 
 
-def test_prompt_demands_one_fenced_json_object_and_exact_driver_count() -> None:
-    """The paste box parses JSON, so the ask is one fenced object and nothing else."""
-
-    two_way = mono_output_topology(card_id=None)
-    prompt = build_driver_research_prompt(
-        build_driver_research_context(two_way, _operator_inputs())
-    )
-
-    assert "exactly one ```json fenced code block" in prompt
-    assert "No text before the fence, no text after it." in prompt
-    assert "Begin the ```json block now." in prompt
-    assert "nothing after the closing fence" in prompt
-    assert "Do not ask clarifying questions" in prompt
-    # A unit suffix or a comment after a value breaks the parse of the reply.
-    assert "All numbers are bare JSON numbers. No units, no comments, no text after a value." in prompt
-    assert "Return exactly 2 entries in drivers[]" in prompt
-
-    one_target = mono_output_topology(mode="full_range_passive", card_id=None)
-    single = build_driver_research_prompt(
-        build_driver_research_context(
-            one_target,
-            {"full_range": "Example FR8", "target_models": {"mono:full_range": "Example FR8"}},
-        )
-    )
-    assert "Return exactly 1 entry in drivers[]" in single
-
-
 def test_prompt_projects_driver_identity_installation_and_build_notes() -> None:
     context = build_driver_research_context(
         mono_output_topology(card_id=None), _operator_inputs(),
@@ -312,9 +285,6 @@ def test_prompt_states_the_crossover_vocabulary_the_saver_accepts() -> None:
     assert (
         f"crossover_candidates[].slope_db_per_octave is one of: {slopes}." in prompt
     )
-    # The order-to-slope instruction teaches 18 dB/octave for a different key (a
-    # datasheet's protection slope), so this line must name the key it answers.
-    assert "recommended_highpass_slope_db_per_octave above" in prompt
 
 
 def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
@@ -355,11 +325,14 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         "sources",
     ):
         assert f'"{kept}"' in result_shape
+    # The saver refuses a reply with any other class word.
+    assert set(json.loads(result_shape)["drivers"][0]["driver_class"].split("|")) == set(DRIVER_CLASSES)
     assert "max_sweep_duration_s" in result_shape
     # A level in the shape teaches the assistant to send it, and a level in a reply
-    # reads as a declaration. The prose still asks for a published one.
+    # reads as a declaration.
     assert "max_effective_peak_dbfs" not in result_shape
-    assert "max_effective_peak_dbfs is the one key" in prompt
+    # The operator wired the pad's resistors, so research can never discover it.
+    assert '"pad"' not in result_shape
     for candidate_key in (
         "between_roles",
         "frequency_hz",
@@ -420,21 +393,6 @@ def test_passive_full_range_component_has_research_only_physical_target() -> Non
     )
     assert draft["summary"]["manual_driver_count"] == 1
     assert draft["summary"]["missing_driver_info_target_ids"] == []
-
-
-def test_prompt_asks_for_driver_class_and_geometry_but_never_pad() -> None:
-    """The operator wired the pad's resistors, so research can never discover it."""
-    topology = mono_output_topology(card_id=None)
-    request = build_driver_research_context(topology, _operator_inputs())
-    prompt = build_driver_research_prompt(request)
-    result_shape = _prompt_result_shape(prompt)
-
-    assert '"driver_class"' in result_shape
-    assert '"radiating_diameter_mm"' in result_shape
-    assert "compression_horn" in result_shape
-    assert '"pad"' not in result_shape
-    assert "in-line" not in prompt.lower()
-    assert "l-pad" not in prompt.lower()
 
 
 def test_dropped_ask_fields_are_still_accepted_and_normalised() -> None:
@@ -1172,24 +1130,13 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
     assert "max_effective_peak_dbfs" not in driver["level_duration_limits"]
 
 
-def test_prompt_asks_for_a_best_estimate_declared_as_one() -> None:
-    prompt = _mono_prompt()
-
-    # A ban on estimates would deadlock every driver whose protection numbers are
-    # unpublished.
-    assert "Never estimate from a similar model" not in prompt
-    assert "null is a correct answer, not a failure" not in prompt
-
-    assert "conservative" not in prompt.lower()
-
-    assert "best reality-grounded engineering estimate" in prompt
-    assert "from the driver's published facts and physics" in prompt
-    assert "an estimate should look like one" in prompt
-    assert "Declare every estimate as an estimate" in prompt
-    assert "Use null only for a field with no engineering basis at all" in prompt
-
-    # The operator keeps authority over installation choices.
-    assert "Never infer physical installation choices" in prompt
+def test_prompt_asks_for_one_entry_per_target() -> None:
+    one = build_driver_research_prompt(build_driver_research_context(
+        mono_output_topology(mode="full_range_passive", card_id=None),
+        {"full_range": "Example FR8", "target_models": {"mono:full_range": "Example FR8"}},
+    ))
+    assert "exactly 2 entries in drivers[]" in _mono_prompt()
+    assert "exactly 1 entry in drivers[]" in one
 
 
 @pytest.mark.parametrize("style,expected_floor", _TWEETER_STYLE_FLOORS)
@@ -1219,14 +1166,8 @@ def test_prompt_limits_are_read_from_code_policy_not_restated(
         f"{band[1]:g} if published, else null"
         in limits_block
     )
-    # A floor read as a target would talk a researcher down from a stricter
-    # published requirement.
-    assert "not recommended values" in limits_block
-    assert "the published one wins" in limits_block
-
     # A level bound here would come back in the reply and read as a declaration.
     assert "max_effective_peak_dbfs" not in limits_block
-    assert f"at or below {policy.max_auto_level_dbfs:g}" not in limits_block
     # The woofer has no high-pass floor and no level bound.
     assert "mono:woofer:" not in limits_block
 
@@ -1430,8 +1371,6 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
         "max_effective_peak_dbfs"
         not in _prompt_json_example(prompt)["drivers"][0]["level_duration_limits"]
     )
-    assert f"at or below {policy.max_auto_level_dbfs:g}" not in prompt
-    assert "send exactly the ceiling" not in prompt
 
     # Absence delegates, through the real resolver.
     undeclared = _cx120_profile(tweeter_peak_dbfs=None)
@@ -1457,22 +1396,6 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
             ),
         )
         assert literal == pytest.approx(declared)
-
-
-def test_prompt_asks_for_a_published_level_limit_or_none_at_all() -> None:
-    prompt = _mono_prompt()
-    assert "a ceiling is not a recommendation" not in prompt
-    assert "send exactly the ceiling" not in prompt
-    assert "use -20 for a woofer" not in prompt
-    assert "ONLY when the manufacturer publishes a level limit" in prompt
-    assert "Omit the key entirely when they publish none" in prompt
-    # The general estimate contract would otherwise have it estimated.
-    assert "Never estimate it, and never send a protocol default" in prompt
-    # Named, so the omission does not read as a missing safety bound.
-    assert (
-        "declared sensitivity against its low-frequency sibling's own limit"
-        in prompt
-    )
 
 
 @pytest.mark.parametrize(

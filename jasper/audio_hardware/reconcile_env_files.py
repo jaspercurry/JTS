@@ -129,7 +129,7 @@ def validate_outputd_env_stage(run: Pass) -> bool:
             output_topology=run.output_topology_path,
             topology=run.saved_topology(),
         )
-    # noqa reason: a validator that cannot answer must REJECT the candidate,
+    # a validator that cannot answer must REJECT the candidate,
     # never abort the pass — the refusal is what preserves the running env.
     except Exception as exc:  # noqa: BLE001
         run.mark_degraded()
@@ -186,7 +186,7 @@ def apply_route_env(run: Pass) -> bool:
         actions = route_owned_env_actions(
             resolve_audio_route_profile(base.values)
         )
-    # noqa reason: a route plan that cannot be built leaves fanin.env alone;
+    # a route plan that cannot be built leaves fanin.env alone;
     # the pass still reconciles the DAC.
     except Exception:  # noqa: BLE001
         run.mark_degraded()
@@ -220,7 +220,7 @@ def apply_latency_floor_env(run: Pass, dac_id: str) -> None:
             base_env=run.env_file,
             outputd_env=run.outputd_env_target,
         )
-    # noqa reason: any failure preserves the previous floor keys; the pass
+    # any failure preserves the previous floor keys; the pass
     # is marked degraded so the shim leaves no stamp to skip against.
     except Exception:  # noqa: BLE001
         run.mark_degraded()

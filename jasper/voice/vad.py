@@ -65,7 +65,7 @@ class SpeechVAD:
         try:
             import openwakeword
             from openwakeword import VAD
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             raise SpeechVADSetupError(
                 _setup_error_message(filename, None, reason=e),
             ) from e
@@ -84,7 +84,7 @@ class SpeechVAD:
 
         try:
             self._vad = VAD()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             raise SpeechVADSetupError(
                 _setup_error_message(filename, asset_path, reason=e),
             ) from e

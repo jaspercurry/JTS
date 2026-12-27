@@ -59,7 +59,7 @@ def browse_once(service_type: str, *, timeout: float = 2.0) -> list[DiscoveredSe
         loop = asyncio.get_running_loop()
         names: list[str] = []
 
-        def _on_change(zeroconf, service_type, name, state_change):  # noqa: ANN001
+        def _on_change(zeroconf, service_type, name, state_change):
             # zeroconf calls us from its own thread; hop onto the loop thread to mutate
             # `names`.
             if state_change in (
@@ -78,7 +78,7 @@ def browse_once(service_type: str, *, timeout: float = 2.0) -> list[DiscoveredSe
                 info = AsyncServiceInfo(service_type, name)
                 try:
                     ok = await info.async_request(aiozc.zeroconf, 3000)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("mdns: resolve failed for %s", name, exc_info=True)
                     continue
                 if not ok:
@@ -123,7 +123,7 @@ def browse_once(service_type: str, *, timeout: float = 2.0) -> list[DiscoveredSe
 
     try:
         return asyncio.run(_browse())
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("mdns: browse_once(%s) failed", service_type)
         return []
 

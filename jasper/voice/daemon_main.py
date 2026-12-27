@@ -709,7 +709,7 @@ async def _open_wake_leg(stack: contextlib.AsyncExitStack, cfg: Config) -> LegRu
                 capture_channels=cfg.mic_capture_channels,
             ),
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise InputDeviceUnavailable(str(cfg.mic_device), exc) from exc
     return LegRuntime(
         leg_mic,

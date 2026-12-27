@@ -285,7 +285,7 @@ async def _stop_lease_refresh(
         return await task
     except asyncio.CancelledError:
         pass
-    except Exception:  # noqa: BLE001 - see the docstring
+    except Exception:  # see the docstring
         logger.exception("%s refresh task failed", label)
     return None
 

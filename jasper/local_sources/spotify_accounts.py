@@ -73,7 +73,7 @@ def build_cache_handler(cache_path: str):
         from spotipy.cache_handler import CacheFileHandler
 
         class _GroupReadableCacheFileHandler(CacheFileHandler):
-            def save_token_to_cache(self, token_info):  # noqa: ANN001
+            def save_token_to_cache(self, token_info):
                 atomic_write_text(
                     self.cache_path,
                     json.dumps(token_info),

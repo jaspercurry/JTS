@@ -1302,7 +1302,7 @@ def test_outputd_env_stage_refused_hold_publishes_without_touching_foreign_candi
 ) -> None:
     """Without the lock a candidate can belong to another writer, so it stays."""
     outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text("JASPER_OUTPUTD_CONTENT_PCM=stale\n", encoding="utf-8")
+    outputd_env.write_text("", encoding="utf-8")
     foreign_candidate = tmp_path / ".outputd.env.candidate.live"
     foreign_content = "JASPER_OUTPUTD_BACKEND=inflight\n"
     foreign_candidate.write_text(foreign_content, encoding="utf-8")

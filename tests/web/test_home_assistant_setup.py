@@ -227,7 +227,7 @@ def wizard_server(tmp_path, monkeypatch):
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def http_error_303(self, req, fp, code, msg, headers):  # noqa: ARG002
+    def http_error_303(self, req, fp, code, msg, headers):
         raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
     http_error_301 = http_error_302 = http_error_307 = http_error_308 = http_error_303
 

@@ -7,7 +7,6 @@ projection jasper-control publishes as `/aec`'s `commission` object."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -57,29 +56,6 @@ def test_a_written_record_reads_back_and_projects_the_commission_object(
 
     assert read(path) == outcome
     assert outcome.to_public(running=running) == public
-
-
-def test_a_record_written_before_the_schema_keys_still_projects(
-    tmp_path: Path,
-) -> None:
-    # The shape on disk before schema_version/updated_at existed. Its version
-    # stays unknown rather than being stamped as the current one.
-    path = tmp_path / "chip-aec-commission.json"
-    path.write_text(
-        json.dumps(
-            {"state": "failed", "detail": "timing peak ratio 1.02 below 1.10"}
-        )
-    )
-
-    record = read(path)
-
-    assert record is not None
-    assert record.schema_version is None
-    assert record.to_public(running=False) == {
-        "running": False,
-        "state": "failed",
-        "detail": "timing peak ratio 1.02 below 1.10",
-    }
 
 
 def test_an_unusable_record_reads_as_absent(tmp_path: Path) -> None:

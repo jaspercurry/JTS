@@ -162,8 +162,7 @@ def _daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda status: object())
     for name, file in (("JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH", "baseline.yml"),
-                       ("JASPER_DSP_APPLY_STATE_PATH", "dsp_apply_state.json"),
-                       ("JASPER_ACTIVE_SPEAKER_MEASUREMENTS_STATE", "measurements.json")):
+                       ("JASPER_DSP_APPLY_STATE_PATH", "dsp_apply_state.json")):
         monkeypatch.setenv(name, str(tmp_path / file))
     opener, cam = _opener(), _FakeApplyCam()
     served = opener.open

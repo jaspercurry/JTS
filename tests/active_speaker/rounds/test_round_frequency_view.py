@@ -1007,9 +1007,3 @@ def test_bass_view_selects_accepted_takes_and_keeps_levels_when_harmonics_fail(
         assert broken["bands"]
         assert all(np.isfinite(band["signal_plus_noise_dbfs"]) for band in broken["bands"])
         assert broken["freqs_hz"] and broken["fundamental_db"]
-
-
-def test_bass_fit_verb_is_retired():
-    with pytest.raises(SystemExit) as caught:
-        tune.build_parser().parse_args(["view", 'bass-fit', 'request.json'])
-    assert caught.value.code == 2

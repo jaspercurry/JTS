@@ -88,7 +88,7 @@ class Heartbeat:
                     suppressed_ticks = 0
                 try:
                     notify_watchdog()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     # A transient socket error must not end the thread.
                     logger.exception("systemd WATCHDOG=1 notify failed")
             else:

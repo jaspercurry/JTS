@@ -247,7 +247,7 @@ def _run_post_route(handler: Any, route: RouteFn, path: str) -> JsonAnswer:
 def _write_profile(path: str, write: Coroutine[Any, Any, dict[str, Any]]) -> JsonAnswer:
     try:
         return asyncio.run(write)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         refusal = _carrier_refusal(e)
         if refusal is None:
             logger.exception("sound profile apply failed")

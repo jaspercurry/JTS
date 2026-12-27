@@ -178,7 +178,7 @@ class PeeringDaemon:
         if self._transport is not None:
             try:
                 await self._transport.stop()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("peering: transport stop failed")
             self._transport = None
 

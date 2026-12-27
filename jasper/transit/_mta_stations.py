@@ -65,7 +65,7 @@ def load_stations() -> tuple[Station, ...]:
                     south_label=(row.get("south_label") or "").strip(),
                 ))
             return tuple(stations)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception(
             "mta_stations.csv unreadable; subway data disabled. "
             "Re-run scripts/refresh-mta-stations.sh and redeploy."

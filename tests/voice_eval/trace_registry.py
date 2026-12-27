@@ -44,7 +44,7 @@ class _TracingExecutor:
         emit("tool_call", {"name": self.name, "args": dict(args)})
         try:
             result = await self.executor.execute(args)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             record.error = repr(e)
             record.elapsed_ms = int((time.monotonic() - started) * 1000)
             emit("tool_return", {

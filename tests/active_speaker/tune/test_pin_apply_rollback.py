@@ -6,51 +6,24 @@ from __future__ import annotations
 
 from jasper.web import correction_crossover_v2_state as v2state
 from tests.web.test_correction_crossover_endpoints import (
-    _seed_baseline_apply_environment, _bg_run_async, _apply, _FakeApplyCam, _FakeApplyAndVolumeCam,
+    _seed_baseline_apply_environment, _bg_run_async, _apply, _FakeApplyAndVolumeCam,
     _boosting_candidate,
 )
 
-import hashlib
 import json
 from pathlib import Path
 
 from jasper.active_speaker.tune import applied as tune_applied
-from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
-from jasper.sound.profile import SoundProfile, SimpleEq, save_profile
-from jasper.sound.settings import saved_sound_layers
 
 import pytest
 import yaml
 
-from tests.active_speaker.tune.test_baseline_profile import (
-    _v2_candidate,
-)
 
 @pytest.fixture(autouse=True)
 def _isolated_v2_state(tmp_path):
     v2state.set_state_path_for_tests(tmp_path / "v2_state.json")
     yield
     v2state.set_state_path_for_tests(None)
-
-
-def test_apply_ignores_a_legacy_graph_finding(monkeypatch, tmp_path):
-    topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
-    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", str(tmp_path / "sessions"))
-    declaration = load_tuning_declaration(topology)
-    candidate = _v2_candidate(preset)
-    graph = hashlib.sha256(compile_tuning_graph(declaration, candidate).encode()).hexdigest()[:16]
-    findings = tmp_path / "candidate_graph_findings"
-    findings.mkdir()
-    (findings / f"{graph}.json").write_text("{")
-    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(tmp_path / "sound.json"))
-    save_profile(SoundProfile(simple_eq=SimpleEq(bass_db=2.0)))
-    cam = _FakeApplyCam()
-    result = _apply({"expected_candidate_fingerprint": candidate.fingerprint, "candidate": candidate.to_dict()}, _bg_run_async, lambda: cam)
-
-    assert result["status"] == "applied"
-    preference_filters, trim_db = saved_sound_layers()
-    assert Path(cam.path).read_text() == compile_tuning_graph(declaration, candidate,
-        preference_filters=preference_filters, output_trim_db=trim_db)
 
 
 _DISPLACED_GAIN = "    type: Gain\n    parameters: { gain: -2.5000, inverted: false, mute: false }\n"

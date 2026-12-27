@@ -134,7 +134,7 @@ def validate_mic_device(config: BridgeConfig | None = None) -> None:
     config = config or BridgeConfig.from_env()
     try:
         sd.query_devices(config.mic_device, "input")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         raise MicDeviceUnavailable(
             f"mic device {config.mic_device!r} unavailable: {e}"
         ) from e
