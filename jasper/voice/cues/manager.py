@@ -13,6 +13,7 @@ silence the very failure the cue reports.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import time
@@ -426,8 +427,11 @@ class AudioCueManager:
 
         try:
             pcm, audio_duration_sec = self._read_wav_pcm(path)
-        except (OSError, wave.Error) as e:
+        except (OSError, EOFError, wave.Error) as e:
             logger.warning("cue speak_text: could not read %s: %s", path, e)
+            # Else the damaged file is found again at each later try.
+            with contextlib.suppress(OSError):
+                os.unlink(path)
             return OUTCOME_FAILED, REASON_READ_ERROR, _DYNAMIC_TEXT_SLUG, False
         if should_play is not None and not should_play():
             logger.info("cue speak_text: skipped stale dynamic text")

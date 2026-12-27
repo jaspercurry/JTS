@@ -327,7 +327,7 @@ def _speak_text_synthesis_error(tmp_path):
     return mgr, lambda: mgr.speak_text("hello")
 
 
-def _speak_text_read_error(tmp_path):
+def _speak_text_read_error(tmp_path, damaged=b"not a wav file"):
     mgr = AudioCueManager(
         sounds_dir=str(tmp_path), hostname="jts.local", voice="Aoede",
         backend=_FakeBackend(), tts_playout=FakeTts(),
@@ -335,7 +335,7 @@ def _speak_text_read_error(tmp_path):
     path = dynamic_text_path(str(tmp_path), "hello", "Aoede", GEMINI_TTS_MODEL)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
-        f.write(b"not a wav file")
+        f.write(damaged)
     return mgr, lambda: mgr.speak_text("hello")
 
 
@@ -387,6 +387,13 @@ def test_speak_text_records_outcome(tmp_path, build, expected_ok, outcome, reaso
     assert ok is expected_ok
     # Dynamic speech is never keyed by its own text.
     _assert_outcome(mgr, outcome, reason, slug="text")
+
+
+@pytest.mark.parametrize("damaged", [b"not a wav file", b""])
+def test_damaged_words_are_made_again_at_the_next_try(tmp_path, damaged):
+    _, speak = _speak_text_read_error(tmp_path, damaged)
+
+    assert [asyncio.run(speak()) for _ in range(2)] == [False, True]
 
 
 def test_snapshot_starts_empty(tmp_path):
