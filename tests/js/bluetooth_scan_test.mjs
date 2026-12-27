@@ -306,16 +306,23 @@ for (const lost of [new TypeError("lost"), Object.assign(new Error("HTTP 502"), 
 }
 
 {
-  // The change can be done although its answer got lost, so only a new read moves the switch.
+  // The change can be done although its answer got lost, so only a read that begins after it
+  // moves the switch.
   const page = await openPage();
   await page.fetchState();
   const power = page.elements.get("sw-power");
+  let answerOldRead;
+  page.state = new Promise((resolve) => { answerOldRead = resolve; });
+  page.fetchState();
   power.checked = false;
   page.refusal = Object.assign(new Error("lost"), { status: 504, body: null });
   page.state = new Promise(() => {});
   page.togglePower();
   await settle();
   assert(page.alerts.length === 1 && !power.checked, "a lost answer put the switch back");
+  answerOldRead({powered: true, desired: true});
+  await settle();
+  assert(!power.checked, "a read from before the change put the switch back");
 }
 
 console.log(JSON.stringify({ ok: true }));

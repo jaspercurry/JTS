@@ -43,20 +43,18 @@ async function fetchState(force = false) {
   if ((mutationInFlight || deviceMutations.size > 0) && !force) return;
   if (stateFetchPromise !== null) return stateFetchPromise;
   stateFetchPromise = (async () => {
-    try {
-      state = await getJSON('state');
-      powerIntentUnknown = false;
-    } catch (e) {
-      state = {
-        ...state,
-        available: false,
-        effective: 'unavailable',
-        powered: null,
-        discoverable: false,
-        discovering: false,
-        unavailableReason: null,
-      };
-    }
+    const answer = await getJSON('state').catch(() => null);
+    if (mutationInFlight && !force) return; // It began before the action.
+    if (answer) powerIntentUnknown = false;
+    state = answer || {
+      ...state,
+      available: false,
+      effective: 'unavailable',
+      powered: null,
+      discoverable: false,
+      discovering: false,
+      unavailableReason: null,
+    };
     renderToggles();
   })();
   try {
