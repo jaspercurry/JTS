@@ -43,7 +43,9 @@ from jasper.active_speaker.tune.applied import (
 )
 from jasper.active_speaker.tune.applied_identity import applied_identity
 from jasper.active_speaker.tune.bank import BankedCandidate, banked_candidates
-from jasper.active_speaker.tune.base import declared_layer_fingerprints, declared_tune_is_ready, tuning_base
+from jasper.active_speaker.tune.base import (
+    declared_layer_fingerprints, declared_tune_is_ready, is_for_this_speaker, tuning_base,
+)
 from jasper.active_speaker.tune.notes import read_notes
 from jasper.active_speaker.tune.rear_recipe import DECLARED_INPUTS, REAR_BASIS_STALE, rear_basis_changes
 from jasper.active_speaker.tuning_calls import FIT_REAR, program_call, tune_call
@@ -349,8 +351,8 @@ class _Speaker:
         tune = next((one for one in self.tunes if "prescriptions" in (one.candidate.analysis.get("evidence") or {})), None)
         saved_at = tune.path.stat().st_mtime if tune and tune.fingerprint != applied.get("candidate") else 0.0
         newest, packet, banked_at = max(banked_rounds(limit=32), key=lambda row: row[2], default=(Path(), {}, 0.0))
-        if tune and saved_at > max(since, banked_at) and "reason" not in self.base:
-            return [apply_call(tune.fingerprint, why="the last saved tune does not play now: applies it")], []
+        if tune and saved_at > max(since, banked_at) and is_for_this_speaker(tune.candidate):
+            return [apply_call(tune.fingerprint, why="plays the last saved tune")], []
         return [], _comparison(packet, newest.name) if banked_at > max(since, saved_at) else []
 
     def next(self, mic: list[dict[str, str]], geometry: list[dict[str, str]]) -> list[dict[str, str]]:

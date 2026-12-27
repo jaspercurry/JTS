@@ -506,8 +506,10 @@ def test_an_applied_tune_that_no_longer_loads_is_left_by_the_first_next_call(fir
 ], ids=["other_tweeter", "rear_woofer_added", "normal_speaker"])
 def test_a_tune_made_for_another_speaker_is_no_base_and_its_reset_leads_on(topology, tweeter, tmp_path, monkeypatch, capsys):
     """Its drivers or its layout changed after the apply. The first call plays the declared tune, and each call that
-    answer names is one that this speaker offers."""
+    answer names is one that this speaker offers. The old tune is not offered, also not after a setup reset, which
+    deletes the record and keeps the saved tunes."""
     walk, _ = _applied(tmp_path, monkeypatch, capsys)
+    tune_id = walk.answers[-1]["applied"]["tune"]
     save_output_topology(topology(), tmp_path / "output_topology.json")
     if tweeter:
         (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(topology())).replace("F110M-8", tweeter))
@@ -525,6 +527,9 @@ def test_a_tune_made_for_another_speaker_is_no_base_and_its_reset_leads_on(topol
     healthy = walk.call(["status"])
     assert set(plans) <= set(healthy["speaker"]["programs"])
     assert healthy["base"]["source"] == "applied" and "reason" not in healthy["base"]
+    (tmp_path / "applied.json").unlink()
+    for answer in (status, walk.call(["status"])):
+        assert ["apply", tune_id] not in [shlex.split(one["call"])[2:] for one in answer["next"]]
 
 
 @pytest.mark.parametrize(("plays", "applied"), [
@@ -555,13 +560,19 @@ def test_a_mono_speaker_with_the_tune_of_a_stereo_pair_is_told_that_its_tuning_i
     assert _refused(RESET_ALL, capsys)["code"] == REASON_SPEAKER_SHAPE_UNSUPPORTED
 
 
-def test_a_damaged_applied_record_is_no_base_and_the_reset_replaces_it(tmp_path, monkeypatch, capsys):
-    """The tune that plays is unknown, so no run or document builds on the declared tune in its place."""
-    walk, _ = _stranded(tmp_path, monkeypatch, capsys)
+@pytest.mark.parametrize("stage", ["speaker", "room"])
+def test_a_damaged_applied_record_is_no_base_and_the_reset_replaces_it(stage, tmp_path, monkeypatch, capsys):
+    """The tune that plays is unknown, so no run or document builds on the declared tune in its place, and the last
+    saved tune is offered. A normal speaker needs no readable draft for that."""
+    walk, _ = _applied(tmp_path, monkeypatch, capsys, stage)
+    tune_id = walk.answers[-1]["applied"]["tune"]
     (tmp_path / "applied.json").write_bytes(b"\xff\xfe\x80")
+    if stage == "room":
+        (tmp_path / "draft.json").write_text("{")
 
     status = walk.call(["status"])
     assert (status["base"]["source"], status["base"]["reason"]) == ("applied", REASON_SAVED_TUNE_UNAVAILABLE)
+    assert ["apply", tune_id] in [shlex.split(one["call"])[2:] for one in status["next"]]
     assert _refused(["apply", "--reset", "room"], capsys)["code"] == REASON_SAVED_TUNE_UNAVAILABLE
 
     reset = walk.next("apply")

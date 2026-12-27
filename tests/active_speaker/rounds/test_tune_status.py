@@ -390,9 +390,9 @@ def test_status_names_the_last_saved_tune_or_the_trial_banked_after_it(tmp_path,
     hides it."""
     topology = _rear_topology()
     monkeypatch.setattr(rounds_status, "load_output_topology", lambda: topology)
-    _save_starting_tune(monkeypatch, topology)
+    draft = _save_starting_tune(monkeypatch, topology)
     identity = {"layer_fingerprints": tune_base.declared_layer_fingerprints()}
-    tune_ = replace(_candidate(), analysis={"evidence": {"prescriptions": {}}})
+    tune_ = replace(tune_base.candidate_from_design_draft(topology, draft), analysis={"evidence": {"prescriptions": {}}})
     _bank_packet(tmp_path / "campaigns" / "pair", identity, "rear/pair",
                  sets=[{"takes": [{"selected": True, "cleared_layers": ["rear_calibration"]}]}])
     if trial:

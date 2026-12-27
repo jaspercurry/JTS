@@ -102,6 +102,20 @@ def _declared(topology: OutputTopology) -> tuple[MeasuredCrossoverCandidate, dic
     return candidate_from_design_draft(topology, draft), draft
 
 
+def _require_this_speaker(candidate: MeasuredCrossoverCandidate, topology: OutputTopology) -> None:
+    require_candidate_speaker_identity(candidate, resolve_commission_preset(
+        topology, build_crossover_preview(load_design_draft(topology=topology))))
+
+
+def is_for_this_speaker(candidate: MeasuredCrossoverCandidate) -> bool:
+    """Whether ``candidate`` was made for today's drivers and layout: an apply refuses any other tune."""
+    try:
+        _require_this_speaker(candidate, load_output_topology_strict())
+    except (CandidateBankRefusal, OSError, ValueError):
+        return False
+    return True
+
+
 def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any], BaseSource]:
     """The base of a tuning call that names none: the applied tune, else the declared tune, which ``bank`` banks
     as a run does; with the applied state it was read from, empty for the declared tune. See ADR-0465.
@@ -117,8 +131,7 @@ def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any
         if state is not None:
             code = REASON_SAVED_TUNE_UNAVAILABLE
             applied = candidate_from_applied_profile(topology, state)
-            require_candidate_speaker_identity(applied, resolve_commission_preset(
-                topology, build_crossover_preview(load_design_draft(topology=topology))))
+            _require_this_speaker(applied, topology)
             return BankedCandidate(applied, "", "", baseline_profile_state_path()), state, "applied"
         return declared_tune(topology, bank=bank), {}, "declared"
     except (CandidateBankRefusal, OSError, ValueError) as exc:
@@ -156,9 +169,11 @@ def baseline_candidate_id() -> str:
 def declared_tune_is_ready() -> bool:
     """Whether the declared tune can be made and each driver of an active speaker is declared. If not, the person
     finishes the speaker's page first."""
-    return bool(declared_layer_fingerprints()) and all(
-        target["role"] == "full_range" or target["target_values_binding"] != "missing"
-        for target in load_design_draft(topology=load_output_topology_strict())["driver_safety_profile"]["targets"])
+    if not declared_layer_fingerprints():
+        return False
+    profile = load_design_draft(topology=load_output_topology_strict()).get("driver_safety_profile") or {}
+    return all(target["role"] == "full_range" or target["target_values_binding"] != "missing"
+               for target in profile.get("targets") or [])
 
 
 def declared_layer_fingerprints() -> dict[str, str]:
