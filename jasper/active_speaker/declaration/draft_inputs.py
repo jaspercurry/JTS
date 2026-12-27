@@ -34,6 +34,20 @@ def drivers_by_target(source: Mapping[str, Any] | None) -> dict[str, Mapping[str
     return out
 
 
+def declared_crossovers(manual: Mapping[str, Any], research: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The one row in effect for each pair of roles: the typed one, else the most confident researched one."""
+    candidates: dict[tuple[str, ...], dict[str, Any]] = {}
+    ranks: dict[tuple[str, ...], tuple[bool, int]] = {}
+    for source, priority in ((research, 0), (manual, 10)):
+        for candidate in source.get("crossover_candidates") or []:
+            pair = tuple(sorted(candidate["between_roles"]))
+            rank = (bool(candidate.get("frequency_hz")), priority +
+                    {"high": 3, "medium": 2, "low": 1}.get(candidate.get("confidence"), 0))
+            if pair not in ranks or rank > ranks[pair]:
+                candidates[pair], ranks[pair] = dict(candidate), rank
+    return list(candidates.values())
+
+
 def resolve_design_inputs(
     topology: OutputTopology,
     manual_settings: Mapping[str, Any] | None,
@@ -57,16 +71,7 @@ def resolve_design_inputs(
             driver = _overlay(facts, edits)
             driver.update(target_id=target_id, role=channel.role)
             drivers.append(driver)
-    candidates: dict[tuple[str, ...], dict[str, Any]] = {}
-    ranks: dict[tuple[str, ...], tuple[bool, int]] = {}
-    for source, priority in ((research, 0), (manual, 10)):
-        for candidate in source.get("crossover_candidates") or []:
-            pair = tuple(sorted(candidate["between_roles"]))
-            rank = (bool(candidate.get("frequency_hz")), priority +
-                    {"high": 3, "medium": 2, "low": 1}.get(candidate.get("confidence"), 0))
-            if pair not in ranks or rank > ranks[pair]:
-                candidates[pair], ranks[pair] = dict(candidate), rank
-    return {"drivers": drivers, "crossover_candidates": list(candidates.values()),
+    return {"drivers": drivers, "crossover_candidates": declared_crossovers(manual, research),
             "driver_spacing_mm": manual.get("driver_spacing_mm")}
 
 
