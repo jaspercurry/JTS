@@ -14,6 +14,7 @@ from jasper.active_speaker.plan.stimuli import probe_fader_db, run_fader_db
 from jasper.active_speaker.refusals import TakeVerdict
 from jasper.active_speaker.run.retakes import LEVEL_RETAKES
 from jasper.active_speaker.run.schedule import run_probe_index
+from jasper.active_speaker.run.walk import Placement
 from jasper.audio_measurement.stimulus.program import KIND_SWEEP, ExcitationProgram
 
 #: dB a branch take's sum plays under the lower of its branches' levels: two
@@ -30,7 +31,7 @@ class Work:
     pose_index: int
     config: int
     size: int
-    entry: Any
+    entry: Placement
     #: The rule this take is levelled and graded by; ``None`` plays at the fader or carries its set's level.
     pose_level: PoseLevel | None
     #: The take whose landed level this take's set shares (``run.stops.level_sets``).

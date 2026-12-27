@@ -56,7 +56,6 @@ def _make_round_dir(tmp_path: Path, name: str, *, take: bool = False) -> Path:
             "topology_id": "default", "topology_fingerprint": "abc123",
             "output_assignments": [],
             "graph_fingerprint": None,
-            "mic": {"calibration_id": "", "calibration_sha256": None},
             "build_sha": "deadbeef",
         },
     }))

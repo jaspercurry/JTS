@@ -93,7 +93,7 @@ async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
     from jasper.active_speaker.takes.bundle import open_bundle
     from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStore
 
-    info = open_bundle(_topology(), calibration_id="", sessions_dir=tmp_path / "sessions")
+    info = open_bundle(_topology(), sessions_dir=tmp_path / "sessions")
     bundle = Path(info["bundle_dir"])
     store = CommissioningEvidenceStore.open(bundle, expected_session_id=info["session_id"])
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda topology: (store, store.session_id))

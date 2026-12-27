@@ -365,7 +365,7 @@ def test_a_round_banked_before_pointer_rows_refuses_by_that_field(tmp_path, caps
     else:
         with pytest.raises(RoundSetRefused) as refused:
             if reader == "bank":
-                mark_state(session, "applied")
+                mark_state(session, "closed")
                 bank_round(session, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping)
             else:
                 list(kept_measurements(session, phases=("lateral",), purposes=("room",)))

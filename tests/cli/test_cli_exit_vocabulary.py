@@ -683,7 +683,7 @@ def _presets_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
 def _banked_measure_round(root: Path) -> Path:
     source = bank_measure_round(root / "live")
     session_dir = round_inputs(source).session_dir
-    mark_state(session_dir, "applied")
+    mark_state(session_dir, "closed")
     return rounds_bank.bank_round(session_dir, campaign_root=root / "campaigns").path
 
 

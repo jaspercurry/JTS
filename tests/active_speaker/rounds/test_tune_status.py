@@ -785,7 +785,7 @@ def test_status_quotes_the_last_three_notes_and_detail_the_last_twenty(tmp_path,
 def test_an_open_bundle_is_a_run_only_while_its_start_reads_as_recent(age_s, open_run, tmp_path, monkeypatch):
     """A start stamp that cannot be read is no open run, as a missing one is: status answers, it never raises."""
     monkeypatch.setenv(SESSIONS_DIR_ENV, str(tmp_path / "sessions"))
-    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions")
+    info = open_bundle(mono_output_topology(), sessions_dir=tmp_path / "sessions")
     assert info is not None
     path = Path(info["bundle_dir"]) / "info.json"
     stored = {key: value for key, value in json.loads(path.read_text()).items() if key != "started_at"}

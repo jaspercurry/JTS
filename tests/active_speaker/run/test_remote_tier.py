@@ -13,23 +13,15 @@ import threading
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.plan.programs import Pose
-from jasper.active_speaker.run import walk as run_walk
 from jasper.active_speaker.refusals import CrossoverV2Refused, REASON_REGISTRY, TEMPLATE_SESSION_RESTART
-from jasper.active_speaker.run.walk import (
-    AUTO_ADVANCE_COUNTDOWN,
-    AUTO_ADVANCE_TAP,
-    POSITION_DEG_KEY,
-    POSITION_ROLE_KEY,
-    position_angle_deg,
-)
-from jasper.active_speaker.plan.spec import POSITION_ROLE_OFFAX, POSITION_ROLE_ONAX
-from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
+from jasper.active_speaker.run.walk import placement
 from jasper.active_speaker.run.capture_source import CaptureBeginDeferred, CaptureBeginRefused
 from jasper.web._common import CSRF_COOKIE_NAME
 from jasper.active_speaker.run.position_gate import (
@@ -38,7 +30,6 @@ from jasper.active_speaker.run.position_gate import (
     POSITION_READY_ENDPOINT,
     RETAKE_ENDPOINT,
     COMPLETE_ENDPOINT,
-    POSITION_TARGET_MISSING_CODE,
     REMOTE_POSITION_HOLD_BUDGET_S,
     SESSION_CEILING_EXPIRED_CODE,
     PositionGate,
@@ -56,29 +47,13 @@ from jasper.web import correction_capture, correction_handlers
 
 pytestmark = pytest.mark.usefixtures("a_process_with_a_volume_owner")
 
-def _entry(degrees, role=POSITION_ROLE_ONAX):
-    return SimpleNamespace(
-        screen={POSITION_DEG_KEY: str(degrees), POSITION_ROLE_KEY: role}
-    )
-
-
-def test_an_unsigned_lateral_pose_is_refused():
-    unsigned = run_walk.CloudPositionPrompt(
-        headline="Same measurement, wider spot.",
-        offset_cm=75.0,
-        role=POSITION_ROLE_OFFAX,
-        pose=Pose(0, 0),
-    )
-    assert unsigned.lateral_sign == 0
-    with pytest.raises(CrossoverV2FlowError, match="declares no side"):
-        position_angle_deg(unsigned)
-    # An at-mark pose has no sign either: it is truly 0 degrees.
-    assert position_angle_deg(run_walk.CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0))) == 0
+def _entry(degrees):
+    return placement(Pose(degrees, 0))
 
 
 def test_the_gate_defers_until_the_driver_releases_and_then_admits():
     gate = PositionGate()
-    entry = _entry(-7, POSITION_ROLE_ONAX)
+    entry = _entry(-7)
     with pytest.raises(CaptureBeginDeferred) as held:
         gate.gate(3, 3, entry)
     assert held.value.code == POSITION_HOLD_CODE
@@ -86,7 +61,7 @@ def test_the_gate_defers_until_the_driver_releases_and_then_admits():
     assert pending["index"] == 3
     assert pending["attempt"] == 3
     assert pending["degrees"] == -7
-    assert pending["role"] == POSITION_ROLE_ONAX
+    assert pending["role"] == "onax"
     assert pending["actions"][0]["endpoint"] == POSITION_READY_ENDPOINT
     assert pending["actions"][0]["body"] == {
         "index": 3, "attempt": 3, "degrees": -7, "vertical_deg": 0,
@@ -103,7 +78,7 @@ def test_the_gate_defers_until_the_driver_releases_and_then_admits():
 def test_the_gate_holds_each_attempt_separately():
     """The arm must be confirmed for the capture that is about to run."""
     gate = PositionGate()
-    entry = _entry(22, POSITION_ROLE_OFFAX)
+    entry = _entry(22)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(5, 5, entry)
     gate.release(5, 5)
@@ -134,7 +109,7 @@ def test_a_hold_whose_driver_never_answers_expires_loudly():
     """The run loop asks again forever, so a dead driver would hold the volume and the paused voice."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
-    entry = _entry(-22, POSITION_ROLE_OFFAX)
+    entry = _entry(-22)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(2, 2, entry)
     now["t"] = REMOTE_POSITION_HOLD_BUDGET_S  # at the budget: still held
@@ -151,7 +126,7 @@ def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
     """The cumulative bound (#2506)."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
-    entry = _entry(-7, POSITION_ROLE_ONAX)
+    entry = _entry(-7)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(9, 9, entry)
     # A slow driver, far below its own hold budget.
@@ -192,7 +167,7 @@ def test_the_modal_ceiling_death_announces_no_hold_it_is_about_to_refuse(caplog)
 def test_a_stalled_driver_keeps_its_own_name_when_both_bounds_are_past():
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
-    entry = _entry(22, POSITION_ROLE_OFFAX)
+    entry = _entry(22)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(6, 6, entry)
     gate.note_session_ceiling_expired()
@@ -227,10 +202,9 @@ def test_the_release_label_signs_a_bearing_but_never_signs_zero():
 
 
 @pytest.mark.parametrize("mover", ac.MOVERS)
-@pytest.mark.parametrize("policy", [AUTO_ADVANCE_TAP, AUTO_ADVANCE_COUNTDOWN, ""])
-def test_pending_and_join_actions_belong_to_the_mover(mover, policy):
+def test_pending_and_join_actions_belong_to_the_mover(mover):
     gate = PositionGate(mover=mover)
-    entry = SimpleNamespace(screen={POSITION_DEG_KEY: "0", "auto_advance": policy})
+    entry = _entry(0)
     invitation = gate.invitation(entry)
     assert gate.published()["pending"] is None
     with pytest.raises(CaptureBeginDeferred):
@@ -258,22 +232,13 @@ def test_the_ceiling_refusal_is_a_registry_code_with_its_own_sentence():
 _MOVER_WORDS = ("positioner", "positioners", "driver", "drivers", "arm", "arms")
 
 
-def test_the_gates_three_refusals_name_neither_mover():
+def test_the_gates_refusals_name_neither_mover():
     pattern = re.compile(r"\b(" + "|".join(_MOVER_WORDS) + r")\b", re.IGNORECASE)
-    for code in (POSITION_HOLD_EXPIRED_CODE, POSITION_TARGET_MISSING_CODE, SESSION_CEILING_EXPIRED_CODE):
+    for code in (POSITION_HOLD_EXPIRED_CODE, SESSION_CEILING_EXPIRED_CODE):
         spec = REASON_REGISTRY[code]
         found = pattern.findall(spec.message)
         assert not found, f"{code} names a mover: {found} in {spec.message!r}"
         assert "microphone" in spec.message
-
-
-def test_an_entry_with_no_target_is_refused_not_measured():
-    """A remote plan gives every entry a target."""
-    gate = PositionGate()
-    with pytest.raises(CaptureBeginRefused) as refused:
-        gate.gate(1, 1, SimpleNamespace(screen={}))
-    assert refused.value.code == POSITION_TARGET_MISSING_CODE
-    assert gate.published()["pending"] is None
 
 
 def _json_handler(payload: str):
@@ -299,9 +264,10 @@ def _live_remote_slot(gate):
 
 def test_a_live_hold_reaches_the_envelope_on_the_capture_block():
     gate = PositionGate()
+    entry = replace(_entry(-22), batch_start=2)
     with _live_remote_slot(gate):
         with pytest.raises(CaptureBeginDeferred):
-            gate.gate(2, 2, _entry(-22, POSITION_ROLE_OFFAX))
+            gate.gate(2, 2, entry)
         capture = correction_capture._get_capture_slot_for("crossover_v2:")
         pending = capture["position_pending"]
         assert pending["degrees"] == -22
@@ -314,7 +280,7 @@ def test_a_live_hold_reaches_the_envelope_on_the_capture_block():
         capture = correction_capture._get_capture_slot_for("crossover_v2:")
         assert "position_pending" not in capture
         assert "position_current" not in capture
-        gate.gate(2, 2, _entry(-22, POSITION_ROLE_OFFAX))
+        gate.gate(2, 2, entry)
         current = correction_capture._get_capture_slot_for("crossover_v2:")["position_current"]
         assert (current["index"], current["attempt"]) == (2, 2)
         assert current["batch"] == {"start": 2, "size": 1, "ordinal": 1}
@@ -350,13 +316,13 @@ def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires():
     stale = SimpleNamespace(enforce_session_volume_ceiling_if_stale=lambda *_: True)
     with _live_remote_slot(gate):
         with pytest.raises(CaptureBeginDeferred):
-            gate.gate(7, 7, _entry(-22, POSITION_ROLE_OFFAX))
+            gate.gate(7, 7, _entry(-22))
         correction_capture._enforce_session_volume_ceiling(quiet)
         with pytest.raises(CaptureBeginDeferred):
-            gate.gate(7, 7, _entry(-22, POSITION_ROLE_OFFAX))
+            gate.gate(7, 7, _entry(-22))
         correction_capture._enforce_session_volume_ceiling(stale)
         with pytest.raises(CaptureBeginRefused) as refused:
-            gate.gate(7, 7, _entry(-22, POSITION_ROLE_OFFAX))
+            gate.gate(7, 7, _entry(-22))
         assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
     # A tap-paced session has no gate; the poll must not raise on that.
     correction_capture._enforce_session_volume_ceiling(stale)
@@ -365,7 +331,7 @@ def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires():
 def test_an_abandoned_hold_stops_being_the_advertised_position():
     gate = PositionGate()
     with pytest.raises(CaptureBeginDeferred):
-        gate.gate(2, 2, _entry(22, POSITION_ROLE_OFFAX))
+        gate.gate(2, 2, _entry(22))
     assert gate.published()["pending"]["index"] == 2
 
     gate.abandon_hold()

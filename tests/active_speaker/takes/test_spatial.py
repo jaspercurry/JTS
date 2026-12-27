@@ -13,13 +13,11 @@ import pytest
 from jasper.audio_measurement.response.gating import FLOOR_SEARCH_BOUND
 from jasper.active_speaker.takes import pose_curve
 from jasper.active_speaker.plan import vocabulary
-from jasper.active_speaker.plan import spec as plan_spec
-from jasper.active_speaker.plan import programs
 from jasper.active_speaker.takes import curve_records
 from jasper.active_speaker.plan.phases import PHASE_VERIFY
 from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.takes.curves import parse_curve_complex, parse_curve_magnitude
-from jasper.active_speaker.plan.programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
+from jasper.active_speaker.plan.programs import POSE_KIND_BEARING, POSE_KIND_SEAT, Pose, gate_exemption
 from jasper.audio_measurement.stimulus import program
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
@@ -29,57 +27,29 @@ from tests.measurement_session_fixtures import smooth_pose_curve
 from tests.banked_round import (
     LateralPose,
     TakeClaim,
-    cloud_position_record,
     timing_take_record,
     lateral_pose_record,
     phase_capture_record,
-    pose_kind_fields,
     take_id_for,
 )
 
 
-def _cloud_record(**overrides):
-    fields = {
-        "position_id": "cloud_measure_03", "phase": PHASE_VERIFY,
-        "index": 3, "attempt": 7, "prompt": "stand here", "wide": False,
-        "role": "onax",
-        "geometry": plan_spec.PositionGeometry(
-            axis=vocabulary.POSITION_AXIS_HORIZONTAL, degrees=-7,
-            mark_distance_m=1.0,
-        ),
-        "captured_at": 1.0, "session_id": "sess", "gate_window_ms": 12.0,
-        "gate_floor_source": "reflection",
-        "validity_floor_hz": 100.0, "gating_applied": True,
-        "summed_ripple_db": 1.0, "glitch_detected": False, "wav_sha256": "abc",
-    }
-    return cloud_position_record(**{**fields, **overrides})
-
-
-def test_a_position_take_id_is_qualified_by_the_attempt():
-    record = _cloud_record()
-
-    assert record["take_id"] == "cloud_measure_03_a07"
-    assert record["position_id"] == "cloud_measure_03"
-
-
 def test_every_take_builder_states_one_identity_under_one_vocabulary():
     core = {"phase", "index", "attempt", "take_id", "run_id", "wav_sha256"}
-    cloud = _cloud_record()
     pose = _pose_record()
     entry = _entry_record(index=3, attempt=7, run_id="sess", wav_sha256="abc")
     unprompted = _phase_record(
         index=3, attempt=7, run_id="sess", wav_sha256="abc",
     )
 
-    for record in (cloud, pose, entry, unprompted):
+    for record in (pose, entry, unprompted):
         assert core <= set(record)
         assert record["attempt"] == 7
         assert record["run_id"] == "sess"
         assert record["wav_sha256"] == "abc"
         assert record["wav_sha256"] not in record["take_id"]
-    assert cloud["position_id"] == "cloud_measure_03"
     assert pose["pose_id"] == "lateral_03"
-    assert "pose_id" not in cloud and "position_id" not in pose
+    assert "position_id" not in pose
 
 
 def _pose_record(**overrides):
@@ -88,16 +58,13 @@ def _pose_record(**overrides):
         "run_id": "sess", "graph_fingerprint": "fp-applied",
         "captured_at": "2026-08-26T00:00:00Z", "wav_sha256": "abc",
     }
-    geometry = plan_spec.PositionGeometry(
-        vocabulary.POSITION_AXIS_HORIZONTAL, -22, programs.MARK_DISTANCE_M,
-        overrides.pop("vertical_deg", 0),
-    )
+    at = Pose(-22, overrides.pop("vertical_deg", 0))
     return lateral_pose_record(
         LateralPose(
             pose_id="lateral_03", index=3, attempt=7, prompt="step left",
             role="offax", offset_cm=25.0, at_mark=False, curves=(),
         ),
-        geometry=geometry,
+        at=at,
         **{**fields, **overrides},
     )
 
@@ -123,7 +90,7 @@ def _phase_record(**overrides):
 
 def test_every_retained_take_kind_states_when_it_was_captured():
     for record in (
-        _cloud_record(), _pose_record(), _entry_record(), _phase_record(),
+        _pose_record(), _entry_record(), _phase_record(),
     ):
         assert record["captured_at"]
 
@@ -147,7 +114,7 @@ _ENGINE_RECORD_FIELDS = (
 
 
 @pytest.mark.parametrize(
-    "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
+    "builder", [_pose_record, _entry_record, _phase_record],
 )
 def test_every_take_builder_carries_the_whole_engine_record(builder):
     record = builder()
@@ -166,7 +133,7 @@ _STATED_CLAIM = TakeClaim(
 
 
 @pytest.mark.parametrize(
-    "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
+    "builder", [_pose_record, _entry_record, _phase_record],
 )
 @pytest.mark.parametrize(
     "engine_field, stated",
@@ -187,7 +154,7 @@ def test_a_stated_claim_reaches_the_record_it_was_stated_for(
 
 
 @pytest.mark.parametrize(
-    "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
+    "builder", [_pose_record, _entry_record, _phase_record],
 )
 def test_a_take_record_does_not_overwrite_the_envelopes_document_type(builder):
     """The record goes into its envelope last, so a key of the same name would win."""
@@ -201,7 +168,7 @@ def test_a_take_record_does_not_overwrite_the_envelopes_document_type(builder):
 
 
 @pytest.mark.parametrize(
-    "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
+    "builder", [_pose_record, _entry_record, _phase_record],
 )
 def test_a_take_carries_the_path_of_the_capture_it_was_reduced_from(builder):
     minted = "captures/summed/cloud_measure_03_a07-9f2c.wav"
@@ -282,9 +249,7 @@ def test_the_pose_record_banks_one_curve_per_driver_it_measured():
             role="offax", offset_cm=25.0, at_mark=False,
             curves=(_curve("woofer"), _curve("tweeter")),
         ),
-        geometry=plan_spec.PositionGeometry(
-            vocabulary.POSITION_AXIS_HORIZONTAL, -22, programs.MARK_DISTANCE_M,
-        ),
+        at=Pose(-22, 0),
         lateral_consumer="fc_selector", run_id="sess",
         graph_fingerprint="fp-applied", captured_at="2026-08-26T00:00:00Z",
         wav_sha256="abc",
@@ -304,37 +269,6 @@ def test_a_pose_records_the_elevation_it_was_GIVEN_on_the_horizontal_axis(
     assert record["position_deg"] == -22
     assert record["position_axis"] == vocabulary.POSITION_AXIS_HORIZONTAL
     assert _pose_record()["vertical_deg"] == 0
-
-
-@pytest.mark.parametrize(
-    ("geometry", "fields"),
-    [
-        (
-            plan_spec.PositionGeometry(vocabulary.POSITION_AXIS_HORIZONTAL, 7, programs.MARK_DISTANCE_M),
-            {"pose_kind": "bearing", "mark_distance_m": 1.0, "gating_applied": False},
-        ),
-        (
-            plan_spec.PositionGeometry(
-                vocabulary.POSITION_AXIS_HORIZONTAL, 0, None, kind="seat",
-                seat_offset_m=(0.3, 0.0, 0.0),
-            ),
-            {
-                "pose_kind": "seat", "seat_offset_m": [0.3, 0.0, 0.0],
-                "mark_distance_m": None, "gating_applied": False,
-            },
-        ),
-        (
-            plan_spec.PositionGeometry(vocabulary.POSITION_AXIS_HORIZONTAL, 0, 0.3, kind="close"),
-            {
-                "pose_kind": "close", "seat_offset_m": None,
-                "mark_distance_m": 0.3, "gating_applied": False,
-            },
-        ),
-    ],
-    ids=["bearing", "seat", "close"],
-)
-def test_pose_records_keep_distance_and_gating_for_each_coordinate_kind(geometry, fields):
-    assert pose_kind_fields(geometry, gating_applied=False) == fields
 
 
 def _sweep_program(*segments):
@@ -486,11 +420,8 @@ _A_BANKED_CURVE = {
 }
 
 
-@pytest.mark.parametrize("builder", ["cloud", "entry", "phase"])
-def test_the_carry_adds_curves_and_changes_nothing_else(builder):
-    build = {
-        "cloud": _cloud_record, "entry": _entry_record, "phase": _phase_record,
-    }[builder]
+@pytest.mark.parametrize("build", [_entry_record, _phase_record])
+def test_the_carry_adds_curves_and_changes_nothing_else(build):
     without, carrying = build(), build(curves=[_A_BANKED_CURVE])
 
     assert carrying["curves"] == [_A_BANKED_CURVE]

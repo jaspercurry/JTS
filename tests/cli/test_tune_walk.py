@@ -440,7 +440,7 @@ def test_a_run_a_restart_cut_leads_status_to_wait(age_s, tmp_path, monkeypatch, 
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
     before = _status(capsys)
-    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions",
+    info = open_bundle(mono_output_topology(), sessions_dir=tmp_path / "sessions",
                        now=time.time() - age_s)
     assert info is not None
 

@@ -10,7 +10,6 @@ from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
 from jasper.active_speaker.run import take_verdict
 from jasper.active_speaker import refusals
 from jasper.active_speaker.run.words import coverage_lines
-from jasper.active_speaker.run.walk import CloudPositionPrompt
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
 from jasper.active_speaker.run.analysis_record import analysis_json
@@ -1024,7 +1023,7 @@ async def test_host_retake_uses_the_run_ledger_once_and_returns_to_the_gate(monk
 async def test_executor_retains_summed_reference_before_measure(
     monkeypatch, caplog, banked, position, vertical, scope
 ):
-    conductor = _conductor(FlowSeams(), index_phase_map={1: "check", 2: "timing", 3: "measure"}, timing_prior=None)
+    conductor = _conductor(FlowSeams(), index_phase_map={1: "check", 2: "timing", 3: "measure"})
     monkeypatch.setattr(conductor, "_applied_alignment", lambda: AppliedAlignment(191.6, "normal", "authored_by_model"))
     conductor._check_ambient_report = {"bands": [{"band_id": "mid", "band_hz": [1000, 4000], "level_dbfs": -45}]}
     freqs = np.fft.rfftfreq(ANALYSIS_NFFT, 1 / RATE)
@@ -1077,7 +1076,7 @@ async def test_executor_retains_summed_reference_before_measure(
 
 @pytest.mark.parametrize("responses", [(False, True, False), (True, True, False), (False, False, False)])
 def test_executor_anchors_the_first_readable_summed_repeat(responses):
-    conductor = _conductor(FlowSeams(), index_phase_map={1: "timing"}, timing_prior=None)
+    conductor = _conductor(FlowSeams(), index_phase_map={1: "timing"})
     records = SimpleNamespace(enrich=None, after_bank=None)
     correction_run_host.bind_plan_analysis(conductor, records,
         manifest=SimpleNamespace(calibration={}, capture_record=dict), evidence={})
@@ -1257,8 +1256,7 @@ def test_each_take_is_read_through_the_window_its_pose_picks_in_every_phase(monk
     """ADR-0400: a seat reads the room, and a pose at one driver within 100 mm reads
     the room about 40 dB down, so neither take is gated."""
     fakes = FlowSeams()
-    conductor = _conductor(fakes, index_phase_map={1: phase}, gain_plan_db={"woofer": -20.0, "tweeter": -26.0},
-                           lateral_prompts=(CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0)),))
+    conductor = _conductor(fakes, index_phase_map={1: phase}, gain_plan_db={"woofer": -20.0, "tweeter": -26.0})
     records = SimpleNamespace(enrich=None, after_bank=None)
     monkeypatch.setattr(correction_run_host, "load_declared_geometry", lambda: None)
     correction_run_host.bind_plan_analysis(conductor, records, evidence={},

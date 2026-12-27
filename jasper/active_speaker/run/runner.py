@@ -15,7 +15,6 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import accumulate, groupby
 from threading import Event, Lock
-from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from jasper.active_speaker.capture.door import IsolationHold, MeasurementDoorRefused, OpenMeasurementDoor, level_window
@@ -24,24 +23,22 @@ from jasper.active_speaker.capture.program_transaction import StimulusCaptureSto
 from jasper.active_speaker.capture.session import TuningSession
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.plan.phases import PHASE_CHECK
-from jasper.active_speaker.plan.programs import BASE_CANDIDATE
+from jasper.active_speaker.plan.programs import BASE_CANDIDATE, POSE_KIND_SEAT
 from jasper.active_speaker.plan.spec import MeasureSpec, branch_probes, solo_target
 from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
 from jasper.active_speaker.refusals import (
-    CAPTURE_QUALITY_REFUSAL_CODES, REASON_INTERNAL_ERROR, REASON_LEVEL_UNSOLVED, REASON_REGISTRY, REASON_RETRIES_SPENT,
-    REASON_USER_STOPPED, TakeVerdict, channel_map_failed_roles, exception_detail,
+    CAPTURE_QUALITY_REFUSAL_CODES, REASON_INTERNAL_ERROR, REASON_LEVEL_UNSOLVED, REASON_MEASURE_SPL_CALIBRATION_REQUIRED,
+    REASON_REGISTRY, REASON_RETRIES_SPENT, REASON_USER_STOPPED, REASON_WALK_COMMISSIONING_STOP_UNSET, TakeVerdict,
+    channel_map_failed_roles, exception_detail,
 )
 from jasper.active_speaker.run.capture_source import CaptureBeginDeferred, CaptureBeginRefused, CaptureStopped
 from jasper.active_speaker.run.position_gate import POSITION_HOLD_POLL_S, PositionGate
 from jasper.active_speaker.run.retakes import LEVEL_RETAKES as _LEVEL_RETAKES, SlotAttempts
 from jasper.active_speaker.run.schedule import PlanCapture, run_probe_index
-from jasper.active_speaker.run.stops import (
-    WALK_COMMISSIONING_STOP_UNSET, WALK_SPL_CALIBRATION_REQUIRED, AngleCaptureRequest, LateralWalkRefused, level_sets,
-    resolve_request, take_level,
-)
+from jasper.active_speaker.run.stops import AngleCaptureRequest, LateralWalkRefused, level_sets, take_level
 from jasper.active_speaker.run.take_levels import TakeLevels, Work
 from jasper.active_speaker.run.take_verdict import assess, level_drift_verdict
-from jasper.active_speaker.run.walk import announce_run, pose_batch_screens, position_geometry, position_screen_keys
+from jasper.active_speaker.run.walk import Placement, announce_run, mark_distance_m, place_captures
 from jasper.active_speaker.run.words import PLACE_MICROPHONE, take_counts
 from jasper.active_speaker.takes.manifest import RunManifest, driver_level_mismatches
 from jasper.active_speaker.tune import base as tune_base
@@ -85,7 +82,7 @@ def spl_watch(*, ceiling_db_spl: float, sensitivity: Any | None, device: Any) ->
     """Require a calibrated watch at the commissioning stop."""
     if sensitivity is None:
         raise LateralWalkRefused(
-            WALK_SPL_CALIBRATION_REQUIRED,
+            REASON_MEASURE_SPL_CALIBRATION_REQUIRED,
             "an SPL ceiling requires a resolvable microphone sensitivity",
         )
     channel = int(SUPPORTED_MODELS[device.model_key].get("capture_channel", 0))
@@ -206,39 +203,31 @@ async def run_plan(
     manifest.preset, manifest.layout = request.program, request.layout
     manifest.planned = [_planned_row(index, stop) for index, stop in enumerate(request.stops, 1)]
     try:
-        resolve_request(request)
-        try:
-            baseline_id = (tune_base.baseline_candidate_id()
-                           if any(capture.spec.candidate_id == BASE_CANDIDATE for capture in captures) else "")
-        except MeasurementGraphRefused as exc:
-            raise LateralWalkRefused(exc.code, str(exc)) from exc
-    except LateralWalkRefused as exc:
-        manifest.reason, manifest.detail, manifest.finalized = exc.reason, exc.detail, True
+        baseline_id = (tune_base.baseline_candidate_id()
+                       if any(capture.spec.candidate_id == BASE_CANDIDATE for capture in captures) else "")
+    except MeasurementGraphRefused as exc:
+        manifest.reason, manifest.detail, manifest.finalized = exc.code, str(exc), True
         await manifest.persist()
         return manifest
 
     # Every take is a prepared capture, so each take that levels itself is marked to probe (ADR-0405).
     specs = tuple(replace(capture.spec, candidate_id=baseline_id)
                   if capture.spec.candidate_id == BASE_CANDIDATE else capture.spec for capture in captures)
-    stops = [capture.resolved(request) for capture in captures]
+    entries = place_captures([capture.stop.pose for capture in captures])
     level_starts = level_sets([capture.stop for capture in captures], [spec.graph_scope for spec in specs])
     manifest.level = {"run": {"level_db": request.level.level_db, "level_source": request.level_source}}
     manifest.planned = [{**_planned_row(index, capture.stop), "capture_index": index}
                         for index, capture in enumerate(captures, 1)]
-    for row, stop in zip(manifest.planned, stops):
-        row["pose"]["distance_m"] = position_geometry(stop.prompt).mark_distance_m
-    screens = pose_batch_screens(list(range(1, len(stops) + 1)), [stop.prompt for stop in stops],
-                                 [stop.candidate_id for stop in stops])
+    for row, entry in zip(manifest.planned, entries):
+        # A seat pose is stated from the head, so no mark distance is true of it.
+        row["pose"]["distance_m"] = None if entry.pose.kind == POSE_KIND_SEAT else mark_distance_m(entry.pose)
     work: list[Work] = []
     for pose_index, (_place, batch) in enumerate(groupby(enumerate(announce_run(specs)),
                                                          key=lambda row: captures[row[0]].stop.pose.place)):
         rows = list(batch)
         for config, (index, spec) in enumerate(rows, 1):
-            prompt = stops[index].prompt
-            entry = SimpleNamespace(screen={**stops[index].screen, "title": prompt.headline, "body": prompt.detail,
-                                            **position_screen_keys(prompt), **screens.get(index + 1, {})})
             rule = take_level(captures[index].stop, scope=spec.graph_scope) if spec.level_probe else None
-            work.append(Work(spec, manifest.planned[index], pose_index, config, len(rows), entry, rule, level_starts[index]))
+            work.append(Work(spec, manifest.planned[index], pose_index, config, len(rows), entries[index], rule, level_starts[index]))
     return await _run(work, door=door, level=request.level.level_db, manifest=manifest, analyze=analyze, gate=gate,
                       mover=request.mover, signals=signals or RunSignals(), clock=clock, gain_ceiling_db=gain_ceiling_db,
                       admit=admit or (lambda _index, _attempt, _entry, ledger: ledger.admit()),
@@ -254,7 +243,7 @@ def _is_replay(attempt: int, ledger: SlotAttempts, spent: int) -> bool:
     return attempt > 1 and ledger.by_household + ledger.by_speaker == spent
 
 
-async def _grant(gate: PositionGate, index: int, attempt: int, entry: Any, signals: RunSignals,
+async def _grant(gate: PositionGate, index: int, attempt: int, entry: Placement, signals: RunSignals,
                  admit: Callable[[], None]) -> None:
     while True:
         if signals.stop.is_set():
@@ -420,7 +409,7 @@ async def _run(
     try:
         await manifest.persist()
         if door.ceiling_db_spl is None:
-            raise LateralWalkRefused(WALK_COMMISSIONING_STOP_UNSET, "Preflight supplied no SPL ceiling")
+            raise LateralWalkRefused(REASON_WALK_COMMISSIONING_STOP_UNSET, "Preflight supplied no SPL ceiling")
         hold = door.isolation = await stack.enter_async_context(door.hold)
         await stack.enter_async_context(window)
         while offset < len(work):
@@ -483,8 +472,8 @@ async def _run(
                                       sweeps=sweep_offsets[offset + 1] - sweep_offsets[offset], retry=retry)
             placed = levels.placed(offset)
             entry = work[placed].entry
-            if retry and retry.next == "fix_and_retake" and retry.fault and entry:
-                entry = SimpleNamespace(screen={**entry.screen, "body": f"{REASON_REGISTRY[retry.fault].message} {PLACE_MICROPHONE}"})
+            if retry and retry.next == "fix_and_retake" and retry.fault:
+                entry = replace(entry, body=f"{REASON_REGISTRY[retry.fault].message} {PLACE_MICROPHONE}")
             take_started: float | None = None
             spent = ledger.by_household + ledger.by_speaker
             try:

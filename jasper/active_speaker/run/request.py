@@ -10,9 +10,8 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from jasper.active_speaker.plan.movers import MOVER_HUMAN
 from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER, Preset, run_preset
-from jasper.active_speaker.run.stops import (
-    WALK_LEVEL_POLICY_INVALID, AngleCaptureRequest, LateralWalkRefused, LevelPolicy, request_for_preset,
-)
+from jasper.active_speaker.refusals import REASON_WALK_LEVEL_POLICY_INVALID
+from jasper.active_speaker.run.stops import AngleCaptureRequest, LateralWalkRefused, LevelPolicy, request_for_preset
 
 
 @dataclass(frozen=True)
@@ -72,7 +71,7 @@ def resolve_plan(source: RunRequest, *, targets: Callable[[str], Sequence[str]])
         try:
             preset = replace(preset, poses=tuple(replace(pose, repeats=source.repeats) for pose in preset.poses))
         except ValueError as exc:
-            raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, str(exc)) from exc
+            raise LateralWalkRefused(REASON_WALK_LEVEL_POLICY_INVALID, str(exc)) from exc
     level, level_source = ((LevelPolicy(level_db=source.level_db), "operator") if source.level_db is not None
                            else (LevelPolicy(), "program_default"))
     return request_for_preset(preset, candidates=source.candidates, level=level, level_source=level_source,

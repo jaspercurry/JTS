@@ -19,7 +19,6 @@ import os
 import subprocess
 import sys
 import threading
-from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,11 +42,8 @@ from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.output import topology_store as output_topology_store
 from tests.web.test_correction_crossover_conductor_context import stereo_declaration
 from jasper.active_speaker.plan.phases import PHASE_VERIFY
-from jasper.active_speaker.run.walk import (
-    POSITION_BATCH_CONFIG_KEY,
-    POSITION_BATCH_SIZE_KEY,
-    POSITION_BATCH_START_KEY,
-)
+from jasper.active_speaker.plan.programs import Pose
+from jasper.active_speaker.run.walk import placement
 from jasper.active_speaker.run.request import RunRequest, resolve_plan
 from jasper.active_speaker.run import mover_screens as v2projection, runner
 from jasper.active_speaker.tune import applied as tune_applied
@@ -170,7 +166,6 @@ def test_position_retention_survives_a_retake_through_the_real_evidence_store(
 
     info = open_bundle(
         mono_output_topology(mode="active_2_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None
@@ -238,7 +233,6 @@ def test_retained_position_is_recorded_in_the_bundle_it_was_written_into(
 
     info = open_bundle(
         mono_output_topology(mode="active_2_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None
@@ -278,7 +272,6 @@ def _bundle_store(tmp_path):
 
     info = open_bundle(
         mono_output_topology(mode="active_2_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None
@@ -1876,7 +1869,7 @@ def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capt
     kind = correction_capture.CaptureKind(
         label=prepared.label, open=prepared.open, run_and_consume=prepared.run_and_consume,
         position_gate=prepared.position_gate, session_id=prepared.session_id,
-        join_entry=prepared.entries[0],
+        join_entry=prepared.join_entry,
     )
     result = correction_capture._stage_capture(kind, idle_hold=lambda _: pytest.fail("idle hold before join"))
     assert result["url"] == "/sound/speaker/crossover/"
@@ -1904,13 +1897,8 @@ def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capt
 
 def test_a_placement_prompt_counts_the_measurements_the_schedule_plays_there(monkeypatch, tmp_path):
     prepared, _ = _inline_prepared(monkeypatch, tmp_path)
-    entries = prepared.entries
     per_pose = prepared.position_gate.published()["run"]["measurements_per_pose"]
-    firsts = [entry.screen for entry in entries if entry.screen[POSITION_BATCH_CONFIG_KEY] == "1"]
-    listed = Counter(entry.screen[POSITION_BATCH_START_KEY] for entry in entries)
-
-    assert [int(screen[POSITION_BATCH_SIZE_KEY]) for screen in firsts] == per_pose
-    assert per_pose == [listed[screen[POSITION_BATCH_START_KEY]] for screen in firsts]
+    assert (prepared.join_entry.ordinal, prepared.join_entry.batch_size) == (1, per_pose[0])
 
 
 def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, tmp_path):
@@ -1936,7 +1924,6 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     opened = prepared.open()
     assert opened.pi_session.session_id == prepared.session_id
     assert (bound["door"].isolation, bound["door"].ceiling_db_spl) == (None, 85)
-    assert len(prepared.entries) == len(bound["captures"])
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 
 
@@ -1950,7 +1937,7 @@ def test_pending_plan_keeps_the_active_captures_status_and_signals(monkeypatch):
     stopped = []
     assert capture._begin_capture_slot("crossover_v2:session", request_stop=lambda reason: stopped.append(True))
     kind = capture.CaptureKind("crossover_v2:session", lambda: None, lambda _: None,
-        position_gate=PositionGate(), session_id="pending", join_entry=SimpleNamespace(screen={"position_deg": "0"}))
+        position_gate=PositionGate(), session_id="pending", join_entry=placement(Pose(0, 0)))
     capture._stage_capture(kind, idle_hold=no_hold)
     assert capture._get_capture_slot_for("crossover_v2:")["status"] == "starting"
     assert capture._join_capture(2, 1) is None
@@ -1970,7 +1957,7 @@ def test_staging_a_second_plan_preserves_the_first_and_refuses_by_code(monkeypat
     monkeypatch.setattr(capture, "_capture_slot", None)
     monkeypatch.setattr(capture, "_pending_capture", None)
     kind = capture.CaptureKind("crossover_v2:session", lambda: None, lambda _: None,
-                              session_id="first", join_entry=SimpleNamespace(screen={}))
+                              session_id="first", join_entry=placement(Pose(0, 0)))
     first = capture._stage_capture(kind, idle_hold=no_hold)
     with pytest.raises(refusals.CrossoverV2Refused) as refused:
         capture._stage_capture(replace(kind, session_id="second"), idle_hold=no_hold)
@@ -2004,7 +1991,7 @@ def test_concurrent_same_pose_joins_replay_the_accepted_payload(monkeypatch, run
             drained.set()
     gate = PositionGate()
     kind = capture.CaptureKind("crossover_v2:session", opened, run, position_gate=gate,
-                              session_id="same", join_entry=SimpleNamespace(screen={"position_deg": "0"}))
+                              session_id="same", join_entry=placement(Pose(0, 0)))
     capture._stage_capture(kind, idle_hold=idle_hold)
     def join(mark=None):
         if mark:
@@ -2339,5 +2326,5 @@ async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_pa
     assert v2state.load_v2_state()["execution"]["volume_restore"] == (restore or "not_opened")
     path = Path(store.bundle_dir) / "info.json"
     assert json.loads(path.read_text())["state"] == ("closed" if closed else "open")
-    assert open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions") is not None
+    assert open_bundle(mono_output_topology(), sessions_dir=tmp_path / "sessions") is not None
     assert json.loads(path.read_text())["state"] == ("closed" if closed else "abandoned")

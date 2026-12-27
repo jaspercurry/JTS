@@ -17,12 +17,13 @@ from jasper.active_speaker.plan.spec import branch_target_ids_for
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.refusals import (
     REASON_MEASUREMENT_OUTPUT_MUTED, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN,
-    REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
-    REASON_WALK_MOVER_UNAVAILABLE, REASON_WALK_RIG_CLEAR_NOT_ATTESTED,
+    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED,
+    REASON_WALK_COMMISSIONING_STOP_UNSET, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
+    REASON_WALK_MOVER_UNAVAILABLE, REASON_WALK_OVER_CAPTURE_CAPACITY, REASON_WALK_RIG_CLEAR_NOT_ATTESTED,
 )
 from jasper.active_speaker.run.runner import preview_schedule
 from jasper.active_speaker.run.schedule import prepare_plan_captures
-from jasper.active_speaker.run.stops import WALK_OVER_CAPTURE_CAPACITY, AngleCaptureRequest
+from jasper.active_speaker.run.stops import AngleCaptureRequest
 from jasper.active_speaker.run.walk import MAX_CAPTURE_PLAN_ATTEMPTS
 from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverCandidate, candidate_room_peqs, compile_candidate_config, prove_candidate_config,
@@ -172,7 +173,7 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
             issues.append(mover_unavailable_issue(plan.program))
     captures = len(plan.stops) if valid_shape else 0
     if captures > MAX_CAPTURE_PLAN_ATTEMPTS:
-        add(WALK_OVER_CAPTURE_CAPACITY, f"captures={captures}; limit={MAX_CAPTURE_PLAN_ATTEMPTS}")
+        add(REASON_WALK_OVER_CAPTURE_CAPACITY, f"captures={captures}; limit={MAX_CAPTURE_PLAN_ATTEMPTS}")
         valid_shape = False
 
     # Remove once three-way CHECK graphs and MEASURE are supported (#5396).
@@ -228,7 +229,7 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
         add_known("wired_mic_missing", {})
     # An absent microphone is the one blocker it causes: its sensitivity is read off the device plugged in.
     if facts.mic_present and facts.mic_sensitivity is None:
-        add_known("measure_spl_calibration_required", {})
+        add_known(REASON_MEASURE_SPL_CALIBRATION_REQUIRED, {})
     # Every take gates to the declared room and banks its band from it, so an unreadable one refuses the run (ADR-0388).
     if unreadable := facts.geometry_unreadable:
         add_known(DECLARED_GEOMETRY_UNREADABLE, {"field": unreadable})
@@ -236,7 +237,7 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
     ceiling = None
     if stop is None or stop <= 0:
         if not facts.issues:
-            add("walk_commissioning_stop_unset", "The commissioning stop cannot be resolved")
+            add(REASON_WALK_COMMISSIONING_STOP_UNSET, "The commissioning stop cannot be resolved")
     else:
         ceiling = stop
 

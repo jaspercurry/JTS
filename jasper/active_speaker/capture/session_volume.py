@@ -231,12 +231,10 @@ class SessionVolumePlan:
         *,
         state_path: str | Path | None = None,
         wall_clock_ceiling_s: float = DEFAULT_WALL_CLOCK_CEILING_S,
-        emergency_volume_db: float = EMERGENCY_MEASUREMENT_VOLUME_DB,
         clock: Any = time.time,
     ) -> None:
         self._state_path = Path(state_path) if state_path is not None else None
         self._wall_clock_ceiling_s = float(wall_clock_ceiling_s)
-        self._emergency_volume_db = float(emergency_volume_db)
         self._clock = clock
         self._restore_lock = asyncio.Lock()
         self._state = _load_state(self._state_path)
@@ -273,7 +271,7 @@ class SessionVolumePlan:
             "status": "unresolved",
             "reason": state.reason or "session_volume_restore_unconfirmed",
             "original_main_volume_db": state.original_main_volume_db,
-            "emergency_volume_db": self._emergency_volume_db,
+            "emergency_volume_db": EMERGENCY_MEASUREMENT_VOLUME_DB,
         }
 
     @property
@@ -348,7 +346,7 @@ class SessionVolumePlan:
                 "wall_clock_ceiling_s": state.wall_clock_ceiling_s,
                 "measurement_volume_db": state.measurement_volume_db,
                 "original_main_volume_db": state.original_main_volume_db,
-                "emergency_volume_db": self._emergency_volume_db,
+                "emergency_volume_db": EMERGENCY_MEASUREMENT_VOLUME_DB,
             }
         )
 
@@ -505,7 +503,7 @@ class SessionVolumePlan:
             original = state.original_main_volume_db
             if original is not None:
                 candidates.append(("exact", original))
-            candidates.append(("emergency", self._emergency_volume_db))
+            candidates.append(("emergency", EMERGENCY_MEASUREMENT_VOLUME_DB))
             for recovery, target in candidates:
                 outcome = await door.restore_household_level_db(target)
                 if outcome is RestoreOutcome.DEFERRED:

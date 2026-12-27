@@ -83,7 +83,7 @@ def _bank_room_round(tmp_path: Path, curve: np.ndarray) -> Path:
     inputs = round_inputs(source)
     rows = [(row.path, record) for row, record in measurement_documents(inputs.session_dir)]
     write_manifest(source, program="room", groups=[{**manifest_set(rows, cleared_layers=IN_ROOM_CLEARED), "base": True}])
-    mark_state(inputs.session_dir, "applied")
+    mark_state(inputs.session_dir, "closed")
     return bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping).path
 
 

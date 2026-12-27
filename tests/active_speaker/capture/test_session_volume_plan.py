@@ -161,6 +161,17 @@ def test_open_writes_active_intent_before_first_mutation(tmp_path):
     plan.assert_ready()
 
 
+@pytest.mark.parametrize("volume_db", [0.1, 6.0, float("nan"), float("inf"), None])
+def test_open_refuses_a_positive_or_unreadable_volume_and_moves_nothing(volume_db):
+    vol = FakeVolume(initial=-6.0)
+    plan = SessionVolumePlan()
+    with pytest.raises(SessionVolumePlanError):
+        asyncio.run(plan.open(volume_db, owner_door(vol.set, vol.get)))
+    assert vol.value == -6.0
+    with pytest.raises(SessionVolumePlanError):
+        plan.assert_ready()
+
+
 def test_restore_is_exact_and_once():
     vol = FakeVolume(initial=-6.0)
     plan = SessionVolumePlan()

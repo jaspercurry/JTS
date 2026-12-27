@@ -25,6 +25,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from jasper.active_speaker.refusals import REASON_WALK_OVER_MOVER_ENVELOPE
 from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.run import arm_walk as aw
 from jasper.active_speaker.run import wizard_client as wc
@@ -239,10 +240,9 @@ def test_the_arm_envelope_is_the_adapters_own_bound():
 def test_an_arm_walk_past_the_envelope_is_refused_where_it_is_stated():
     with pytest.raises(ac.LateralWalkRefused) as excinfo:
         ac.request_for_preset(run_preset("speaker", poses="7,60"), mover=ac.MOVER_ARM)
-    assert excinfo.value.reason == ac.WALK_OVER_MOVER_ENVELOPE
+    assert excinfo.value.reason == REASON_WALK_OVER_MOVER_ENVELOPE
     assert "+60" in excinfo.value.detail
     assert "45" in excinfo.value.detail
-    assert ac.WALK_OVER_MOVER_ENVELOPE in ac.WALK_REFUSAL_REASONS
 
 
 def test_the_same_angle_is_fine_for_a_person():

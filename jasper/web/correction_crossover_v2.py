@@ -29,7 +29,7 @@ from jasper.active_speaker.plan.programs import near_field_drivers
 from jasper.active_speaker.run.preflight import PreflightIssue, preflight
 from jasper.active_speaker.run.request import RunRequest, resolve_plan, run_envelope
 from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
-from jasper.active_speaker.run.walk import CapturePlanEntry, build_inline_session_spec, wall_clock_ceiling_s
+from jasper.active_speaker.run.walk import Placement, place_captures, wall_clock_ceiling_s
 from jasper.active_speaker.plan.stimuli import probe_fader_db
 from jasper.web import correction_crossover_v2_wired as wired
 from jasper.web.correction_run_host import bind_run_door, compose_plan_program, publish_round_packet
@@ -41,7 +41,6 @@ from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreRes
 from jasper.active_speaker.capture.play_context import CaptureProvenanceRecorder
 from jasper.active_speaker.capture.wired_stimulus import WiredStimulusCapture
 from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
-from jasper.active_speaker.plan.phases import PHASE_LATERAL
 from jasper.active_speaker.crossover.summed_alignment import session_reference
 from jasper.active_speaker.graph import branch_chain
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
@@ -62,7 +61,7 @@ class V2PreparedSession:
     position_gate: PositionGate
     request_complete: Callable[[], None]
     request_retake: Callable[[], None]
-    entries: tuple[CapturePlanEntry, ...] = ()
+    join_entry: Placement
     session_id: str = ""
     #: What a run's answer states of the run staged here: its subject, parameters and preflight (ADR-0389).
     staged: Mapping[str, Any] = field(default_factory=dict)
@@ -150,15 +149,13 @@ def prepare_v2_session(
 
     stage1_index_phase = {index: capture.spec.program_phase for index, capture in enumerate(captures, 1)}
     engine_measure_specs = {index: capture.spec for index, capture in enumerate(captures, 1)}
-    lateral_prompts = tuple(capture.resolved(request).prompt
-        for capture in captures if capture.spec.program_phase == PHASE_LATERAL)
     evidence_store, _bundle_id = v2evidence.open_v2_evidence_store(context.topology)
 
     signals = RunSignals()
     position_gate = PositionGate(mover=request.mover)
     session_id = "wired-" + secrets.token_hex(8)
     schedule = preview_schedule(request, captures, context)
-    entries = build_inline_session_spec([(c.resolved(request).prompt, c.stop.candidate_id) for c in captures])
+    placements = place_captures([capture.stop.pose for capture in captures])
     position_gate.publish(schedule)
 
     source_run: Callable[[Any], Any] | None = None
@@ -166,7 +163,7 @@ def prepare_v2_session(
     def _open() -> Any:
         device = _resolve_prepare_wired_mic()
         assert device is not None
-        ceiling_s = wall_clock_ceiling_s(len(entries))
+        ceiling_s = wall_clock_ceiling_s(len(placements))
         rc = _mint_wired_session(device, session_id)
         v2volume.session_volume_plan().set_wall_clock_ceiling_s(ceiling_s)
         refs: dict[str, Any] = {"bundle_session_id": evidence_store.session_id}
@@ -200,7 +197,6 @@ def prepare_v2_session(
             read_reference=partial(session_reference, Path(evidence_store.bundle_dir)),
             index_phase_map=stage1_index_phase,
             driver_spacing_m=context.driver_spacing_m,
-            lateral_prompts=lateral_prompts,
             measure_specs_by_index=engine_measure_specs,
             measurement_protection_sections_by_role=protection_sections,
         )
@@ -254,7 +250,7 @@ def prepare_v2_session(
     subject, parameters = run_envelope(request)
     return V2PreparedSession(
         label=V2_CAPTURE_KIND_SESSION,
-        entries=entries,
+        join_entry=placements[0],
         session_id=session_id,
         open=_open,
         run_and_consume=_run,

@@ -133,7 +133,7 @@ def bind_plan_analysis(conductor: Any, records: Any, *, manifest: Any, evidence:
                                    distance_m=take_distance_m(kind, record.get("mark_distance_m")))
         analysis = conductor.analyze(
             program, capture, priors,
-            replace(conductor.capture_geometry(phase, index), declared_first_bounce_s=first_bounce_s,
+            replace(conductor.capture_geometry(index), declared_first_bounce_s=first_bounce_s,
                     gate_exempt_reason=exemption), phase=phase,
         )
         calibration = evidence.get("calibration", {}).get(phase, {})

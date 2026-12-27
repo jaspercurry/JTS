@@ -120,8 +120,7 @@ class _Store:
 
 def _summed_captures(request):
     """A plan's summed takes, with no preparation phase and no probe."""
-    specs = ac.stop_specs(request, prompts=tuple(stop.prompt for stop in ac.resolve_request(request)),
-                          baseline_id=ac.BASE_CANDIDATE)
+    specs = ac.stop_specs(request, baseline_id=ac.BASE_CANDIDATE)
     return tuple(runner.PlanCapture(stop, spec) for stop, spec in zip(request.stops, specs) if spec is not None)
 
 
@@ -488,7 +487,7 @@ def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
     from jasper.active_speaker.takes.store import BankedRecordStore
     from tests.active_speaker_fixtures import mono_output_topology
 
-    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path)
+    info = open_bundle(mono_output_topology(), sessions_dir=tmp_path)
     store = BankedRecordStore(CommissioningEvidenceStore.open(
         info["bundle_dir"], expected_session_id=info["session_id"]), "run")
     manifest = RunManifest("run", store)
@@ -1695,6 +1694,13 @@ async def test_a_take_banks_the_purposes_its_stop_names(name, layout, banked):
                                     caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0, "seat": 100.0})
     assert result.status == "complete"
     assert {(take["measurement_purpose"], tuple(take["purposes"])) for take in _takes(result.joined())} == banked
+
+
+@pytest.mark.parametrize("name,layout,distance_m", [("speaker/mark", "speaker_mark", 1.0), ("room/seat", "seat_express", None)])
+async def test_a_pose_states_its_mark_distance_and_a_seat_has_none(name, layout, distance_m):
+    result, _, _ = await _run_found(ac.request_for_preset(run_preset(name, layout)),
+                                    caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0, "seat": 100.0})
+    assert {take["mark_distance_m"] for take in _takes(result.joined())} == {distance_m}
 
 
 @pytest.mark.parametrize("purpose,purposes", [("room", ("rear", "room")), ("rear", ("rear", "rear"))])

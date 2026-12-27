@@ -15,10 +15,7 @@ from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
 from jasper.active_speaker.plan.phases import PHASE_LATERAL
 from jasper.active_speaker.takes.curves import select_pose_curve_pair
-from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
-from jasper.active_speaker.plan.programs import MARK_DISTANCE_M
-from jasper.active_speaker.plan.vocabulary import POSITION_AXIS_HORIZONTAL
-from jasper.active_speaker.plan.spec import PositionGeometry
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER, Pose
 from tests.banked_round import (
     LateralPose,
     TakeClaim,
@@ -44,9 +41,7 @@ def _record(
     )
     return lateral_pose_record(
         pose,
-        geometry=PositionGeometry(
-            POSITION_AXIS_HORIZONTAL, position_deg, MARK_DISTANCE_M, vertical_deg,
-        ),
+        at=Pose(position_deg, vertical_deg),
         lateral_consumer="forward_model",
         run_id="sess-1", graph_fingerprint="fp-applied",
         captured_at="2026-08-26T00:00:00Z",
@@ -108,7 +103,6 @@ def test_the_evidence_packet_finds_a_record_the_REAL_store_wrote(tmp_path):
 
     info = open_bundle(
         mono_output_topology(mode="active_3_way"),
-        calibration_id="calibration-test",
         sessions_dir=tmp_path / "sessions",
     )
     assert info is not None
