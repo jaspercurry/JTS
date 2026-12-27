@@ -36,6 +36,7 @@ from jasper.active_speaker.tune.candidate import (
 )
 from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.camilla.graph_yaml import load_graph_yaml
+from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.platform.biquad import FilterSpec
 
@@ -121,7 +122,10 @@ def played_candidate(candidate: MeasuredCrossoverCandidate, cleared_layers: tupl
 
 def require_candidate_speaker_identity(candidate: MeasuredCrossoverCandidate, preset: ActiveSpeakerPreset) -> None:
     if candidate.source_preset.speaker_identity() != preset.speaker_identity():
-        raise MeasurementGraphRefused("measurement_candidate_speaker_mismatch", candidate.fingerprint)
+        # The page of a normal speaker has no such button.
+        way_on = "" if preset.way_count == 1 else f" Press “Save to speaker” on {SPEAKER_SETUP_PAGE_PATH}."
+        raise MeasurementGraphRefused("measurement_candidate_speaker_mismatch", {
+            "message": f"This tune was made for other drivers or another layout.{way_on}", "candidate": candidate.fingerprint})
 
 
 def _front_drivers(candidate: MeasuredCrossoverCandidate) -> MeasuredCrossoverCandidate:

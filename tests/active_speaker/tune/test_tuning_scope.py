@@ -340,6 +340,8 @@ def test_candidate_compile_refuses_unrenderable_identity(tuning_profile, problem
     with pytest.raises(MeasurementGraphRefused) as exc:
         compile_tuning_graph(tuning_profile, candidate=candidate)
     assert exc.value.reason == reason
+    # The page shows the sentence to a person.
+    assert problem != "channels" or candidate.fingerprint not in str(exc.value)
 
 
 @pytest.mark.parametrize("scope", sorted(CANDIDATE_SCOPES))
