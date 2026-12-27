@@ -29,6 +29,7 @@ from typing import Any, Mapping, Protocol
 
 from jasper.active_speaker.capture.fader_hold import EMERGENCY_MEASUREMENT_VOLUME_DB, hold_fader_at
 from jasper.camilla.volume_latch import GetMainVolumeDb
+from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url
 from jasper.measurement_window.hold import read_measurement_hold
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.json_fields import finite_float
@@ -104,7 +105,7 @@ def live_measurement_session(
     if plan.unresolved_volume_safety is not None:
         return (
             "a previous measurement left the speaker's measurement volume "
-            "unresolved; recover it at http://jts.local/sound/speaker/crossover/ "
+            f"unresolved; recover it at {speaker_url(CROSSOVER_PAGE_PATH)} "
             f"before {action}"
         )
     if not _a_measurement_is_live(plan=plan, now=now):

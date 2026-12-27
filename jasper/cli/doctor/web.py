@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from ...identity.reader import resolve_hostname
+from ...identity.reader import resolve_hostname, speaker_url
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, systemctl_unavailable_result
@@ -178,7 +178,7 @@ def check_tool_catalog() -> CheckResult:
         return CheckResult(
             label, "skipped",
             "not configured (skipped — jasper-voice writes the catalog only "
-            "once a voice provider is set at http://jts.local/assistant/voice/)",
+            f"once a voice provider is set at {speaker_url('/assistant/voice/')})",
             reason=REASON_TOOL_CATALOG_NOT_CONFIGURED,
         )
     s = summary()

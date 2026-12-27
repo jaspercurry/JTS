@@ -517,7 +517,7 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
     if not pattern:
         return CheckResult(
             label, "fail",
-            "speaker name is empty. Visit http://jts.local/speaker/ "
+            f"speaker name is empty. Visit {speaker_url('/speaker/')} "
             "and set a display name (default 'JTS').",
             reason=REASON_SPOTIFY_DEVICE_NAME_EMPTY,
         )

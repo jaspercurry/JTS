@@ -31,6 +31,7 @@ from jasper.active_speaker.capture.session_volume import (
     MAX_WALL_CLOCK_CEILING_S,
     SessionVolumePlan,
 )
+from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url
 from jasper.measurement_window.hold import MEASUREMENT_HOLD_TTL_SEC
 from ...platform.systemd import DEFERRED_EXIT_LOG_PERIOD_SEC
 
@@ -428,7 +429,7 @@ def check_session_volume_unresolved() -> CheckResult:
             label, "warn",
             f"a previous measurement left the volume unresolved ({safety}); "
             "the next session will refuse to start. Recover it at "
-            "http://jts.local/sound/speaker/crossover/",
+            f"{speaker_url(CROSSOVER_PAGE_PATH)}",
             reason=REASON_SESSION_VOLUME_UNRESOLVED,
         )
     if plan.stale_active():
@@ -442,6 +443,6 @@ def check_session_volume_unresolved() -> CheckResult:
         label, "warn",
         "a measurement session's volume state is durably active with no live "
         "owner in this process; if no measurement is running, recover it at "
-        "http://jts.local/sound/speaker/crossover/",
+        f"{speaker_url(CROSSOVER_PAGE_PATH)}",
         reason=REASON_SESSION_VOLUME_ACTIVE_NO_OWNER,
     )
