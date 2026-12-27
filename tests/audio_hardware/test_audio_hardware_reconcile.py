@@ -890,8 +890,8 @@ def test_ring_conf_journal_line_carries_every_field_the_renderer_resolved(
     assert result.returncode == 0, result.stderr
     resolved = ring_conf_wire_report(
         profile_id="hifiberry_dac8x",
+        topology=load_output_topology_strict(tmp_path / "output_topology.json"),
         conf_d=str(conf),
-        output_topology=str(tmp_path / "output_topology.json"),
     )
     assert resolved["ring_active_channels"], "the shape under test never rendered"
     fields = stderr_event(result.stderr, "audio_hardware_reconcile.ring_conf")
@@ -1820,12 +1820,8 @@ def _drifted_ring_conf(tmp_path: Path, period_frames: int = 1024) -> Path:
     return conf
 
 
-def _render_ring_conf(conf: Path, topology: Path | None = None) -> dict[str, str]:
-    return ring_conf_wire_report(
-        profile_id="hifiberry_dac8x",
-        conf_d=str(conf),
-        output_topology=str(topology) if topology is not None else None,
-    )
+def _render_ring_conf(conf: Path, topology: OutputTopology | None) -> dict[str, str]:
+    return ring_conf_wire_report(profile_id="hifiberry_dac8x", topology=topology, conf_d=str(conf))
 
 
 @pytest.fixture
@@ -1842,9 +1838,16 @@ def declare_slot_floor(monkeypatch):
     return _declare
 
 
-@pytest.mark.parametrize("listing", [APPLE_LISTING, DAC8X_STUDIO_LISTING, DAC8X_AND_APPLE_LISTING, ""],
-                         ids=["apple", "dac8x-studio", "dac8x", "no-dac"])
-def test_reconcile_preserves_a_ring_conf_that_needs_no_render(tmp_path: Path, listing: str):
+@pytest.mark.parametrize(("listing", "layout", "topology"), [
+    # No saved layout is not the same as one that cannot be read.
+    (APPLE_LISTING, None, "loaded"), (APPLE_LISTING, "{not json", "topology_unreadable"),
+    (DAC8X_STUDIO_LISTING, None, "loaded"), (DAC8X_AND_APPLE_LISTING, None, "loaded"), ("", None, None),
+], ids=["apple", "apple-corrupt-layout", "dac8x-studio", "dac8x", "no-dac"])
+def test_reconcile_preserves_a_ring_conf_that_needs_no_render(
+    tmp_path: Path, listing: str, layout: str | None, topology: str | None,
+):
+    if layout is not None:
+        (tmp_path / "output_topology.json").write_text(layout, encoding="utf-8")
     conf = _staged_ring_conf(tmp_path)
     before = (conf.read_bytes(), conf.stat().st_mtime_ns)
 
@@ -1854,7 +1857,7 @@ def test_reconcile_preserves_a_ring_conf_that_needs_no_render(tmp_path: Path, li
     fields = stderr_event(result.stderr, "audio_hardware_reconcile.ring_conf")
     fields.pop("ring_conf", None)
     assert fields == {"pass_reason": "test"} | ({
-        "result": "unchanged", "reason": "none", "output_dac_id": _ROLES[listing]["dac"][0], "topology": "loaded",
+        "result": "unchanged", "reason": "none", "output_dac_id": _ROLES[listing]["dac"][0], "topology": topology,
         "period_frames": "128", "previous_period_frames": "128", "sample_format": "S32_LE",
         "ring_a_channels": "2", "ring_b_channels": "2", "ring_active_channels": "2",
     } if listing else {"result": "skipped", "reason": "dac_unrecognized"})
@@ -1873,38 +1876,27 @@ def test_a_ring_render_that_cannot_be_right_leaves_the_conf_alone(tmp_path: Path
 
     conf.write_text("pcm.jts_ring_capture { type jts_ring }\n", encoding="utf-8")
     with pytest.raises(ValueError):
-        _render_ring_conf(conf)
+        _render_ring_conf(conf, _full_range_stereo())
     assert conf.read_text(encoding="utf-8") == "pcm.jts_ring_capture { type jts_ring }\n"
 
 
-@pytest.mark.parametrize(
-    ("topology_json", "expected"),
-    [
-        # "Not configured yet" is not the same as unreadable.
-        pytest.param(None, "loaded", id="no-topology-argument"),
-        pytest.param("{not json", "topology_unreadable", id="corrupt-topology"),
-        pytest.param("<stereo>", "loaded", id="readable-topology"),
-    ],
-)
+@pytest.mark.parametrize("readable", [True, False])
 def test_ring_render_reports_the_wire_and_the_topology_it_resolved(
-    tmp_path: Path, declare_slot_floor, topology_json: str | None, expected: str
+    tmp_path: Path, declare_slot_floor, readable: bool
 ) -> None:
     """The pass runs on every boot and udev event, so a second render must write
     nothing."""
     conf = _drifted_ring_conf(tmp_path)
     declare_slot_floor()
-    topology_path: Path | None = None
-    if topology_json is not None:
-        topology_path = tmp_path / "output_topology.json"
-        topology_path.write_text(
-            topology_json.replace("<stereo>", json.dumps(_full_range_stereo().to_dict())), encoding="utf-8")
+    topology = _full_range_stereo() if readable else None
 
-    rendered = _render_ring_conf(conf, topology_path)
+    rendered = _render_ring_conf(conf, topology)
     settled = (conf.read_bytes(), conf.stat().st_mtime_ns)
-    again = _render_ring_conf(conf, topology_path)
+    again = _render_ring_conf(conf, topology)
 
     assert rendered == {
-        "result": "rendered", "conf": str(conf), "topology": expected,
+        "result": "rendered", "conf": str(conf),
+        "topology": "loaded" if readable else "topology_unreadable",
         "period_frames": str(RING_SLOT_FRAMES), "previous_period_frames": "1024", "sample_format": "S32_LE",
         "ring_a_channels": "2", "ring_b_channels": "2", "ring_active_channels": "2",
     }

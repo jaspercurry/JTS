@@ -116,25 +116,14 @@ def ring_ioplug_so_sha256(*, plugin_dir: str | None = None) -> str | None:
         return None
 
 
-def _load_topology_for_ring_wire(path: str | None) -> tuple[OutputTopology | None, str]:
-    """Unreadable topology keeps the shipped stereo wire."""
-    from jasper.output.topology import OutputTopologyError  # lazy: test boundary (tests/route/test_audio_runtime_plan.py)
-    from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
-
-    try:
-        return load_output_topology_strict(path), "loaded"
-    except (OutputTopologyError, OSError, ValueError):
-        return None, "topology_unreadable"
-
-
 def ring_conf_wire_report(
     *,
     profile_id: str,
+    topology: OutputTopology | None,
     conf_d: str = "",
-    output_topology: str | None = None,
-    topology: OutputTopology | None = None,
 ) -> dict[str, str]:
-    """Render the ring conf.d wire, only on a box with a declared DAC floor."""
+    """Render the ring conf.d wire, only on a box with a declared DAC floor.
+    ``topology=None`` is a saved topology nobody can read: it keeps the shipped stereo wire."""
     resolved_conf_d = conf_d or RING_CONF_D
     floor = latency_floor_for(profile_id) if profile_id else None
     if floor is None:
@@ -143,9 +132,6 @@ def ring_conf_wire_report(
             "reason": "no_declared_floor",
             "conf": str(resolved_conf_d),
         }
-    topology_reason = "loaded"
-    if topology is None:
-        topology, topology_reason = _load_topology_for_ring_wire(output_topology)
     outcome = ring_conf.render_ring_conf_wire(resolve_ring_wire(topology), conf_d=resolved_conf_d)
     report = {
         "result": "rendered" if outcome.changed else "unchanged",
@@ -157,7 +143,7 @@ def ring_conf_wire_report(
     report["ring_a_channels"] = str(outcome.ring_a_channels)
     report["ring_b_channels"] = str(outcome.ring_b_channels)
     report["ring_active_channels"] = str(outcome.ring_active_channels)
-    report["topology"] = topology_reason
+    report["topology"] = "topology_unreadable" if topology is None else "loaded"
     report["conf"] = str(outcome.conf_d)
     return report
 
