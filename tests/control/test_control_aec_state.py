@@ -16,6 +16,7 @@ from jasper.platform.env_file import read_env_file
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE
 from jasper.voice import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV, BRIDGE_STATS_STALE_SEC
+from jasper.chip_aec import record
 from jasper.chip_aec.health import (
     ACTION_RECOMMISSION, ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth,
 )
@@ -594,11 +595,9 @@ def test_aec_full_status_commission_carries_last_run_verdict(
         lambda: {"JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle"},
     )
     outcome = tmp_path / "chip-aec-commission.json"
-    outcome.write_text(
-        '{"state": "failed", "detail": "timing peak ratio 1.02 below 1.10"}'
-    )
+    record.write(outcome, record.CommissionOutcome.now(state="failed", detail="timing peak ratio 1.02 below 1.10"))
     monkeypatch.setattr(
-        aec_endpoints.commission_record, "OUTCOME_PATH", outcome,
+        record, "OUTCOME_PATH", outcome,
     )
 
     status = aec_endpoints.aec_full_status()
