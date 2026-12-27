@@ -290,6 +290,9 @@ def test_the_default_table_prices_each_corner_from_the_floor(first_round, capsys
     assert columns == ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
     assert [row[0] for row in rows] == sorted(row[0] for row in rows) and rows[0][0] == table["floor_hz"]
     assert all(value is not None for row in rows for value in row)
+    # The peak of |LR4 high-pass| / f² is at the corner and goes as 1 / fc²: 12 dB for each octave.
+    travel_db = [40 * np.log10(BASE[0] / row[0]) for row in rows]
+    assert [row[4] for row in rows] == pytest.approx(travel_db, abs=0.05)
 
 
 @pytest.mark.parametrize(("evidence", "outcome"), [
