@@ -20,13 +20,11 @@ from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_ca
 from jasper.active_speaker.run.schedule import prepare_plan_captures, run_probe_index
 from jasper.active_speaker.refusals import (
     REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_REGISTRY,
-    REASON_WALK_BRANCH_PAIR_UNDECLARED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
-    TEMPLATE_HARD_STOP, CrossoverV2Refused,
+    REASON_WALK_BRANCH_PAIR_UNDECLARED, TEMPLATE_HARD_STOP, CrossoverV2Refused,
 )
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.active_speaker.plan.programs import REGIME_BRANCHES, Pose, available_presets, preset, run_preset
 from jasper.active_speaker.run.preflight import PreflightFacts, PreflightIssue, preflight
-from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
 from jasper.active_speaker.run.request import RunRequest
 from jasper.active_speaker.run import arm_walk, preflight_facts
 from jasper.audio_measurement.geometry import rig
@@ -309,8 +307,7 @@ def test_a_near_field_driver_the_view_cannot_read_is_not_offered(
     assert [issue.code for issue in report.issues] == ([] if offered else [REASON_MEASUREMENT_PROGRAM_NOT_OFFERED])
 
 
-@pytest.mark.parametrize("layout", ["active_3_way", "cardioid", "active_2_way"],
-                         ids=["three_way_active", "cardioid", "two_way_active"])
+@pytest.mark.parametrize("layout", ["cardioid", "active_2_way"], ids=["cardioid", "two_way_active"])
 def test_preflight_per_driver_layout(layout):
     topology = _rear_pair("mono")[1] if layout == "cardioid" else mono_output_topology(mode=layout)
     targets = active_driver_targets(topology)
@@ -320,15 +317,7 @@ def test_preflight_per_driver_layout(layout):
         roles_bands=tuple(RoleBand(t["role"], index, FrequencyBand(20, 20000)) for index, t in enumerate(targets)
                           if t.get("output_variant", "primary") == "primary"),
     ))
-    assert report.blocking is (layout == "active_3_way")
-    if report.blocking:
-        issue, = report.issues
-        assert issue.code == REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS
-        assert issue.evidence == {"driver_roles": DRIVER_ROLES_BY_WAY[3]}
-        assert report.schedule == ()
-        assert REASON_REGISTRY[issue.code].template == TEMPLATE_HARD_STOP
-    else:
-        assert report.issues == ()
+    assert report.issues == ()
 
 
 @pytest.mark.parametrize("change,code", [

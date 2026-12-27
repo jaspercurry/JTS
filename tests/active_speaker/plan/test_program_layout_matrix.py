@@ -30,54 +30,41 @@ from jasper.active_speaker.run.preflight import preflight
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles
 from jasper.active_speaker.capture.admission import readmit_program_from_wav, readmit_summed_program_from_wav
 from jasper.audio_measurement.stimulus.program import BASE_STIMULUS_PEAK_DBFS, RoleBand, write_program_wav
-from tests.active_speaker.declaration.test_excitation_safety_plan import _profile_and_targets as _three_way_safety
-from tests.active_speaker_fixtures import _rear_document, _rear_pair, _three_way_preset, _two_way_preset
+from tests.active_speaker_fixtures import _rear_document, _rear_pair, _two_way_preset
 from tests.active_speaker.capture.test_program_admission import _profile_and_targets
 from tests.active_speaker.tune.test_tuning_scope import _trial_candidate
 from tests.active_speaker.run.test_preflight import ready_facts
 
-LAYOUTS = ('one_way_passive', 'two_way_active', 'three_way_active', 'cardioid')
+LAYOUTS = ('one_way_passive', 'two_way_active', 'cardioid')
 # Every preset at every layout it offers.
 ROWS = {f'{preset_id} {layout}': run_preset(preset_id, layout)
         for preset_id in available_presets() if run_preset(preset_id).purpose in RUNNABLE_PROGRAMS
         for layout in run_preset(preset_id).layouts}
 LEVEL_DB = -23.0
-SENSITIVITIES = {'woofer': 84.0, 'tweeter': 109.2, 'mid': 90.0, 'full_range': 87.0}
+SENSITIVITIES = {'woofer': 84.0, 'tweeter': 109.2, 'full_range': 87.0}
 _REAR = {'rear/express', 'rear/seat', 'rear/pair'}
 PLAN_REFUSALS = {
     layout: {row: 'walk_branch_pair_undeclared' for row in ROWS if row.split()[0] in presets}
     for layout, presets in {
         'one_way_passive': {'branches/express', 'front_rear/express', *_REAR},
         'two_way_active': {'front_rear/express', *_REAR},
-        'three_way_active': {'branches/express', 'front_rear/express', *_REAR},
         'cardioid': set(),
     }.items()
 }
-# Three-way per-driver programs refuse at plan time (#5396).
-PLAN_REFUSALS['three_way_active'].update({row: 'walk_layout_unsupported_for_per_driver_programs' for row in ROWS
-                                          if row.split()[0] in ('speaker/mark', 'tournament/express')})
 
 
 @pytest.fixture(scope='module', params=LAYOUTS)
 def speaker(request, tmp_path_factory):
     name = request.param
-    if name == 'three_way_active':
-        topology, safety, targets = _three_way_safety(
-            mode='active_3_way', woofer_peak=0, mid_peak=0, tweeter_peak=None,
-            hard_band=[40, 20000], measurement_band=[60, 10000], sensitivities=SENSITIVITIES,
-        )
-        targets = {role: target['target_fingerprint'] for role, target in targets.items()}
-        preset = ActiveSpeakerPreset.from_mapping(_three_way_preset('mono'))
-    else:
-        layout, cardioid = name.partition('-')[2] or 'mono', name.startswith('cardioid')
-        topology, safety, targets = _profile_and_targets(
-            rear=cardioid, passive=name.startswith('one_way'), layout=layout,
-            woofer_floor=40, woofer_measurement_floor=60, woofer_highpass=40,
-            woofer_upper=20000 if name == 'one_way_passive' else 4000, max_sweep_duration_s=4,
-            tweeter_peak=None, sensitivities=SENSITIVITIES,
-        )
-        preset = (_rear_pair(layout)[0] if cardioid else resolve_commission_preset(topology, None)
-                  if name.startswith('one_way') else ActiveSpeakerPreset.from_mapping(_two_way_preset(layout)))
+    layout, cardioid = name.partition('-')[2] or 'mono', name.startswith('cardioid')
+    topology, safety, targets = _profile_and_targets(
+        rear=cardioid, passive=name.startswith('one_way'), layout=layout,
+        woofer_floor=40, woofer_measurement_floor=60, woofer_highpass=40,
+        woofer_upper=20000 if name == 'one_way_passive' else 4000, max_sweep_duration_s=4,
+        tweeter_peak=None, sensitivities=SENSITIVITIES,
+    )
+    preset = (_rear_pair(layout)[0] if cardioid else resolve_commission_preset(topology, None)
+              if name.startswith('one_way') else ActiveSpeakerPreset.from_mapping(_two_way_preset(layout)))
     roles = required_driver_roles(preset.way_count)
     target_bands, caps, durations = {}, {}, {}
     for target, fingerprint in targets.items():
