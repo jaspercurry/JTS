@@ -475,6 +475,7 @@ async function applySetup(label, done, after = () => '') {
   // The question is about what the speaker plays now: a tune can come while the page is open.
   const now = await run(() => getJSON('./setup'));
   if (!now) return;
+  if (!same(now.layout.topology, view.layout.topology)) return message('The speaker layout changed in another window. Load this page again, then press the button again.', true);
   if (!detailsChanged()) adopt(now, true);
   // setup/apply rebuilds the declared base without its measured layers (#5925).
   if (now.stage === 'tune' && !await jtsConfirm(`This removes all corrections that came from your measurements.${after()}`,
@@ -529,7 +530,7 @@ function tuningCard() {
 function render(keepOpen = true) {
   redraw(root, () => root.replaceChildren(...[
     view.issues.length > 0 && h(`p.banner.banner--${blocked() ? 'warn' : 'info'}`, {}, view.issues[0].message),
-    !blocked() && h('p', {}, view.kind === 'normal' ? 'This is a normal speaker. JTS needs no driver data for it. Tuning is optional.' :
+    !blocked() && h('p', {}, view.kind === 'normal' ? `This is a normal speaker. JTS needs no driver data for it.${view.programs.length ? ' Tuning is optional.' : ''}` :
       view.stage === 'tune' ? `Speaker setup is active. ${view.programs.length ? 'Tuning is optional.' : 'The speaker plays on its declared crossover. Tuning is not built yet.'}` : 'Set up the speaker, load starting values, then save.'),
     view.stage === 'tune' && view.cardioid && h('p', {}, cardioidLine()),
     layoutCard(),

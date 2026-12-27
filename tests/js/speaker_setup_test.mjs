@@ -398,6 +398,16 @@ for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', t
     assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/apply'] : []);
   });
 
+test('a layout that another window saved is not applied from this page', async () => {
+  const initial = state('tune');
+  const ui = setup(initial);
+  await flush();
+  initial.stage = 'apply';
+  initial.layout.topology = {...initial.layout.topology, speaker_groups: [{id: 'left', label: 'Left speaker', channels: []}]};
+  await ui.button('Save to speaker').click();
+  assert.deepEqual([ui.requests, ui.status.textContent !== ''], [[], true]);
+});
+
 for (const edit of [false, true]) test(`“Save to speaker” asks about the measured tune that was applied while the page was open, and ${edit ? 'keeps an edit' : 'shows it'}`, async () => {
   const initial = state('apply'), asked = [];
   const ui = setup(initial, undefined, undefined, async (_message, {title}) => { asked.push(title); return false; });
@@ -757,7 +767,7 @@ test('an output that a person chose stays through a save of another card until �
   stored.layout.driver_styles = [{value: 'dome_tweeter', label: 'Dome tweeter'}];
   stored.layout.outputs = [0, 1].map(value => ({value, label: `Output ${value + 1}`}));
   stored.layout.topology.speaker_groups = [{id: 'main', label: 'Speaker', channels: [{role: 'tweeter', driver_style: null, physical_output_index: 1}]}];
-  const ui = setup(structuredClone(stored), async (path, body) => {
+  const ui = setup(stored, async (path, body) => {
     if (path === './setup/details') stored.draft.targets[0].driver_style = body.driver_styles['main:tweeter'];
     if (path === './setup/save-layout') stored.layout.topology = body.output_topology;
     return {setup: structuredClone(stored)};
