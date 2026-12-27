@@ -21,6 +21,7 @@ from jasper.active_speaker.plan.spec import CANDIDATE_SCOPES, GRAPH_SCOPE_DRIVER
 from jasper.active_speaker.tune.apply.restore_wait import attempt_graph_restore
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.camilla.client import CamillaUnavailable
+from jasper.camilla.config_contract import check_volume_limit
 from jasper.platform.json_fields import sha256_text
 from jasper.platform.log_event import log_event
 
@@ -268,7 +269,8 @@ class MeasurementSessionGraph:
         )
 
     async def restore(self) -> None:
-        """Restore the saved entry text; retain it until confirmed live."""
+        """Put back the graph file that CamillaDSP names now: an apply or an EQ save during
+        the run wins. The saved entry text stands in for a file that cannot be loaded."""
         # The one restore verdict, shared with the commissioning swap paths; its
         # catch set keeps ``CamillaUnavailable`` (a bare ``Exception``) from
         # escaping as an unlogged raise.
@@ -281,11 +283,16 @@ class MeasurementSessionGraph:
 
         async def _put_back() -> bool:
             async with self._writer_lock():
+                try:
+                    current = Path(await cam.get_config_file_path(best_effort=False)).read_text(encoding="utf-8")
+                    check_volume_limit(current)
+                except (CamillaUnavailable, OSError, TypeError, ValueError):
+                    current = entry_yaml
                 if not await cam.set_active_config_raw(
-                    entry_yaml, best_effort=False, duck=False,
+                    current, best_effort=False, duck=False,
                 ):
                     return False
-                await self._confirm_live(cam, entry_yaml)
+                await self._confirm_live(cam, current)
                 return True
 
         took_effect, raise_message = await attempt_graph_restore(_put_back)
