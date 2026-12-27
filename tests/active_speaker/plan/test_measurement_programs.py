@@ -604,14 +604,14 @@ def test_config_can_supply_future_prompt_text(tmp_path: Path) -> None:
                                     "branch_pair", "branch_pair_regime", "purposes_missing", "purposes_unknown",
                                     "purposes_none", "purposes_regime", "purposes_not_list", "purposes_duplicate",
                                     "purposes_not_text", "driver_purposes", "driver_purposes_reversed",
-                                    "preset_description", "layout_use_when", "layout_list", "timing_take",
+                                    "preset_name", "preset_description", "layout_use_when", "layout_list", "timing_take",
                                     "sweeps_per_take", "pose_sweeps_per_take"])
 def test_malformed_config_is_rejected(tmp_path: Path, broken: str) -> None:
     config = _bundled_config()
     if broken == "purposes_missing":
         del config["presets"][0]["purposes"]  # type: ignore[index]
-    elif broken == "preset_description":
-        del config["presets"][0]["description"]  # type: ignore[index]
+    elif broken.startswith("preset_"):
+        del config["presets"][0][broken.removeprefix("preset_")]  # type: ignore[index]
     elif broken == "layout_use_when":
         del config["layouts"]["room_quick"]["use_when"]  # type: ignore[index]
     elif broken == "layout_list":

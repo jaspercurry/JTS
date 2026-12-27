@@ -461,6 +461,8 @@ class Preset:
     #: The layouts this preset offers; ``layout`` is the one these poses are, or :data:`CUSTOM_LAYOUT` for an inline
     #: list.
     layouts: tuple[str, ...] = ()
+    #: What it measures, for the page's menu, which shows about 33 characters of a choice on a phone.
+    name: str = ""
     #: What it plays and when to run it, one sentence each, for the agent's catalog.
     description: str = ""
     use_when: str = ""
@@ -603,7 +605,7 @@ def _load_presets(path: str | Path | None = None) -> tuple[Mapping[str, Preset],
         if not isinstance(row, dict):
             raise ValueError(f"preset {index} must be an object")
         unknown = set(row) - {"preset", "layout", "layouts", "purposes", "regime", "stimulus",
-                              "branch_pair", "description", "use_when", "timing_take", "sweeps_per_take"}
+                              "branch_pair", "name", "description", "use_when", "timing_take", "sweeps_per_take"}
         if unknown:
             raise ValueError(f"preset {index} has unknown fields: {sorted(unknown)}")
         try:
@@ -636,6 +638,7 @@ def _load_presets(path: str | Path | None = None) -> tuple[Mapping[str, Preset],
             layout=layout, layouts=tuple(offered),
             stimulus=stimuli[stimulus] if stimulus is not None else None,
             branch_pair=row.get("branch_pair", BRANCH_PAIR_DRIVERS),
+            name=_text(row.get("name"), f"preset {preset_id} name"),
             description=_text(row.get("description"), f"preset {preset_id} description"),
             use_when=_text(row.get("use_when"), f"preset {preset_id} use_when"),
             timing_take=row.get("timing_take", False),
