@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jasper Curry
 // SPDX-License-Identifier: Apache-2.0
 
-import { h } from '/assets/shared/js/dom.js';
+import { h, holdInput, redraw } from '/assets/shared/js/dom.js';
 import { getJSON, postJSON } from '/assets/shared/js/http.js';
 import { copyText } from '/assets/shared/js/copy.js';
 import { fmtFreq } from '/assets/shared/js/frequency-scale.js';
@@ -11,7 +11,6 @@ import { badge } from '/assets/shared/js/ui.js';
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
 let view, layout, inputs, manual, driverStyles, geometry, layoutEditor, customEditor, customFrom, unedited, busy = false;
-const openSections = new Map();
 const LAYOUT = 'Save custom layout', OUTPUTS = 'Save layout', RESEARCH = 'Load values', SETTINGS = 'Save custom settings';
 // What a person typed into an editor or chose on the layout card, by the button that stores it. It stays until
 // that button did.
@@ -20,8 +19,8 @@ const typed = new Map();
 function adopt(next) {
   const placement = view ? openEdits(placementKeys()) : {};
   const chosen = typed.has(OUTPUTS) && layout;
-  openSections.clear();
-  if (globalThis.location?.hash === '#driver-safety-issues') openSections.set('2. Driver details', true);
+  // The issues of the answer show in a card that can be closed.
+  const keepOpen = view?.stage === next.stage && !next.issues.length;
   view = next;
   layout = structuredClone(view.layout);
   inputs = structuredClone(view.draft.operator_inputs);
@@ -36,7 +35,7 @@ function adopt(next) {
   manual.crossover_candidates ||= [];
   typed.delete(SETTINGS);
   geometry = { ...shownGeometry(), ...placement };
-  render();
+  render(keepOpen);
   unedited = JSON.stringify(driverDetails());
 }
 
@@ -48,10 +47,9 @@ function message(text, error = false) {
 async function run(operation, success = '') {
   if (busy) return;
   busy = true;
-  root.setAttribute('aria-busy', 'true');
   message('Working…');
   try {
-    const response = await operation();
+    const response = await holdInput(root, operation);
     if (response.setup) adopt(response.setup);
     const outcome = response.result?.save || response.result?.reset;
     message(outcome?.message || success, outcome?.status === 'needs_attention');
@@ -60,7 +58,6 @@ async function run(operation, success = '') {
     message(error.message || 'The operation failed. Please try again.', true);
   } finally {
     busy = false;
-    root.removeAttribute('aria-busy');
   }
 }
 
@@ -78,9 +75,8 @@ function field(label, value, change, { type = 'text', options, placeholder = '' 
 }
 
 function section(title, open, ...body) {
-  return h('details.disclosure', { open: openSections.get(title) ?? open,
-    ontoggle: event => openSections.set(title, event.target.open) },
-  h('summary', {}, title), h('div.disclosure__body.speaker-section', {}, ...body));
+  return h('details.disclosure', { open },
+    h('summary', {}, title), h('div.disclosure__body.speaker-section', {}, ...body));
 }
 
 function edit(object, path, value) {
@@ -306,7 +302,7 @@ async function postDetails(manual_settings = driverDetails().manual_settings) {
 function detailsCard() {
   const cabinet = view.geometry.cabinet_fields;
   const card = section('2. Driver details',
-    view.stage === 'details' || (detailsIssues() && view.issues.length > 0) || view.draft.targets.some(target => target.note),
+    globalThis.location?.hash === '#driver-safety-issues' || view.stage === 'details' || (detailsIssues() && view.issues.length > 0) || view.draft.targets.some(target => target.note),
     detailsIssues() && issueLines(),
     view.draft.targets.filter(target => !target.same_as).map(driverCard),
     field(view.draft.labels.driver_spacing_mm, manual.driver_spacing_mm,
@@ -482,8 +478,8 @@ function tuningCard() {
     view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', () => applySetup('Remove tuning', '', 'Tuning removed.')));
 }
 
-function render() {
-  root.replaceChildren(...[
+function render(keepOpen = true) {
+  redraw(root, () => root.replaceChildren(...[
     h('p', {}, view.kind === 'normal' ? 'This is a normal speaker. JTS needs no driver data for it. Tuning is optional.' :
       view.stage === 'tune' ? `Speaker setup is active. ${view.programs.length ? 'Tuning is optional.' : 'The speaker plays on its declared crossover. Tuning is not built yet.'}` : 'Set up the speaker, load starting values, then save.'),
     view.stage === 'tune' && view.cardioid && h('p', {}, cardioidLine()),
@@ -496,7 +492,7 @@ function render() {
         if (await jtsConfirm('This clears the layout and tune and stops audio.', { title: 'Reset speaker setup?', confirmLabel: 'Reset setup', danger: true })) {
           await run(() => storeText(OUTPUTS, './setup/reset', {}), 'Speaker setup cleared.');
         }
-      }))].filter(Boolean));
+      }))].filter(Boolean)), { keepOpen });
 }
 
 message('Loading speaker setup…');

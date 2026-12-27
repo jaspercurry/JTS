@@ -197,11 +197,19 @@ function addBand() {
   eqEditor.draft.parametric_bands.push({enabled: true, type: 'Peaking', freq_hz: 1000, gain_db: 0, q: 1});
   eqEditor.activeBand = eqEditor.draft.parametric_bands.length - 1;
   onDraftChanged(true);
+  focusActiveBand();
 }
 function delBand(index) {
   eqEditor.draft.parametric_bands.splice(index, 1);
   eqEditor.activeBand = Math.max(0, Math.min(eqEditor.activeBand, eqEditor.draft.parametric_bands.length - 1));
   onDraftChanged(true);
+  focusActiveBand();
+}
+// On “Add band” or “Delete band”, a held Enter would add or delete one band after the other.
+function focusActiveBand() {
+  var body = el('view-body');
+  (body.querySelector('[data-act="toggle-band"][data-index="' + eqEditor.activeBand + '"]') ||
+    body.querySelector('[data-act="add-band"]')).focus();
 }
 function resetDraft() {
   eqEditor.draft = sourceProfile(); peqDraft = null;
@@ -217,12 +225,11 @@ function defaultName() {
 }
 function focusNameInput() { var n = el('name-input'); if (n) { n.focus(); n.select(); } }
 async function finalizeName() {
-  // Not resetEqEditor(): the branches below still read nameMode and nameDraft.
-  eqEditor.naming = false;
   if (eqEditor.nameMode === 'rename' && eqEditor.editing.kind === 'user') {
     var newName = (eqEditor.nameDraft || '').trim() || eqEditor.editing.name || defaultName();
     var rp = await profileMutate('./profiles/rename', {id: eqEditor.editing.id, name: newName});
     if (rp && rp.profile_entry) {
+      resetEqEditor();
       if (eqEditor.selectedId === eqEditor.editing.id) eqEditor.selectedId = rp.profile_entry.id;
       eqEditor.editing = {kind: 'user', id: rp.profile_entry.id, name: rp.profile_entry.name};
       status('Renamed to ' + rp.profile_entry.name + '.');
@@ -233,6 +240,7 @@ async function finalizeName() {
   var name = (eqEditor.nameDraft || '').trim() || defaultName();
   var payload = await profileMutate('./profiles/save', {id: null, name: name, profile: eqEditor.draft});
   if (payload && payload.profile_entry) {
+    resetEqEditor();
     var entry = payload.profile_entry;
     eqEditor.library = payload.profile_library || eqEditor.library;
     eqEditor.selectedId = entry.id; eqEditor.view = 'saved';

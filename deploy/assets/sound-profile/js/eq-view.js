@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The tabs and the body of the EQ page, drawn from the eqEditor record.
+import { redraw } from "/assets/shared/js/dom.js";
 import { escapeHtml } from "/assets/shared/js/escape.js";
 import { FREQUENCY_SLIDER_STEPS, freqToSlider } from "/assets/shared/js/frequency-scale.js";
 import { specActive } from "/assets/sound-profile/js/eq-curve.js";
@@ -234,8 +235,10 @@ function renderDraft() {
       (eqEditor.allCollapsed ? 'Expand all' : 'Collapse all') + '</button>' : '') +
     '</div></div>' + bandsContent + '</section>';
 
-  el('view-body').innerHTML = '<div>' + modeSection + bandsSection +
-    '<section class="draft-footer">' + footerHtml() + '</section></div>';
+  redraw(el('view-body'), () => {
+    el('view-body').innerHTML = '<div>' + modeSection + bandsSection +
+      '<section class="draft-footer">' + footerHtml() + '</section></div>';
+  });
 }
 function footerHtml() {
   if (eqEditor.naming) {

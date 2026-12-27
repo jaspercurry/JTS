@@ -10,14 +10,21 @@ const nodes = node => [node, ...(node.children || []).flatMap(nodes)];
 const text = node => nodes(node).map(n => n.textContent || '').join('');
 const visible = node => (node.tag === 'details' && !node.open
   ? (node.children || []).filter(n => n.tag === 'summary') : node.children || []).map(visible).join('') + (node.textContent || '');
+let focused, scrolled;
+globalThis.window = {scrollBy: (_x, y) => { scrolled = y; }};
 const make = tag => {
   const node = element(tag), listen = node.addEventListener;
+  Object.defineProperties(node, {firstChild: {get: () => node.children[0]},
+    labels: {get: () => node.parent?.tag === 'label' ? [node.parent] : []}});
   return Object.assign(node, {
     value: '', open: false, selected: false, on: {},
     addEventListener(event, fn) { this.on[event] = fn; listen(event, fn); },
     appendChild(node) { this.children.push(node); node.parent = this; },
     remove() { this.parent.children = this.parent.children.filter(node => node !== this); },
-    focus() {},
+    focus() { focused = this; },
+    querySelectorAll(selector) { return nodes(this).filter(n => selector.split(', ').includes(n.tag)); },
+    querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+    getBoundingClientRect: () => ({top: 0}),
     select() { this.selected = true; },
     replaceChildren(...children) { this.children = children.map(child => typeof child === 'object' ? child : {textContent: String(child)}); },
     removeAttribute(key) { delete this[key]; },
@@ -53,7 +60,7 @@ const state = stage => ({
 });
 function setup(initial = state('research'), handler = async () => ({setup: state('apply')}), clipboard = {ok: true}, confirm = async () => true) {
   const root = make('view-body'), status = make('status'), requests = [], copies = [];
-  const document = {body: make('body'), getElementById: id => id === 'view-body' ? root : status, createElement: make,
+  const document = {body: make('body'), get activeElement() { return focused; }, getElementById: id => id === 'view-body' ? root : status, createElement: make,
     createTextNode: textContent => ({textContent})};
   start(document, async path => path === './setup' ? initial : {prompt: 'Tune this speaker using /opt/jasper'},
     async (path, body) => { requests.push({path, body: structuredClone(body)}); return handler(path, body); },
@@ -362,6 +369,37 @@ for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', t
     assert.equal(asks, asked);
     assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/apply'] : []);
   });
+
+test('a change on a driver card keeps the focus, its place on the screen and the open sections', async () => {
+  const initial = state('tune'), tweeter = side => ({target_id: `${side}:tweeter`, role: 'tweeter', label: side, model: 'T1', values: {}});
+  initial.draft.targets = [tweeter('left'), tweeter('right')];
+  initial.layout.driver_styles = [{value: 'dome_tweeter', label: 'Dome tweeter'}];
+  const ui = setup(initial);
+  await flush();
+  const folds = () => nodes(ui.root).filter(n => n.tag === 'details');
+  const types = () => nodes(ui.root).filter(n => n.tag === 'select' && text(n).startsWith('Choose a type'));
+  folds().forEach(fold => { fold.open = true; });
+  const before = types()[1];
+  before.getBoundingClientRect = () => ({top: -40});
+  before.focus();
+  before.on.change({target: {value: 'dome_tweeter'}});
+  assert.notEqual(types()[1], before);
+  assert.deepEqual([focused === types()[1], scrolled, folds().every(fold => fold.open)], [true, 40, true]);
+});
+
+test('a save takes no input, and a refusal gives the focus back', async () => {
+  let answer;
+  const ui = setup(state('details'), () => new Promise((_resolve, reject) => { answer = reject; }));
+  await flush();
+  const save = ui.button('Save details');
+  save.focus();
+  const saved = save.click();
+  assert.equal(ui.root.inert, true);
+  focused = undefined;
+  answer(new Error('refused'));
+  await saved;
+  assert.deepEqual([ui.root.inert, focused], [false, save]);
+});
 
 test('a value that a person typed stays through a placement save and is stored before the apply', async () => {
   const stored = state('tune');
