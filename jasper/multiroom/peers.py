@@ -322,7 +322,7 @@ def _get_member_grouping_readiness(
             return (
                 None,
                 "speaker could not determine grouping readiness — "
-                "open its System page for diagnostics, then retry",
+                "open its Status page for diagnostics, then retry",
             )
         return (
             None,

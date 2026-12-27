@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from jasper.control.service_restart import RestartResult
+from jasper.control.service_restart import RestartOutcome, RestartResult
 
 import json
 import logging
@@ -423,6 +423,14 @@ def test_post_peering_rewrites_only_the_wake_response_keys(
     assert restarts == ["jasper-voice", "jasper-control"]
     assert rooms_setup.peering_config.read_state(str(env)) == written
     assert _rooms()["self"]["peering"] == request_body
+
+
+def test_a_saved_wake_response_whose_restart_was_refused_says_so(lan, monkeypatch):
+    monkeypatch.setattr(rooms_setup, "restart_systemd_units", lambda *_units: RestartOutcome.REFUSED)
+
+    reply = _reply(_post("/peering", {"enabled": True, "primary": False}))
+
+    assert (reply["ok"], _common.RESTART_CLAUSE[RestartOutcome.REFUSED] in reply["message"]) == (True, True)
 
 
 _BOND_BODY = b'{"peer_addr":"192.168.1.9"}'
