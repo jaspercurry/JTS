@@ -96,6 +96,7 @@ GEOMETRY_FIELDS = {
 }
 #: The card that a driver issue opens, for each one that no field of the driver details solves.
 ISSUE_CARDS = {"frequency_limits_missing": "research", "required_lowpass_missing": "research", "model_missing": "starting",
+               "measurement_band_outside_hard_band": "starting", "lowpass_cutoff_outside_hard_band": "starting",
                "output_device_changed": "reset"}
 EARLIER_SETUP = issue("blocker", "earlier_setup_plays", "The speaker still plays its earlier setup. Press \"Save to speaker\" in "
                       "\"3. Starting configuration\" to play the values on this page.")
@@ -204,7 +205,8 @@ def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, A
 
 
 def _device_issues(topology, *, reconnect: bool = True) -> list[dict[str, Any]]:
-    """No output device, or another one than the layout names. Only a normal speaker without a tune plays on that one."""
+    """No output device, or another one than the layout names. Without ``reconnect`` it is a note: a normal speaker
+    without a tune does not use the active lane, which needs the DAC of the layout (ADR-0508)."""
     text = output_device_remedy(topology, reconnect=reconnect)
     return [issue("blocker" if reconnect else "warning",
                   "output_device_missing" if text == NO_OUTPUT_DEVICE else "output_device_changed", text)] if text else []
@@ -332,13 +334,13 @@ def load_setup_view() -> SpeakerSetupView:
     issues = _unreadable_layout() if stage == "layout" else refused
     if stage in ("apply", "tune"):
         # A save refuses each of these. The crossover's own issue says what is missing or too low, so it replaces the
-        # general one.
+        # general one. With a tune on record the review judges that tune, which the save replaces.
         own = [{**entry, "severity": "blocker"} for crossover in crossovers for entry in crossover["issues"]
                if entry["severity"] == "blocker" or entry["code"] == CROSSOVER_BELOW_DECLARED_FLOOR]
         runs = [] if untuned else _run_refusals(topology)
         issues = [*runs, *own] if stage == "tune" else [
-            *(entry for entry in coordinator["review"]["issues"]
-              if not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused")), *own, *runs]
+            *(entry for entry in coordinator["review"]["issues"] if not applied["exists"]
+              and (not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused"))), *own, *runs]
         if stage == "tune" and _plays_earlier_setup(coordinator, layers, cardioid):
             issues.append({**EARLIER_SETUP, "card": "starting"})
     return {
