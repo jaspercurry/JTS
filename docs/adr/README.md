@@ -223,7 +223,7 @@ later record, so check the later records' Status lines too.
 | [0239](0239-the-voice-daemon-not-jasper-control-plays-the-mic-loss-cue-at-shutdown.md) | The voice daemon plays the mic-loss cue at shutdown; jasper-control has no player | the cue superseded by 0340; amended by 0240 |
 | [0240](0240-mic-absence-reason-is-a-code-vocabulary.md) | The voice-input-absent marker's `reason=` is a closed code vocabulary; `detail=` carries the prose | accepted |
 | [0244](0244-the-server-vad-path-is-deleted-not-kept-as-a-knob.md) | The server-VAD path is deleted, not kept as a knob | amended by 0294 |
-| [0246](0246-arbitration-is-the-whole-of-peering.md) | Arbitration is the whole of peering | accepted |
+| [0246](0246-arbitration-is-the-whole-of-peering.md) | Arbitration is the whole of peering | accepted; its wire-version rule amended by 0531 |
 | [0340](0340-microphone-absence-is-silent.md) | Microphone absence is silent | accepted |
 | [0450](0450-the-xvf3800-chip-is-the-only-echo-canceller.md) | The XVF3800 chip is the only echo canceller | accepted |
 | [0458](0458-there-is-one-audio-input-path.md) | There is one audio input path | accepted |

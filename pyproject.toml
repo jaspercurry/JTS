@@ -161,7 +161,7 @@ extend-exclude = ["jasper/turntable/vendor"]
 #   E701 — terse one-line guards (`if x: return`)
 #   E731 — assigned lambdas
 #   E402 — deliberate deferred imports / post-`sys.modules`-stub imports
-select = ["E4", "E7", "E9", "F", "BLE"]
+select = ["E4", "E7", "E9", "F", "BLE", "RUF100"]
 ignore = ["E701", "E731", "E402"]
 
 [tool.ruff.lint.per-file-ignores]
