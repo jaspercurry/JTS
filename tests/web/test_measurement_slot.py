@@ -71,6 +71,7 @@ class _RecordingIdleHold:
     def __init__(self) -> None:
         self.events: list[tuple[str, str]] = []
         self.active = 0
+        self._held: list[object] = []  # so that only an explicit exit releases a hold
 
     def __call__(self, label: str):
         @contextmanager
@@ -83,7 +84,8 @@ class _RecordingIdleHold:
                 self.active -= 1
                 self.events.append(("release", label))
 
-        return _cm()
+        self._held.append(held := _cm())
+        return held
 
     @property
     def labels(self) -> list[str]:
@@ -105,7 +107,8 @@ def test_a_run_holds_the_idle_exit_until_it_ends(slot):
     finally:
         release_runner.set()
     wait_until_sync(lambda: not idle_hold.active)
-    assert slot.snapshot()["status"] == "complete"
+    ended = slot.snapshot()
+    assert (ended["status"], ended["session_id"]) == ("complete", "run-1")
     assert idle_hold.events == [("acquire", "capture:crossover_v2:session"), ("release", "capture:crossover_v2:session")]
 
 @pytest.mark.parametrize("exc,code,logged", [

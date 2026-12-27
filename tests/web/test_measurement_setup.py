@@ -647,7 +647,7 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     """A kill skips the run's ``finally``; the next start restores the level."""
     import asyncio
 
-    
+
     fader = {"db": -27.0}
     writes: list[float] = []
 
