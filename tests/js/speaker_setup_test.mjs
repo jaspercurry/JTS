@@ -43,8 +43,8 @@ const state = stage => ({
     topology: {speaker_groups: []}, outputs: [], driver_styles: []},
   draft: {operator_inputs: {}, manual_settings: {}, targets: [{target_id: 'main:woofer', role: 'woofer', label: 'Woofer', model: 'W6', values: {}}],
     prompt: 'Research the W6', enclosures: [], pads: [{value: 'none', label: 'No resistor or L-pad'}],
-    installation_fields: {}, driver_fields: {}, resolved: {},
-    labels: {model: 'Manufacturer and model', driver_spacing_mm: 'Distance between', notes: 'Build notes', attenuation_db: 'Attenuation (dB)'}},
+    installation_fields: {}, driver_fields: {}, resolved: {crossover_candidates: []}, researched_crossovers: [],
+    labels: {model: 'Manufacturer and model', frequency_hz: 'Crossover (Hz)', driver_spacing_mm: 'Distance between', notes: 'Build notes', attenuation_db: 'Attenuation (dB)'}},
   base_preview: {crossovers: [{between_roles: ['woofer', 'tweeter'], proposed_frequency_hz: 2500, issues: []}], trims: [{role: 'tweeter', gain_db: -23, source: 'Estimated'}]},
   applied: {config_path: '/var/lib/camilladsp/private-config.yml', candidate_fingerprint: 'opaque-identity'},
   programs: [{id: 'speaker', title: 'Driver linearization', description: 'Fit the drivers.'}, {id: 'room', title: 'Room', description: 'Fit the room.'}],
@@ -210,6 +210,26 @@ test('the driver spacing has one number field, and a blank clears it', async () 
     input.on.input({target: {value: typed}});
     await ui.button('Save details').click();
     assert.equal(ui.requests.at(-1).body.manual_settings.driver_spacing_mm, stored);
+  }
+});
+
+for (const [name, rows, stored] of [
+  ['a researched row', [{between_roles: ['tweeter', 'woofer'], frequency_hz: 2200, filter_type: 'LR', slope_db_per_octave: 48, lower_polarity: 'inverted'}],
+    {between_roles: ['tweeter', 'woofer'], frequency_hz: 3000, filter_type: 'LR', slope_db_per_octave: 48, lower_polarity: 'inverted'}],
+  ['no row', [], {between_roles: ['woofer', 'tweeter'], filter_type: 'LR', slope_db_per_octave: 48, frequency_hz: 3000}],
+]) test(`a typed crossover over ${name} is stored complete, and a blank removes it`, async () => {
+  const initial = state('details');
+  Object.assign(initial.draft, {resolved: {crossover_candidates: rows}, researched_crossovers: rows});
+  const crossover = {between_roles: ['woofer', 'tweeter'], filter_type: 'LR', slope_db_per_octave: 48, issues: []};
+  initial.base_preview.crossovers = [crossover, crossover];
+  const ui = setup(initial, async () => { throw new Error('No answer'); });
+  await flush();
+  const inputs = nodes(ui.root).filter(n => n.tag === 'label' && text(n).startsWith('Crossover (Hz)')).flatMap(n => n.children.filter(c => c.tag === 'input'));
+  assert.deepEqual(inputs.map(input => input.placeholder), [rows.length ? 'Researched: 2200' : 'Not specified']);
+  for (const [typed, expected] of [['', []], ['30', [{...stored, frequency_hz: 30}]], ['3000', [stored]], ['', []]]) {
+    enter(inputs[0], typed);
+    await ui.button('Save details').click();
+    assert.deepEqual(ui.requests.at(-1).body.manual_settings.crossover_candidates, expected);
   }
 });
 

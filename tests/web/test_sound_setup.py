@@ -4054,6 +4054,7 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
 
 @pytest.mark.parametrize('lacks,tweeters,crossover_codes', [
     ('minimum', ['left:tweeter', 'right:tweeter'], set()), ('crossover', [], {'crossover_candidate_missing'}),
+    ('margin', [], {'crossover_below_declared_protection_floor'}),
 ])
 def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, tweeters, crossover_codes):
     from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
@@ -4065,15 +4066,18 @@ def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_pa
     research = standard_driver_research()
     if lacks == 'minimum':
         del research['drivers'][1]['recommended_highpass_hz']
+    elif lacks == 'margin':
+        research['drivers'][1]['recommended_highpass_hz'] = 3000
     else:
         research['crossover_candidates'] = []
     (tmp_path / 'design_draft.json').write_text(json.dumps(research_design_draft(topology, research)))
     view = sound_speaker_setup.load_setup_view()
     assert view['stage'] == 'apply'
     assert [issue['target_id'] for issue in view['issues'] if issue['code'] == 'tweeter:required_highpass_missing'] == tweeters
-    assert 'crossover_preview_not_ready' not in {issue['code'] for issue in view['issues']}
+    assert not {'crossover_preview_not_ready', 'compose_refused'} & {issue['code'] for issue in view['issues']}
     for crossover in view['base_preview']['crossovers']:
-        assert {issue['code'] for issue in crossover['issues'] if issue['severity'] == 'blocker'} == crossover_codes
+        assert {issue['code'] for issue in crossover['issues']
+                if issue['severity'] == 'blocker' or issue['code'] in crossover_codes} == crossover_codes
 
 
 def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monkeypatch):

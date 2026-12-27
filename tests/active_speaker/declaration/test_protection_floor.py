@@ -295,11 +295,10 @@ def test_baseline_emit_refuses_a_below_floor_crossover_by_name(caplog) -> None:
     with pytest.raises(ActiveSpeakerConfigError) as excinfo:
         emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
 
-    # The operator sentence names BOTH numbers and the remedy.
+    # The operator sentence names BOTH numbers.
     message = str(excinfo.value)
     assert "2000 Hz" in message
     assert "5000 Hz" in message
-    assert "required_protection_filters" in message
 
     # ...and the refusal is never silent. The slug is the machine-readable half:
     # the sentence above may be reworded, this may not.

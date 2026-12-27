@@ -33,6 +33,7 @@ function adopt(next) {
   }
   manual = structuredClone(view.draft.manual_settings);
   manual.drivers ||= [];
+  manual.crossover_candidates ||= [];
   typed.delete(SETTINGS);
   geometry = { ...shownGeometry(), ...placement };
   render();
@@ -251,6 +252,22 @@ function driverCard(target) {
       }, { type: 'number', placeholder: target.values[key] == null ? 'Not specified' : `Researched: ${target.values[key]}` }))));
 }
 
+const sameRoles = (row, roles) => [...row.between_roles].sort().join() === [...roles].sort().join();
+
+// A typed corner keeps the slope, the type and the polarities of its row. Without one, the researched row applies.
+function crossoverFields() {
+  const { labels, resolved, researched_crossovers: researched } = view.draft;
+  const pairs = new Map(view.base_preview.crossovers.map(crossover => [crossover.between_roles.join(' / '), crossover]));
+  return [...pairs].map(([name, { between_roles, filter_type, slope_db_per_octave }]) => {
+    const find = rows => rows.find(row => sameRoles(row, between_roles));
+    const hz = find(researched)?.frequency_hz;
+    return field(`${labels.frequency_hz}: ${name}`, find(manual.crossover_candidates)?.frequency_hz, value => {
+      manual.crossover_candidates = [...manual.crossover_candidates.filter(row => !sameRoles(row, between_roles)),
+        ...(value === '' ? [] : [{ between_roles, ...find(resolved.crossover_candidates), filter_type, slope_db_per_octave, frequency_hz: value }])];
+    }, { type: 'number', placeholder: hz == null ? 'Not specified' : `Researched: ${hz}` });
+  });
+}
+
 const TOE_IN = 'Toe-in is 0 when the speaker faces straight out from the wall.';
 
 // The page shows the cabinet in millimetres; the speaker stores metres.
@@ -294,6 +311,7 @@ function detailsCard() {
     view.draft.targets.filter(target => !target.same_as).map(driverCard),
     field(view.draft.labels.driver_spacing_mm, manual.driver_spacing_mm,
       value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
+    crossoverFields(),
     cabinet.length > 0 && cabinetCard(),
     field(view.draft.labels.notes, inputs.notes, value => { inputs.notes = value; }),
     button('Save details', () => customSettingsWait() || run(postDetails, 'Details saved.'), true));

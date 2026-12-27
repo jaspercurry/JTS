@@ -184,8 +184,8 @@ def assert_crossover_honours_declared_floor(preset: Any) -> None:
         detail = (
             f"it crosses at {format_protection_hz(crossover_hz)}, below the "
             f"{_PROTECTED_ROLE}'s own declared protective high-pass floor of "
-            f"{floor}; raise the crossover to at least {floor} (or correct "
-            "that driver's declared required_protection_filters)"
+            f"{floor}; raise the crossover to at least {floor}, or correct "
+            f"the {_PROTECTED_ROLE}'s minimum crossover"
         )
     raise CrossoverBelowDeclaredFloor(
         "refusing to apply this crossover: " + detail,

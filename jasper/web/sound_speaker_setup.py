@@ -12,9 +12,10 @@ from typing import Any, Callable, Mapping, TypedDict
 
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.declaration import draft as declaration_draft
+from jasper.active_speaker.declaration.crossover import CROSSOVER_BELOW_DECLARED_FLOOR
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.driver_fields import MINIMUM_CROSSOVER_LABEL
-from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
+from jasper.active_speaker.declaration.draft_inputs import declared_crossovers, drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_pad import PAD_KINDS
 from jasper.active_speaker.declaration.driver_safety import (
     build_driver_research_context, driver_research_targets, SUPPORTED_ENCLOSURE_KINDS,
@@ -60,7 +61,7 @@ DRIVER_FIELDS = {
 #: What the page calls each typed value; a refused one is named with the same words.
 FIELD_LABELS = {
     **DRIVER_FIELDS, **{key: spec["label"] for key, spec in INSTALLATION_FIELDS.items()},
-    "model": "Manufacturer and model",
+    "model": "Manufacturer and model", "frequency_hz": "Crossover (Hz)",
     "series_ohm": "Series resistor (ohms)", "shunt_ohm": "Shunt resistor (ohms)", "attenuation_db": "Attenuation (dB)",
     "driver_spacing_mm": "Distance between woofer and tweeter centres (mm)",
     "notes": "Build notes (optional)",
@@ -277,14 +278,17 @@ def load_setup_view() -> SpeakerSetupView:
     issues = refused or [
         *(coordinator["review"]["issues"] if stage == "apply" else ()),
         *(_run_refusals(topology) if stage in ("apply", "tune") and not untuned else ())]
+    # The page shows the crossover's own issue, which says what is missing or too low.
     if any(crossover["status"] == "blocked" for crossover in crossovers):
-        # The page shows the crossover's own issue, which says what is missing.
         issues = [entry for entry in issues if entry["code"] != "crossover_preview_not_ready"]
+    if any(entry["code"] == CROSSOVER_BELOW_DECLARED_FLOOR for crossover in crossovers for entry in crossover["issues"]):
+        issues = [entry for entry in issues if entry["code"] != "compose_refused"]
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
                   "manual_settings": manual,
                   "targets": targets, "resolved": resolved, "prompt": prompt,
+                  "researched_crossovers": declared_crossovers({}, draft.get("driver_research") or {}),
                   "labels": FIELD_LABELS, "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
                   "enclosures": [{"value": kind, "label": _label(kind)} for kind in sorted(SUPPORTED_ENCLOSURE_KINDS)],
                   "pads": [{"value": kind, "label": "No resistor or L-pad" if kind == "none" else _label(kind)} for kind in PAD_KINDS]},
