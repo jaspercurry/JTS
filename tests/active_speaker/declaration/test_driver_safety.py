@@ -53,6 +53,7 @@ from tests.output_topology_fixtures import saved_group, saved_topology
 _RETIRED_CABINET_FIELDS = {
     "radiator_count": 2, "baffle_width_mm": 210, "lf_reconstruction_capability": "refused_geometry_incomplete",
 }
+_RETIRED_LIMIT_FIELDS = {"max_repeat_count": 3, "minimum_cooldown_s": 2}
 _RETIRED_ROW_FIELDS = {
     "do_not_test_below_hz": 1200, "unknowns": ["thermal limit not published"],
     "field_provenance": {"cabinet": {"confidence": "low", "basis": "estimated", "sources": []}},
@@ -288,6 +289,7 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         "max_sweep_duration_s",
         *_RETIRED_ROW_FIELDS,
         *_RETIRED_CABINET_FIELDS,
+        *_RETIRED_LIMIT_FIELDS,
         # The operator declares the enclosure; a researched one is not read.
         '"cabinet"',
     ):
@@ -422,6 +424,7 @@ def test_a_declaration_that_holds_retired_fields_is_read_as_if_it_did_not() -> N
     for driver in (*old_manual["drivers"], *old_research["drivers"]):
         driver.update(_RETIRED_ROW_FIELDS)
         driver["cabinet"].update(_RETIRED_CABINET_FIELDS)
+        driver["level_duration_limits"].update(_RETIRED_LIMIT_FIELDS)
 
     assert build_design_draft(topology, driver_research=old_research, manual_settings=old_manual,
                               operator_inputs=_operator_inputs(), created_at="2026-07-13T12:00:00Z") == draft

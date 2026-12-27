@@ -180,6 +180,9 @@ def _normalise_level_duration_limits(
         return None
     if not isinstance(value, Mapping):
         raise DriverSafetyProfileError(f"{field_name} must be an object")
+    # Stored drafts hold the last two keys; a read accepts them and drops them.
+    _reject_unknown_keys(value, field_name, {"max_effective_peak_dbfs", "max_sweep_duration_s", "max_repeat_count",
+                                             "minimum_cooldown_s"}, "; JTS reads max_effective_peak_dbfs and max_sweep_duration_s")
     peak = _finite_float(
         value.get("max_effective_peak_dbfs"),
         f"{field_name}.max_effective_peak_dbfs",
