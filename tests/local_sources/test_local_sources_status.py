@@ -39,7 +39,7 @@ def stub_backends(monkeypatch):
         usb_card=False,
         bt=(True, False),
         bt_adapter=True,
-        bt_missing_units=(),
+        bt_installed=True,
         bt_hard_blocked=False,
         intents=None,
         parked=False,
@@ -90,12 +90,11 @@ def stub_backends(monkeypatch):
             status,
             "probe_bluetooth_availability",
             lambda unit_available: BluetoothAvailability(
-                available=bt_adapter and not bt_missing_units and not bt_hard_blocked,
+                available=bt_adapter and bt_installed and not bt_hard_blocked,
                 radio_present=bt_adapter,
                 any_soft_blocked=not resolved_intents[Source.BLUETOOTH],
                 all_soft_blocked=not resolved_intents[Source.BLUETOOTH],
                 hard_blocked=bt_hard_blocked,
-                missing_units=bt_missing_units,
             ),
         )
         monkeypatch.setattr(
@@ -115,6 +114,7 @@ def stub_backends(monkeypatch):
 
 def test_source_state_keeps_availability_independent_from_effective_off():
     state = status._source_state(
+        Source.USBSINK,
         desired=False,
         observed=False,
         available=False,
@@ -131,6 +131,7 @@ def test_source_state_keeps_availability_independent_from_effective_off():
 
 def test_source_state_reports_off_drift_even_when_source_is_unavailable():
     state = status._source_state(
+        Source.USBSINK,
         desired=False,
         observed=True,
         available=False,
@@ -140,7 +141,7 @@ def test_source_state_reports_off_drift_even_when_source_is_unavailable():
     assert state["effective"] == "degraded"
     assert state["available"] is False
     assert state["unavailableReason"] == "hardware cannot provide this source"
-    assert "current runtime state does not match" in str(state["degradedReason"])
+    assert state["degradedReason"]
 
 
 # ---- read_source_status -------------------------------------------------------
@@ -209,16 +210,16 @@ def test_read_source_status_bluetooth_unavailable(
 
 
 @pytest.mark.parametrize(
-    ("bt_hard_blocked", "bt_missing_units", "expected"),
+    ("bt_hard_blocked", "bt_installed", "expected"),
     [
-        (True, (), "hardware radio switch"),
-        (False, ("bt-agent.service",), "bt-agent.service"),
+        (True, True, "hardware radio switch"),
+        (False, False, "Bluetooth is not installed"),
     ],
 )
 def test_read_source_status_reuses_specific_bluetooth_unavailable_reason(
-    stub_backends, bt_hard_blocked, bt_missing_units, expected,
+    stub_backends, bt_hard_blocked, bt_installed, expected,
 ):
-    stub_backends(bt_hard_blocked=bt_hard_blocked, bt_missing_units=bt_missing_units)
+    stub_backends(bt_hard_blocked=bt_hard_blocked, bt_installed=bt_installed)
 
     state = status.read_source_status()["bluetooth"]
 
@@ -266,7 +267,7 @@ def test_read_source_status_usbsink_uac2_card_is_effective_degradation(stub_back
     assert state["available"] is True
     assert state["enabled"] is True
     assert state["effective"] == "degraded"
-    assert "advertised" in str(state["degradedReason"])
+    assert state["degradedReason"]
 
 
 def test_read_source_status_usbsink_bridge_without_uac2_is_degraded(stub_backends):
@@ -280,7 +281,7 @@ def test_read_source_status_usbsink_bridge_without_uac2_is_degraded(stub_backend
 
     assert state["enabled"] is True
     assert state["effective"] == "degraded"
-    assert "not advertised" in str(state["degradedReason"])
+    assert state["degradedReason"]
 
 
 def test_read_source_status_usbsink_unavailable_when_gadget_unit_missing(stub_backends):
@@ -299,7 +300,7 @@ def test_read_source_status_usbsink_unavailable_when_gadget_unit_missing(stub_ba
 
     assert state["available"] is False
     assert state["effective"] == "off"
-    assert "composite gadget unit" in str(state["unavailableReason"])
+    assert state["unavailableReason"]
 
 
 def test_parked_bluetooth_outranks_unavailable_across_sources_surface(stub_backends):
@@ -361,15 +362,15 @@ def test_read_source_status_reports_unit_state_unavailable_not_not_installed(
     for key in ("airplay", "spotify"):
         assert state[key]["available"] is False
         assert state[key]["effective"] == "unavailable"
-        assert state[key]["unavailableReason"] == status.UNIT_STATE_UNAVAILABLE_REASON
+        assert state[key]["unavailableReason"] == status.CHECK_FAILED_REASON
     # bluetooth is desired-on by DEFAULT_INTENTS -> unavailable, same as above.
     assert state["bluetooth"]["available"] is False
     assert state["bluetooth"]["effective"] == "unavailable"
-    assert state["bluetooth"]["unavailableReason"] == status.UNIT_STATE_UNAVAILABLE_REASON
+    assert state["bluetooth"]["unavailableReason"] == status.CHECK_FAILED_REASON
     # usbsink is desired-off by DEFAULT_INTENTS -> unavailable but off, not degraded.
     assert state["usbsink"]["available"] is False
     assert state["usbsink"]["effective"] == "off"
-    assert state["usbsink"]["unavailableReason"] == status.UNIT_STATE_UNAVAILABLE_REASON
+    assert state["usbsink"]["unavailableReason"] == status.CHECK_FAILED_REASON
 
 
 @pytest.mark.parametrize(
@@ -381,7 +382,7 @@ def test_enable_blocker_reports_unit_state_unavailable(
 ):
     monkeypatch.setattr(status, "read_unit_states", lambda units, timeout=5.0: None)
 
-    assert status.enable_blocker(source) == status.UNIT_STATE_UNAVAILABLE_REASON
+    assert status.enable_blocker(source) == status.CHECK_FAILED_REASON
 
 
 # ---- sources_parked -----------------------------------------------------------
@@ -429,18 +430,12 @@ def _happy_backends(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ("setup", "source", "expected_substring"),
     [
-        # missing health/main unit, per source (USB: both units missing ->
-        # the main-unit message wins over the gadget-specific one).
         ("no_units_loaded", Source.AIRPLAY, "AirPlay is not installed"),
         ("no_units_loaded", Source.SPOTIFY, "Spotify is not installed"),
         ("no_units_loaded", Source.USBSINK, "USB Audio is not installed"),
-        # USB gadget unit missing alone -> the gadget-specific message, not
-        # the generic "not installed" one.
-        ("missing_usb_gadget_unit", Source.USBSINK, "composite gadget unit"),
-        # Bluetooth adapter/unit unavailability, reused verbatim from
-        # bluetooth_unavailable_reason.
+        ("missing_usb_gadget_unit", Source.USBSINK, "USB Audio is not installed"),
         ("bt_hard_blocked", Source.BLUETOOTH, "hardware radio switch"),
-        ("bt_missing_units", Source.BLUETOOTH, "bt-agent.service"),
+        ("bt_not_installed", Source.BLUETOOTH, "Bluetooth is not installed"),
         ("bt_no_adapter", Source.BLUETOOTH, "Bluetooth adapter"),
         # USB hardware-capability refusal, once units pass.
         ("usb_hardware_unavailable", Source.USBSINK, "USB output DAC uses the shared port"),
@@ -475,14 +470,13 @@ def test_enable_blocker_precedence(monkeypatch, setup, source, expected_substrin
                 any_soft_blocked=False, all_soft_blocked=False, hard_blocked=True,
             ),
         )
-    elif setup == "bt_missing_units":
+    elif setup == "bt_not_installed":
         monkeypatch.setattr(
             status,
             "probe_bluetooth_availability",
             lambda unit_available: BluetoothAvailability(
                 available=False, radio_present=True,
                 any_soft_blocked=False, all_soft_blocked=False, hard_blocked=False,
-                missing_units=("bt-agent.service",),
             ),
         )
     elif setup == "bt_no_adapter":

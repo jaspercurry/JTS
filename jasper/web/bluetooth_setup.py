@@ -168,7 +168,7 @@ def _bluetooth_state_snapshot() -> tuple[dict[str, Any], int]:
     except (DBusError, OSError, RuntimeError, asyncio.TimeoutError) as exc:
         state = {"error": str(exc), "discoverable": False, "discovering": False}
         powered = None
-    verdict, reasons = bluetooth_state(
+    verdict = bluetooth_state(
         desired=desired, powered=powered, records=records, parked=bool(park_reason),
     )
     state.update(
@@ -179,7 +179,7 @@ def _bluetooth_state_snapshot() -> tuple[dict[str, Any], int]:
         parked=bool(park_reason),
     )
     for key, value in (
-        ("degradedReason", "; ".join(reasons)),
+        ("degradedReason", verdict.get("degradedReason", "")),
         ("unavailableReason", verdict.get("unavailableReason", "")),
         ("parkReason", park_reason),
     ):

@@ -23,6 +23,7 @@ import pytest
 
 from jasper.local_sources import source_intent
 from jasper.local_sources.bluetooth_availability import BluetoothAvailability
+from jasper.platform.install_remedy import INSTALL_AGAIN
 from jasper.platform.json_fields import sha256_text
 from jasper.local_sources import reconcile as source_reconcile
 from jasper.bluetooth.models import BluetoothActionResult, adapter_not_ready_result
@@ -45,8 +46,7 @@ BUSY = (409, {
 def _availability(**overrides) -> BluetoothAvailability:
     return BluetoothAvailability(**{
         "available": True, "radio_present": True, "any_soft_blocked": False,
-        "all_soft_blocked": False, "hard_blocked": False, "error": "",
-        "missing_units": (), **overrides,
+        "all_soft_blocked": False, "hard_blocked": False, "error": "", **overrides,
     })
 
 
@@ -316,7 +316,7 @@ def test_an_invalid_body_is_refused_without_dispatch(monkeypatch, path, error, b
                 for action in ("connect", "disconnect", "forget")],
           )],
         *[pytest.param(path, body, "unavailable", 409,
-                       "Required Bluetooth services are not installed: bluealsa.service.",
+                       f"Bluetooth is not installed on this speaker. {INSTALL_AGAIN}.",
                        id=f"unavailable-{path}")
           for path, body in (
               ("/power", {"on": True}), ("/discoverable", {"on": True}),
@@ -365,7 +365,7 @@ def test_post_preamble_preserves_route_outcomes(monkeypatch, caplog, path, body,
     pair_start, request_intent = mock.Mock(return_value=True), mock.Mock()
     intent = mock.Mock(return_value=condition != "intent_off")
     availability = mock.Mock(return_value=_availability(
-        available=condition != "unavailable", missing_units=("bluealsa.service",),
+        available=condition != "unavailable",
     ))
     if condition == "intent_error":
         intent.side_effect = RuntimeError("intent unavailable")
@@ -496,8 +496,7 @@ _SOFT_BLOCKED = {"any_soft_blocked": True, "all_soft_blocked": True}
     ({"units": "agent_inactive"},
      {"effective": "degraded", "degradedReason": True, "pairingReady": False}),
     ({"units": "unreadable"},
-     {"effective": "unavailable", "available": False, "unavailableReason": True,
-      "degradedReason": True}),
+     {"effective": "unavailable", "available": False, "unavailableReason": True}),
     ({"powered": None},
      {"effective": "degraded", "degradedReason": True, "error": "BlueZ unavailable"}),
     ({"desired": False, "powered": None, "units": "inactive", "hardware": _SOFT_BLOCKED},
@@ -511,7 +510,7 @@ _SOFT_BLOCKED = {"any_soft_blocked": True, "all_soft_blocked": True}
       "available": False, "unavailableReason": True}),
     ({"powered": False, "hardware": _NO_RADIO},
      {"effective": "unavailable", "available": False, "unavailableReason": True,
-      "degradedReason": True, "pairingReady": True}),
+      "pairingReady": True}),
     # Off with no adapter is a degraded Off: unavailable blocks On only.
     ({"desired": False, "powered": False, "units": "inactive", "hardware": _NO_RADIO},
      {"effective": "degraded", "available": False, "unavailableReason": True,
@@ -647,15 +646,9 @@ def test_bluetooth_page_and_sources_status_give_one_verdict(
     row = source_status.read_source_status()["bluetooth"]
     page, status = bluetooth_setup._bluetooth_state_snapshot()
 
-    def reasons(payload):
-        return set(payload.get("degradedReason", "").split("; ")) - {""}
-
     assert status == 200
-    assert (page["effective"], page["available"]) == (row["effective"], row["available"])
-    assert page.get("unavailableReason") == row.get("unavailableReason")
-    # Under `unavailable` each surface keeps its own degradedReason carrying rule.
-    if row["effective"] != "unavailable":
-        assert reasons(page) == reasons(row)
+    for key in ("effective", "available", "unavailableReason", "degradedReason"):
+        assert page.get(key) == row.get(key)
 
 
 # --------------------------------------------------------------------------

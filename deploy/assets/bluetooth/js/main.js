@@ -91,13 +91,11 @@ function renderToggles() {
   } else if (unavailable) {
     hint = state.unavailableReason || state.error || 'Bluetooth state unavailable.';
   } else if (state.effective === 'degraded') {
-    hint = state.degradedReason || (state.desired
-      ? 'Set to on, but the Bluetooth radio is not ready.'
-      : 'Set to off, but the Bluetooth radio is still active.');
+    hint = state.degradedReason;
   } else if (state.powered === false) {
     hint = 'Off — turn Bluetooth on to manage devices.';
   } else if (state.powered === true) {
-    hint = `On — adapter ${state.adapter || 'hci0'}`;
+    hint = 'On';
   } else {
     hint = 'Bluetooth radio state unknown.';
   }
@@ -155,7 +153,7 @@ async function finishMutation() {
 function failureText(what, err) {
   return err.status
     ? `${what} failed: ${err.message}`
-    : 'Network error talking to the Bluetooth backend.';
+    : 'The speaker did not answer. Try again.';
 }
 
 function pairedHidNames() {
