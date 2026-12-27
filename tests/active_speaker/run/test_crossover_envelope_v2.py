@@ -38,13 +38,14 @@ V2_STEP_IDS = ("speaker_setup", "microphone_check", "measure", "done")
 LIVE = {"status": "awaiting_capture"}
 
 
-@pytest.mark.parametrize("placed, terminal", [(False, False), (True, False), (True, True)])
-def test_round_lines_and_pose_actions_come_from_the_coordinator(placed, terminal):
+@pytest.mark.parametrize("placed, terminal, saving", [
+    (False, False, False), (True, False, False), (True, True, False), (True, False, True)])
+def test_round_lines_and_pose_actions_come_from_the_coordinator(placed, terminal, saving):
     facts = {"pose": 2, "poses": 3, "mover": "human", "sweep": 4, "sweeps_per_pose": [7, 7, 7],
              "role": "tweeter", "repeat": 2, "repeats": 3, "measurement": 2, "measurements": 3,
              "pose_details": [{}, {"azimuth_deg": -20, "elevation_deg": 0}, {}]}
     action = {"id": "position_ready", "label": "", "endpoint": "/placed", "body": {"index": 3, "attempt": 1}}
-    if terminal:
+    if terminal or saving:
         facts["status"] = "complete"
     capture = {"status": "complete" if terminal else "awaiting_capture", "run": facts,
                "position_pending": None if placed else {"mover": "human", "actions": [action]}}
@@ -56,8 +57,11 @@ def test_round_lines_and_pose_actions_come_from_the_coordinator(placed, terminal
         assert env["capture"] is None and env["next_action"]
         return
     actions = env["pending"]["actions"]
-    assert [a["id"] for a in actions] == (["retake", "reset_round"] if placed else ["position_ready", "retake", "reset_round"])
     assert env["capture"] is None and env["busy"]
+    if saving:
+        assert actions == []
+        return
+    assert [a["id"] for a in actions] == (["retake", "reset_round"] if placed else ["position_ready", "retake", "reset_round"])
     if not placed:
         assert actions[0] is action
     assert actions[-2]["endpoint"] == "/sound/speaker/crossover/v2/retake"
