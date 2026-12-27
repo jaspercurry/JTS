@@ -339,20 +339,25 @@ class _Speaker:
             waiting.setdefault(str(self.action.get("program") or PURPOSE_BASS), Path(round_dir))
         return waiting
 
-    def _saved(self) -> list[dict[str, str]]:
-        """The ``apply`` of the tune ``save`` banked last, while nothing was applied and no round was banked since."""
+    def _undecided(self) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        """What was made after the last apply and still waits for a choice: the ``apply`` of the tune ``save`` banked
+        last, or, when a round was banked after it, the comparison of that round when it is a trial. A trial can rank
+        below an older round of its program, so :meth:`_waiting` does not always hold it."""
         applied = applied_identity(self.profile) or {}
+        since = parse_utc_iso(str(applied.get("applied_at"))) or 0.0
         tune = next((one for one in self.tunes if "prescriptions" in (one.candidate.analysis.get("evidence") or {})), None)
-        since = max([parse_utc_iso(str(applied.get("applied_at"))) or 0.0, *(at for _, _, at in banked_rounds(limit=32))])
-        if tune is None or tune.fingerprint == applied.get("candidate") or tune.path.stat().st_mtime <= since:
-            return []
-        return [apply_call(tune.fingerprint, why="the last saved tune, not tried yet: applies it")]
+        saved_at = tune.path.stat().st_mtime if tune and tune.fingerprint != applied.get("candidate") else 0.0
+        newest, packet, banked_at = max(banked_rounds(limit=32), key=lambda row: row[2], default=(Path(), {}, 0.0))
+        if tune and saved_at > max(since, banked_at):
+            return [apply_call(tune.fingerprint, why="the last saved tune, not tried yet: applies it")], []
+        return [], _comparison(packet, newest.name) if banked_at > max(since, saved_at) else []
 
     def next(self, mic: list[dict[str, str]], geometry: list[dict[str, str]]) -> list[dict[str, str]]:
         """The first call on each round that waits for its document, then the ``mic`` and ``geometry`` setup calls, then
-        a saved tune's ``apply``, then the call :func:`next_program_action` leads to. With no base, the first call says
-        how one comes to exist, and the setup calls come last: no run starts before the person has made one. Bass is
-        designed on the room's round, so the room row names it too while that round is bass's and bass is not applied.
+        a saved tune's ``apply``, then the call :func:`next_program_action` leads to, then a last trial that no other
+        call names. With no base, the first call says how one comes to exist, and the setup calls come last: no run
+        starts before the person has made one. Bass is designed on the room's round, so the room row names it too while
+        that round is bass's and bass is not applied.
         """
         bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
         calls = [one for name, waiting in self._waiting().items()
@@ -385,7 +390,9 @@ class _Speaker:
             words, why = NEXT_CALLS[REASON_SAVED_TUNE_UNAVAILABLE]
             calls.insert(0, {"call": program_call(*words, installed=True), "why": why})
         # A waiting round is the work at hand and is never cut; setup calls are for the next run.
-        return [*calls, *([*tail, *setup] if unsaved else [*setup, *self._saved(), *tail])][:MAX_NEXT]
+        saved, trial = self._undecided()
+        return [*calls, *([*tail, *setup] if unsaved else [*setup, *saved, *tail]),
+                *(one for one in trial if one not in calls)][:MAX_NEXT]
 
 
 def speaker_status(*, detail: bool = False) -> dict[str, Any]:
