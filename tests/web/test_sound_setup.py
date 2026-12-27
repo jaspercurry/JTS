@@ -3805,7 +3805,7 @@ def test_a_stored_crossover_goes_with_the_two_drivers_it_was_set_for(
 
 
 def _active_setup(tmp_path, monkeypatch, shape):
-    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+    from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment
 
     _seed_baseline_apply_environment(monkeypatch, tmp_path)
     (tmp_path / 'design_draft.json').unlink()
