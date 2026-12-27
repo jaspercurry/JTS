@@ -16,7 +16,7 @@
 import { getJSON, isLostAnswer, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
-import { h, appendChildren } from "/assets/shared/js/dom.js";
+import { h, appendChildren, redraw } from "/assets/shared/js/dom.js";
 
 let state = { adapterPresent: true, radioOn: false, hasEthernet: false,
               lockoutRisk: "high", current: null, saved: [] };
@@ -106,7 +106,7 @@ function renderCurrent() {
       h("span.track"))));
 
   wrap.className = '';
-  wrap.replaceChildren(h(cardTag, null, ...inner));
+  redraw(wrap, () => wrap.replaceChildren(h(cardTag, null, ...inner)));
   const radioToggle = document.getElementById('radio-toggle');
   if (radioToggle) radioToggle.addEventListener('change', toggleRadio);
 }

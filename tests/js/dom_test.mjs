@@ -27,7 +27,7 @@ globalThis.document = {
   },
 };
 
-const { appendChildren, h, svg } = await import(
+const { appendChildren, h, holdInput, redraw, svg } = await import(
   "../../deploy/assets/shared/js/dom.js"
 );
 
@@ -79,6 +79,25 @@ assert.equal(typeof h, "function", "dom.js must export h");
   assert.deepEqual(el.attributes, { class: "line", d: "M0,0", width: 2 });
   assert.deepEqual(el.kids, [strong]);
   assert.deepEqual(heard, ["click"]);
+}
+
+// A page can draw itself again while it takes no input: the new control gets the focus back.
+{
+  const control = () => ({
+    id: "save", dataset: {}, getBoundingClientRect: () => ({ top: 0 }),
+    focus() { document.activeElement = this; },
+  });
+  const [old, drawn] = [control(), control()];
+  const root = { controls: [old], querySelectorAll: (tags) => (tags === "details" ? [] : root.controls) };
+  globalThis.window = { scrollBy() {} };
+  document.body = {};
+  old.focus();
+  await holdInput(root, async () => {
+    document.activeElement = document.body;
+    redraw(root, () => { root.controls = [drawn]; });
+    document.activeElement = document.body;  // an inert control takes no focus
+  });
+  assert.equal(document.activeElement, drawn);
 }
 
 console.log(JSON.stringify({ ok: true }));

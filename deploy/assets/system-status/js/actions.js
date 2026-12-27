@@ -2,39 +2,29 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// The page's mutating interactions. Each surfaces failure in the button label or status text.
+// The page's mutating interactions. Each shows a failure in its status text.
 
-import { h } from "/assets/shared/js/dom.js";
-import { postControlAction, postJSON } from "/assets/shared/js/http.js";
+import { h, holdInput } from "/assets/shared/js/dom.js";
+import { postJSON } from "/assets/shared/js/http.js";
 import { jtsConfirm } from "/assets/shared/js/dialog.js";
 
-// confirm (one or two prompts) → POST → reflect Working…/Sent/Failed → restore. `sentMessage`
-// goes into the aria-live `statusEl`: after a reboot the page goes away, so the button label
-// alone isn't enough.
-export async function postAction(path, btn, confirmLines, opts = {}) {
+// One or two prompts, then the POST. The result stays in the aria-live `statusEl`: after a
+// reboot the page goes away.
+export async function postAction(path, btn, confirmLines, { statusEl, sentMessage, danger }) {
   for (const line of confirmLines) {
-    if (!await jtsConfirm(line, { danger: opts.danger })) return;
+    if (!await jtsConfirm(line, { danger })) return;
   }
-  if (!btn) return;
-  const { statusEl, sentMessage } = opts;
-  btn.disabled = true;
-  const original = btn.textContent;
+  const label = btn.textContent;
   btn.textContent = "Working…";
-  if (statusEl) statusEl.textContent = "";
+  statusEl.textContent = "";
   try {
-    const { ok, status, body } = await postControlAction(path);
-    if (ok) {
-      btn.textContent = "Sent";
-      if (statusEl && sentMessage) statusEl.textContent = sentMessage;
-    } else {
-      console.error("system: action '" + path + "' failed", body);
-      btn.textContent = "Failed: " + (body.message || body.error || status);
-    }
+    await holdInput(btn, () => postJSON(path));
+    statusEl.textContent = sentMessage;
   } catch (e) {
     console.error("system: action '" + path + "' failed", e);
-    btn.textContent = "Failed: " + e.message;
+    statusEl.textContent = label + " failed: " + e.message;
   }
-  setTimeout(() => { btn.disabled = false; btn.textContent = original; }, 3000);
+  btn.textContent = label;
 }
 
 export async function setLatencyMode(refs, mode, onApplied) {

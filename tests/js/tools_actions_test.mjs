@@ -14,7 +14,6 @@ function input(dataset, checked) {
   return {
     dataset,
     checked,
-    disabled: false,
     matches: () => true,
   };
 }
@@ -65,19 +64,19 @@ function harness(overrides = {}) {
 
 {
   const h = harness({ basePath: "/assistant/tools/" });
-  const target = input({ pack: "music" }, false);
+  const target = input({ pack: "music", title: "Playback" }, false);
   await h.onToggle({ target });
   assert(h.requests[0].path === "/assistant/tools/toggle-pack", "pack path drifted");
   assert(JSON.stringify(h.requests[0].body) ===
     JSON.stringify({ id: "music", enabled: false }), "pack body drifted");
+  assert(h.statusEl.textContent.includes("Playback"), "the status must name the pack as the page does");
 }
 
 {
   const h = harness({ postJSON: async () => { throw new Error("offline"); } });
   const target = input({ tool: "weather" }, true);
   await h.onToggle({ target });
-  assert(target.checked === false && target.disabled === false,
-    "failed toggle should restore the control");
+  assert(target.checked === false, "failed toggle should restore the control");
   assert(h.alerts[0] === "Couldn't save: offline", "toggle error copy drifted");
 }
 

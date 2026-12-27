@@ -116,14 +116,6 @@ export async function postJSON(path, body, { keepalive = false } = {}) {
   }
 }
 
-// POST a control action without a body, for callers that reflect the raw status into a
-// button label. `body` is the parsed JSON response ({} when non-JSON).
-export async function postControlAction(path) {
-  const r = await fetch(path, { method: "POST", headers: csrfHeaders() });
-  const body = await r.json().catch(() => ({}));
-  return { ok: r.ok, status: r.status, body };
-}
-
 // One scheduler for every live surface. A backgrounded tab (a phone in a pocket) otherwise
 // keeps a 1 GB Pi answering the same request every few seconds, so a hidden tab slows to
 // hiddenIntervalMs and comes current the moment it is looked at again.

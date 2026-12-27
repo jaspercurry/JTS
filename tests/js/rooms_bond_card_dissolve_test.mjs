@@ -42,6 +42,7 @@ async function fire(ms) {
   }
   await Promise.all(runs);
 }
+const flush = () => new Promise(setImmediate);
 const pending = [];
 let gets = 0;
 globalThis.__getJSON = (url) => {
@@ -105,14 +106,18 @@ const actions = fire(1200);
 assert.equal(gets, 1);
 assert.equal(pending.length, 1);
 pending.shift()({});
+await flush();
+pending.shift()({});  // the first read began before the saves, so it is done again
 await actions;
 await Promise.resolve();
 assert.deepEqual([...timers.values()].map((t) => t.ms), [7000]);
 const tick = fire(7000);
 await dissolve.fire("click");
 const action = fire(1200);
-assert.equal(gets, 2);
+assert.equal(gets, 3);
 assert.equal(pending.length, 1);
+pending.shift()({});
+await flush();
 pending.shift()({});
 await Promise.all([tick, action]);
 assert.deepEqual([...timers.values()].map((t) => t.ms), [7000]);
@@ -170,16 +175,32 @@ assert.equal(result.textContent, created);
 assert.notEqual(created, "");
 assert.match(byClass("balance-trims").textContent, /-3\.0.* 0\.0/);
 
+// A balance that was not available shows why, until it is.
+const offline = structuredClone(paired);
+offline.self.grouping.balance = { applicable: true, ok: false, error: "Den is offline" };
+await poll(offline);
+assert.match(byClass("balance-status").textContent, /Den is offline/);
+await poll(paired);
+assert.equal(byClass("balance-status").textContent, "");
+
 // The page names a speaker that did not confirm the dissolve.
 answer = { ok: true, unconfirmed: "Den" };
 await dissolve.fire("click");
 assert.ok(result.textContent.includes("Den"));
 
-// "Restarting" goes away when the restart is over.
+// A read that began before a save does not turn the switch back.
 answer = { ok: true, peering: { enabled: false } };
 const [wakeToggle] = byClass("toggle").children;
+const late = fire(7000);
 wakeToggle.checked = false;
 await wakeToggle.fire("change");
+pending.shift()(solo());
+await flush();
+assert.equal(wakeToggle.checked, false);
+pending.shift()({});
+await late;
+
+// "Restarting" goes away when the restart is over.
 assert.notEqual(byClass("wake-status").textContent, "");
 await fire(5000);
 assert.equal(byClass("wake-status").textContent, "");

@@ -478,6 +478,59 @@ async function testAFailedFirstReadLeavesNothingToPost() {
   return { aFailedFirstReadLeavesNothingToPost: true };
 }
 
+// After a failed apply the page shows what the speaker still plays, so a second tap tries again
+// and a stored profile is not on offer as a new one. A tab opened during a save stays open.
+// A deleted profile is not on offer in the draft.
+async function testTheTabsFollowWhatTheSpeakerPlays() {
+  const entry = { id: "custom_1", name: "Evening", kind: "custom", profile: flatProfile };
+  const withEntry = { profile_entry: entry, profile_library: [...library, entry] };
+  const applies = [];
+  const refused = () => response({ error: "boom" }, false, 502);
+  const landed = () => response({ ...basePayload, ...withEntry, profile: flatProfile });
+  let applied = refused;
+  let stored;
+  const harness = setupHarness(baseFetch({
+    "./apply": (_path, options) => { applies.push(options.body); return Promise.resolve(applied()); },
+    "./live-draft": () => Promise.resolve(response({ live_status: "live" })),
+    "./profiles/save": () => (stored = deferred()).promise,
+    "./profiles/delete": () => Promise.resolve(response({ profile_library: library })),
+  }), { mode: "eq" });
+  const tap = async (tab) => {
+    harness.elements.get("tab-" + tab).click();
+    for (let i = 0; i < 4; i += 1) await harness.flush();
+    return ["off", "saved", "draft"].filter(
+      (name) => harness.elements.get("tab-" + name).attrs["aria-pressed"] === "true").join();
+  };
+  const save = async (tab) => {
+    harness.dispatchClick({ "data-act": "begin-name" });
+    harness.dispatchClick({ "data-act": "finalize-name" });
+    harness.elements.get("tab-" + tab).click();
+    stored.resolve(response(withEntry));
+    return tap(tab);
+  };
+  await harness.flush(); await harness.flush();
+  assert.deepEqual([await tap("saved"), await tap("saved"), applies.length], ["off", "off", 2]);
+  assert.equal(await tap("draft"), "draft");
+  assert.equal(await save("draft"), "draft");
+  assert.equal(applies.length, 3);
+  assert.match(harness.elements.get("view-body").innerHTML, /data-act="overwrite"/);
+  applied = landed;
+  assert.equal(await save("off"), "off");
+  const slow = deferred();
+  applied = () => slow.promise;
+  await tap("saved");
+  applied = refused;
+  slow.resolve(landed());
+  assert.equal(await tap("off"), "saved");
+  applied = landed;
+  await tap("draft");
+  harness.dispatchClick({ "data-act": "begin-rename" });
+  await tap("saved");
+  harness.dispatchClick({ "data-act": "delete", "data-id": entry.id });
+  assert.equal(await tap("draft"), "draft");
+  assert.doesNotMatch(harness.elements.get("view-body").innerHTML, /data-act="(overwrite|begin-rename|finalize-name)"/);
+}
+
 // Every way INTO the name box re-seeds the whole naming record, so every way
 // out has to clear the same record: a cancel that dropped only part of it
 // leaves the box sitting over the footer's real actions.
@@ -877,7 +930,10 @@ async function testLeavingAnUnsavedDraftRestoresThePersistedProfile() {
 async function testSplitPageModesRenderAndBootOnlyOwnedSurfaces() {
   const eqFetched = [];
   let finishCompare;
-  const eqBase = baseFetch({'./cardioid-compare': () => new Promise(resolve => { finishCompare = resolve; })});
+  const eqBase = baseFetch({
+    './apply': () => Promise.resolve(response({ ...basePayload, profile: flatProfile })),
+    './cardioid-compare': () => new Promise(resolve => { finishCompare = resolve; }),
+  });
   const eq = setupHarness((path, options = {}) => {
     eqFetched.push(path);
     return eqBase(path, options);
@@ -1042,6 +1098,7 @@ results.push(await testASwitchToSimpleKeepsThePeqBands());
 results.push(await testAFailedFirstReadLeavesNothingToPost());
 results.push(await testCancellingTheNameBoxClosesIt());
 await testASaveTakesNoInputAndARefusalKeepsTheName();
+await testTheTabsFollowWhatTheSpeakerPlays();
 await testAnAddedOrDeletedBandLeavesTheFocusOnABandHeader();
 results.push(await testVolumeFloorRequiresExplicitSaveButAuditionsDraft());
 results.push(await testTheStatusLineShowsTheResultOfTheLastSave());

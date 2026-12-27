@@ -23,6 +23,9 @@ const RESTART_MS = 5000;
 const SAVED = "Saved. Restarting (~5s)…";
 const root = document.getElementById("app");
 
+let saves = 0;
+const send = (path, body) => postJSON(path, body).finally(() => { saves += 1; });
+
 function chevron(cls) {
   return svg(`svg.ico${cls ? "." + cls : ""}`, { "aria-hidden": "true" },
     svg("use", { href: "#icon-chevron" }));
@@ -226,7 +229,7 @@ function makeWakeCard() {
     primaryCb.disabled = true;
     status.textContent = "Saving…";
     try {
-      const data = await postJSON("peering", { enabled, primary });
+      const data = await send("peering", { enabled, primary });
       const ret = (data && data.peering) || {};
       enabledCb.checked = !!ret.enabled;
       primaryCb.checked = !!ret.primary;
@@ -354,7 +357,7 @@ function makeBondCard() {
     readValue: () => balanceRange.value,
     reflectBalance,
     postTrim: async (request) => {
-      const data = await postJSON("trim", request);
+      const data = await send("trim", request);
       showTrims(data && data.balance);
       return data;
     },
@@ -422,6 +425,7 @@ function makeBondCard() {
       balanceStatus.textContent = "Balance unavailable — " + (b.error || "pair not ready");
       return;
     }
+    if (balanceRange.disabled) balanceStatus.textContent = "";
     setBalanceEnabled(true);
     showTrims(b);
     if (typeof b.balance_db === "number") {
@@ -511,7 +515,7 @@ function makeBondCard() {
     setEnabled(false);
     status.textContent = "Creating the pair…";
     try {
-      const data = await postJSON("bond", { peer_addr: rightAddr });
+      const data = await send("bond", { peer_addr: rightAddr });
       if (data && data.ok) {
         created = true;
         status.textContent = "Stereo pair created. Both speakers need about 10 seconds to set up.";
@@ -536,7 +540,7 @@ function makeBondCard() {
     dissolveBtn.disabled = true;
     status.textContent = "Dissolving…";
     try {
-      const data = await postJSON("unbond", {});
+      const data = await send("unbond", {});
       if (data && data.ok) {
         status.textContent = data.unconfirmed
           ? "This speaker plays on its own again. " + data.unconfirmed +
@@ -564,7 +568,7 @@ function makeBondCard() {
     dissolveBtn.disabled = true;
     status.textContent = "Swapping channels\u2026";
     try {
-      const data = await postJSON("swap", {});
+      const data = await send("swap", {});
       status.textContent = data && data.repaired
         ? "Pair repaired to left/right. Both speakers need about 10 seconds to set up."
         : "Channels swapped. Both speakers need about 10 seconds to set up.";
@@ -649,6 +653,7 @@ function refresh() {
 }
 
 async function refreshOnce() {
+  const before = saves;
   let snap;
   try {
     snap = await getJSON("rooms.json");
@@ -657,6 +662,7 @@ async function refreshOnce() {
     refs.staleness.textContent = "Disconnected, retrying… (" + e.message + ")";
     return;
   }
+  if (saves !== before) return refreshOnce();  // the read can be older than the save
   document.body.classList.remove("stale");
   update(refs, snap);
 }

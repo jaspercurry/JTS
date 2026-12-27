@@ -92,10 +92,7 @@ export function createPairBalanceController({
 
   function syncConfirmed(value) {
     confirmedDb = clampBalanceDb(value);
-    if (!saving && !dirty) {
-      reflectBalance(confirmedDb);
-      setStatus("");
-    }
+    if (!saving && !dirty) reflectBalance(confirmedDb);
   }
 
   return { change: commit, input, reset, syncConfirmed };
