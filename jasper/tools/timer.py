@@ -27,6 +27,7 @@ def _serialise(timer: "Timer") -> dict:
         "duration_seconds": timer.total_seconds,
         "remaining": human_duration(timer.remaining_seconds),
         "remaining_seconds": timer.remaining_seconds,
+        "due": timer.remaining_seconds == 0,
     }
 
 
@@ -120,11 +121,14 @@ def _list_timers_tool(scheduler: "TimerScheduler"):
         "list my timers".
 
         Each timer has id, label (may be null), duration, and
-        remaining (both as ISO durations and seconds).
+        remaining (both as spoken phrases and seconds). `due` is true
+        when its time is up: the speaker announces it by itself after
+        this conversation, and until then it can be cancelled.
 
         Voice answer style: brief summary, one phrase per timer.
         "Pasta timer has 3 minutes left, laundry timer has 25
-        minutes." If `count` is 0: "No timers running."
+        minutes." For a due timer: "Your pasta timer is up." If
+        `count` is 0: "No timers running."
         """
         timers = scheduler.list_active()
         return {"count": len(timers), "timers": [_serialise(t) for t in timers]}

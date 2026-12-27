@@ -13,6 +13,7 @@ silence the very failure the cue reports.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import time
@@ -337,7 +338,7 @@ class AudioCueManager:
             await self._write_pcm(self._tts, pcm, model=f"cue-{cue.slug}")
         except Exception as e:  # noqa: BLE001
             logger.warning(
-                "cue play: TtsPlayout.write failed (slug=%s): %s", slug, e,
+                "cue play: write_segment failed (slug=%s): %s", slug, e,
             )
             return OUTCOME_FAILED, REASON_WRITE_ERROR, slug, False
         finally:
@@ -426,8 +427,11 @@ class AudioCueManager:
 
         try:
             pcm, audio_duration_sec = self._read_wav_pcm(path)
-        except (OSError, wave.Error) as e:
+        except (OSError, EOFError, wave.Error) as e:
             logger.warning("cue speak_text: could not read %s: %s", path, e)
+            # Else the damaged file is found again at each later try.
+            with contextlib.suppress(OSError):
+                os.unlink(path)
             return OUTCOME_FAILED, REASON_READ_ERROR, _DYNAMIC_TEXT_SLUG, False
         if should_play is not None and not should_play():
             logger.info("cue speak_text: skipped stale dynamic text")
@@ -436,7 +440,7 @@ class AudioCueManager:
         try:
             await self._write_pcm(self._tts, pcm, model="dynamic-text")
         except Exception as e:  # noqa: BLE001
-            logger.warning("cue speak_text: TtsPlayout.write failed: %s", e)
+            logger.warning("cue speak_text: write_segment failed: %s", e)
             return OUTCOME_FAILED, REASON_WRITE_ERROR, _DYNAMIC_TEXT_SLUG, False
         finally:
             await wait_tts_drained_owned(self._tts)
@@ -450,20 +454,16 @@ class AudioCueManager:
         return OUTCOME_DELIVERED, REASON_OK, _DYNAMIC_TEXT_SLUG, True
 
     async def _write_pcm(self, tts: Any, pcm: bytes, *, model: str) -> None:
-        write_segment = getattr(tts, "write_segment", None)
-        if callable(write_segment):
-            if await write_segment(
-                pcm,
-                segment_kind="cue",
-                source_profile=synthetic_audio_profile(
-                    model=_profile_token(model, "cue"),
-                    voice=_profile_token(self._voice, "voice"),
-                    pcm=pcm, fallback_peak_dbfs=-6.0,
-                ),
-            ) is False:
-                raise OSError("cue output was not accepted")
-        else:
-            await tts.write(pcm)
+        if await tts.write_segment(
+            pcm,
+            segment_kind="cue",
+            source_profile=synthetic_audio_profile(
+                model=_profile_token(model, "cue"),
+                voice=_profile_token(self._voice, "voice"),
+                pcm=pcm, fallback_peak_dbfs=-6.0,
+            ),
+        ) is False:
+            raise OSError("cue output was not accepted")
 
     def find_any_cached(self, cue: CueDef) -> str | None:
         """A cached WAV for `cue`'s slug at any hash."""

@@ -4,16 +4,16 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections import deque
+from unittest.mock import AsyncMock
 
 import pytest
 
 from tests._cue_spy import SpyCues
 from tests._log_events import event_fields
 from tests._playout import FakeTts
-from tests._wake_loop import wake_loop_for_tests
+from tests._wake_loop import FakeVolumeCoordinator, wake_loop_for_tests
 
 
 def _wake_loop_for_mute(tmp_path):
@@ -141,15 +141,11 @@ async def test_play_cue_prepares_loudness_context_before_duck_and_play() -> None
             events.append("play")
             return True
 
-    class _Volume:
-        def get_listening_level(self) -> int:
-            return 92
-
     wl = wake_loop_for_tests(
         tts=tts,
         ducker=_Ducker(),
         cues=_Cues(),
-        volume_coordinator=_Volume(),
+        volume_coordinator=FakeVolumeCoordinator(level=92),
     )
     wl._cfg.voice_provider = "grok"
     wl._cfg.grok_model = "grok-voice-think-fast-1.0"
@@ -189,24 +185,17 @@ async def test_dynamic_text_prepares_loudness_context_before_duck_and_speak() ->
             self._ducked = False
 
     class _Cues:
-        async def prerender_text(self, _text: str) -> bool:
-            return True
-
         async def speak_text(self, _text: str, should_play=None) -> bool:
             if not should_play():
                 return False
             events.append("speak")
             return True
 
-    class _Volume:
-        def get_listening_level(self) -> int:
-            return 64
-
     wl = wake_loop_for_tests(
         tts=tts,
         ducker=_Ducker(),
         cues=_Cues(),
-        volume_coordinator=_Volume(),
+        volume_coordinator=FakeVolumeCoordinator(level=64),
     )
     wl._cfg.voice_provider = "gemini"
     wl._cfg.gemini_model = "gemini-3.1-flash-live-preview"
@@ -226,43 +215,23 @@ async def test_dynamic_text_prepares_loudness_context_before_duck_and_speak() ->
     )
 
 
-async def test_dynamic_text_prerender_does_not_block_turn_claim() -> None:
+@pytest.mark.parametrize("play", ["_play_cue", "_play_dynamic_text"])
+async def test_a_failed_duck_silences_nothing(play: str) -> None:
+    cues = SpyCues()
+    ducker = AsyncMock(duck=AsyncMock(side_effect=RuntimeError))
+    wl = wake_loop_for_tests(cues=cues, ducker=ducker)
 
-    events: list[str] = []
-    turn_task: asyncio.Task | None = None
+    assert await getattr(wl, play)("cant_connect") is True
 
-    class _Cues:
-        async def prerender_text(self, _text: str) -> bool:
-            nonlocal turn_task
-            events.append("rendered")
-            turn_task = asyncio.create_task(wl._turns.begin_output_episode())
-            await asyncio.sleep(0)
-            events.append(f"turn_active={wl._output_gate.active_kind}")
-            return True
-
-        async def speak_text(self, _text: str, _should_play=None) -> bool:
-            raise AssertionError("stale dynamic text must not write")
-
-    wl = wake_loop_for_tests(cues=_Cues())
-
-    assert await wl._play_dynamic_text("Your timer is up.") is False
-    assert events == ["rendered", "turn_active=turn"]
-    assert turn_task is not None
-    await asyncio.wait_for(turn_task, timeout=1.0)
-
-    await wl._output_gate.end_turn(wl._turns.output_episode)
-    wl._turns.output_episode = None
+    assert cues.played + cues.spoken == ["cant_connect"]
+    ducker.restore.assert_awaited_once()
 
 
 async def test_mute_click_prepares_loudness_context_before_write() -> None:
     from jasper.volume.assistant_volume import tts_envelope_lufs_for_level
 
-    class _Volume:
-        def get_listening_level(self) -> int:
-            return 77
-
     tts = FakeTts()
-    wl = wake_loop_for_tests(tts=tts, volume_coordinator=_Volume())
+    wl = wake_loop_for_tests(tts=tts, volume_coordinator=FakeVolumeCoordinator(level=77))
     wl._cfg.voice_provider = "openai"
     wl._cfg.openai_model = "gpt-realtime-2"
     wl._cfg.openai_voice = "marin"
@@ -287,77 +256,33 @@ async def test_mute_click_prepares_loudness_context_before_write() -> None:
     assert segment["source_profile"].provider == "jts"
 
 
-async def test_fanin_prepare_carries_absolute_volume_context() -> None:
-    from jasper.volume.assistant_volume import EffectiveVolumeContext
-
+@pytest.mark.parametrize("stage", [None, "post_dsp"])
+async def test_prepare_carries_absolute_volume_context(monkeypatch, stage) -> None:
+    """The fan-in mix and a confirmed post-DSP member get the SAME context: the
+    post-DSP consumer owns the downstream-is-zero fact."""
+    if stage is not None:
+        monkeypatch.setenv("JASPER_TTS_MIX_STAGE", stage)
     tts = FakeTts()
-
-    class _Volume:
-        def get_listening_level(self) -> int:
-            return 50
-
-        async def effective_volume_context(self):
-            return EffectiveVolumeContext(-25.0, -25.0, -41.0, False, 123)
-
-    wl = wake_loop_for_tests(tts=tts, volume_coordinator=_Volume())
+    wl = wake_loop_for_tests(tts=tts)
 
     await wl._assistant_output.prepare_loudness()
 
-    assert tts.prepares[0]["canonical_volume_db"] == -25.0
-    assert tts.prepares[0]["downstream_volume_db"] == -25.0
-    assert tts.prepares[0]["context_tts_envelope_lufs"] == -41.0
-    assert tts.prepares[0]["muted"] is False
-    assert tts.prepares[0]["context_stamp_boot_ns"] == 123
-
-
-async def test_post_dsp_prepare_attaches_volume_context(monkeypatch) -> None:
-    # Since #1547 outputd interprets VOLUME_CONTEXT, so a CONFIRMED post-DSP
-    # member attaches the SAME absolute context to PREPARE_ASSISTANT — the
-    # post-DSP consumer owns the downstream-is-zero fact; Python does not mutate
-    # downstream_db to 0.
-    from jasper.volume.assistant_volume import EffectiveVolumeContext
-
-    tts = FakeTts()
-
-    class _Volume:
-        def get_listening_level(self) -> int:
-            return 50
-
-        async def effective_volume_context(self):
-            return EffectiveVolumeContext(-30.0, -30.0, -41.0, False, 9)
-
-    monkeypatch.setenv("JASPER_TTS_MIX_STAGE", "post_dsp")
-    wl = wake_loop_for_tests(tts=tts, volume_coordinator=_Volume())
-
-    await wl._assistant_output.prepare_loudness()
-
-    assert tts.prepares[0]["canonical_volume_db"] == -30.0
-    assert tts.prepares[0]["downstream_volume_db"] == -30.0
-    assert tts.prepares[0]["context_tts_envelope_lufs"] == -41.0
-    assert tts.prepares[0]["context_stamp_boot_ns"] == 9
+    assert tts.prepares[0]["volume_context"] == FakeVolumeCoordinator.context
 
 
 async def test_legacy_socket_only_prepare_omits_volume_context(monkeypatch) -> None:
 
     tts = FakeTts()
-
-    class _Volume:
-        def get_listening_level(self) -> int:
-            return 50
-
-        async def effective_volume_context(self):
-            raise AssertionError("ambiguous legacy route must fail closed")
-
     monkeypatch.delenv("JASPER_TTS_MIX_STAGE", raising=False)
     monkeypatch.setenv(
         "JASPER_TTS_OUTPUTD_SOCKET",
         "/run/jasper-outputd/tts.sock",
     )
-    wl = wake_loop_for_tests(tts=tts, volume_coordinator=_Volume())
+    wl = wake_loop_for_tests(tts=tts)
 
     await wl._assistant_output.prepare_loudness()
 
-    assert "canonical_volume_db" not in tts.prepares[0]
+    assert tts.prepares[0]["volume_context"] is None
 
 
 async def test_mute_click_skips_when_output_active() -> None:
