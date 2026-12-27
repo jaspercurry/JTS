@@ -318,8 +318,8 @@ def test_fatal_headline_survives_tail_truncation(
         ),
         pytest.param(
             "deploy/nginx/widget.conf",
-            {"tests/web/test_landing_page_html.py": ""},
-            {},
+            {"tests/net/test_a.py": "from tests import nginx_site\n"},
+            {"tests/net/test_b.py": "nginx_site\n"},
             id="nginx site",
         ),
         pytest.param(

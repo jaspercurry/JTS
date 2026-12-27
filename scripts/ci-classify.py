@@ -170,7 +170,6 @@ GUARDED_PATHS = (
         ("tests/web/test_landing_page_html.py", "tests/web/test_local_web_host_js.py"),
     ),
     (("deploy/index.html", "deploy/assets/*"), LANDING_PYTEST_TARGETS),
-    (("deploy/nginx*",), ("tests/web/test_landing_page_html.py",)),
     (("deploy/polkit/*",), ("tests/platform/test_polkit_rules.py",)),
     (("deploy/systemd/jasper-wifi-guardian*",), ("tests/net/test_wifi_guardian_script.py",)),
     # The static guards of the Rust sources: not every machine can run cargo.
@@ -273,6 +272,8 @@ def _tests_of(path: str) -> set[str]:
             break
     if path.startswith("deploy/systemd/"):
         found |= {test for test in _suite() if "systemd" in test or "restart_classes" in test}
+    elif path.startswith("deploy/nginx"):
+        found |= _holders("tests.nginx_site")
     elif path.endswith((".js", ".mjs")):
         found |= _holders(".mjs")
     if fnmatchcase(path, "jasper/*.py"):
