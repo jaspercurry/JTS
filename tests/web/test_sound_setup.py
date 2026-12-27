@@ -4193,7 +4193,7 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
     monkeypatch.setattr(setup.setup_steps, 'load_commissioning_view', lambda topology: {
         'programs': programs_for_topology(topology),
         'applied_profile': {'stands': False}, 'driver_values': {'complete': False},
-        'review': {'issues': []},
+        'review': {'issues': [{'severity': 'blocker', 'code': 'crossover_preview_not_ready', 'message': 'x'}]},
     })
     setup.save_details({
         'operator_inputs': _operator_inputs(), 'manual_settings': {}, 'driver_styles': {target: style},
@@ -4265,6 +4265,38 @@ def test_a_speaker_that_plays_its_earlier_setup_asks_for_a_save(monkeypatch, rea
     assert _open_with_review(
         monkeypatch, {'stands': True, 'disclosures': [{'code': 'changed'}] * changed}, {'ready': ready, 'issues': []}, layers, rear_source,
     ) == ('tune', [('earlier_setup_plays', 'starting')] * asks)
+
+
+@pytest.mark.parametrize('shape,research', [(TWO_WAY, ['woofer:frequency_limits_missing']), (THREE_WAY, [])], ids=['two_way', 'three_way'])
+def test_the_typed_values_of_a_new_driver_ask_for_the_save_before_the_research(tmp_path, monkeypatch, shape, research):
+    """The speaker plays the old crossover until the save, also below the minimum of the new driver."""
+    from tests.web.test_measurement_endpoints import _FakeApplyCam
+
+    monkeypatch.setattr(sound_active_speaker, 'trigger_reconcile', lambda **_: {'ok': True})
+    _topology, outputs = _active_setup(tmp_path, monkeypatch, shape)
+    roles = list(outputs.values())
+
+    def steps(tweeter, minimum_hz=None, hz=None):
+        values = {'mid': {'recommended_highpass_hz': 300, 'required_protection_filters': [
+            {'kind': 'lowpass', 'cutoff_hz': 5000, 'minimum_slope_db_per_octave': 24}]}, 'tweeter': {'recommended_highpass_hz': minimum_hz}}
+        sound_speaker_setup.save_details({
+            'operator_inputs': {'target_models': {output: tweeter if role == 'tweeter' else 'Old' for output, role in outputs.items()}},
+            'manual_settings': {
+                'drivers': [{'target_id': output, 'role': role, **values.get(role, {})} for output, role in outputs.items()],
+                'crossover_candidates': [
+                    {'between_roles': list(pair), 'frequency_hz': fc, 'filter_type': 'Linkwitz-Riley', 'slope_db_per_octave': 24}
+                    for pair in zip(roles, roles[1:]) if (fc := 500 if pair[1] == 'mid' else hz)]}})
+        view = sound_speaker_setup.load_setup_view()
+        return view['stage'], [issue['code'] for issue in view['issues']]
+
+    assert steps('Old', 2000, 2500) == ('apply', research)
+    assert sound_speaker_setup.apply_draft(_FakeApplyCam)['status'] == 'applied'
+    assert steps('Old', 2000, 2500) == ('tune', research)
+    for typed, lacks in [((), ['tweeter:required_highpass_missing', 'crossover_candidate_missing']),
+                         ((None, 4000), ['tweeter:required_highpass_missing']),
+                         ((3500, 2500), ['crossover_below_declared_protection_floor'])]:
+        assert steps('New', *typed) == ('tune', [*research, *lacks, 'earlier_setup_plays'])
+    assert steps('New', 3500, 4000) == ('tune', ['earlier_setup_plays', *research])
 
 
 @pytest.mark.parametrize('on_record', [True, False])

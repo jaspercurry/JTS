@@ -19,7 +19,7 @@ from jasper.active_speaker.declaration.driver_fields import MINIMUM_CROSSOVER_LA
 from jasper.active_speaker.declaration.draft_inputs import declared_crossovers, drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_pad import PAD_KINDS
 from jasper.active_speaker.declaration.driver_safety import (
-    build_driver_research_context, driver_research_targets, SUPPORTED_ENCLOSURE_KINDS,
+    build_driver_research_context, driver_floor_issues, driver_research_targets, SUPPORTED_ENCLOSURE_KINDS,
 )
 from jasper.active_speaker.declaration.research_prompt import build_driver_research_prompt
 from jasper.active_speaker.declaration.installation import INSTALLATION_FIELDS
@@ -229,11 +229,14 @@ def _plays_earlier_setup(coordinator: Mapping[str, Any], layers: Mapping[str, bo
         coordinator["applied_profile"]["disclosures"] and not any(on for name, on in layers.items() if name not in computed))
 
 
-def _run_refusals(topology) -> list[dict[str, Any]]:
-    """What the run door refuses in this declaration: the driver issues that a refusal lists, else its own words."""
+def _driver_refusals(topology, *, untuned: bool) -> list[dict[str, Any]]:
+    """What the run door refuses in this declaration: the driver issues that a refusal lists, else its own words. An
+    ``untuned`` speaker has no run, so these are the ones that a save refuses."""
     from jasper.active_speaker.plan.speaker_inputs import declaration_refusals  # lazy: import cost
 
     profile = declaration_draft.load_design_draft(topology=topology).get("driver_safety_profile") or {}
+    if untuned:
+        return driver_floor_issues(profile)
     return [entry for refusal in declaration_refusals(profile)
             for entry in refusal.issues or [issue("blocker", refusal.code, str(refusal))]]
 
@@ -337,12 +340,14 @@ def load_setup_view() -> SpeakerSetupView:
         # general one. With a tune on record the review judges that tune, which the save replaces.
         own = [{**entry, "severity": "blocker"} for crossover in crossovers for entry in crossover["issues"]
                if entry["severity"] == "blocker" or entry["code"] == CROSSOVER_BELOW_DECLARED_FLOOR]
-        runs = [] if untuned else _run_refusals(topology)
-        issues = [*runs, *own] if stage == "tune" else [
+        lacks = _driver_refusals(topology, untuned=untuned)
+        issues = [*lacks, *own] if stage == "tune" else [
             *(entry for entry in coordinator["review"]["issues"] if not applied["exists"]
-              and (not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused"))), *own, *runs]
+              and (not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused"))), *own, *lacks]
         if stage == "tune" and _plays_earlier_setup(coordinator, layers, cardioid):
-            issues.append({**EARLIER_SETUP, "card": "starting"})
+            # A save that works comes before what a measurement lacks.
+            works = coordinator["driver_values"]["complete"] and not own
+            issues.insert(0 if works else len(issues), {**EARLIER_SETUP, "card": "starting"})
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
