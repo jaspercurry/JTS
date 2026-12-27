@@ -25,6 +25,7 @@ from jasper.active_speaker.declaration.research_prompt import build_driver_resea
 from jasper.active_speaker.declaration.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.declaration.level_trim import KEPT_TRIM, declared_driver_gains
 from jasper.active_speaker.declaration.replaced_driver import without_replaced_drivers
+from jasper.active_speaker.declaration.vocabulary import declaration_slope_db_per_octave, same_declared_filter_type
 from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, plays_untuned, program_entries, programs_for_topology
 from jasper.active_speaker.refusals import REASON_SPEAKER_SHAPE_UNSUPPORTED
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
@@ -222,13 +223,22 @@ def _unreadable_layout() -> list[dict[str, Any]]:
     return []
 
 
-def _plays_earlier_setup(coordinator: Mapping[str, Any], layers: Mapping[str, bool], cardioid: Mapping[str, Any] | None) -> bool:
-    """Whether the page asks for a save: the applied tune does not fit the declaration, or the sensitivity or the
-    protection of a driver changed and no measured layer is applied. A changed crossover, trim or pad alone changes
-    neither signal. A save removes the measured layers, so a small change never asks for one."""
+def _holds_another_crossover(crossovers: list[Mapping[str, Any]], profile: Mapping[str, Any] | None) -> bool:
+    preset = ((profile or {}).get("recomposition_snapshot") or {}).get("preset") or {}
+    applied = {(region["lower_driver"], region["upper_driver"]): region for region in preset.get("crossover_regions") or ()}
+    return any((region["fc_hz"], declaration_slope_db_per_octave(region["order"])) != (row["proposed_frequency_hz"], row["slope_db_per_octave"])
+               or not same_declared_filter_type(region["target_type"], row["filter_type"])
+               for row in crossovers if (region := applied.get(tuple(row["between_roles"]))))
+
+
+def _asks_for_save(coordinator: Mapping[str, Any], layers: Mapping[str, bool], cardioid: Mapping[str, Any] | None,
+                   other_crossover: bool) -> bool:
+    """Whether the applied tune does not fit the declaration, or a value of the page changed and no measured layer is
+    applied: a save removes those, so a small change never asks for one. A changed trim or pad alone does not show."""
     computed = {"rear"} if cardioid and cardioid["applied"]["source"] == "geometry" else set()
     return not coordinator["review"]["ready"] or bool(
-        coordinator["applied_profile"]["disclosures"] and not any(on for name, on in layers.items() if name not in computed))
+        (other_crossover or coordinator["applied_profile"]["disclosures"])
+        and not any(on for name, on in layers.items() if name not in computed))
 
 
 def _driver_refusals(topology, *, untuned: bool) -> list[dict[str, Any]]:
@@ -354,7 +364,7 @@ def load_setup_view() -> SpeakerSetupView:
         issues = [*lacks, *own] if stage == "tune" else [
             *(entry for entry in coordinator["review"]["issues"] if not applied["exists"]
               and (not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused"))), *own, *lacks]
-        if stage == "tune" and _plays_earlier_setup(coordinator, layers, cardioid):
+        if stage == "tune" and _asks_for_save(coordinator, layers, cardioid, _holds_another_crossover(crossovers, profile)):
             # A save that works comes before what a measurement lacks.
             works = coordinator["driver_values"]["complete"] and not own
             issues.insert(0 if works else len(issues), {**EARLIER_SETUP, "card": "starting"})

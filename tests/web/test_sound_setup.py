@@ -4339,6 +4339,7 @@ def test_the_typed_values_of_a_new_driver_ask_for_the_save_before_the_research(t
     assert steps('Old', 2000, 2500) == ('apply', research)
     assert sound_speaker_setup.apply_draft(_FakeApplyCam)['status'] == 'applied'
     assert steps('Old', 2000, 2500) == ('tune', research)
+    assert steps('Old', 2000, 2600) == ('tune', ['earlier_setup_plays', *research])
     for typed, lacks in [((), ['tweeter:required_highpass_missing', 'crossover_candidate_missing']),
                          ((None, 4000), ['tweeter:required_highpass_missing']),
                          ((3500, 2500), ['crossover_below_declared_protection_floor'])]:
