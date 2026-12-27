@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What the speaker plays: the applies, the live draft, and the state that comes back.
+import { holdInput } from "/assets/shared/js/dom.js";
 import { postJSON } from "/assets/shared/js/http.js";
 import { normalizeProfile, selectedSavedProfile } from "/assets/sound-profile/js/eq-profile.js";
 import { render } from "/assets/sound-profile/js/eq-view.js";
-import { EQ_BLOCKED_MESSAGE, eqEditor, status } from "/assets/sound-profile/js/state.js";
+import { EQ_BLOCKED_MESSAGE, el, eqEditor, status } from "/assets/sound-profile/js/state.js";
 
 var applied = null;          // persisted profile
 var dspWriteEpoch = 'none';
@@ -98,8 +99,9 @@ async function applyProfile(profile, okMsg, sourceSeq) {
 }
 async function profileMutate(path, body) {
   applying = true;
+  status('Saving…');
   try {
-    var payload = await postJSON(path, body || {});
+    var payload = await holdInput(el('view-body'), () => postJSON(path, body || {}));
     if (payload.profile_library) eqEditor.library = payload.profile_library;
     return payload;
   } catch (e) {

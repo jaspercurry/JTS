@@ -176,6 +176,8 @@ function setupHarness(fetchHandler, options = {}) {
   if (nowPlaying) nowPlaying.after = node => elements.set(node.id, node);
 
   let bodyHtml = '';
+  elements.get('view-body').querySelector = selector =>
+    bodyHtml.includes(selector.slice(1, -1).replaceAll('][', ' ')) ? makeEl(selector) : null;
   Object.defineProperty(elements.get('view-body'), 'innerHTML', {
     get() { return bodyHtml; },
     set(html) {
@@ -503,6 +505,39 @@ async function testCancellingTheNameBoxClosesIt() {
     fail("cancelling should restore the draft footer actions", { html });
   }
   return { cancellingTheNameBoxClosesIt: true };
+}
+
+// A name goes with the answer that stored it: one post for one profile, and a refusal leaves it in the box.
+async function testASaveTakesNoInputAndARefusalKeepsTheName() {
+  const answer = deferred();
+  const harness = setupHarness(baseFetch({ "./profiles/save": () => answer.promise }), { mode: "eq" });
+  await harness.flush(); await harness.flush();
+  harness.elements.get("tab-draft").click();
+  harness.dispatchClick({ "data-act": "begin-name" });
+  harness.dispatchInput({ id: "name-input" }, "Evening");
+  const body = harness.elements.get("view-body");
+  harness.dispatchClick({ "data-act": "finalize-name" });
+  assert.equal(body.inert, true);
+  answer.resolve(response({ error: "refused" }, false, 502));
+  await harness.flush(); await harness.flush();
+  assert.equal(body.inert, false);
+  assert.match(body.innerHTML, /id="name-input"[^>]* value="Evening"/);
+}
+
+// A held Enter clicks the focused button again and again.
+async function testAnAddedOrDeletedBandLeavesTheFocusOnABandHeader() {
+  const harness = setupHarness(baseFetch({ "./live-draft": () => Promise.resolve(response({ live_status: "live" })) }),
+    { mode: "eq" });
+  await harness.flush(); await harness.flush();
+  harness.elements.get("tab-draft").click();
+  harness.dispatchClick({ "data-mode": "peq" });
+  const focusAfter = (act, index) => {
+    harness.dispatchClick({ "data-act": act, "data-index": index });
+    return globalThis.document.activeElement.id;
+  };
+  const header = index => `[data-act="toggle-band"][data-index="${index}"]`;
+  assert.deepEqual([focusAfter("add-band"), focusAfter("add-band"), focusAfter("del-band", 1), focusAfter("del-band", 0)],
+    [header(0), header(1), header(0), '[data-act="add-band"]']);
 }
 
 async function testVolumeFloorRequiresExplicitSaveButAuditionsDraft() {
@@ -1006,6 +1041,8 @@ results.push(await testEqSliderDragSendsNoLiveAudioUntilRelease());
 results.push(await testASwitchToSimpleKeepsThePeqBands());
 results.push(await testAFailedFirstReadLeavesNothingToPost());
 results.push(await testCancellingTheNameBoxClosesIt());
+await testASaveTakesNoInputAndARefusalKeepsTheName();
+await testAnAddedOrDeletedBandLeavesTheFocusOnABandHeader();
 results.push(await testVolumeFloorRequiresExplicitSaveButAuditionsDraft());
 results.push(await testTheStatusLineShowsTheResultOfTheLastSave());
 results.push(await testBlockedSettingsSaveRendersOnTheCard());

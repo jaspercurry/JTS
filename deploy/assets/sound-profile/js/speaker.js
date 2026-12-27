@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jasper Curry
 // SPDX-License-Identifier: Apache-2.0
 
-import { h } from '/assets/shared/js/dom.js';
+import { h, holdInput, redraw } from '/assets/shared/js/dom.js';
 import { getJSON, postJSON } from '/assets/shared/js/http.js';
 import { copyText } from '/assets/shared/js/copy.js';
 import { fmtFreq } from '/assets/shared/js/frequency-scale.js';
@@ -11,7 +11,6 @@ import { badge } from '/assets/shared/js/ui.js';
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
 let view, layout, inputs, manual, driverStyles, geometry, layoutEditor, customEditor, customFrom, unedited, busy = false;
-const openSections = new Map();
 const LAYOUT = 'Save custom layout', OUTPUTS = 'Save layout', RESEARCH = 'Load values', SETTINGS = 'Save custom settings';
 // What a person typed into an editor or chose on the layout card, by the button that stores it. It stays until
 // that button did.
@@ -20,8 +19,8 @@ const typed = new Map();
 function adopt(next) {
   const placement = view ? openEdits(placementKeys()) : {};
   const chosen = typed.has(OUTPUTS) && layout;
-  openSections.clear();
-  if (globalThis.location?.hash === '#driver-safety-issues') openSections.set('2. Driver details', true);
+  // The issues and the notes of the answer show in a card that can be closed.
+  const keepOpen = view?.stage === next.stage && !next.issues.length && !next.draft.targets.some(target => target.note);
   view = next;
   layout = structuredClone(view.layout);
   inputs = structuredClone(view.draft.operator_inputs);
@@ -33,9 +32,10 @@ function adopt(next) {
   }
   manual = structuredClone(view.draft.manual_settings);
   manual.drivers ||= [];
+  manual.crossover_candidates ||= [];
   typed.delete(SETTINGS);
   geometry = { ...shownGeometry(), ...placement };
-  render();
+  render(keepOpen);
   unedited = JSON.stringify(driverDetails());
 }
 
@@ -47,10 +47,9 @@ function message(text, error = false) {
 async function run(operation, success = '') {
   if (busy) return;
   busy = true;
-  root.setAttribute('aria-busy', 'true');
   message('Working…');
   try {
-    const response = await operation();
+    const response = await holdInput(root, operation);
     if (response.setup) adopt(response.setup);
     const outcome = response.result?.save || response.result?.reset;
     message(outcome?.message || success, outcome?.status === 'needs_attention');
@@ -59,7 +58,6 @@ async function run(operation, success = '') {
     message(error.message || 'The operation failed. Please try again.', true);
   } finally {
     busy = false;
-    root.removeAttribute('aria-busy');
   }
 }
 
@@ -77,9 +75,8 @@ function field(label, value, change, { type = 'text', options, placeholder = '' 
 }
 
 function section(title, open, ...body) {
-  return h('details.disclosure', { open: openSections.get(title) ?? open,
-    ontoggle: event => openSections.set(title, event.target.open) },
-  h('summary', {}, title), h('div.disclosure__body.speaker-section', {}, ...body));
+  return h('details.disclosure', { open },
+    h('summary', {}, title), h('div.disclosure__body.speaker-section', {}, ...body));
 }
 
 function edit(object, path, value) {
@@ -251,6 +248,22 @@ function driverCard(target) {
       }, { type: 'number', placeholder: target.values[key] == null ? 'Not specified' : `Researched: ${target.values[key]}` }))));
 }
 
+const sameRoles = (row, roles) => [...row.between_roles].sort().join() === [...roles].sort().join();
+
+// A typed corner keeps the slope, the type and the polarities of its row. Without one, the researched row applies.
+function crossoverFields() {
+  const { labels, resolved, researched_crossovers: researched } = view.draft;
+  const pairs = new Map(view.base_preview.crossovers.map(crossover => [crossover.between_roles.join(' / '), crossover]));
+  return [...pairs].map(([name, { between_roles, filter_type, slope_db_per_octave }]) => {
+    const find = rows => rows.find(row => sameRoles(row, between_roles));
+    const hz = find(researched)?.frequency_hz;
+    return field(`${labels.frequency_hz}: ${name}`, find(manual.crossover_candidates)?.frequency_hz, value => {
+      manual.crossover_candidates = [...manual.crossover_candidates.filter(row => !sameRoles(row, between_roles)),
+        ...(value === '' ? [] : [{ between_roles, ...find(resolved.crossover_candidates), filter_type, slope_db_per_octave, frequency_hz: value }])];
+    }, { type: 'number', placeholder: hz == null ? 'Not specified' : `Researched: ${hz}` });
+  });
+}
+
 const TOE_IN = 'Toe-in is 0 when the speaker faces straight out from the wall.';
 
 // The page shows the cabinet in millimetres; the speaker stores metres.
@@ -289,11 +302,12 @@ async function postDetails(manual_settings = driverDetails().manual_settings) {
 function detailsCard() {
   const cabinet = view.geometry.cabinet_fields;
   const card = section('2. Driver details',
-    view.stage === 'details' || (detailsIssues() && view.issues.length > 0) || view.draft.targets.some(target => target.note),
+    globalThis.location?.hash === '#driver-safety-issues' || view.stage === 'details' || (detailsIssues() && view.issues.length > 0) || view.draft.targets.some(target => target.note),
     detailsIssues() && issueLines(),
     view.draft.targets.filter(target => !target.same_as).map(driverCard),
     field(view.draft.labels.driver_spacing_mm, manual.driver_spacing_mm,
       value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
+    crossoverFields(),
     cabinet.length > 0 && cabinetCard(),
     field(view.draft.labels.notes, inputs.notes, value => { inputs.notes = value; }),
     button('Save details', () => customSettingsWait() || run(postDetails, 'Details saved.'), true));
@@ -333,35 +347,47 @@ function researchForm() {
   const input = Object.assign(textEditor(RESEARCH, '', 'Paste research result', 6), { placeholder: 'Paste the JSON result here' });
   return h('div', {}, h('p', {}, 'Copy the prompt into your research assistant, then paste its result below.'),
     promptCopy(() => ({ prompt: view.draft.prompt })), input,
-    button(RESEARCH, () => customSettingsWait() || run(async () => {
-      const saved = await storeEdits();
-      if (needsAttention(saved)) return saved;
-      if (saved) {
-        // Without a new render: a refused import leaves the pasted text where it is.
-        view.draft.prompt = saved.setup.draft.prompt;
-        view.geometry = saved.setup.geometry;
-        const details = driverDetails();
-        unedited = JSON.stringify(details);
-        layoutDriverTypes(details.driver_styles);
-        if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
-      }
-      return storeText(RESEARCH, './setup/research', { text: input.value });
-    }, 'Starting values loaded.'), true));
+    button(RESEARCH, async () => {
+      if (customSettingsWait()) return;
+      const crossovers = manual.crossover_candidates.length;
+      await run(async () => {
+        const saved = await storeEdits();
+        if (needsAttention(saved)) return saved;
+        if (saved) {
+          // Without a new render: a refused import leaves the pasted text where it is.
+          const { prompt, resolved, researched_crossovers, manual_settings } = saved.setup.draft;
+          Object.assign(view.draft, { prompt, resolved, researched_crossovers });
+          view.geometry = saved.setup.geometry;
+          view.base_preview = saved.setup.base_preview;
+          manual.crossover_candidates = structuredClone(manual_settings.crossover_candidates || []);
+          const details = driverDetails();
+          unedited = JSON.stringify(details);
+          layoutDriverTypes(details.driver_styles);
+          if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
+        }
+        return storeText(RESEARCH, './setup/research', { text: input.value });
+      }, 'Starting values loaded.');
+      // The save dropped the stored crossover of a new driver: its field must not show or post the old one.
+      if (manual.crossover_candidates.length < crossovers) render();
+    }, true));
 }
 
 function cardioidLine() {
   const { applied, declared } = view.cardioid;
   const typeSizes = `type ${declared.missing.join(', ') || 'the cabinet sizes again'} in “2. Driver details” and press “Save details”.`;
+  // “Save to speaker” removes the measured layers (#5925).
+  const keep = view.stage === 'tune' && view.programs.some(program => program.applied && program.id !== 'rear') &&
+    `Copy the “${view.programs.find(program => program.id === 'rear').title}” prompt: the assistant computes it from the cabinet sizes and keeps your other corrections.`;
   if (view.stage === 'tune' && applied.on) {
     return 'The cardioid is ON.' +
       (applied.source === 'geometry' ? ' JTS computed it from the cabinet sizes. It is not measured.' : '') +
       (applied.source === 'measured' ? ' It uses a measurement of this cabinet.' : '') +
       (!declared.on ? ` “Save to speaker” would turn it off now. To keep it on, first ${typeSizes}` :
-        applied.stale ? ' The cabinet sizes changed after that. “Save to speaker” computes it again.' : '');
+        applied.stale ? ` The cabinet sizes changed after that. ${keep || '“Save to speaker” computes it again.'}` : '');
   }
   return 'The cardioid is OFF. The rear woofer is muted. ' + (declared.on
-    ? '“Save to speaker” turns it on. JTS computes it from the cabinet sizes. It is not measured.'
-    : `To turn it on, ${typeSizes} Then use “Save to speaker”.`);
+    ? keep || '“Save to speaker” turns it on. JTS computes it from the cabinet sizes. It is not measured.'
+    : `To turn it on, ${typeSizes} ${keep || 'Then use “Save to speaker”.'}`);
 }
 
 // The two sides of a pair share a crossover: each line shows once.
@@ -401,7 +427,11 @@ function startingCard() {
     !detailsIssues() && issueLines(),
     advancedSettings(),
     ['apply', 'tune'].includes(view.stage) && button('Save to speaker', () =>
-      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.', 'Base setup is active.'), true));
+      // The save drops the stored crossover of a new driver. A rear woofer has no part in one.
+      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.' + (manual.crossover_candidates.length &&
+        view.draft.targets.every(target => target.front || inputs.target_models[target.target_id] === target.model)
+        ? ` The crossover in “${view.draft.labels.frequency_hz}” stays. To use a researched one, first clear that field in “2. Driver details”.` : ''),
+      'Base setup is active.'), true));
 }
 
 async function applySetup(label, after, done) {
@@ -461,8 +491,8 @@ function tuningCard() {
     view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', () => applySetup('Remove tuning', '', 'Tuning removed.')));
 }
 
-function render() {
-  root.replaceChildren(...[
+function render(keepOpen = true) {
+  redraw(root, () => root.replaceChildren(...[
     h('p', {}, view.kind === 'normal' ? 'This is a normal speaker. JTS needs no driver data for it. Tuning is optional.' :
       view.stage === 'tune' ? `Speaker setup is active. ${view.programs.length ? 'Tuning is optional.' : 'The speaker plays on its declared crossover. Tuning is not built yet.'}` : 'Set up the speaker, load starting values, then save.'),
     view.stage === 'tune' && view.cardioid && h('p', {}, cardioidLine()),
@@ -475,7 +505,7 @@ function render() {
         if (await jtsConfirm('This clears the layout and tune and stops audio.', { title: 'Reset speaker setup?', confirmLabel: 'Reset setup', danger: true })) {
           await run(() => storeText(OUTPUTS, './setup/reset', {}), 'Speaker setup cleared.');
         }
-      }))].filter(Boolean));
+      }))].filter(Boolean)), { keepOpen });
 }
 
 message('Loading speaker setup…');

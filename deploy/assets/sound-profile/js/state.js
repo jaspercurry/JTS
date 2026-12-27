@@ -6,9 +6,7 @@ const ACTIVE_GAIN_EPSILON_DB = 0.05;
 // Fallback for a `status: "blocked"` body with no message of its own.
 const EQ_BLOCKED_MESSAGE = 'Sound EQ is unavailable for this speaker setup.';
 
-// The EQ editor's record (/sound/eq/). resetEqEditor() is for the exits that discard the naming
-// UI outright. finalizeName() must not call it: it reads nameMode and nameDraft afterwards to
-// choose save vs rename.
+// The EQ editor's record (/sound/eq/).
 var eqEditor = {
   view: 'off',            // off | saved | draft
   mode: 'simple',         // simple | peq

@@ -134,11 +134,11 @@ def _build_crossover(
     if candidate is None:
         issues.append(_issue("blocker", "crossover_candidate_missing",
             f"The research gave no crossover for {lower_role} / {upper_role}. "
-            "Ask the research assistant for one, then paste the result again."))
+            'Type one in "2. Driver details", or ask the research assistant again.'))
     elif candidate_frequency is None:
         issues.append(_issue("blocker", "crossover_candidate_frequency_missing",
             f"The crossover for {lower_role} / {upper_role} has no frequency. "
-            "Ask the research assistant for one, then paste the result again."))
+            'Type one in "2. Driver details", or ask the research assistant again.'))
 
     proposed_frequency = candidate_frequency
     # Preview stays advisory, but a silent "ready" on a design the apply gate must refuse is a dishonest green, so the
@@ -154,7 +154,8 @@ def _build_crossover(
     ):
         issues.append(_issue("warning", "crossover_below_declared_protection_floor",
             f"This crossover of {format_protection_hz(proposed_frequency)} is below the {upper_role}'s minimum "
-            f"crossover of {format_protection_hz(protection_floor)}, so the speaker will refuse it."))
+            f"crossover of {format_protection_hz(protection_floor)}, so the speaker will refuse it. "
+            'Change one of them in "2. Driver details".'))
     # Disclose, never refuse (#2603): a declared low limit BELOW its style's class default is legal and wins. Never
     # fires for a defaulted limit.
     upper_style = _driver_style_for_role(topology, upper_role)

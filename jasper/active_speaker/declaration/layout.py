@@ -11,6 +11,11 @@ from jasper.output.speaker_layout import (
 )
 from jasper.output.topology import OutputTopology, OutputTopologyError
 
+NO_OUTPUT_DEVICE = (
+    "JTS found no output device that it can use. Connect one DAC only. If you fitted an audio HAT, choose it on the "
+    "Output page (/sound/output/), then come back here."
+)
+
 
 def layout_choices(topology: OutputTopology) -> dict[str, Any]:
     mains = [group for group in topology.speaker_groups if group.kind != "subwoofer"]
@@ -36,8 +41,11 @@ def build_speaker_layout(topology: OutputTopology, choices: Mapping[str, Any]) -
     sides = SIDES_BY_LAYOUT[layout]
     subs = [group.to_dict() for group in topology.speaker_groups if group.kind == "subwoofer"]
     required = len(sides) * (len(roles) + int(rear)) + sum(len(group["channels"]) for group in subs)
-    if required > topology.hardware.physical_output_count:
-        raise OutputTopologyError(f"This layout needs {required} outputs; this device has {topology.hardware.physical_output_count}.")
+    available = topology.hardware.physical_output_count
+    if not available:
+        raise OutputTopologyError(NO_OUTPUT_DEVICE)
+    if required > available:
+        raise OutputTopologyError(f"This layout needs {required} outputs; this device has {available}.")
     previous = {channel.target_id(group.id): channel.to_dict()
                 for group in topology.speaker_groups for channel in group.channels}
     groups, used, pending = [], {channel["physical_output_index"] for group in subs for channel in group["channels"]}, []
@@ -57,7 +65,7 @@ def build_speaker_layout(topology: OutputTopology, choices: Mapping[str, Any]) -
                 used.add(index)
             group["channels"].append(channel)
         groups.append(group)
-    free = iter(index for index in range(topology.hardware.physical_output_count) if index not in used)
+    free = iter(index for index in range(available) if index not in used)
     for channel in pending:
         channel["physical_output_index"] = next(free)
     raw = topology.to_dict()

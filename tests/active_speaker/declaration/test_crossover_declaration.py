@@ -11,7 +11,7 @@ from jasper.active_speaker.declaration.crossover import (
     assert_crossover_honours_declared_floor,
     declaration_change_for_candidate,
     declared_crossover_geometry,
-    matching_declared_candidate_index,
+    manual_settings_for_crossover,
     preset_crossover_geometry,
 )
 from jasper.active_speaker.declaration.preset import CrossoverRegion, DriverSpec
@@ -136,8 +136,8 @@ def test_declared_geometry_reads_the_matching_entry():
 
 
 @pytest.mark.parametrize("draft", [
-    pytest.param({}, id="no_manual_settings"),
-    pytest.param({"manual_settings": {}}, id="no_candidates"),
+    pytest.param({}, id="empty_draft"),
+    pytest.param({"manual_settings": {}, "driver_research": None}, id="no_candidates"),
     pytest.param(_draft(roles=("woofer", "midrange")), id="other_roles"),
     pytest.param(_draft(slope=None), id="no_slope"),
     pytest.param(_draft(filter_type=None), id="no_filter_type"),
@@ -153,11 +153,28 @@ def test_declared_geometry_refuses_an_entry_it_cannot_fully_read(draft):
     assert declared_crossover_geometry(draft, ("woofer", "tweeter")) is None
 
 
-def test_two_entries_for_one_role_pair_are_ambiguous_not_first_wins():
-    entry = _draft()["manual_settings"]["crossover_candidates"][0]
-    assert matching_declared_candidate_index([entry, dict(entry)],
-                                             ("woofer", "tweeter")) is None
-    assert matching_declared_candidate_index([], ("woofer", "tweeter")) is None
+_ROW = {**_draft()["manual_settings"]["crossover_candidates"][0], "upper_polarity": "inverted", "confidence": "high"}
+_OTHER = {**_ROW, "frequency_hz": 3100.0, "upper_polarity": "normal", "confidence": "low"}
+
+
+@pytest.mark.parametrize(("typed", "researched", "in_effect"), [
+    pytest.param([], [_ROW], _ROW, id="researched_only"),
+    pytest.param([_OTHER], [_ROW], _OTHER, id="typed_over_researched"),
+    pytest.param([], [_OTHER, _ROW], _ROW, id="two_researched"),
+    pytest.param([], [{**_ROW, "between_roles": ["tweeter", "woofer"]}],
+                 {**_ROW, "between_roles": ["tweeter", "woofer"]}, id="researched_upper_first"),
+])
+def test_a_measured_crossover_moves_the_row_in_effect_and_keeps_its_other_fields(typed, researched, in_effect):
+    draft = {"manual_settings": {"driver_spacing_mm": 190, "crossover_candidates": typed},
+             "driver_research": {"crossover_candidates": researched}}
+    change = declaration_change_for_candidate(
+        source_preset=_preset(_region(fc_hz=2806.0, order=8)), design_draft=draft)
+    assert change is not None
+    assert change.configured.fc_hz == in_effect["frequency_hz"]
+    assert manual_settings_for_crossover(draft, change.between_roles, change.selected) == {
+        "driver_spacing_mm": 190,
+        "crossover_candidates": [{**in_effect, "frequency_hz": 2806.0, "slope_db_per_octave": 48.0}],
+    }
 
 
 # --- the difference, which is the instruction --------------------------------

@@ -12,9 +12,10 @@ from typing import Any, Callable, Mapping, TypedDict
 
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.declaration import draft as declaration_draft
+from jasper.active_speaker.declaration.crossover import CROSSOVER_BELOW_DECLARED_FLOOR
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.driver_fields import MINIMUM_CROSSOVER_LABEL
-from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
+from jasper.active_speaker.declaration.draft_inputs import declared_crossovers, drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_pad import PAD_KINDS
 from jasper.active_speaker.declaration.driver_safety import (
     build_driver_research_context, driver_research_targets, SUPPORTED_ENCLOSURE_KINDS,
@@ -28,7 +29,7 @@ from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.speaker_layout import physical_target_id
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import load_output_topology, load_output_topology_strict
-from jasper.active_speaker.declaration.layout import build_speaker_layout, layout_choices
+from jasper.active_speaker.declaration.layout import NO_OUTPUT_DEVICE, build_speaker_layout, layout_choices
 from jasper.audio_measurement.geometry import rig
 from jasper.platform.json_fields import CodedFieldError, issue
 from jasper.web.correction_crossover_v2_state import reset_v2_journey_state
@@ -60,7 +61,7 @@ DRIVER_FIELDS = {
 #: What the page calls each typed value; a refused one is named with the same words.
 FIELD_LABELS = {
     **DRIVER_FIELDS, **{key: spec["label"] for key, spec in INSTALLATION_FIELDS.items()},
-    "model": "Manufacturer and model",
+    "model": "Manufacturer and model", "frequency_hz": "Crossover (Hz)",
     "series_ohm": "Series resistor (ohms)", "shunt_ohm": "Shunt resistor (ohms)", "attenuation_db": "Attenuation (dB)",
     "driver_spacing_mm": "Distance between woofer and tweeter centres (mm)",
     "notes": "Build notes (optional)",
@@ -70,6 +71,10 @@ DRIVER_STYLES = (
     ("amt_tweeter", "AMT tweeter"), ("ribbon_tweeter", "Ribbon tweeter"),
     ("planar_tweeter", "Planar tweeter"), ("supertweeter", "Supertweeter"),
 )
+PAD_LABELS = {
+    "none": "No resistor or L-pad", "series_resistor": "Series resistor", "l_pad": "L-pad (two resistors)",
+    "direct_db": "I know the attenuation in dB",
+}
 #: Every field of the declared rig, in the units of ``jts-tune setup geometry``. The rig stores metres.
 GEOMETRY_FIELDS = {
     "speaker_height_m": "Speaker height (m)",
@@ -182,14 +187,16 @@ def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, A
                 target["front"] = front.get("same_as") or front["target_id"]
 
 
-def _layout_issues() -> list[dict[str, Any]]:
-    """Why a speaker opens with no layout, when its stored one cannot be read."""
+def _layout_issues(topology) -> list[dict[str, Any]]:
+    """What stops a speaker that opens with no layout: no output device, or a stored layout that cannot be read."""
+    issues = [] if topology.hardware.physical_output_count else [
+        issue("blocker", "output_device_missing", NO_OUTPUT_DEVICE)]
     try:
         load_output_topology_strict()
     except OutputTopologyError:
-        return [issue("blocker", "output_topology_unreadable",
-                      "The saved speaker layout could not be read. Choose the speaker type and the outputs again.")]
-    return []
+        issues.append(issue("blocker", "output_topology_unreadable",
+                            "The saved speaker layout could not be read. Choose the speaker type and the outputs again."))
+    return issues
 
 
 def _run_refusals(topology) -> list[dict[str, Any]]:
@@ -277,17 +284,20 @@ def load_setup_view() -> SpeakerSetupView:
     issues = refused or [
         *(coordinator["review"]["issues"] if stage == "apply" else ()),
         *(_run_refusals(topology) if stage in ("apply", "tune") and not untuned else ())]
+    # The page shows the crossover's own issue, which says what is missing or too low.
     if any(crossover["status"] == "blocked" for crossover in crossovers):
-        # The page shows the crossover's own issue, which says what is missing.
         issues = [entry for entry in issues if entry["code"] != "crossover_preview_not_ready"]
+    if any(entry["code"] == CROSSOVER_BELOW_DECLARED_FLOOR for crossover in crossovers for entry in crossover["issues"]):
+        issues = [entry for entry in issues if entry["code"] != "compose_refused"]
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
                   "manual_settings": manual,
                   "targets": targets, "resolved": resolved, "prompt": prompt,
+                  "researched_crossovers": declared_crossovers({}, draft.get("driver_research") or {}),
                   "labels": FIELD_LABELS, "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
                   "enclosures": [{"value": kind, "label": _label(kind)} for kind in sorted(SUPPORTED_ENCLOSURE_KINDS)],
-                  "pads": [{"value": kind, "label": "No resistor or L-pad" if kind == "none" else _label(kind)} for kind in PAD_KINDS]},
+                  "pads": [{"value": kind, "label": PAD_LABELS[kind]} for kind in PAD_KINDS]},
         "base_preview": {"crossovers": crossovers,
                          "trims": [{"role": role, "gain_db": gain, "source": "Custom" if provenance.get(role) == "operator_pinned" else "Estimated"}
                                    for role, gain in gains.items()]},
@@ -295,7 +305,7 @@ def load_setup_view() -> SpeakerSetupView:
         "programs": [] if untuned else _programs(topology, layers, coordinator.get("next_action", {}).get("program")),
         "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
         # The save and the measurement door name one fact in the same words: a person reads it once.
-        "issues": _layout_issues() if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),
+        "issues": _layout_issues(topology) if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),
     }
 
 
@@ -324,8 +334,8 @@ def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
     topology = load_output_topology()
     prior = declaration_draft.load_design_draft(computed=False)
     # Built before the driver type is stored, so that a refused value stores nothing.
-    inputs = declaration_draft.build_design_draft(
-        topology, manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))["operator_inputs"]
+    typed = declaration_draft.build_design_draft(
+        topology, manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))
     styles = raw.get("driver_styles") or {}
     changed = topology.to_dict()
     for group, group_data in zip(topology.speaker_groups, changed["speaker_groups"]):
@@ -340,11 +350,20 @@ def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
         return {(group.id, channel.role, channel.output_variant):
                 (values.get("target_models") or {}).get(channel.target_id(group.id)) or values.get(channel.role)
                 for group in topology.speaker_groups for channel in group.channels}
-    same_drivers = not style_changed and models(inputs) == models(prior.get("operator_inputs") or {})
+    now, inputs = models(typed["operator_inputs"]), prior.get("operator_inputs") or {}
+    same_drivers = not style_changed and now == models(inputs)
     # Refused research is not in effect, and its refusal already asks for a new import (#2902).
     research = prior.get("driver_research") if same_drivers and not _research_refuses(prior.get("driver_research")) else None
-    declaration_draft.save_design_draft(topology, driver_research=research,
-                                  manual_settings=raw.get("manual_settings"), operator_inputs=raw.get("operator_inputs"))
+    manual = typed["manual_settings"] or {}
+    # A stored crossover belongs to the two front drivers that it was measured or typed for. Another layout gives them
+    # other ids, so a model is looked up by its role.
+    known = [(key.split(":", 1)[-1], model) for key, model in (*inputs.items(), *(inputs.get("target_models") or {}).items())]
+    replaced = {role for (_, role, variant), model in now.items() if variant == "primary" and (role, model) not in known}
+    stored = (prior.get("manual_settings") or {}).get("crossover_candidates") or []
+    crossovers = [row for row in manual.get("crossover_candidates") or []
+                  if row not in stored or replaced.isdisjoint(row["between_roles"])]
+    declaration_draft.save_design_draft(topology, driver_research=research, operator_inputs=raw.get("operator_inputs"),
+                                  manual_settings={**manual, "crossover_candidates": crossovers})
     return result if (result.get("save") or {}).get("status") == "needs_attention" else {}
 
 

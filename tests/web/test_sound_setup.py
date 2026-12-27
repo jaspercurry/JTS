@@ -1537,6 +1537,18 @@ def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
     assert reset["output_topology"]["speaker_groups"] == []
 
 
+def test_without_an_output_device_the_page_opens_with_the_words_that_refuse_a_layout():
+    opened = sound_speaker_setup.load_setup_view()
+    assert (opened["stage"], [row["code"] for row in opened["issues"]]) == ("layout", ["output_device_missing"])
+    with pytest.raises(OutputTopologyError) as refused:
+        sound_speaker_setup.preview_layout(opened["layout"]["choices"])
+    assert str(refused.value) == opened["issues"][0]["message"]
+    _record_dac8x()
+    opened = sound_speaker_setup.load_setup_view()
+    assert opened["issues"] == []
+    assert sound_speaker_setup.preview_layout(opened["layout"]["choices"])["topology"]["speaker_groups"]
+
+
 @pytest.mark.parametrize("path", ["/setup/save-layout", "/setup/reset"])
 def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch, tmp_path: Path, path):
     """Audio always stops first: nothing says what the old layout plays."""
@@ -1544,6 +1556,7 @@ def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch
 
     layout = _passive_left_topology_payload()
     (tmp_path / "output_topology.json").write_text("{not json")
+    _record_dac8x()
     monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
     replaced = []
 
@@ -3775,6 +3788,43 @@ def _store(path, *, rows=None, stale_research=False):
     path.write_text(json.dumps(stored))
 
 
+TWO_WAY, THREE_WAY, CARDIOID, PAIR = ('mono', 2, False), ('mono', 3, False), ('mono', 3, True), ('stereo', 2, False)
+
+
+@pytest.mark.parametrize('before,after,changes,style,typed_hz,kept_hz', [
+    (THREE_WAY, THREE_WAY, {'tweeter': 'New'}, '', 2750, [400]),
+    (THREE_WAY, THREE_WAY, {'tweeter': 'New'}, '', 3600, [400, 3600]),
+    (THREE_WAY, THREE_WAY, {}, 'dome_tweeter', 2750, [400, 2750]),
+    (TWO_WAY, CARDIOID, {}, '', 2750, [2750]),
+    (CARDIOID, CARDIOID, {'woofer:rear': 'New'}, '', 2750, [2750]),
+    (CARDIOID, CARDIOID, {'woofer': 'New'}, '', 2750, []),
+    (TWO_WAY, PAIR, {}, '', 2750, [2750]),
+    (TWO_WAY, PAIR, {'tweeter': 'New'}, '', 2750, []),
+], ids=['new_driver', 'new_driver_and_crossover', 'driver_type_only', 'rear_added', 'new_rear', 'new_front', 'pair', 'pair_with_a_new_driver'])
+def test_a_stored_crossover_goes_with_the_two_drivers_it_was_set_for(
+        tmp_path, monkeypatch, before, after, changes, style, typed_hz, kept_hz):
+    """A measured apply stores its crossover there, and a stored one wins over the research of the new driver."""
+    setup, topology, *_ = _stored_setup(tmp_path, monkeypatch, stereo=False)
+    monkeypatch.setattr(setup, 'save_layout', lambda raw: {})
+
+    def save(shape, changes, style, hz):
+        built = build_speaker_layout(topology, dict(zip(('layout', 'channels', 'cardioid'), shape), crossover='active'))
+        monkeypatch.setattr(setup, 'load_output_topology', lambda: built)
+        outputs = [channel.target_id(group.id) for group in built.speaker_groups for channel in group.channels]
+        rows = [(['woofer', 'mid'], 400), (['mid', 'tweeter'], hz)] if shape == THREE_WAY else [(['woofer', 'tweeter'], hz)]
+        setup.save_details({
+            'operator_inputs': {'target_models': {output: changes.get(output.split(':', 1)[1], 'Old') for output in outputs}},
+            'driver_styles': {output: style for output in outputs if output.endswith('tweeter')},
+            'manual_settings': {'crossover_candidates': [
+                {'between_roles': roles, 'frequency_hz': frequency, 'filter_type': 'Linkwitz-Riley', 'slope_db_per_octave': 24}
+                for roles, frequency in rows]}})
+        stored = load_design_draft(topology=built)['manual_settings'] or {}
+        return [row['frequency_hz'] for row in stored.get('crossover_candidates', [])]
+
+    save(before, {}, '', 2750)
+    assert save(after, changes, style, typed_hz) == kept_hz
+
+
 @pytest.mark.parametrize('fix,then', [('import', 'apply'), ('save', 'research')])
 def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, fix, then):
     setup, _topology, inputs, research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
@@ -4054,6 +4104,7 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
 
 @pytest.mark.parametrize('lacks,tweeters,crossover_codes', [
     ('minimum', ['left:tweeter', 'right:tweeter'], set()), ('crossover', [], {'crossover_candidate_missing'}),
+    ('margin', [], {'crossover_below_declared_protection_floor'}),
 ])
 def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_path, monkeypatch, lacks, tweeters, crossover_codes):
     from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
@@ -4065,15 +4116,22 @@ def test_the_apply_stage_says_each_blocker_once_and_names_what_is_missing(tmp_pa
     research = standard_driver_research()
     if lacks == 'minimum':
         del research['drivers'][1]['recommended_highpass_hz']
+    elif lacks == 'margin':
+        research['drivers'][1]['recommended_highpass_hz'] = 3000
     else:
         research['crossover_candidates'] = []
     (tmp_path / 'design_draft.json').write_text(json.dumps(research_design_draft(topology, research)))
     view = sound_speaker_setup.load_setup_view()
     assert view['stage'] == 'apply'
+    # The page draws its crossover field from these two.
+    assert [row['frequency_hz'] for row in view['draft']['researched_crossovers']] == [
+        row['frequency_hz'] for row in research['crossover_candidates']]
+    assert view['draft']['labels']['frequency_hz']
     assert [issue['target_id'] for issue in view['issues'] if issue['code'] == 'tweeter:required_highpass_missing'] == tweeters
-    assert 'crossover_preview_not_ready' not in {issue['code'] for issue in view['issues']}
+    assert not {'crossover_preview_not_ready', 'compose_refused'} & {issue['code'] for issue in view['issues']}
     for crossover in view['base_preview']['crossovers']:
-        assert {issue['code'] for issue in crossover['issues'] if issue['severity'] == 'blocker'} == crossover_codes
+        assert {issue['code'] for issue in crossover['issues']
+                if issue['severity'] == 'blocker' or issue['code'] in crossover_codes} == crossover_codes
 
 
 def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monkeypatch):

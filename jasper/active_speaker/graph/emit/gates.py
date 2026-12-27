@@ -60,8 +60,8 @@ def _assert_tweeter_crossover_honours_declared_floor(
         detail = (
             f"tweeter crossover is {format_protection_hz(crossover_hz)}, below "
             f"that driver's own declared protective high-pass floor of {floor}; "
-            f"raise the crossover to at least {floor} (or correct the driver's "
-            "declared required_protection_filters)"
+            f"raise the crossover to at least {floor}, or correct the tweeter's "
+            "minimum crossover"
         )
     log_event(
         logger,

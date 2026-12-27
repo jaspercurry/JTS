@@ -105,3 +105,39 @@ export function appendChildren(el, children) {
     else el.appendChild(document.createTextNode(String(c)));
   }
 }
+
+// Runs `draw`, which replaces the content of `root`. The focused control keeps the focus and its
+// place on the screen, and a <details> that a person opened or closed stays so.
+export function redraw(root, draw, { keepOpen = true } = {}) {
+  const table = (selector) => {
+    const seen = new Map();
+    return new Map([...root.querySelectorAll(selector)].map((el) => {
+      const name = el.id || (Object.keys(el.dataset).length ? JSON.stringify(el.dataset)
+        : (el.labels?.[0] || el.querySelector("summary") || el).firstChild?.textContent);
+      seen.set(name, (seen.get(name) || 0) + 1);
+      return [`${name} ${seen.get(name)}`, el];
+    }));
+  };
+  const controls = () => table("a, button, input, select, textarea, summary");
+  const open = [...table("details")].map(([name, el]) => [name, el.open]);
+  const [name, held] = [...controls()].find(([, el]) => el === document.activeElement) || [];
+  const top = held?.getBoundingClientRect().top;
+  draw();
+  const fold = table("details");
+  if (keepOpen) for (const [title, was] of open) if (fold.has(title)) fold.get(title).open = was;
+  const now = held && controls().get(name);
+  now?.focus({ preventScroll: true });
+  if (now && now === document.activeElement) window.scrollBy(0, now.getBoundingClientRect().top - top);
+}
+
+// Runs `work` while `root` takes no input. The focus comes back when the answer is there.
+export async function holdInput(root, work) {
+  const held = document.activeElement;
+  root.inert = true;
+  try {
+    return await work();
+  } finally {
+    root.inert = false;
+    held?.focus?.({ preventScroll: true });
+  }
+}
