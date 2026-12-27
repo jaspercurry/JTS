@@ -117,20 +117,20 @@ Code holds these. Never try to work around one; tell the person instead.
 (Speaker setup page, "Speaker layout"); you do not.
 
 - **Normal** (`normal_*`; programs `bass`, `room`): a finished speaker. No
-  driver data, no Speaker stage: go to the room program.
+  driver data, no Speaker stage: go to the room program. Stop on
+  `normal_mono_full_range`: no tuning yet.
 - **Active** (`active_*`; has `speaker`): JTS is the crossover.
 
 1. **Setup** (once): the microphone's calibration, the placement geometry and,
    on an active speaker, the driver details (`setup` or the speaker's page).
 2. **Speaker** (active only): driver linearization, crossover, timing,
    trims. Settle structure before response.
-3. **Cardioid** rear stage (`rear` in calls), only when the speaker has a
+3. **Cardioid** rear stage (`rear` in calls), when the speaker has a
    rear woofer: `fit rear` computes it from the declared cabinet.
 4. **Room**, with the optional **bass** boost designed on the same seat takes.
 
-The stages aim at flat. Taste (bass, warmth, tilt) is not a stage: it is the
-preference EQ on the speaker's EQ page, which the person changes there. It
-never plays in a tuning take.
+The stages aim at flat. Taste (bass, warmth, tilt) is not a stage: the person
+sets it as the preference EQ on the EQ page. It never plays in a tuning take.
 
 ## Microphone spots
 
@@ -155,10 +155,10 @@ costs the person far more than a take.
   harsh or boxy? Does anything boom, ring or pump? On a cardioid speaker the
   EQ page's Cardioid On|Off switch lets them hear the rear stage; its "off"
   matches broadband level, not bass tone.
-- To compare: make one change, they listen, `apply --undo`, they listen
-  again, and they say which they like more. An undo goes back one step and
-  toggles: a second undo brings the newer tune back. To hear one stage off and
-  on: `apply --reset <stage>` (a program that `status` lists, or `all`), then
+- To compare: make one change, they listen, `apply --undo`, they listen again
+  and say which they like more. An undo goes back one step and toggles: a
+  second undo brings the newer tune back. To hear a stage off and on:
+  `apply --reset <stage>` (a program in `status`, or `all`), then
   `apply --undo`. Each apply needs their yes.
 - Their ears judge the final sound. A good number with a bad sound is not done.
 
