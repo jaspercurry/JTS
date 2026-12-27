@@ -137,7 +137,7 @@ _DISAMBIGUATION_BANNER = """
 <div class="info-card advanced-note">
   <p>Spotify Connect already works from the Spotify app. Link accounts
   here for voice-start playback and household routing. Source on/off
-  lives on the <a href="/sources/">Sources page</a>.</p>
+  lives on the <a href="/sources/">Playback sources page</a>.</p>
 </div>
 """
 

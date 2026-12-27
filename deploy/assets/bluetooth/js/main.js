@@ -54,7 +54,7 @@ async function fetchState(force = false) {
         powered: null,
         discoverable: false,
         discovering: false,
-        error: e.body && e.body.error,
+        unavailableReason: null,
       };
     }
     renderToggles();
@@ -89,7 +89,7 @@ function renderToggles() {
       ? 'Managed by this speaker’s stereo pair.'
       : 'Bluetooth is paused while grouping changes settle.';
   } else if (unavailable) {
-    hint = state.unavailableReason || state.error || 'Bluetooth state unavailable.';
+    hint = state.unavailableReason || 'The speaker could not check Bluetooth right now. Try again in a moment.';
   } else if (state.effective === 'degraded') {
     hint = state.degradedReason;
   } else if (state.powered === false) {

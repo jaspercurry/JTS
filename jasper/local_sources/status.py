@@ -69,6 +69,11 @@ USBSINK_GADGET_UNIT = _single_unit(
 CHECK_FAILED_REASON = (
     "The speaker could not check this source right now. Try again in a moment."
 )
+# What the pages say for a source change that failed. The log names the cause.
+CHANGE_FAILED_REASON = (
+    "The speaker could not finish this change. Try again in a moment. If that does "
+    "not help, press Reboot speaker on the Status page."
+)
 
 BLUETOOTH_RUNTIME_UNITS = local_source_lifecycle(Source.BLUETOOTH).runtime_units
 _BLUETOOTH_LIFECYCLE = local_source_lifecycle(Source.BLUETOOTH)

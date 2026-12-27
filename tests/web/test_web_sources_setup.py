@@ -163,7 +163,7 @@ def test_get_state_failure_is_explicit_for_initial_hydration(monkeypatch):
     monkeypatch.setattr(mod.source_status, "read_source_status", fail_state)
     h = _drive("GET", "/state")
     assert h.status == 502
-    assert _body_json(h) == {"error": "invalid source intent"}
+    assert _body_json(h) == {"error": mod.source_status.CHECK_FAILED_REASON}
 
 
 @pytest.mark.parametrize("path", ["/set", "/airplay/reset"])
@@ -259,7 +259,7 @@ def test_post_set_reconcile_failure_returns_durable_readback(monkeypatch):
     assert h.status == 502
     payload = _body_json(h)
     assert payload == {
-        "error": "reconcile start failed",
+        "error": mod.source_status.CHANGE_FAILED_REASON,
         "state": durable_state,
     }
     assert payload["state"]["airplay"]["enabled"] is True
@@ -284,7 +284,7 @@ def test_post_set_success_keeps_durable_choice_when_state_readback_fails(
 
     assert h.status == 502
     assert _body_json(h) == {
-        "error": "state read failed",
+        "error": mod.source_status.CHECK_FAILED_REASON,
         "desired": False,
         "intentRecorded": True,
     }
