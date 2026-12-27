@@ -355,9 +355,6 @@ class TtsPlayout:
                 )
                 return
 
-    async def write(self, pcm: bytes) -> None:
-        await self.write_segment(pcm)
-
     async def _write_segment(
         self,
         pcm: bytes,
@@ -377,7 +374,7 @@ class TtsPlayout:
         if self._stream is None:
             if not self._closed_stream_warned:
                 logger.warning(
-                    "TtsPlayout.write called on a closed stream - "
+                    "TtsPlayout.write_segment called on a closed stream - "
                     "%d bytes silently dropped. Did you forget "
                     "`async with tts:`? (Suppressing further such "
                     "warnings for this instance.)",

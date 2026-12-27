@@ -92,8 +92,8 @@ async def test_drain_appends_when_speaker_busy():
     p, _ = playout_over_fake_stream()
     chunk_sec = 0.4
     before = time.monotonic()
-    await p.write(_silence_pcm(sec=chunk_sec))
-    await p.write(_silence_pcm(sec=chunk_sec))
+    await p.write_segment(_silence_pcm(sec=chunk_sec))
+    await p.write_segment(_silence_pcm(sec=chunk_sec))
     deadline = p.expected_drain_at()
     assert before + 2 * chunk_sec <= deadline
     assert deadline <= time.monotonic() + 2 * chunk_sec + 0.05
@@ -102,13 +102,13 @@ async def test_drain_appends_when_speaker_busy():
 async def test_drain_anchors_fresh_after_idle_gap(monkeypatch):
     p, _ = playout_over_fake_stream()
     chunk_sec = 0.1
-    await p.write(_silence_pcm(sec=chunk_sec))
+    await p.write_segment(_silence_pcm(sec=chunk_sec))
     first_deadline = p.expected_drain_at()
 
     fake_now = first_deadline + 1.0
     monkeypatch.setattr(tts_mod.time, "monotonic", lambda: fake_now)
 
-    await p.write(_silence_pcm(sec=chunk_sec))
+    await p.write_segment(_silence_pcm(sec=chunk_sec))
     second_deadline = p.expected_drain_at()
     assert second_deadline == pytest.approx(fake_now + chunk_sec, abs=1e-6)
 
@@ -117,7 +117,7 @@ async def test_drain_unchanged_after_empty_write():
     """Without the early return, an empty write sets the deadline to now and hides
     the idle state."""
     p, _ = playout_over_fake_stream()
-    await p.write(b"")
+    await p.write_segment(b"")
     assert p.expected_drain_at() == 0.0
 
 
@@ -170,7 +170,7 @@ async def test_chunked_upsample_matches_the_whole_signal_at_every_join():
     p, stream = playout_over_fake_stream()
 
     for start in range(0, source.size, chunk):
-        await p.write(source[start:start + chunk].tobytes())
+        await p.write_segment(source[start:start + chunk].tobytes())
 
     played = _played_mono(stream)
     assert played.size == 2 * source.size
@@ -185,10 +185,10 @@ async def test_a_finished_segment_starts_the_upsampler_from_silence(boundary):
     chunk = int(TtsPlayout.INPUT_RATE * 0.095)
     p, stream = playout_over_fake_stream()
 
-    await p.write(_speech_like_24k(1, chunk).tobytes())
+    await p.write_segment(_speech_like_24k(1, chunk).tobytes())
     await getattr(p, boundary)()
     stream.writes.clear()
-    await p.write(np.zeros(chunk, dtype=np.int16).tobytes())
+    await p.write_segment(np.zeros(chunk, dtype=np.int16).tobytes())
 
     assert not _played_mono(stream).any()
 
@@ -198,7 +198,7 @@ async def test_outputd_transport_sends_audio_without_pregain(monkeypatch):
     p, stream = playout_over_fake_stream()
 
     mono = np.array([10000, -10000], dtype=np.int16)
-    await p.write(mono.tobytes())
+    await p.write_segment(mono.tobytes())
 
     assert stream.segments_started == [("assistant", None, None)]
     assert stream.writes == [
@@ -214,7 +214,7 @@ async def test_outputd_transport_chunks_long_payloads_on_frame_boundaries(monkey
     p, stream = playout_over_fake_stream()
 
     mono = np.array([1, 2, 3, 4, 5], dtype=np.int16)
-    await p.write(mono.tobytes())
+    await p.write_segment(mono.tobytes())
 
     stereo = (np.repeat(mono.astype(np.int32), 2) * tts_mod._SPINE_SCALE).tobytes()
     assert stream.writes == [stereo[:16], stereo[16:32], stereo[32:]]
@@ -314,7 +314,7 @@ async def test_cancelled_output_control_owns_its_thread(method):
 @pytest.mark.parametrize("ack", [None, {}, [], {"ok": False}, {"ok": True}])
 async def test_unconfirmed_flush_preserves_the_drain_deadline(ack):
     p, _ = playout_over_fake_stream()
-    await p.write(_silence_pcm(sec=0.01))
+    await p.write_segment(_silence_pcm(sec=0.01))
     deadline = p.expected_drain_at()
     p._stream.flush_sync = lambda: ack
     assert await p.flush() is None
@@ -482,7 +482,7 @@ async def test_outputd_flush_returns_ack_and_resets_drain_deadline(monkeypatch):
     p, stream = playout_over_fake_stream()
 
     mono = np.array([1, 2], dtype=np.int16)
-    await p.write(mono.tobytes())
+    await p.write_segment(mono.tobytes())
     assert p.expected_drain_at() != 0.0
 
     ack = await p.flush()
