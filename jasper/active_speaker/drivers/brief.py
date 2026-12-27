@@ -24,7 +24,7 @@ from jasper.active_speaker.drivers.prescription import BOOST_ABOVE_PASSBAND, che
 from jasper.active_speaker.graph.branch_chain import branch_chain_peak_db
 from jasper.active_speaker.room.fit import BOOST_MODES, brief_band, brief_number, runs_hz
 from jasper.active_speaker.tune.protection_floor import GAIN_BELOW_PROTECTION_FLOOR, check_protection_floor
-from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused, BriefRefused
+from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused, BriefRefused, brief_fields
 from jasper.audio_measurement.response.peq import MIN_FILTER_GAIN_DB
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
@@ -82,12 +82,7 @@ def _field(field: str, value: Any) -> Any:
 def driver_brief(raw: Any, vocabularies: Mapping[str, FitVocabulary]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """The whole-brief fields, and each role's whole brief, every field filled. A top-level field sets every role;
     a role's own object overrides it for that role. ``vocabularies`` holds each role's fit as declared: the defaults."""
-    raw = {} if raw is None else raw
-    if not isinstance(raw, Mapping):
-        raise BriefRefused("brief", "a brief must be a JSON object")
-    valid = [*WHOLE_BRIEF_FIELDS, *FIELDS, *vocabularies]
-    if unknown := sorted(set(map(str, raw)) - set(valid)):
-        raise BriefRefused(unknown[0], f"unknown brief field(s) or role(s): {', '.join(unknown)}", {"valid": valid})
+    raw = brief_fields(raw, (*WHOLE_BRIEF_FIELDS, *FIELDS, *vocabularies))
     whole = {field: raw.get(field, brief_defaults()[field]) for field in WHOLE_BRIEF_FIELDS}
     for field, value in whole.items():
         if value not in WHOLE_BRIEF_FIELDS[field]:
@@ -97,7 +92,7 @@ def driver_brief(raw: Any, vocabularies: Mapping[str, FitVocabulary]) -> tuple[d
     briefs = {}
     for role, vocabulary in vocabularies.items():
         own = raw.get(role, {})
-        if not isinstance(own, Mapping) or (unknown := sorted(set(map(str, own)) - set(FIELDS))):
+        if not isinstance(own, Mapping) or set(map(str, own)) - set(FIELDS):
             raise BriefRefused(role, f"a role's brief holds brief fields only: {', '.join(FIELDS)}", {"valid": list(FIELDS)})
         defaults = brief_defaults(vocabulary)
         briefs[role] = {**{field: defaults[field] for field in FIELDS}, **shared,

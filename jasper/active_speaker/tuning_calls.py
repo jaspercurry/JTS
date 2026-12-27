@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import shlex
+from collections.abc import Sequence
 
 #: Installed console-script paths, not bare names: an SSH session gets no
 #: ``EnvironmentFile=`` and /opt/jasper/.venv is not on the default PATH.
@@ -18,14 +19,18 @@ TUNE = "jts-tune"
 FIT_REAR: tuple[tuple[str, ...], str] = (("fit", "rear", "--out", "<document.json>"),
                                          "computes the rear stage from the declared cabinet; no microphone")
 
-#: Each declared geometry field's ``setup geometry set`` flag and its placeholder.
+#: Each declared geometry field's ``setup geometry set`` flag, its placeholder, and what the person measures for it.
 GEOMETRY_FLAGS = {
-    "speaker_height_m": ("--speaker-height-m", "<m>"), "mic_height_m": ("--mic-height-m", "<m>"),
-    "distance_m": ("--distance-m", "<m>"), "ceiling_height_m": ("--ceiling-height-m", "<m>"),
-    "cabinet_back_wall_m": ("--cabinet-back-wall-mm", "<mm>"),
-    "cabinet_depth_m": ("--cabinet-depth-mm", "<mm>"), "cabinet_width_m": ("--cabinet-width-mm", "<mm>"),
-    "cabinet_height_m": ("--cabinet-height-mm", "<mm>"), "toe_in_degrees": ("--toe-in-degrees", "<degrees>"),
-    "side_wall_m": ("--side-wall-m", "<m>"),
+    "speaker_height_m": ("--speaker-height-m", "<m>", "speaker acoustic-centre height, from the floor"),
+    "mic_height_m": ("--mic-height-m", "<m>", "microphone capsule height, from the floor"),
+    "distance_m": ("--distance-m", "<m>", "horizontal distance from the speaker's acoustic centre to the microphone capsule"),
+    "ceiling_height_m": ("--ceiling-height-m", "<m>", "ceiling height"),
+    "cabinet_back_wall_m": ("--cabinet-back-wall-mm", "<mm>", "gap from the cabinet's rear-panel centre to the wall behind it"),
+    "cabinet_depth_m": ("--cabinet-depth-mm", "<mm>", "cabinet depth, rear panel to front panel"),
+    "cabinet_width_m": ("--cabinet-width-mm", "<mm>", "cabinet outside width"),
+    "cabinet_height_m": ("--cabinet-height-mm", "<mm>", "cabinet outside height"),
+    "toe_in_degrees": ("--toe-in-degrees", "<degrees>", "toe-in angle from the wall normal, where 0 faces straight away"),
+    "side_wall_m": ("--side-wall-m", "<m>", "speaker to the nearest side wall"),
 }
 
 
@@ -39,7 +44,12 @@ def tune_call(*words: str, installed: bool = False) -> str:
     return program_call(TUNE, *words, installed=installed)
 
 
-def geometry_set_words(missing: list[str]) -> tuple[str, ...]:
+def geometry_set_words(missing: Sequence[str]) -> tuple[str, ...]:
     """The ``setup geometry set`` call that asks for each ``missing`` field."""
     return (TUNE, "setup", "geometry", "set",
-            *(word for name, words in GEOMETRY_FLAGS.items() if name in missing for word in words))
+            *(word for name, (*words, _) in GEOMETRY_FLAGS.items() if name in missing for word in words))
+
+
+def geometry_person(missing: Sequence[str]) -> str:
+    """What the person measures for that call."""
+    return f"measure: {'; '.join(what for name, (*_, what) in GEOMETRY_FLAGS.items() if name in missing)}"

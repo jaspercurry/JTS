@@ -23,8 +23,8 @@ from jasper.active_speaker.plan.programs import (
 )
 from jasper.active_speaker.plan.speaker_inputs import published_driver_caps
 from jasper.active_speaker.refusals import (
-    CABINET_SET, NEXT_CALLS, REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_SAVED_TUNE_UNAVAILABLE, SAVE_STARTING_TUNE,
-    SETUP_CALLS, SetupCall,
+    CABINET_WHY, GATE_WHY, NEXT_CALLS, REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_SAVED_TUNE_UNAVAILABLE,
+    SAVE_STARTING_TUNE, SETUP_CALLS, geometry_set,
 )
 from jasper.active_speaker.rounds.bank import RoundBankError, list_rounds, resolve_round
 from jasper.active_speaker.rounds.evidence.readers import (
@@ -34,8 +34,8 @@ from jasper.active_speaker.rounds.setup_steps import next_program_action
 from jasper.active_speaker.state_paths import sessions_dir
 from jasper.active_speaker.takes.bundle import list_bundles, started_at_s
 from jasper.active_speaker.takes.round_inputs import (
-    CrossoverEvidencePacketError, RoundInputs, banked_packet, banked_round_of, latest_banked_rounds, recent_round_sessions,
-    round_inputs,
+    PACKET_FILENAME, CrossoverEvidencePacketError, RoundInputs, banked_packet, banked_round_of, banked_rounds,
+    latest_banked_rounds, recent_round_sessions, round_inputs,
 )
 from jasper.active_speaker.tune.applied import (
     applied_layer_names, applied_layers, applied_previous, load_applied_baseline_profile_state,
@@ -46,14 +46,16 @@ from jasper.active_speaker.tune.bank import BankedCandidate, banked_candidates
 from jasper.active_speaker.tune.base import declared_layer_fingerprints, tuning_base
 from jasper.active_speaker.tune.notes import read_notes
 from jasper.active_speaker.tune.rear_recipe import DECLARED_INPUTS, REAR_BASIS_STALE, rear_basis_changes
-from jasper.active_speaker.tuning_calls import FIT_REAR, geometry_set_words, program_call, tune_call
+from jasper.active_speaker.tuning_calls import FIT_REAR, program_call, tune_call
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, evidence_code, unavailable
-from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, PLACEMENT_FIELDS, load_declared_geometry
+from jasper.audio_measurement.geometry.rig import GATE_FIELDS, load_declared_geometry
 from jasper.audio_measurement.mic.household import (
     household_mic_path, household_sensitivity, read_household_mic, resolved_household_mic,
 )
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
 from jasper.output.topology_store import load_output_topology
+from jasper.platform.atomic_io import read_json_mapping
+from jasper.platform.json_fields import parse_utc_iso
 
 #: The most calls ``next`` names, most useful first, unless more rounds wait: three waiting rounds and a setup call.
 MAX_NEXT = 4
@@ -65,6 +67,12 @@ NOTES_SHOWN, NOTES_SHOWN_DETAIL = 3, 20
 
 def _call(*words: str, why: str) -> dict[str, str]:
     return {"call": tune_call(*words, installed=True), "why": why}
+
+
+def apply_call(fingerprint: str, *, why: str) -> dict[str, str]:
+    """The call that plays a banked tune, which the person hears."""
+    return {**_call("apply", fingerprint, why=why),
+            "person": "hears the speaker change: tell them what will change and get a yes first"}
 
 
 def read_round(round_dir: Path) -> tuple[RoundInputs | None, dict[str, Any] | None, dict[str, Any] | None]:
@@ -105,8 +113,6 @@ def _setup(*, detail: bool, gated: bool, rear: bool) -> tuple[dict[str, Any], li
         declared = "none" if geometry is None or geometry.first_bounce_s() is None else "declared"
     except (OSError, ValueError, KeyError, TypeError):
         geometry, declared = None, "unreadable"
-    unplaced = {"unreadable": [DECLARED_GEOMETRY_UNREADABLE],
-                "none": ["declared_geometry_absent"] if gated else []}.get(declared, [])
     setup: dict[str, Any] = {
         "mic": None if household is None else {"model": household.model_key, "calibrated": found is not None,
                                                "sensitivity": sensitivity},
@@ -116,12 +122,10 @@ def _setup(*, detail: bool, gated: bool, rear: bool) -> tuple[dict[str, Any], li
         setup.update(mic_record=household.to_dict() if household else None,
                      calibration=found[1].public_metadata() if found else None,
                      geometry_facts=geometry.facts() if geometry else None)
-    asks = [SETUP_CALLS[code] for code in unplaced]
-    if rear and any(getattr(geometry, name, None) is None for name in DECLARED_INPUTS):
-        fields = [name for name in (*PLACEMENT_FIELDS, *DECLARED_INPUTS) if getattr(geometry, name, None) is None]
-        both = (CABINET_SET, *asks)
-        asks = [SetupCall(geometry_set_words(fields), "; ".join(one.why for one in both),
-                          "; ".join(str(one.person) for one in both))]
+    unmeasured = [name for name in (*GATE_FIELDS, *(DECLARED_INPUTS if rear else ())) if getattr(geometry, name, None) is None]
+    why = [*([CABINET_WHY] if rear and {*DECLARED_INPUTS} & {*unmeasured} else []),
+           *([GATE_WHY] if declared == "unreadable" or declared == "none" and gated else [])]
+    asks = [geometry_set(unmeasured, "; ".join(why))] if why else []
     mic_calls, geometry_calls = ([{
         "call": program_call(*ask.words, installed=True), "why": ask.why, **({"person": ask.person} if ask.person else {})}
         for ask in one] for one in ([SETUP_CALLS[code] for code in missing], asks))
@@ -285,17 +289,28 @@ def _needs_round(program: str, why: str) -> dict[str, str]:
     return _call("plan", "--program", program, why=why)
 
 
+def _identity(profile: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    """The tune a round is current on: the applied one, else the declared one's layers."""
+    return applied_identity(profile) or {"layer_fingerprints": declared_layer_fingerprints()}
+
+
+def current_round(program: str) -> str | None:
+    """The id of ``program``'s latest round that is not stale, when the bank holds one."""
+    rounds = latest_banked_rounds(_identity(load_applied_baseline_profile_state()), programs=(program,))
+    return rounds[program]["round_id"] if program in rounds else None
+
+
 class _Speaker:
     """The speaker's records, read once per answer."""
 
     def __init__(self) -> None:
         self.profile = load_applied_baseline_profile_state()
         self.previous = applied_previous(load_baseline_profile_state())
-        identity = applied_identity(self.profile) or {"layer_fingerprints": declared_layer_fingerprints()}
         topology = load_output_topology()
         self.programs = programs_for_topology(topology)
         self.topology = classify_output_contract(topology).classification
-        self.rounds = latest_banked_rounds(identity, programs=self.programs, include_stale=True)
+        self.three_way = any(group.mode == "active_3_way" for group in topology.speaker_groups)
+        self.rounds = latest_banked_rounds(_identity(self.profile), programs=self.programs, include_stale=True)
         self.action = next_program_action(self.profile, self.rounds, programs=self.programs)
         self.layers = applied_layers(self.profile)
         self.base, self.tunes, self.bank_error = _base(self.profile)
@@ -313,32 +328,45 @@ class _Speaker:
             stages[name] = stage
         return stages
 
-    def _waiting(self) -> dict[str, str]:
-        """Each stage whose current round waits for its document, in tuning order, by its round id: a round the stage
+    def _waiting(self) -> dict[str, Path]:
+        """Each stage whose current round waits for its document, in tuning order, by its round: a round the stage
         can design on under a layer not yet applied, and the round :func:`next_program_action` names.
         """
-        waiting = {name: row["round_id"] for name in self.programs if name not in IN_ROOM_OPTIONS
+        waiting = {name: Path(row["round_dir"]) for name in self.programs if name not in IN_ROOM_OPTIONS
                    and (row := self.rounds.get(name)) and not self.layers.get(name)
                    and (row.get("set_id") if name == PURPOSE_ROOM else not row["stale"])}
         if round_dir := self.action.get("round_dir"):
-            waiting.setdefault(str(self.action.get("program") or PURPOSE_BASS), Path(round_dir).name)
+            waiting.setdefault(str(self.action.get("program") or PURPOSE_BASS), Path(round_dir))
         return waiting
 
+    def _saved(self) -> list[dict[str, str]]:
+        """The ``apply`` of the tune ``save`` banked last, while nothing was applied and no round was banked since."""
+        applied = applied_identity(self.profile) or {}
+        tune = next((one for one in self.tunes if "prescriptions" in (one.candidate.analysis.get("evidence") or {})), None)
+        since = max([parse_utc_iso(str(applied.get("applied_at"))) or 0.0, *(at for _, _, at in banked_rounds(limit=32))])
+        if tune is None or tune.fingerprint == applied.get("candidate") or tune.path.stat().st_mtime <= since:
+            return []
+        return [apply_call(tune.fingerprint, why="the last saved tune, not tried yet: applies it")]
+
     def next(self, mic: list[dict[str, str]], geometry: list[dict[str, str]]) -> list[dict[str, str]]:
-        """A ``facts`` call for each round that waits for its document, then the ``mic`` and ``geometry`` setup calls,
-        then the call :func:`next_program_action` leads to. With no base, the first call says how one comes to
-        exist, and the setup calls come last: no run starts before the person has made one. Bass is designed on the
-        room's round, so the room row names it too while that round is bass's and bass is not applied.
+        """The first call on each round that waits for its document, then the ``mic`` and ``geometry`` setup calls, then
+        a saved tune's ``apply``, then the call :func:`next_program_action` leads to. With no base, the first call says
+        how one comes to exist, and the setup calls come last: no run starts before the person has made one. Bass is
+        designed on the room's round, so the room row names it too while that round is bass's and bass is not applied.
         """
         bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
-        calls = [_call("facts", "--round", round_id, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
-                       why=f"design the {name} layer{' and the bass stage' if name == PURPOSE_ROOM and round_id == bass else ''}"
-                           " on this current round: its measured facts")
-                 for name, round_id in self._waiting().items()]
+        calls = [one for name, waiting in self._waiting().items()
+                 for one in _comparison(read_json_mapping(waiting / PACKET_FILENAME) or {}, waiting.name) or [
+                     _call("facts", "--round", waiting.name, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
+                           why=f"design the {name} layer{' and the bass stage' if name == PURPOSE_ROOM and waiting.name == bass else ''}"
+                               " on this current round: its measured facts")]]
         action = self.action
         program = str(action.get("program"))
         setup = [*mic, *geometry]
-        if action["reason_code"] == "complete":
+        if self.three_way:  # Remove once the measurement programs support three driver roles (#5396).
+            setup, tail = [], [_call("status", "--rounds", why="a three-way speaker plays on its declared crossover; its "
+                                                               "tuning is not built yet: the banked rounds")]
+        elif action["reason_code"] == "complete":
             done = "every program is applied" if self.layers.get(PURPOSE_BASS) else \
                 "every program is applied but the bass boost, which is optional"
             tail = [_call("status", "--rounds", why=f"{done}: the banked rounds")]
@@ -357,7 +385,7 @@ class _Speaker:
             words, why = NEXT_CALLS[REASON_SAVED_TUNE_UNAVAILABLE]
             calls.insert(0, {"call": program_call(*words, installed=True), "why": why})
         # A waiting round is the work at hand and is never cut; setup calls are for the next run.
-        return [*calls, *([*tail, *setup] if unsaved else [*setup, *tail])][:MAX_NEXT]
+        return [*calls, *([*tail, *setup] if unsaved else [*setup, *self._saved(), *tail])][:MAX_NEXT]
 
 
 def speaker_status(*, detail: bool = False) -> dict[str, Any]:
@@ -416,17 +444,21 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     }
 
 
-def first_calls(packet: Mapping[str, Any], ref: str) -> list[dict[str, str]]:
-    """The calls that read a banked round first, from its ``packet.json``: the comparison when it kept takes of more
-    than one tune (a trial: the facts of a speaker round are its base's alone), then its facts, or its views when it
-    holds no stage."""
-    from jasper.active_speaker.rounds.facts import held_stages  # lazy: import cost
-
+def _comparison(packet: Mapping[str, Any], ref: str) -> list[dict[str, str]]:
+    """The call that compares the tunes of a trial, a round that kept takes of more than one tune: the facts of a
+    speaker round are its base's alone."""
     # A check run can play the applied tune twice, its base without some layers: that is one tune.
     played = {group.get("candidate_id") for group in packet.get("sets") or ()
               if any(take.get("selected") for take in group["takes"])} - {None, ""}
-    return [*([_call("view", "candidates", "--round", ref, why="compares the tunes this round played")]
-              if len(played) > 1 else []),
+    return [_call("view", "candidates", "--round", ref, why="compares the tunes this round played")] if len(played) > 1 else []
+
+
+def first_calls(packet: Mapping[str, Any], ref: str) -> list[dict[str, str]]:
+    """The calls that read a banked round first, from its ``packet.json``: a trial's comparison, then its facts, or its
+    views when it holds no stage."""
+    from jasper.active_speaker.rounds.facts import held_stages  # lazy: import cost
+
+    return [*_comparison(packet, ref),
             _call("facts", "--round", ref, why="the round's measured facts and what to fit") if held_stages(packet) else
             _call("view", "--round", ref, why="lists the views that read this round")]
 

@@ -58,28 +58,28 @@ STATUS_BY_CODE = {
 }
 
 
-def exit_codes_help(codes: Sequence[int] = tuple(EXIT_MEANINGS), *, tune: bool = False) -> str:
-    """The ``EXIT CODES`` block of a ``--help``, each failure under the ``status`` its record carries;
-    ``tune`` words it as ``jts-tune`` answers (:func:`tune_answers`)."""
+def exit_codes_help(codes: Sequence[int] = tuple(EXIT_MEANINGS)) -> str:
+    """The ``EXIT CODES`` block of a ``jts-tune`` ``--help``, each failure under the ``status`` its record carries."""
     failing = [code for code in codes if code in STATUS_BY_CODE]
     return "\n".join((
         "EXIT CODES",
         *(f"  {code}  {STATUS_BY_CODE[code] + ': ' if code in failing else ''}{EXIT_MEANINGS[code]}"
           for code in codes),
-        *([f'  a failure prints "<status> (<reason>): <detail>" on stderr and the\n'
-           f'  same record as JSON on stdout, {_NEXT_HELP[tune]}'] if failing else []),
+        *(['  a failure prints "<status> (<reason>): <detail>" on stderr and the\n'
+           '  same record as JSON on stdout, with "evidence", the facts it read,\n'
+           '  and "next", the call to make next'] if failing else []),
     ))
 
 
 #: True while ``jts-tune`` answers: a refusal names its facts and the next call, never a web page (ADR-0460 §6).
 #: Remove it when ``jts-tune`` is the only program on this envelope (plan #6400, slice C6).
 _TUNE_ANSWER: ContextVar[bool] = ContextVar("tune_answer", default=False)
-_NEXT_HELP = {False: 'with a "next_action" when its code\n  has one',
-              True: 'with "evidence", the facts it read,\n  and "next", the call to make next'}
 
-#: The registry's own actions that only the person can take, on a page of the speaker. A code that ``NEXT_CALLS``
-#: names a call for asks for none: that call alone repairs it.
-_PERSON_ACTIONS = ("speaker_setup", "review_safety_limits", "declare_driver_sensitivity")
+#: The registry's own actions that only the person can take: on a page of the speaker, or with their hands. A code that
+#: ``NEXT_CALLS`` names a call for asks for none: that call alone repairs it.
+_PAGE_ACTIONS = ("speaker_setup", "review_safety_limits", "declare_driver_sensitivity", "raise_volume", "recover_volume",
+                 "check_voice")
+_HAND_ACTIONS = ("connect_mic", "connect_arm", "check_arm_park")
 
 #: A call's program and words, and why to make it; only the tuning speller spells it (``program_call``).
 NextCall = tuple[Sequence[str], str]
@@ -130,7 +130,7 @@ _HELP_WIDTH = 78
 
 def help_from_rows(
     parser: argparse.ArgumentParser, rows: Mapping[str, CatalogRow], *,
-    codes: Sequence[int] = tuple(EXIT_MEANINGS), note: str = "", tune: bool = False,
+    codes: Sequence[int] = tuple(EXIT_MEANINGS), note: str = "",
 ) -> None:
     """A verb's ``--help`` from its catalog rows (ADR-0393): each mode's question and
     when not to use it, its example, and the exit ``codes`` it returns.
@@ -143,7 +143,7 @@ def help_from_rows(
         modes.append(textwrap.fill(f"{mode}: {row.question}" if mode else row.question, _HELP_WIDTH) + "\n"
                      + textwrap.fill(f"Not for {row.avoid}.", _HELP_WIDTH, initial_indent="  ", subsequent_indent="  "))
     examples = [f"  {' '.join((command, *row.argv))}" for command, row in rows.items()]
-    exits = [exit_codes_help(codes, tune=tune)]
+    exits = [exit_codes_help(codes)]
     if note:
         exits.append(textwrap.fill(note, _HELP_WIDTH, initial_indent="  ", subsequent_indent="  "))
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
@@ -227,8 +227,9 @@ def _tune_record(
     if (setup := next((SETUP_CALLS[one] for one in (code, reason) if one in SETUP_CALLS), None)) is not None:
         next_call, person = (setup.words, setup.why), setup.person
     own = (spec.own_action if spec else None) or {}
-    if person is None and own.get("id") in _PERSON_ACTIONS and not {code, reason} & NEXT_CALLS.keys():
-        person = f"{own['label'][0].lower()}{own['label'][1:].rstrip('.')} on {speaker_url(own['href'])}"
+    if person is None and own.get("id") in (*_PAGE_ACTIONS, *_HAND_ACTIONS) and not {code, reason} & NEXT_CALLS.keys():
+        person = f"{own['label'][0].lower()}{own['label'][1:].rstrip('.')}"
+        person += f" on {speaker_url(own['href'])}" if own["id"] in _PAGE_ACTIONS else ""
     if next_call is None and section:
         next_call = ((TUNE, "schema", str(section)), "prints what this section may hold")
     if next_call is None:

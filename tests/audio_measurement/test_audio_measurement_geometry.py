@@ -350,6 +350,18 @@ def test_evaluating_at_a_distance_does_not_mutate_the_declared_record():
     assert geometry.first_bounce_s() == declared_t_s
 
 
+@pytest.mark.parametrize("surfaces, not_counted", [
+    ({}, ["ceiling", "back wall", "side wall"]),
+    ({"ceiling_height_m": 2.4, "cabinet_back_wall_m": 0.2, "side_wall_m": 0.6}, ["back wall"]),
+    ({"cabinet_back_wall_m": 0.2, "cabinet_depth_m": 0.3, "toe_in_degrees": 0.0}, ["ceiling", "side wall"]),
+], ids=["placement alone", "a gap with no depth", "a back wall"])
+def test_the_surfaces_the_first_bounce_does_not_count_are_named(surfaces, not_counted):
+    """Each can end the clean window sooner than the band claims."""
+    geometry = DeclaredGeometry(speaker_height_m=1.0, mic_height_m=1.0, distance_m=1.0, **surfaces)
+
+    assert geometry.facts()["derived_at_declared_distance"]["not_counted"] == not_counted
+
+
 @pytest.mark.parametrize("given", [(), ("speaker_height_m", "distance_m"), ("speaker_height_m", "mic_height_m")])
 def test_a_cabinet_is_declared_without_the_microphone_facts_and_then_times_no_bounce(given):
     """The page asks for the cabinet before there is a microphone (ADR-0509)."""

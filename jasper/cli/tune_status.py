@@ -58,7 +58,7 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
     status.add_argument("--limit", type=int, help=f"with --rounds, at most this many (default {ROUNDS_LIMIT})")
     status.add_argument("--detail", action="store_true", help="the full answer")
     status.set_defaults(func=_cmd_status, command=VERB)
-    help_from_rows(status, view_rows(VERB, TUNE), codes=(EXIT_OK, EXIT_UNREADABLE), tune=True,
+    help_from_rows(status, view_rows(VERB, TUNE), codes=(EXIT_OK, EXIT_UNREADABLE),
                    note="A round it cannot find refuses; a round it finds but cannot fully read shows as an "
                         "unavailable gap, with a reason code and its detail, in each section it feeds.")
 

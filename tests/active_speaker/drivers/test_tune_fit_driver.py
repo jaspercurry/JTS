@@ -273,7 +273,7 @@ def test_facts_names_the_driver_fit_first_for_a_speaker_round_that_kept_a_driver
     packet = json.loads((round_dir / PACKET_FILENAME).read_text())
     for series in packet["series"]:
         series["selected"] = False
-    unkept = round_facts(packet, banked_at=None, stage="speaker", fit_stages=("driver",))
+    unkept = round_facts(packet, banked_at=None, stage="speaker")
     calls = [shlex.split(row["call"])[2:4] for row in (*unkept["missing"], *unkept["next"])]
     assert ["plan", "--program"] in calls and ["fit", "driver"] not in calls
 

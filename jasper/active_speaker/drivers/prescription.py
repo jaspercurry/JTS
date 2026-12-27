@@ -327,9 +327,7 @@ def check_driver_bounds(
                 PASSBAND_UNAVAILABLE,
                 f"filter {position} boosts the {role}, for which this speaker's "
                 "evidence declares no band to check it against. The bands come "
-                "from --drivers <design draft JSON>'s confirmed driver-safety "
-                "profile — its own measurement_band_hz and "
-                "required_protection_filters",
+                "from the saved driver details",
                 role=role,
             )
         lo, hi = band

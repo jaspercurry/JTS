@@ -9,17 +9,20 @@ from __future__ import annotations
 
 import json
 import shlex
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME
-from jasper.active_speaker.plan.programs import PURPOSE_REFERENCE, preset
+from jasper.active_speaker.plan.programs import PURPOSE_REFERENCE, near_field_drivers, preset
 from jasper.active_speaker.graph.rear_stage import KIND, SCHEMA, chain, combo
-from jasper.cli import tune
+from jasper.cli import tune, tune_fit
 
-from tests.active_speaker_fixtures import _full_range_stereo
+from tests.active_speaker_fixtures import (
+    _active_topology, _full_range_mono, _full_range_stereo, mono_output_topology, standard_design_draft,
+)
 from tests.cli.test_tune_facts import _bass_take
 from tests.active_speaker.tune.test_tune_fit import _FEATURED, _FLAT, _bank_room_round, _room_round
 from tests.cli.test_tune_walk import DOCUMENT, _Walk, _speaker, _status
@@ -78,21 +81,33 @@ def test_the_walk_from_the_room_facts_prices_targets_then_writes_the_section_bes
     assert verdict["sections"]["bass"]["status"] == "accepted"
 
 
-def test_a_typed_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_the_near_field_run(
-        tmp_path, monkeypatch, capsys):
-    _speaker(tmp_path, monkeypatch, _full_range_stereo())
+@pytest.mark.parametrize("topology,leads", [
+    (mono_output_topology, ["plan", "fit"]), (partial(_active_topology, "stereo", "active_2_way"), ["plan", "fit"]),
+    (_full_range_stereo, ["fit"]), (_full_range_mono, ["fit"]),
+], ids=["active", "active_stereo", "normal", "normal_mono"])
+def test_a_typed_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_the_box_s_own_numbers(
+        tmp_path, monkeypatch, capsys, topology, leads):
+    """A stereo pair plays a driver alone only on the side that the run names (ADR-0482). A normal speaker is sent to
+    no near-field run."""
+    _speaker(tmp_path, monkeypatch, topology())
+    (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
     _with_bass(_bank_room_round(tmp_path, _FLAT))
     room = _status(capsys)["stages"]["room"]["round"]
 
     assert tune.main(["fit", "bass", "--round", room, "--brief", '{"source": {"hz": 84, "q": 1.8}}']) == 1
     refused = json.loads(capsys.readouterr().out)
-    plan = shlex.split(refused["next"][0]["call"])[2:]
+    words = [shlex.split(one["call"])[2:] for one in refused["next"]]
 
     assert (refused["code"], refused["evidence"]["at"], refused["failed"]) == (
         "bass_linkwitz_transform_invalid", "linkwitz_transform.source_q",
         {"value": 1.8, "limit": 1.5, "unit": "Q"})
-    assert plan[:2] == ["plan", "--program"] and tune.build_parser(resolve_rounds=False).parse_args(plan)
-    assert preset(plan[2]).purposes == (PURPOSE_REFERENCE,) and all(pose.near_field for pose in preset(plan[2]).poses)
+    assert [one[0] for one in words] == leads
+    assert json.loads(words[-1][-1].replace("<hz>", "60").replace("<q>", "0.8")) == {"source": {"hz": 60, "q": 0.8}}
+    if leads[0] == "plan":
+        assert preset(words[0][2]).purposes == (PURPOSE_REFERENCE,)
+        assert all(pose.near_field for pose in preset(words[0][2]).poses)
+        run = tune.build_parser(resolve_rounds=False).parse_args(words[0])
+        assert near_field_drivers(topology(), run.side or "")
 
 
 def test_a_take_the_median_leaves_out_is_named_with_its_reason(tmp_path, capsys):
@@ -247,9 +262,12 @@ def test_the_table_names_the_rung_that_stopped_it(capsys, bass_round, source, st
     assert (len(prices["table"]["rows"]) < 5) == (stopped is not None)
 
 
-@pytest.mark.parametrize("source,calls", [("median", 2), ({"take": "b0"}, 1), ({"hz": 62, "q": 0.95}, 1)],
-                         ids=["the seat median", "one take", "the brief's own corner"])
-def test_a_source_from_the_seat_median_leads_to_the_near_field_run(capsys, bass_round, source, calls):
+@pytest.mark.parametrize("source,topology,calls", [
+    ("median", mono_output_topology, 2), ("median", _full_range_stereo, 1), ({"take": "b0"}, mono_output_topology, 1),
+    ({"hz": 62, "q": 0.95}, mono_output_topology, 1),
+], ids=["the seat median", "a normal speaker", "one take", "the brief's own corner"])
+def test_a_source_from_the_seat_median_leads_to_the_near_field_run(capsys, monkeypatch, bass_round, source, topology, calls):
+    monkeypatch.setattr(tune_fit, "load_output_topology", topology)
     _, prices = _fit(capsys, bass_round, {"source": source})
     words = [shlex.split(one["call"])[2:] for one in prices["next"]]
 

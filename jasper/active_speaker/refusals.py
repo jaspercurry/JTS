@@ -10,9 +10,9 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Literal, Mapping, NamedTuple, Sequence
 
-from jasper.active_speaker.tuning_calls import TUNE
+from jasper.active_speaker.tuning_calls import TUNE, geometry_person, geometry_set_words
 from jasper.audio_measurement import evidence_reasons
-from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE
+from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, GATE_FIELDS
 from jasper.audio_measurement.mic.frame_ledger import LOST_AT_CAPTURE_OVERRUN
 from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
 from jasper.audio_measurement.mic.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
@@ -1046,6 +1046,7 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     evidence_reasons.ROOM_NOT_BANKED: _PRESETS,
     evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
     "round_no_captures": _PRESETS,
+    "candidates_no_ladder": _PRESETS,
     "crossover_below_declared_protection_floor": ((TUNE, "schema", "topology"), "a corner's bounds, the floor among them"),
     REASON_SAVED_TUNE_UNAVAILABLE: ((TUNE, "apply", "--reset", "all"),
                                     "the tune that plays cannot be read: this plays the declared starting tune; the "
@@ -1071,15 +1072,16 @@ _MIC_UPLOAD = SetupCall((TUNE, "setup", "mic", "upload", "<file>"), "stores a ca
 _MIC_SENSITIVITY = _MIC_MODELS._replace(person=(
     f"{REASON_REGISTRY[REASON_MEASURE_SPL_CALIBRATION_REQUIRED].message} The calibration file needs its sensitivity "
     "line (the maker's file has it); a file with no sensitivity cannot give sound level."))
-_GEOMETRY_SET = SetupCall(
-    (TUNE, "setup", "geometry", "set", "--help"),
-    f"the gate ends at the declared room's first bounce; without it a run still measures, gated at a fixed "
-    f"{SEARCH_T_MAX_MS:g} ms with its band marked room_undeclared: the flags that declare it",
-    "measure, from the floor, the speaker's acoustic-centre height and the microphone capsule's height, and the "
-    "horizontal distance between them")
-#: What the rear stage needs beside the placement, for a call that names each missing flag.
-CABINET_SET = SetupCall((TUNE, "setup", "geometry", "set"), "the rear stage is computed from the cabinet",
-                        "measure the cabinet's outside width, height and depth, and its toe-in")
+GATE_WHY = (f"the gate ends at the declared room's first bounce; without it a run still measures, gated at a fixed "
+            f"{SEARCH_T_MAX_MS:g} ms with its band marked room_undeclared. A surface left out is not counted")
+CABINET_WHY = "the rear stage is computed from the cabinet"
+
+
+def geometry_set(missing: Sequence[str], why: str) -> SetupCall:
+    """The one call that declares each ``missing`` field, so that the person measures one time."""
+    return SetupCall(geometry_set_words(missing), why, geometry_person(missing))
+
+
 SAVE_STARTING_TUNE = f"first finish the speaker on its {SPEAKER_SETUP_PAGE_PATH} page and save its starting tune there"
 _SAVE_STARTING_TUNE = SetupCall(
     (TUNE, "status"), "names the base a run can start from, or the page where the person saves the starting tune",
@@ -1092,7 +1094,7 @@ SETUP_CALLS: dict[str, SetupCall] = {
     REASON_MEASURE_SPL_CALIBRATION_REQUIRED: _MIC_SENSITIVITY,
     **dict.fromkeys(("mic_calibration_vendor_not_found", "mic_calibration_vendor_unreachable",
                      "mic_calibration_vendor_link_off_host", "mic_calibration_file_unreadable"), _MIC_UPLOAD),
-    **dict.fromkeys((DECLARED_GEOMETRY_UNREADABLE, "declared_geometry_absent"), _GEOMETRY_SET),
+    **dict.fromkeys((DECLARED_GEOMETRY_UNREADABLE, "declared_geometry_absent"), geometry_set(GATE_FIELDS, GATE_WHY)),
 }
 
 

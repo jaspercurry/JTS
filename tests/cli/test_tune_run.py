@@ -1108,6 +1108,27 @@ def test_a_plan_naming_no_banked_candidate_leads_to_the_ids_status_prints(monkey
     assert _calls(body) == [tune_call("status", installed=True)]
 
 
+@pytest.mark.parametrize("argv,changes,code", [
+    (["--program", "nearfield/each"], {"near_field_drivers": {"": ()}}, "measurement_program_not_offered"),
+    (["--program", "speaker", "--repeats", "600"], {}, "walk_over_capture_capacity"),
+])
+def test_a_plan_this_speaker_cannot_run_leads_to_the_list_of_runs(monkeypatch, capsys, argv, changes, code):
+    """The same words are refused again, whatever the person does."""
+    monkeypatch.setattr(tune_run, "load_output_topology", mono_output_topology)
+    monkeypatch.setattr(tune_run, "read_preflight_facts", lambda plan, **kw: ready_facts(plan, **kw, **changes))
+    exit_code, body = _tune(["plan", *argv], _opener(), monkeypatch, capsys)
+    assert (exit_code, body["code"]) == (EXIT_REFUSED, code)
+    assert _calls(body) == [tune_call("plan", installed=True)] and "person" not in body["next"][0]
+
+
+def test_a_measure_refused_by_a_live_run_leads_to_that_run(preflight_ready, monkeypatch, capsys):
+    busy = json.dumps(refusal_envelope(code="capture_slot_busy")).encode()
+    refusal = urllib.error.HTTPError("http://127.0.0.1", 409, "Conflict", {}, io.BytesIO(busy))
+    code, body = _tune(["measure", "--program", "room"], _opener(raises={wc.SESSION_PATH: refusal}), monkeypatch, capsys)
+    assert (code, body["code"]) == (EXIT_REFUSED, "capture_slot_busy")
+    assert _calls(body) == [tune_call("wait", "--timeout", "0", installed=True)]
+
+
 @pytest.mark.parametrize("state", ["awaiting_join", "starting", "awaiting_capture", "stopping"])
 def test_wait_does_not_bank_before_capture_cleanup(state, monkeypatch, capsys):
     opener = _run_opener({"status": state})
@@ -1289,8 +1310,8 @@ def test_run_refusals_keep_their_exit_and_code(
     attest = action == "attest_rig_clear"
     assert _calls(body) == [tune_call("measure" if attest else "plan", *words, *(["--attest-rig-clear"] if attest else []),
                                       installed=True)]
-    # The flag states the person's word; a speaker setup is the person's to finish.
-    assert bool(body["next"][0].get("person")) == (action in {"attest_rig_clear", "speaker_setup"})
+    # The flag states the person's word; the microphone, the arm, the volume and the setup are the person's to put right.
+    assert bool(body["next"][0].get("person")) == (action != "review_plan")
     assert verb != "plan" or body["evidence"]["issues"][0]["code"] == reason
     assert (len(opener.posts()), opener.staged) == (int(verb == "measure"), [])
     assert not arm_runtime.mover.moves and not arm_runtime.threads

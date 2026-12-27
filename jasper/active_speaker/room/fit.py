@@ -19,7 +19,7 @@ import numpy as np
 
 from jasper.active_speaker.room.analysis import RoomMedian, room_composition
 from jasper.active_speaker.room.limits import admit_boost
-from jasper.active_speaker.tune.section_rules import BriefRefused
+from jasper.active_speaker.tune.section_rules import BriefRefused, brief_fields
 from jasper.audio_measurement.response.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq
 
 BOOST_MODES = ("none", "admitted", "any")
@@ -87,9 +87,6 @@ def room_brief(raw: Any, contract: Mapping[str, Any], sides: Sequence[str]) -> t
 
     ``contract`` is the room section's contract; ``sides`` the speaker's declared sides."""
     thresholds = contract["advisory_thresholds"]
-    raw = {} if raw is None else raw
-    if not isinstance(raw, Mapping):
-        raise BriefRefused("brief", "a brief must be a JSON object")
     coverage = [float(edge) for edge in thresholds["band_hz"]]
     brief: dict[str, Any] = {
         **{field: copy.deepcopy(default) for field, (_, default) in BRIEF_FIELDS.items() if not isinstance(default, From)},
@@ -99,9 +96,7 @@ def room_brief(raw: Any, contract: Mapping[str, Any], sides: Sequence[str]) -> t
         "max_total_boost_db": thresholds["max_total_boost_db"], "q_range": list(thresholds["q_range"]),
         "sides": list(sides),
     }
-    if unknown := sorted(set(raw) - set(BRIEF_FIELDS)):
-        raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}")
-    for field, value in raw.items():
+    for field, value in brief_fields(raw, BRIEF_FIELDS).items():
         if field in ("band_hz", "q_range"):
             brief[field] = brief_band(field, value)
         elif field == "boost":
