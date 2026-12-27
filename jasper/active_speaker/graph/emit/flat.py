@@ -32,7 +32,7 @@ from jasper.camilla.emit import (
 from jasper.camilla.latency import resolve_camilla_latency_for_devices
 from jasper.camilla.stereo_prefix import build_stereo_prefix
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT, RING_CAMILLA_GEOMETRY
-from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
+from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.biquad import PeqFilter
 from jasper.sound.profile import SoundProfile, build_sound_filter_slots
 
@@ -43,6 +43,8 @@ logger = logging.getLogger(__name__)
 
 BASE_CONFIG_PATH = Path("/etc/camilladsp/outputd-cutover.yml")
 SOUND_CONFIG_NAME = "sound_current.yml"
+# The ``# Source:`` mark of a saved graph, see ``graph.output_contract``.
+SOUND_CONFIG_SOURCE = "jasper.sound.camilla_yaml.emit_sound_config"
 # A saved statefile can still name sound_audition, which no writer makes.
 _JTS_GENERATED_RE = re.compile(
     r"^(?:sound_current|sound_audition"
@@ -153,11 +155,9 @@ def emit_sound_config(
     playback_device: str = DEFAULT_PLAYBACK_DEVICE,
     capture_format: str = DEFAULT_CAPTURE_FORMAT,
     playback_format: str | None = None,
-    sample_rate: int = DEFAULT_SAMPLE_RATE,
     chunksize: int | None = None,
     queuelimit: int | None = None,
     target_level: int | None = None,
-    out_path: str | Path | None = None,
     profile_id: str | None = None,
     output_trim_db: float = 0.0,
     enable_rate_adjust: bool | None = None,
@@ -286,7 +286,7 @@ def emit_sound_config(
         pipeline_yaml = emit_master_gain_pipeline(chain_names, chain_names_right)
     header_id = f" (id={profile_id})" if profile_id else ""
     devices_yaml = emit_devices_block(
-        samplerate=sample_rate, chunksize=chunksize, queuelimit=queuelimit,
+        samplerate=DEFAULT_SAMPLE_RATE, chunksize=chunksize, queuelimit=queuelimit,
         target_level=target_level, enable_rate_adjust=enable_rate_adjust,
         capture_channels=FLAT_PROGRAM_WIDTH, capture_device=capture_device,
         capture_format=capture_format, playback_channels=FLAT_PROGRAM_WIDTH,
@@ -306,9 +306,9 @@ def emit_sound_config(
             "# volume rides CamillaDSP's main_volume fader, not this mixer."
         )
     )
-    yaml = f"""---
+    return f"""---
 # Auto-generated JTS DSP config{header_id}.
-# Source: jasper.sound.camilla_yaml.emit_sound_config
+# Source: {SOUND_CONFIG_SOURCE}
 # DO NOT HAND-EDIT — update http://jts.local/sound/eq/ instead.
 #
 # Room-correction PEQs, when present, run before sound-curve /
@@ -326,28 +326,6 @@ mixers:
 pipeline:
 {pipeline_yaml}
 """
-
-    if out_path is not None:
-        out_path = Path(out_path)
-        if not out_path.parent.exists():
-            raise FileNotFoundError(
-                f"parent directory does not exist: {out_path.parent}"
-            )
-        atomic_write_text(out_path, yaml, mode=CONFIG_FILE_MODE)
-        right_note = (
-            f" room_peqs_right={len(room_peqs_right)}"
-            if room_peqs_right is not None
-            else ""
-        )
-        logger.info(
-            "wrote sound config: %s (room_peqs=%d%s sound_filters=%d output_trim=%.3f)",
-            out_path,
-            len(room_peqs or []),
-            right_note,
-            len(sound_filters),
-            trim_db,
-        )
-    return yaml
 
 
 @dataclass(frozen=True)
@@ -396,11 +374,7 @@ def flat_graph_channel_plan(topology: OutputTopology | None = None) -> FlatChann
     return FlatChannelPlan(muted_outputs=muted, mono_fold_output=fold)
 
 
-def emit_flat_outputd_cutover_config(
-    *,
-    out_path: str | Path | None = None,
-    topology: OutputTopology | None = None,
-) -> str:
+def emit_flat_outputd_cutover_config(*, topology: OutputTopology | None = None) -> str:
     """Emit the flat outputd startup graph through the production generator, so
     the active DAC profile's latency floor reaches first boot.
 
@@ -431,7 +405,6 @@ def emit_flat_outputd_cutover_config(
         **RING_CAMILLA_GEOMETRY,
         muted_outputs=plan.muted_outputs,
         mono_fold_output=plan.mono_fold_output,
-        out_path=out_path,
     )
 
 
@@ -447,21 +420,11 @@ class RenderedFlatConfig:
     changed: bool
 
 
-@dataclass(frozen=True)
-class FlatCutoverRender:
-    config_dir: Path
-    rendered: tuple[RenderedFlatConfig, ...]
-
-    @property
-    def changed(self) -> bool:
-        return any(item.changed for item in self.rendered)
-
-
-def render_flat_cutover_configs(
+def render_flat_cutover_config(
     *,
     config_dir: str | Path | None = None,
     topology: OutputTopology | None = None,
-) -> FlatCutoverRender:
+) -> RenderedFlatConfig:
     """Write the flat startup config, WRITE-ON-CHANGE. The single writer.
 
     Two callers must produce a byte-identical file, or the box's graph depends
@@ -489,24 +452,17 @@ def render_flat_cutover_configs(
 
         topology = load_output_topology_strict()
     directory = Path(config_dir) if config_dir is not None else BASE_CONFIG_PATH.parent
-    entries: list[tuple[str, str]] = [
-        (BASE_CONFIG_PATH.name, emit_flat_outputd_cutover_config(topology=topology)),
-    ]
-    rendered: list[RenderedFlatConfig] = []
-    for name, text in entries:
-        path = directory / name
-        try:
-            unchanged = path.read_text(encoding="utf-8") == text
-        except OSError:
-            unchanged = False
-        if not unchanged:
-            atomic_write_text(path, text, mode=FLAT_CUTOVER_MODE)
-        else:
-            path.chmod(FLAT_CUTOVER_MODE)
-        rendered.append(
-            RenderedFlatConfig(path=path, text=text, changed=not unchanged)
-        )
-    return FlatCutoverRender(config_dir=directory, rendered=tuple(rendered))
+    path = directory / BASE_CONFIG_PATH.name
+    text = emit_flat_outputd_cutover_config(topology=topology)
+    try:
+        unchanged = path.read_text(encoding="utf-8") == text
+    except (OSError, UnicodeError):
+        unchanged = False
+    if not unchanged:
+        atomic_write_text(path, text, mode=FLAT_CUTOVER_MODE)
+    else:
+        path.chmod(FLAT_CUTOVER_MODE)
+    return RenderedFlatConfig(path=path, text=text, changed=not unchanged)
 
 
 def sound_config_path(config_dir: str | Path) -> Path:

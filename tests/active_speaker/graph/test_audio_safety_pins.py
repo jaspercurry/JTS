@@ -12,7 +12,7 @@ import yaml
 from yaml.nodes import MappingNode, ScalarNode
 
 from jasper.output.topology_store import new_topology_draft
-from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
+from jasper.active_speaker.graph.emit.flat import render_flat_cutover_config
 from jasper.voice.tts_playout import TtsPlayout
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
@@ -107,7 +107,7 @@ def _devices_volume_limit(text: str, *, label: str) -> float:
 def test_the_flat_startup_graph_caps_volume_at_zero_db(
     tmp_path, topology, mutes_output_1
 ) -> None:
-    render_flat_cutover_configs(config_dir=tmp_path, topology=topology)
+    render_flat_cutover_config(config_dir=tmp_path, topology=topology)
     (path,) = tmp_path.iterdir()
     text = path.read_text(encoding="utf-8")
     assert ("as_out1_commission_mute" in text) is mutes_output_1

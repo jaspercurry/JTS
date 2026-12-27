@@ -1180,7 +1180,7 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
 def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fetches):
     camilla = tmp_path / "opt/camilladsp/camilladsp"
     camilla.parent.mkdir(parents=True)
-    # Only render_flat_cutover_configs writes it: the muted output of a mono layout.
+    # Only render_flat_cutover_config writes it: the muted output of a mono layout.
     graph = tmp_path / "etc/camilladsp/outputd-cutover.yml"
     graph.parent.mkdir(parents=True)
     graph.write_text("rendered\n", encoding="utf-8")

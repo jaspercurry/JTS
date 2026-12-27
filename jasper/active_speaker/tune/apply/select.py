@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.emit.flat import BASE_CONFIG_PATH
 from jasper.active_speaker.graph.emit.parked import PARKED_CONFIG_NAME, emit_active_speaker_parked_config
 from jasper.active_speaker.graph.output_contract import (
     CONTRACT_UNCONFIGURED, OutputContract, classify_output_contract, topology_allows_flat_dac_graph,
@@ -36,9 +37,6 @@ from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
-
-# The ONE flat outputd startup graph: a RING graph, because the ring is the only transport (ADR-0100).
-DEFAULT_FLAT_OUTPUTD_CONFIG = Path("/etc/camilladsp/outputd-cutover.yml")
 
 # The one silent boot graph (ADR-0504). A parked deploy SUCCEEDS: holding a speaker silent until its saved intent
 # permits a real output graph is a legal end state, not a failure.
@@ -192,15 +190,6 @@ def parked_safe_graph_decision(
     )
 
 
-def _path_matches(left: str | Path | None, right: str | Path | None) -> bool:
-    if not left or not right:
-        return False
-    try:
-        return Path(left).expanduser().resolve(strict=False) == Path(right).expanduser().resolve(strict=False)
-    except OSError:
-        return str(left) == str(right)
-
-
 def _linearization_headroom_regression(
     *graphs: GraphSafety | None,
 ) -> tuple[dict[str, str], ...]:
@@ -224,8 +213,7 @@ def safe_graph_for_current_topology(
     *,
     statefile_path: str | Path | None = None,
     current_config_path: str | Path | None = None,
-    preferred_config_path: str | Path | None = None,
-    flat_config_path: str | Path = DEFAULT_FLAT_OUTPUTD_CONFIG,
+    flat_config_path: str | Path = BASE_CONFIG_PATH,
     parked_config_path: str | Path | None = None,
     applied_baseline_path: str | Path | None = None,
     consider_applied_baseline: bool = True,
@@ -277,14 +265,6 @@ def safe_graph_for_current_topology(
         if consider_applied_baseline
         else None
     )
-    preferred_path = preferred_graph.config_path if preferred_graph else None
-    if preferred_config_path and preferred_path and not _path_matches(
-        preferred_config_path, preferred_path
-    ):
-        preferred_graph = _unsafe_boundary(
-            "applied_baseline_locator_mismatch",
-            "preferred graph does not match the applied-baseline authority",
-        )
 
     def decide(status: str, path: str | None, reason: str, **extra: Any) -> SafeGraphDecision:
         return SafeGraphDecision(
@@ -312,7 +292,7 @@ def safe_graph_for_current_topology(
     ):
         return decide(
             "select_active_baseline",
-            preferred_path,
+            preferred_graph.config_path,
             "saved applied active-speaker baseline is legal for saved topology",
         )
 
@@ -426,7 +406,7 @@ def apply_safe_graph_decision_to_statefile(
     # The proof stamp goes down only AFTER the pointer it certifies: stamped first, a failed write would claim that
     # the OLD statefile was proved against the NEW topology, which the boot gate reads as "no mismatch".
     current = read_camilla_statefile_config_path(statefile_path)
-    if _path_matches(current, decision.selected_config_path):
+    if dsp_apply.same_config_file(current, decision.selected_config_path):
         stamp_statefile_topology(statefile_path, topology)
         return False
     write_camilla_statefile(statefile_path, decision.selected_config_path)

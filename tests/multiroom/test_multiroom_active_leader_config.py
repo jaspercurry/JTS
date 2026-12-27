@@ -162,6 +162,8 @@ def test_precheck_emits_reproves_both_configs(monkeypatch, tmp_path) -> None:
     assert not any(
         n.startswith("split_active_") for n in bake_doc.get("mixers", {})
     )
+    # The non-root web service reads both.
+    assert {Path(path).stat().st_mode & 0o777 for path in (bake_path, crossover_path)} == {0o640}
 
 
 def test_leader_bake_captures_ring_a_and_keeps_the_snapfifo_sink(
