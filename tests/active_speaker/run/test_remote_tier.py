@@ -13,7 +13,6 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
@@ -41,7 +40,7 @@ from tests.measurement_session_fixtures import (
     _isolated_v2_state as _isolated_v2_state,
     _production_host_seams as _production_host_seams,
 )
-from jasper.web import measurement_page, measurement_setup, measurement_volume
+from jasper.web import measurement_setup
 from tests.slot_fixtures import post, prepared_run, slot as slot
 
 
@@ -126,6 +125,7 @@ def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
     """The cumulative bound (#2506)."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
+    gate.ends_at = 280.0
     entry = _entry(-7)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(9, 9, entry)
@@ -134,7 +134,7 @@ def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(9, 9, entry)
     assert now["t"] < REMOTE_POSITION_HOLD_BUDGET_S
-    gate.note_session_ceiling_expired()
+    now["t"] = 281.0
     with pytest.raises(CaptureBeginRefused) as refused:
         gate.gate(9, 9, entry)
     assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
@@ -142,49 +142,43 @@ def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
     assert gate.published()["pending"] is None
 
 
-def test_the_modal_ceiling_death_announces_no_hold_it_is_about_to_refuse(caplog):
-    logger_name = "jasper.active_speaker.run.position_gate"
-    # The control: ``position_pending`` is an INFO line, so prove that this capture sees it.
-    healthy = PositionGate()
-    with caplog.at_level(logging.INFO, logger=logger_name):
-        with pytest.raises(CaptureBeginDeferred):
-            healthy.gate(4, 4, _entry(7))
-    assert event_records(caplog, "correction.crossover_v2_position_pending")
-
-    caplog.clear()
-    gate = PositionGate()
-    with caplog.at_level(logging.INFO, logger=logger_name):
-        gate.note_session_ceiling_expired()
-        with pytest.raises(CaptureBeginRefused) as refused:
-            gate.gate(4, 4, _entry(7))  # a hold that this gate never opened
+def test_an_expired_run_announces_no_hold_it_is_about_to_refuse(caplog):
+    gate = PositionGate(clock=lambda: 1.0)
+    gate.ends_at = 0.0
+    with caplog.at_level(logging.INFO), pytest.raises(CaptureBeginRefused) as refused:
+        gate.gate(4, 4, _entry(7))
     assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
     assert not event_records(caplog, "correction.crossover_v2_position_pending")
-    ceiling = event_fields(caplog, "correction.crossover_v2_session_ceiling_expired")
-    assert ceiling["waited_s"] == "0.0"
+    assert event_fields(caplog, "correction.crossover_v2_session_ceiling_expired")["waited_s"] == "0.0"
     assert gate.published()["pending"] is None
 
 
 def test_a_stalled_driver_keeps_its_own_name_when_both_bounds_are_past():
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
+    gate.ends_at = 1.0
     entry = _entry(22)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(6, 6, entry)
-    gate.note_session_ceiling_expired()
     now["t"] = REMOTE_POSITION_HOLD_BUDGET_S + 1.0
     with pytest.raises(CaptureBeginRefused) as refused:
         gate.gate(6, 6, entry)
     assert refused.value.code == POSITION_HOLD_EXPIRED_CODE
 
 
-def test_the_ceiling_latch_leaves_an_already_released_begin_alone():
-    gate = PositionGate()
+def test_a_released_placement_starts_no_take_after_the_run_ends():
+    now = {"t": 0.0}
+    gate = PositionGate(clock=lambda: now["t"])
+    gate.ends_at = 10.0
     entry = _entry(0)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(3, 3, entry)
     gate.release(3, 3)
-    gate.note_session_ceiling_expired()
     gate.gate(3, 3, entry)  # no raise
+    now["t"] = 11.0
+    with pytest.raises(CaptureBeginRefused) as refused:
+        gate.gate(3, 3, entry)
+    assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
 
 
 def _label_at(degrees):
@@ -287,25 +281,6 @@ def test_a_finished_session_stops_advertising_its_hold(slot, live, released):
     assert "position_current" not in capture
     answer, status = post("/crossover/v2/position-ready", {"index": 1, "attempt": 1})
     assert (status, answer["code"]) == (409, "capture_slot_busy")
-
-
-def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires(slot, live, monkeypatch):
-    """The wiring behind the cumulative bound (#2506)."""
-    gate, drained = live.position_gate, iter([False, True, True])
-    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: next(drained))
-    monkeypatch.setattr(measurement_page, "status", lambda *a: {})
-    poll = lambda: measurement_setup._get_status(SimpleNamespace(path="/crossover/status"))
-    with pytest.raises(CaptureBeginDeferred):
-        gate.gate(7, 7, _entry(-22))
-    poll()
-    with pytest.raises(CaptureBeginDeferred):
-        gate.gate(7, 7, _entry(-22))
-    poll()
-    with pytest.raises(CaptureBeginRefused) as refused:
-        gate.gate(7, 7, _entry(-22))
-    assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
-    slot._end(live, "complete")
-    assert poll() == {}  # nothing is live
 
 
 def test_an_abandoned_hold_stops_being_the_advertised_position():

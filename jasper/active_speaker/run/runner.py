@@ -98,8 +98,8 @@ class RunDoor:
     ceiling_db_spl: float | None
     #: The session's driver caps: a run's fader is found under them (ADR-0403 §4).
     caps_dbfs: Mapping[str, float]
+    program_for_spec: Callable[..., ExcitationProgram]
     isolation: IsolationHold | None = None
-    program_for_spec: Callable[..., ExcitationProgram] | None = None
 
 
 def _pose(stop: Any) -> dict[str, Any]:
@@ -348,6 +348,14 @@ def _take_progress(schedule: Mapping[str, Any], manifest: RunManifest, item: Wor
             "level_mismatches": driver_level_mismatches(manifest.joined())}
 
 
+async def _cut_on_stop(stop: Event, run: asyncio.Task[Any] | None) -> None:
+    """Cancel the run at a Stop: the take that plays kills its player and stops its recording."""
+    while not stop.is_set():
+        await asyncio.sleep(0.02)
+    if run is not None:
+        run.cancel()
+
+
 async def _finish(manifest: RunManifest, gate: PositionGate, progress: Mapping[str, Any],
                   last: TakeVerdict | None) -> None:
     manifest.finalized = True
@@ -386,11 +394,11 @@ async def _run(
     levels = TakeLevels(work, caps_dbfs=door.caps_dbfs, level_db=level, run=manifest.level["run"])
     moved: set[int] = set()
     verdict: TakeVerdict | None = None
-    schedule: dict[str, Any] = schedule_facts(
+    schedule = schedule_facts(
         [(item.stop["pose"], levels.playing[index] if index == levels.probe_at else item.spec)
          for index, item in enumerate(work)], door.program_for_spec,
-        mover=mover, program=manifest.preset or "") if door.program_for_spec else {"poses": len(ledgers)}
-    sweep_offsets = list(accumulate(schedule.get("work_sweeps", [0] * len(work)), initial=0))
+        mover=mover, program=manifest.preset or "")
+    sweep_offsets = list(accumulate(schedule["work_sweeps"], initial=0))
     progress: dict[str, Any] = {}
     stack, window = AsyncExitStack(), AsyncExitStack()
     session: TuningSession | None = None
@@ -486,9 +494,12 @@ async def _run(
                                replay=_is_replay(attempt, ledger, spent))
                 manifest.judge = partial(judge, item, spec)
                 token = playback_observer.set(partial(publish_sweeps, progress, gate, before))
+                # The cut ends with ``measure``: no fader or graph restore runs there, and it shields its own bank.
+                cut = asyncio.create_task(_cut_on_stop(signals.stop, asyncio.current_task()))
                 try:
                     outcome = await session.measure(spec)
                 finally:
+                    cut.cancel()
                     playback_observer.reset(token)
                     manifest.judge = None
                 manifest.detail = outcome.detail
@@ -535,7 +546,7 @@ async def _run(
                                    str(exc.code) if isinstance(exc, _OWN_CODE) else
                                    "cancelled" if isinstance(exc, asyncio.CancelledError) else _failure_reason(exc))
                 manifest.detail = exception_detail(exc)
-                manifest.cancelled = isinstance(exc, asyncio.CancelledError)
+                manifest.cancelled = isinstance(exc, asyncio.CancelledError) and not signals.stop.is_set()
                 manifest.stopped_at = {"pose_index": item.pose_index, "index": item.stop["index"]}
                 if attempts[offset] != attempt:
                     manifest.begin(item.stop, attempt=attempt, pose_index=item.pose_index,

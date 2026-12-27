@@ -18,7 +18,7 @@ import logging
 import re
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -164,15 +164,19 @@ def test_measurement_data_answers_a_round_that_refuses_by_name(monkeypatch):
     assert (body["code"], body["detail"]["field"]) == (TAKE_CURVES_NOT_BANKED, "pose_kind")
 
 
-def test_crossover_status_contains_unexpected_failures(monkeypatch):
+@pytest.mark.parametrize("path", ["/crossover/status", "/crossover/envelope"])
+def test_a_poll_drains_a_volume_past_its_ceiling_and_contains_unexpected_failures(monkeypatch, path):
+    drain = Mock()
+
     def fail():
         raise LookupError("surprise")
 
     monkeypatch.setattr(measurement_page, "speaker_status", fail)
-    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: False)
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", drain)
 
-    resp = _drive("/crossover/status")
+    resp = _drive(path)
 
+    drain.assert_called_once_with()
     assert b"500" in resp.split(b"\r\n", 1)[0]
     body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
     assert body["ok"] is False
@@ -189,7 +193,7 @@ def test_a_poller_that_hung_up_ends_quietly(monkeypatch, caplog):
     """#5632: a tab closed mid-envelope must not make the route's 500 net write again
     to the dead socket and journal a traceback."""
     monkeypatch.setattr(measurement_page, "speaker_status", lambda: {"ok": True})
-    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: False)
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: None)
     with caplog.at_level(logging.INFO, logger=measurement_setup.logger.name):
         _drive("/crossover/status?poll=1", wfile=_HungUp())
     assert event_fields(caplog, "correction.client_disconnected") == {
@@ -636,10 +640,12 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
         ("before_start", {"active": False, "owner": None}, [], ["skipped_hold_inactive"]),
         ("before_start", {"active": True, "owner": "seat-level"}, [], ["skipped_hold_other_owner"]),
         ("before_start", None, [], ["skipped_hold_unreadable"]),
+        # A restore that failed waits for the person at the recovery button.
+        ("unresolved", {"active": True, "owner": MEASUREMENT_GATE_OWNER}, [], []),
         # The start must not freeze the process's plan before a later crash.
         ("after_start", {"active": True, "owner": MEASUREMENT_GATE_OWNER}, [], []),
     ],
-    ids=["own_hold", "no_hold", "other_owner", "hold_unreadable", "crash_after_start"],
+    ids=["own_hold", "no_hold", "other_owner", "hold_unreadable", "unresolved", "crash_after_start"],
 )
 def test_service_start_restores_the_fader_a_killed_run_left(
     monkeypatch, tmp_path, caplog, crashed, hold, restored_to, results,
@@ -683,6 +689,8 @@ def test_service_start_restores_the_fader_a_killed_run_left(
     )
     if crashed == "before_start":
         crash_a_run_at_minus_20_db()
+    if crashed == "unresolved":
+        state.write_text("not a plan")
     monkeypatch.setattr(session_volume, "_process_plan", None)
     with caplog.at_level(logging.INFO, logger=measurement_setup.logger.name):
         measurement_setup._recover_crossover_state()

@@ -35,6 +35,7 @@ from jasper.active_speaker.declaration.draft import load_design_draft
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverAlignment, compile_candidate_config
 from jasper.active_speaker.plan.programs import run_preset
 from jasper.active_speaker.tuning_calls import BIN, TUNE
+from jasper.camilla.apply import dsp_writer_lock
 from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE
 from jasper.platform.id_prefix import ID_AMBIGUOUS
@@ -366,6 +367,25 @@ def test_a_reapply_of_the_applied_tune_keeps_its_previous(two_tunes):
     previous = tune_applied.load_baseline_profile_state()["previous"]
     _apply(cam, b)
     assert tune_applied.load_baseline_profile_state()["previous"] == previous
+
+
+def test_an_apply_reads_nothing_before_it_holds_the_writer_lock(two_tunes):
+    """A ``saved`` tune whose apply starts during another apply takes the timing that the other one leaves."""
+    saved, measured = (banked.fingerprint for banked in two_tunes)
+    cam = _FakeApplyCam()
+
+    async def apply_during_an_apply():
+        async with dsp_writer_lock(source="test"):
+            later = asyncio.create_task(candidate_apply.apply_candidate(saved, camilla_factory=lambda: cam))
+            await asyncio.sleep(0)
+            await candidate_apply.apply_candidate(measured, camilla_factory=lambda: cam)
+            left = tune_applied.load_baseline_profile_state()["timing"]["delay_us"]
+        await later
+        return left
+    left = asyncio.run(apply_during_an_apply())
+    record = tune_applied.load_baseline_profile_state()
+    assert record["source"]["measured_candidate_fingerprint"] == saved
+    assert record["timing"]["delay_us"] == left != T1["delay_us"]
 
 
 def test_apply_refuses_a_boost_below_todays_floor_before_any_load(monkeypatch, tmp_path, isolated_candidate_bank):

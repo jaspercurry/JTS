@@ -31,6 +31,7 @@ from jasper.active_speaker.run import arm_walk as aw
 from jasper.active_speaker.run import wizard_client as wc
 from jasper.active_speaker.plan.programs import run_preset
 from tests._log_events import event_fields, event_records
+from tests.slot_fixtures import post, slot as slot
 
 ROOT = Path(__file__).resolve().parents[3]
 TURNTABLE_SCRIPT = ROOT / "jasper" / "turntable" / "jts_turntable.py"
@@ -383,18 +384,13 @@ def test_a_clean_session_end_never_calls_cancel():
     assert [row for row in trail.rows if row["event"] == "capture_cancel"] == []
 
 
-def test_a_stray_cancel_that_finds_no_matching_capture_is_reported_ok():
+def test_a_stray_cancel_that_finds_no_matching_capture_is_reported_ok(slot):
     """A park can race the session's own end; the box then answers "no matching
     capture", which is not a park failure."""
     mover = FakeMover(offset=0.0)
     trail = _RecordingTrail()
-    already_gone = (
-        400,
-        json.dumps({
-            "ok": False,
-            "error": "This measurement already stopped — nothing more to do here.",
-        }),
-    )
+    answer, status = post("/crossover/capture-cancel")
+    already_gone = (status, json.dumps(answer))
     session = FakeSession([_QUIET], cancel=already_gone)
     assert _walk(mover, session, trail=trail,
                  idle_ceiling_s=10.0).run() == aw.EXIT_IDLE_CEILING

@@ -72,7 +72,7 @@ from tests.measurement_session_fixtures import (
 )
 from tests.banked_round import bank_seat_round
 from tests.engine_twin import (
-    AnsweredGate, FakeGraph, FakeSeams, FakePlay, FakeVolume, SeamFailure, graded, run_twin, twin_door,
+    AnsweredGate, FakeGraph, FakeSeams, FakePlay, FakeVolume, SeamFailure, graded, one_sweep, run_twin, twin_door,
 )
 from tests._log_events import event_fields
 from tests.active_speaker.capture.test_program_admission import _profile_and_targets
@@ -127,7 +127,7 @@ def _summed_captures(request):
 
 
 async def _run_gated(request, *, seams=None, analyze=_analysis, assessor=take_verdict.assess, captures=None,
-                     program_for_spec=None, raises=None, **kwargs):
+                     program_for_spec=one_sweep, raises=None, **kwargs):
     fakes = seams or FakeSeams()
     manifest = RunManifest("run", _Store(fakes.records))
     with pytest.raises(raises) if raises else nullcontext():
@@ -683,7 +683,7 @@ async def test_run_door_requires_a_resolved_ceiling_and_watch(tmp_path, box, cei
         isolation_hold(graph=graph, camilla_factory=lambda: box, action="test",
                        volume_state_path=tmp_path / "volume.json"), build,
         MicSensitivity(-12, 18, "1234") if sensitivity else None,
-        SimpleNamespace(model_key="minidsp_umik2"), ceiling, {"woofer": 0.0},
+        SimpleNamespace(model_key="minidsp_umik2"), ceiling, {"woofer": 0.0}, one_sweep,
     )
     result = await run_twin(replace(_walk([0]), level=ac.LevelPolicy(level_db=-14)), door=door, manifest=manifest,
                             grade=graded(_analysis), captures=_summed_captures(_walk([0])))

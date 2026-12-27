@@ -475,8 +475,7 @@ async function runAction(action, button) {
     // render() ran inside the refresh above while `busy` was still true, so the
     // controls it built carry a baked-in `disabled` that nothing else clears
     // before the next poll. Rebuild them from the latest envelope, unless it
-    // predates a capture this action started: it would offer a second Start,
-    // which opens a second bundle before the server refuses it.
+    // predates a capture this action started: it would offer a second Start.
     if (envelope && !envelopeStale) {
       renderRound(envelope);
       renderActionRow(envelope);

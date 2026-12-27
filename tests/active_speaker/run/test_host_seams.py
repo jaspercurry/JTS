@@ -10,7 +10,6 @@ from jasper.active_speaker.plan.stimuli import probe_fader_db
 from tests.measurement_session_fixtures import (
     SESSION_VOLUME_DB,
     _MINTED_CAPTURE_SESSION_ID,
-    _RecordingCheckStore,
     _inline_body,
     _open_prepared,
     _session_from_real_open,
@@ -26,10 +25,14 @@ from jasper.active_speaker.run import state as run_state
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from jasper.active_speaker.capture.play_context import CaptureProvenance
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult as Restore
+from jasper.active_speaker.declaration import excitation_limits
+from jasper.active_speaker.graph import branch_chain
 from jasper.active_speaker.tune import bank as tune_bank
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.run import plan_choices
@@ -37,6 +40,7 @@ from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
 from jasper.active_speaker.run import host
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 
 from tests.engine_twin import FakeSeams
 from tests.measurement_session_fixtures import (
@@ -67,11 +71,11 @@ def _recorded_write_calls(monkeypatch) -> list[str]:
     return calls
 
 
-def test_an_ordinary_conductor_persist_is_not_fsynced(monkeypatch):
+def test_a_run_state_write_is_not_fsynced(monkeypatch):
     conductor, _state = _stage_1(monkeypatch)
     calls = _recorded_write_calls(monkeypatch)
 
-    run_state.persist_failure(conductor.session_id, None)
+    run_state.end(conductor.session_id, None)
 
     assert calls == ["chmod", "replace"]
 
@@ -79,12 +83,14 @@ def test_an_ordinary_conductor_persist_is_not_fsynced(monkeypatch):
 @pytest.mark.parametrize(
     "restore, failure, write_failed, expected_state",
     [
-        ("exact_restored", None, False, "closed"),
-        ("exact_restored", asyncio.CancelledError, False, "closed"),
-        ("exact_restored", RuntimeError, False, "closed"),
-        ("failed", RuntimeError, False, "open"),
-        ("deferred", None, False, "open"),
-        ("exact_restored", None, True, "open"),
+        (Restore.EXACT_RESTORED, None, False, "closed"),
+        (Restore.EXACT_RESTORED, asyncio.CancelledError, False, "closed"),
+        (Restore.EXACT_RESTORED, RuntimeError, False, "closed"),
+        (Restore.EMERGENCY_ATTENUATED, None, False, "closed"),
+        (Restore.ALREADY_RESOLVED, None, False, "closed"),
+        (Restore.FAILED, RuntimeError, False, "open"),
+        (Restore.DEFERRED, None, False, "open"),
+        (Restore.EXACT_RESTORED, None, True, "open"),
     ],
 )
 async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
@@ -108,7 +114,7 @@ async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
         artifacts.append(store.publish_json_artifact("completed_take.json", {"accepted": True}))
         cleanup_started.set()
         await cleanup_finished.wait()
-        run_state.persist_execution_result(prepared.session_id, volume_restore=restore)
+        opened["door"].isolation = SimpleNamespace(restore_result=restore)
         if error is not None:
             raise error
 
@@ -137,6 +143,10 @@ def test_persisted_payload_top_level_keys_are_the_whole_bridge(monkeypatch):
 
 
 def test_the_real_preparer_builds_a_session_over_the_five_seams(monkeypatch):
+    caps = {"woofer": -6.0, "tweeter": -20.0}
+    monkeypatch.setattr(
+        excitation_limits, "resolve_driver_excitation_ceilings",
+        lambda _profile, fingerprint: (FrequencyBand(20.0, 20000.0), caps[fingerprint.removeprefix("fp-")]))
     fakes = FakeSeams()
     captured = _session_from_real_open(monkeypatch, fakes)
     session = captured["tuning"]
@@ -144,8 +154,18 @@ def test_the_real_preparer_builds_a_session_over_the_five_seams(monkeypatch):
     assert session.session_id == _MINTED_CAPTURE_SESSION_ID
     # The conductor hydrates at the fader a run opens at, and every take composes at the
     # fader its level window opened (ADR-0403 §4).
-    assert captured["conductor"]._session_volume_db == probe_fader_db(captured["conductor"].caps_dbfs)
-    assert captured["conductor"].excitation.session_volume_db == session.measurement_level_db == SESSION_VOLUME_DB < 0.0
+    context = host.resolve_conductor_context(_status())
+    conductor = captured["conductor"]
+    assert conductor._session_volume_db == probe_fader_db(caps) == -6.0
+    assert conductor.excitation.session_volume_db == session.measurement_level_db == SESSION_VOLUME_DB < 0.0
+    # Each driver keeps its declared cap, sweep limit, band and protection.
+    protection = branch_chain.confirmed_protection_sections(context.safety_profile, context.role_targets)
+    assert conductor.caps_dbfs == caps
+    assert set(context.driver_sweep_duration_limits_s) == set(context.driver_bands) == set(protection) == set(caps)
+    assert conductor.excitation.sweep_duration_limits_s == context.driver_sweep_duration_limits_s
+    assert conductor.excitation.target_bands == context.driver_bands
+    assert conductor._measurement_protection_sections_by_role == {
+        role: tuple(sections) for role, sections in protection.items()}
     assert session.seams.graph is fakes.graph
     assert session.seams.records is fakes.records
     assert fakes.volume.acquired == [] and fakes.graph.installs == 0, "opening is the run's, not the preparer's"
@@ -189,8 +209,6 @@ def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeyp
         monkeypatch.setattr(owner, "resolve_conductor_context",
                             lambda status, **kwargs: with_rear_target(resolve(status, **kwargs)))
     choice = next(c for c in plan_choices.round_choices(_status(), "rear/pair") if c["id"] == "rear/pair")
-    store = _RecordingCheckStore()
-    monkeypatch.setattr(host, "create_evidence_store", lambda topology: store)
     admitted: list = []
     preflight = host.preflight
     monkeypatch.setattr(host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])

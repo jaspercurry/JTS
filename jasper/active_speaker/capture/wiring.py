@@ -33,6 +33,7 @@ from jasper.active_speaker.graph.transfer import GraphTransferError
 from jasper.active_speaker.plan.phases import PHASE_CHECK
 from jasper.active_speaker.plan.spec import GRAPH_SCOPE_DRIVERS
 from jasper.active_speaker.takes.manifest import RecordStore
+from jasper.active_speaker.tune.apply.restore_wait import resilient_restore
 from jasper.audio_measurement.stimulus.playback import play_wav_bytes
 from jasper.audio_measurement.stimulus import program as stimulus_program
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
@@ -240,7 +241,8 @@ def bind_program_composer(
             stimulus_program.write_program_wav(str(wav_path), program)
             return store.identify_artifact(wav_rel)
 
-        artifact = await asyncio.to_thread(render)
+        # A cut take waits for its file: a write into a closed bundle would follow it.
+        artifact = await resilient_restore(asyncio.to_thread(render))
         return ProgramForStimulus(program, bind_program_playback_seams(
             cam_factory(), artifact=artifact,
             program=program, wav_path=str(wav_path),

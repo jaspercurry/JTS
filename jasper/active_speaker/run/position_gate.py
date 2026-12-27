@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from copy import deepcopy
@@ -24,7 +25,7 @@ from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 
-# Per-hold limit; the session volume owner enforces the whole-operation limit.
+# Per-hold limit; ``PositionGate.ends_at`` limits the whole run.
 REMOTE_POSITION_HOLD_BUDGET_S = 600.0
 
 #: Seconds between a held begin's retries of the gate.
@@ -72,7 +73,8 @@ class PositionGate:
         self._opened_at: float | None = None
         self._progress: dict[str, Any] | None = None
         self._faults: list[str] = []
-        self._session_ceiling_expired = False
+        #: On this gate's clock; no take starts after it. See ADR-0533.
+        self.ends_at = math.inf
         self._last: tuple[int, int, tuple[int, int, int, int]] | None = None
 
     def gate(self, index: int, attempt: int, entry: Placement) -> None:
@@ -82,13 +84,9 @@ class PositionGate:
         batch = (entry.batch_start, entry.batch_size, target, vertical)
         now = self._clock()
         with self._lock:
-            if key in self._released:
-                if self._pending is None:
-                    self._current = _granted(index, attempt, entry)
-                return
             opened = self._opened_at
             waited = 0.0 if opened is None else now - opened
-            if waited > REMOTE_POSITION_HOLD_BUDGET_S or self._session_ceiling_expired:
+            if waited > REMOTE_POSITION_HOLD_BUDGET_S or now > self.ends_at:
                 expired_hold = waited > REMOTE_POSITION_HOLD_BUDGET_S
                 self._pending = None
                 self._current = None
@@ -107,6 +105,10 @@ class PositionGate:
                     if expired_hold else
                     "The measurement ran out of time before the microphone reached every position.",
                 )
+            if key in self._released:
+                if self._pending is None:
+                    self._current = _granted(index, attempt, entry)
+                return
             if self._last == (index - 1, attempt - 1, batch) and self._pending is None:
                 self._released.add(key)
                 self._last = (index, attempt, batch)
@@ -177,11 +179,6 @@ class PositionGate:
             if self._progress is not None:
                 result["run"] = deepcopy(self._progress)
             return result
-
-    def note_session_ceiling_expired(self) -> None:
-        """Latch the session volume owner's ceiling finding, including after drain."""
-        with self._lock:
-            self._session_ceiling_expired = True
 
     def abandon_hold(self) -> None:
         """Clear the placement grant when recovery interrupts the capture sequence."""

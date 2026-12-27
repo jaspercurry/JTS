@@ -39,7 +39,9 @@ from jasper.active_speaker.refusals import (
 from jasper.active_speaker.run.capture_source import SESSION_ENDED_STATUSES
 from jasper.active_speaker.run.position_gate import POSITION_READY_ENDPOINT as POSITION_READY_PATH
 from jasper.active_speaker.run.stops import ARM_ENVELOPE_DEG
-from jasper.active_speaker.run.wizard_client import CAPTURE_CANCEL_PATH, STATUS_PATH, WizardClient, next_poll_s
+from jasper.active_speaker.run.wizard_client import (
+    CAPTURE_CANCEL_PATH, REASON_RUN_NOT_LIVE, STATUS_PATH, WizardClient, next_poll_s,
+)
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
@@ -389,19 +391,12 @@ def mover_present(mover: str | None, *, reuse_s: float = 0.0) -> bool:
     return present
 
 
-#: The wizard's refusal of a stale cancel (HTTP 400): a park that raced the session's natural end, or a second tab's
-#: Stop.
-_CAPTURE_ALREADY_GONE_MARKER = "already stopped"
-
-
-def _capture_already_gone(status: int, body: str) -> bool:
-    if status == 200:
-        return False
+def _capture_already_gone(body: str) -> bool:
+    """The refusal of a stale cancel: a park that raced the session's natural end, or a second tab's Stop."""
     try:
-        error = json.loads(body).get("error", "")
+        return json.loads(body).get("code") == REASON_RUN_NOT_LIVE
     except (TypeError, ValueError, AttributeError):
-        error = body
-    return _CAPTURE_ALREADY_GONE_MARKER in str(error).lower()
+        return False
 
 
 class LoopbackSession(WizardClient):
@@ -767,7 +762,7 @@ class ArmWalk:
                 reason=reason, error=f"{type(exc).__name__}: {exc}",
             )
             return
-        ok = status == 200 or _capture_already_gone(status, body)
+        ok = status == 200 or _capture_already_gone(body)
         self._trail.emit(
             "capture_cancel", level=logging.INFO if ok else logging.WARNING,
             ok=ok, status=status, reason=reason,

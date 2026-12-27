@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from jasper.active_speaker.capture import session_volume
 from jasper.active_speaker.capture.door import (
     REFUSE_NO_VOLUME_OWNER,
     REFUSE_SESSION_LIVE,
@@ -281,20 +282,17 @@ async def test_every_give_back_step_runs_and_the_first_failure_surfaces(tmp_path
     assert not SessionVolumePlan(state_path=tmp_path / VOLUME_STATE).needs_recovery
 
 
-async def test_the_interlock_refuses_before_anything_is_taken(tmp_path, box):
-    """A live measurement elsewhere: refused, with nothing touched."""
-    busy = "another measurement holds the speaker"
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            "jasper.active_speaker.capture.door.live_measurement_session",
-            lambda **kw: busy,
-        )
-        with pytest.raises(MeasurementDoorRefused) as caught:
-            async with _door(tmp_path, box):
-                pytest.fail("the door opened under a live measurement")
+@pytest.mark.parametrize(("live", "left"), [(True, None), (False, "not a plan")], ids=["live elsewhere", "volume unresolved"])
+async def test_the_interlock_refuses_before_anything_is_taken(tmp_path, box, monkeypatch, live, left):
+    """A live measurement elsewhere, or a volume that no run put back: refused, with nothing touched."""
+    monkeypatch.setattr(session_volume, "read_measurement_hold", lambda: {"active": live, "owner": "elsewhere"})
+    if left is not None:
+        (tmp_path / VOLUME_STATE).write_text(left)
+    with pytest.raises(MeasurementDoorRefused) as caught:
+        async with _door(tmp_path, box):
+            pytest.fail("the door opened")
 
     assert caught.value.reason == REFUSE_SESSION_LIVE
-    assert caught.value.detail == busy
     assert box.loaded == []
     assert box.volume_db == pytest.approx(HOUSEHOLD_DB)
 
