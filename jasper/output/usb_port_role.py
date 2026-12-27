@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.platform.atomic_io import atomic_write_text
+from jasper.platform.install_remedy import INSTALL_AGAIN
 from jasper.output.usbgadget import DEFAULT_UDC_CLASS_DIR
 
 from .config_txt import (
@@ -136,7 +137,7 @@ def gadget_unavailable_detail(state: UsbPortRoleState) -> str:
     if state.decision_reason == "registered_i2s_leaves_otg_available":
         return (
             "The supported I2S output leaves the USB data port available, but "
-            "peripheral mode is not active. Re-run the installer and reboot."
+            f"peripheral mode is not active. {INSTALL_AGAIN}, then restart the speaker."
         )
     if state.board_topology == "shared_otg_port":
         return (

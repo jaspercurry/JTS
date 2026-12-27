@@ -14,6 +14,7 @@ from ...transit.bus import parse_bus_stops
 from ...voice.config import Config
 from jasper.identity.reader import speaker_url
 from jasper.platform.env_load import bounded_env_int, parse_bool_value
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.paths import WAKE_EVENTS_DIR
 from jasper.voice.wake_events import DEFAULT_MAX_AUDIO_BYTES
 from ...transit._mta_stations import stations_by_id
@@ -296,7 +297,7 @@ def check_provider_importable() -> CheckResult:
         "voice provider imports", "fail",
         f"{state.provider} is the active provider but its code will not "
         f"import: {failure}. jasper-voice cannot start with this provider "
-        f"selected — re-run the installer (bash scripts/deploy-to-pi.sh) to "
+        f"selected — {REDEPLOY} to "
         f"rebuild the venv, or select a provider that loads in the "
         f"/assistant/voice/ wizard.",
         reason=REASON_PROVIDER_IMPORTS_FAILED,

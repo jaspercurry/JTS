@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from jasper.platform.env_file import parse_env_mapping
 from jasper.platform.env_load import GROUPING_ENV_FILE, parse_bool_value, read_env_file_state
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
 from ...multiroom.reconcile_plan import SNAPCLIENT_UNIT, SNAPSERVER_UNIT
 from ._evidence import evidence
@@ -276,7 +277,7 @@ def check_grouping_ring_device() -> CheckResult:
             label,
             "fail",
             f"{GROUPING_RING_CONF_D} is not installed — pcm.{GROUPING_RING_PCM} "
-            "cannot resolve; redeploy (bash scripts/deploy-to-pi.sh)",
+            f"cannot resolve; {REDEPLOY}",
             reason=REASON_RING_CONFD_MISSING,
         )
     rc, probe_detail = _probe_grouping_pcm(GROUPING_RING_PCM)
@@ -914,8 +915,7 @@ def check_crossover_unit_installed() -> CheckResult:
         return CheckResult(
             label, "warn",
             f"active leader but {unit} is not installed — the endpoint-"
-            "crossover instance cannot be armed; re-run the JTS installer "
-            "(bash scripts/deploy-to-pi.sh)",
+            f"crossover instance cannot be armed; {REDEPLOY}",
             reason=REASON_CROSSOVER_UNIT_MISSING,
         )
 

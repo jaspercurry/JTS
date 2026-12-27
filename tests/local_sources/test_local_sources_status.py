@@ -180,10 +180,6 @@ def test_read_source_status_renderer_units_unavailable(stub_backends):
     assert "not installed on this speaker" in str(state["airplay"]["unavailableReason"])
     assert state["spotify"]["effective"] == "unavailable"
     assert state["usbsink"]["available"] is False
-    unavailable = " ".join(
-        str(item.get("unavailableReason") or "") for item in state.values()
-    )
-    assert "install.sh" in unavailable
 
 
 # No adapter means BlueZ is unreadable (powered None); the absent adapter is
@@ -436,8 +432,8 @@ def _happy_backends(monkeypatch) -> None:
         # missing health/main unit, per source (USB: both units missing ->
         # the main-unit message wins over the gadget-specific one).
         ("no_units_loaded", Source.AIRPLAY, "AirPlay is not installed"),
-        ("no_units_loaded", Source.SPOTIFY, "Spotify Connect is not installed"),
-        ("no_units_loaded", Source.USBSINK, "USB Audio Input is not installed"),
+        ("no_units_loaded", Source.SPOTIFY, "Spotify is not installed"),
+        ("no_units_loaded", Source.USBSINK, "USB Audio is not installed"),
         # USB gadget unit missing alone -> the gadget-specific message, not
         # the generic "not installed" one.
         ("missing_usb_gadget_unit", Source.USBSINK, "composite gadget unit"),

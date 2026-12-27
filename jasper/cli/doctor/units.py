@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from jasper.accessories import status as accessory_status
 from jasper.local_sources.source_intent import source_intent_enabled
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.restart_broker import SELF_UNIT as _CONTROL_UNIT
 from jasper.platform import source_intent_units
 from jasper.platform.service_units import (
@@ -83,7 +84,7 @@ class UnitRow:
 REQUIRED = UnitRow(
     "required units active", "required_unit_inactive",
     "Run `systemctl status <unit>`; a not-found unit means the install did "
-    "not finish, so re-run install.sh.",
+    f"not finish, so {REDEPLOY}",
     core=True, only_inactive=True,
 )
 MUX = UnitRow(

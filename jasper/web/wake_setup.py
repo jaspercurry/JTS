@@ -25,6 +25,7 @@ from jasper.control.service_restart import restart_voice_daemon
 from jasper.voice import wake_models
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH
+from jasper.platform.install_remedy import INSTALL_AGAIN
 from ._common import (
     pair_banner_html,
     WizardHandler,
@@ -285,7 +286,7 @@ def _index_html(
     </div>
     <p class="wake-help">
       Choose the wake phrase and sensitivity. Saving restarts voice; it listens
-      again in about 4 seconds. Re-run deploy to retry models marked
+      again in about 4 seconds. {INSTALL_AGAIN} to retry models marked
       <em>not downloaded</em>.
     </p>
     <form method="post" action="save">

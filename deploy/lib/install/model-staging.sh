@@ -31,7 +31,7 @@ stage_wake_models() {
             --optional-timeout 30 --optional-retries 2; then
         echo "  warning: one or more wake-word model downloads failed"
         echo "  affected registry rows may remain unavailable"
-        echo "  re-run install.sh once you're online to retry the downloads"
+        echo "  redeploy (bash scripts/deploy-to-pi.sh) once the speaker is online to retry the downloads"
     fi
 }
 

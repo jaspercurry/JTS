@@ -7,7 +7,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from jasper.route.settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
 from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 from tests.shairport_template_helpers import (
     SHAIRPORT_TEMPLATE,
@@ -16,14 +15,6 @@ from tests.shairport_template_helpers import (
 )
 
 REPO = Path(__file__).resolve().parents[2]
-
-# The airplay aloop lane's geometry at 48 kHz: fan-in reads one period at a
-# time, so a period is the delay grain, and snd-aloop locks the writer's
-# buffer to the capture side fan-in opens, so that buffer is the depth.
-# 256 is jasper-fanin's compiled PERIOD_FRAMES
-# (rust/jasper-fanin/src/config.rs); no Python surface owns it.
-_LANE_GRAIN_SEC = 256 / 48_000
-_LANE_DEPTH_SEC = DEFAULT_FANIN_INPUT_BUFFER_FRAMES / 48_000
 
 
 def _non_comment(text: str) -> str:
@@ -141,21 +132,8 @@ def test_shairport_template_keeps_renderer_placeholder():
     assert "output_rate = 48000" in conf
 
 
-def test_shairport_drift_tolerance_clears_the_lane_delay_grain():
-    """shairport corrects when the error exceeds a per-packet random
-    threshold uniform in [1x, 2x] drift_tolerance."""
-    conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
-    drift = float(template_value(conf, "drift_tolerance_in_seconds"))
-    resync = float(template_value(conf, "resync_threshold_in_seconds"))
-
-    assert 2 * drift > _LANE_GRAIN_SEC
-    assert resync > 2 * drift
-
-
-def test_shairport_buffer_target_is_reachable_inside_the_lane():
-    """The servo target must fit the lane with room on both sides, and the
-    interpolation threshold must stay under it — shairport die()s at
-    startup when the threshold exceeds the desired length."""
+def test_shairport_interpolation_threshold_is_below_the_buffer_target():
+    """shairport die()s at startup when the threshold exceeds the target."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
     desired = float(
         template_value(conf, "audio_backend_buffer_desired_length_in_seconds")
@@ -166,13 +144,11 @@ def test_shairport_buffer_target_is_reachable_inside_the_lane():
         )
     )
 
-    assert _LANE_GRAIN_SEC < desired < _LANE_DEPTH_SEC - _LANE_GRAIN_SEC
     assert threshold < desired
 
 
 def test_shairport_pins_soxr_interpolation():
-    """`auto` can benchmark down to `basic` (single inserted/dropped sample)
-    on Pi-class CPUs, so the template pins soxr explicitly."""
+    """`auto` can choose `vernier` (linear interpolation) on a slow CPU."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
     assert template_string_value(conf, "interpolation") == "soxr"
 

@@ -27,8 +27,9 @@ from ..fanin.status import (
     extract_direct_sample,
     read_fanin_status,
 )
-from jasper.local_sources.music_sources import Source
+from jasper.local_sources.music_sources import SOURCE_SPECS, Source
 from jasper.output.classify import current_usb_data_role
+from jasper.platform.install_remedy import INSTALL_AGAIN
 from jasper.platform.service_units import read_unit_states, unit_active, unit_activating, unit_loaded
 from jasper.local_sources.source_intent import read_source_intents
 from jasper.output.usbgadget import uac2_card_present
@@ -62,25 +63,10 @@ USBSINK_GADGET_UNIT = _single_unit(
     local_source_lifecycle(Source.USBSINK).advertise_units,
     "USB Audio Input advertise units",
 )
-SOURCE_UNAVAILABLE = {
-    Source.AIRPLAY: (
-        "AirPlay is not installed on this speaker. Re-run install.sh to "
-        "set up the local renderer stack."
-    ),
-    Source.SPOTIFY: (
-        "Spotify Connect is not installed on this speaker. Re-run install.sh "
-        "to set up the local renderer stack."
-    ),
-    Source.USBSINK: (
-        "USB Audio Input is not installed on this speaker. Re-run install.sh "
-        "to set up the local renderer stack."
-    ),
-}
-
 # read_unit_states() returning None means systemctl itself is unreachable, timed
 # out or answered nothing, not that no JTS units are installed. Every source then
-# reports this instead of its SOURCE_UNAVAILABLE message, so the UI suggests a
-# retry rather than a re-run of install.sh on a speaker that is fine.
+# reports this and not that it is missing, so the UI suggests a retry and not a new
+# install on a speaker that is fine.
 UNIT_STATE_UNAVAILABLE_REASON = (
     "systemd unit state is unavailable right now; retry shortly."
 )
@@ -153,6 +139,10 @@ def _source_availability(
     unreachable, which is not "not installed"), then the source's units, then
     hardware (USB data role; Bluetooth adapter and units together).
     """
+    not_installed = (
+        f"{SOURCE_SPECS[source].display_name} is not installed on this speaker. "
+        f"{INSTALL_AGAIN}."
+    )
     if records is None:
         return False, UNIT_STATE_UNAVAILABLE_REASON
     if source == Source.BLUETOOTH:
@@ -163,17 +153,16 @@ def _source_availability(
         return True, ""
     if source == Source.USBSINK:
         if not unit_loaded(records.get(USBSINK_UNIT)):
-            return False, SOURCE_UNAVAILABLE[source]
+            return False, not_installed
         if not unit_loaded(records.get(USBSINK_GADGET_UNIT)):
             return False, (
-                "USB Audio Input is missing its composite gadget unit. Re-run "
-                "install.sh to repair the local renderer stack."
+                f"USB Audio Input is missing its composite gadget unit. {INSTALL_AGAIN}."
             )
         gadget_available, reason = _usbsink_capability()
         return gadget_available, ("" if gadget_available else reason)
     lifecycle = local_source_lifecycle(source)
     if not all(unit_loaded(records.get(unit)) for unit in lifecycle.runtime_units):
-        return False, SOURCE_UNAVAILABLE[source]
+        return False, not_installed
     return True, ""
 
 

@@ -7,7 +7,7 @@ state are authoritative when prose conflicts with either.
 
 - [Project overview and architecture](../README.md)
 - [Quick start](quickstart.md)
-- [Full hardware bring-up](bringup.md)
+- [Optional setup and troubleshooting](bringup.md)
 - [Roadmap](../PLAN.md)
 - [Contribution guide](../.github/CONTRIBUTING.md)
 - [Security policy](../SECURITY.md) and [privacy policy](privacy.md)
@@ -45,9 +45,6 @@ the session has one verb, `measure`. Separate tools analyze and bank evidence
 ([ADR-0198](adr/0198-the-unwired-engine-verb-half-is-deleted.md)).
 Adoption is explicit. Runtime readback checks the applied graph; a new acoustic
 capture is a separate experiment.
-
-[ADR-0311](adr/0311-a-run-plays-at-one-session-level.md) records the
-level decision.
 
 ## Plans and research
 

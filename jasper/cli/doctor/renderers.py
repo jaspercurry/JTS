@@ -23,6 +23,7 @@ from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
 from jasper.local_sources.registry import local_source_lifecycle
 from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.local_sources.spotify_accounts import Registry
+from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.service_units import LIBRESPOT_SERVICE
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -255,8 +256,7 @@ def check_librespot_binary() -> CheckResult:
     if not os.path.isfile(bin_path):
         return CheckResult(
             label, "fail",
-            f"{bin_path} not present; redeploy "
-            "(bash scripts/deploy-to-pi.sh) installs it",
+            f"{bin_path} not present; {REDEPLOY}",
             reason=REASON_LIBRESPOT_BINARY_MISSING,
         )
     return CheckResult(label, "ok", f"{bin_path} present")
@@ -275,7 +275,7 @@ def check_shairport_sync_ap2() -> CheckResult:
     if shutil.which("shairport-sync") is None:
         return CheckResult(
             "shairport-sync AP2", "fail",
-            "binary not found; redeploy (bash scripts/deploy-to-pi.sh) builds it",
+            f"binary not found; {REDEPLOY}",
             reason=REASON_SHAIRPORT_BINARY_MISSING,
         )
     p = run(["shairport-sync", "-V"])
@@ -284,7 +284,7 @@ def check_shairport_sync_ap2() -> CheckResult:
         return CheckResult(
             "shairport-sync AP2", "fail",
             f"binary lacks --with-airplay-2 (got: {out!r}). Apt's package "
-            "is AP1-only; redeploy (bash scripts/deploy-to-pi.sh) rebuilds it.",
+            f"is AP1-only; {REDEPLOY}",
             reason=REASON_SHAIRPORT_NOT_AP2,
         )
     return CheckResult("shairport-sync AP2", "ok", out)
@@ -967,8 +967,8 @@ def check_renderer_device_resolvable() -> CheckResult:
         return CheckResult(
             label, "warn",
             "; ".join(off_lane) + ". jasper-fanin reads each renderer from its own "
-            "lane only, so this source is silent. Redeploy with `bash "
-            "scripts/deploy-to-pi.sh`, or remove the override that names the device.",
+            "lane only, so this source is silent. Remove the override that names "
+            f"the device, or {REDEPLOY}",
             reason=REASON_RENDERER_DEVICE_OFF_LANE,
         )
     if not successes:

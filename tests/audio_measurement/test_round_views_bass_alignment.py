@@ -56,8 +56,8 @@ def _tweeter() -> dict:
 
 
 def nearfield_round(root: Path) -> Path:
-    """jts3's woofers as the cabinet-model README fits them: the front one at 15
-    and 30 mm, the rear one at 15 mm; and a tweeter that swept 700 Hz-2 kHz only."""
+    """Two sealed woofers, the front one at 15 and 30 mm (84.1 Hz, Q 1.02) and the
+    rear one at 15 mm (89 Hz, Q 1.09); and a tweeter that swept 700 Hz-2 kHz only."""
     return _bundle(root, "nearfield/each", [
         _sealed(_take("w15", "woofer", 15, 90.0), 84.1, 1.02),
         _sealed(_take("w30", "woofer", 30, 87.9, seed=1), 84.1, 1.02),
