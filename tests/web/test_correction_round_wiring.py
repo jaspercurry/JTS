@@ -30,6 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from jasper.active_speaker.capture.play_context import CaptureProvenance
 from jasper.active_speaker.tune import bank as tune_bank
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.run import plan_choices
@@ -37,7 +38,9 @@ from jasper.active_speaker.plan import speaker_inputs as v2ctx
 from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
 from jasper.web import correction_crossover_v2 as v2host
+from jasper.web import correction_crossover_v2_evidence as v2evidence
 
+from tests.engine_twin import FakeSeams
 from tests.measurement_session_fixtures import (
     _isolated_v2_state as _isolated_v2_state,
     _production_host_seams as _production_host_seams,
@@ -138,8 +141,6 @@ def test_persisted_payload_top_level_keys_are_the_whole_bridge(monkeypatch):
 
 
 def test_the_real_preparer_builds_a_session_over_the_five_seams(monkeypatch):
-    from tests.engine_twin import FakeSeams
-
     fakes = FakeSeams()
     captured = _session_from_real_open(monkeypatch, fakes)
     session = captured["tuning"]
@@ -157,7 +158,6 @@ def test_the_real_preparer_builds_a_session_over_the_five_seams(monkeypatch):
 async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypatch):
     from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_BASELINE
     from jasper.active_speaker.plan.spec import MeasureSpec
-    from tests.engine_twin import FakeSeams
 
     fakes = FakeSeams()
     session = _session_from_real_open(monkeypatch, fakes)["tuning"]
@@ -167,6 +167,18 @@ async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypa
 
     assert measured.record_id == "rec-1"
     assert fakes.graph.installs == 1
+
+
+def test_a_take_record_holds_the_graph_that_its_play_recorded(monkeypatch):
+    recorders, bind_play = [], v2evidence.bind_production_play
+    monkeypatch.setattr(v2evidence, "bind_production_play",
+                        lambda **kwargs: recorders.append(kwargs["provenance"]) or bind_play(**kwargs))
+    records = _session_from_real_open(monkeypatch, FakeSeams())["records"]
+    records.inner.begin({"index": 1, "purpose": "speaker", "purposes": ["speaker"],
+                         "pose": {"kind": "bearing", "azimuth_deg": 0}}, attempt=1, pose_index=0)
+    recorders[0].record(CaptureProvenance(graph_kind="tuning_measurement", graph_fingerprint="played"))
+
+    assert records.enrich(None, {"take_id": "take"})["provenance"]["graph"]["fingerprint"] == "played"
 
 
 def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeypatch, isolated_candidate_bank):
