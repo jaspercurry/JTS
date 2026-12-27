@@ -46,6 +46,7 @@ from jasper.audio_measurement.geometry import rig as geometry_rig
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.tune.apply import candidate as candidate_apply
 from jasper.active_speaker.tune.apply.converge import PARK_SKIPPED, park_and_commit_topology
+from jasper.active_speaker.tune.apply.select import safe_graph_for_current_topology
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_UNCONFIGURED
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
@@ -72,7 +73,8 @@ from jasper.output.classify import (
     classify_output_cards,
     write_state as write_output_hardware_state,
 )
-from jasper.active_speaker.graph.emit.flat import emit_sound_config
+from jasper.active_speaker.graph.emit.flat import emit_sound_config, render_flat_cutover_config
+from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
 from jasper.sound.profile import (
     ParametricBand,
     SimpleEq,
@@ -108,6 +110,8 @@ from jasper.web import (
 from tests.active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_ID,
     PASSIVE_ONLY_DAC_LABEL,
+    _full_range_mono,
+    _full_range_stereo,
     register_passive_only_dac,
     epique_preset,
     mono_output_topology,
@@ -1182,10 +1186,11 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
     result = sound_active_speaker._save_output_topology_payload({"output_topology": raw})
 
     assert manage_units.mock_calls == []
+    # A failed load is tried once more after the reconciler's pass.
     assert controller.mock_calls == [
         call.get_config_file_path(best_effort=True),
         call.set_config_file_path(prior_path, best_effort=True),
-    ]
+    ] * (1 if applied else 2)
     assert PARK_SKIPPED.to_dict() == {
         "ok": False, "decision": None, "live_applied": False, "error": None,
     }
@@ -1197,6 +1202,39 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
     _, fields = _event_record(caplog, "sound.output_topology_save")
     assert fields["parked"] == "false"
     assert fields["live_applied"] == str(applied).lower()
+
+
+@pytest.mark.parametrize("before", [None, _full_range_stereo], ids=["first_save", "from_stereo"])
+def test_a_normal_mono_save_ends_on_the_flat_graph_that_the_reconciler_writes(monkeypatch, tmp_path, before):
+    """The flat file holds the old layout until the reconciler's pass, so the first load of a mono save is refused."""
+    flat = render_flat_cutover_config(config_dir=tmp_path, topology=_full_range_stereo()).path
+    if before is not None:
+        save_output_topology(before())
+    camilla = FakeCamilla(str(flat) if before is not None else "")
+    camilla._graph_mutation_lock_path = tmp_path / "graph.lock"
+    outputd_stops: list[str] = []
+
+    def reconcile(**_kwargs):
+        render_flat_cutover_config(config_dir=tmp_path, topology=load_output_topology())
+        return {"ok": True}
+
+    monkeypatch.setattr(
+        "jasper.platform.restart_broker.manage_units",
+        lambda unit, **kwargs: outputd_stops.append(f"{kwargs['verb']} {unit}") or {"ok": True})
+    monkeypatch.setattr("jasper.camilla.client.primary_controller", lambda: camilla)
+    monkeypatch.setitem(safe_graph_for_current_topology.__kwdefaults__, "flat_config_path", flat)
+    monkeypatch.setattr("jasper.active_speaker.tune.apply.converge.compose_selected_flat_graph",
+                        lambda decision, **_kwargs: decision)
+    monkeypatch.setattr("jasper.active_speaker.tune.apply.converge.park_and_commit_topology", park_and_commit_topology)
+    monkeypatch.setattr(sound_active_speaker, "trigger_reconcile", reconcile)
+
+    saved = sound_active_speaker._save_output_topology_payload({"output_topology": _full_range_mono().to_dict()})
+
+    assert saved["save"]["status"] == "saved"
+    assert len(camilla.active_raw_values) == 1  # the park before the commit
+    assert camilla.set_calls == [str(flat)]
+    assert classify_camilla_graph(topology=_full_range_mono(), text=flat.read_text()).allowed
+    assert outputd_stops == ["stop jasper-outputd.service"]
 
 
 def test_topology_save_does_not_restore_old_graph_for_a_post_write_read_failure(

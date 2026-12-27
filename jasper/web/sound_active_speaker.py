@@ -254,6 +254,13 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
                 error=reconcile.get("error"),
                 converging=reconcile.get("converging"),
             )
+        convergence = runtime.convergence
+        if not convergence.ok and reconcile.get("ok"):
+            # Only the reconciler's pass writes the flat graph of a new layout. A ``replacement`` that is equal
+            # parks nothing, so outputd stays up.
+            convergence = park_and_commit_topology(
+                topology, lambda: topology, replacement=topology,
+            ).convergence
     evaluation = topology.evaluation()
     log_event(
         logger,
@@ -265,8 +272,8 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
         assigned_outputs=evaluation["assigned_output_count"],
         blockers=len(evaluation["blockers"]),
         warnings=len(evaluation["warnings"]),
-        runtime_convergence_ok=runtime.convergence.ok,
-        live_applied=runtime.convergence.live_applied,
+        runtime_convergence_ok=convergence.ok,
+        live_applied=convergence.live_applied,
         parked=runtime.parked.live_applied,
         reconcile_ok=reconcile.get("ok"),
         reconcile_converging=reconcile.get("converging"),
@@ -278,7 +285,7 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
             "Open Status before continuing."
         ),
     }
-    if not runtime.convergence.ok:
+    if not convergence.ok:
         save = needs_attention_save
     elif reconcile.get("converging"):
         # The reconciler is still running past trigger_reconcile's own wait budget
@@ -296,7 +303,7 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
         save = {"status": "saved", "message": "Saved speaker layout."}
     return {
         **_output_topology_payload(),
-        "runtime_convergence": runtime.convergence.to_dict(),
+        "runtime_convergence": convergence.to_dict(),
         "reconcile": reconcile,
         "save": save,
     }
