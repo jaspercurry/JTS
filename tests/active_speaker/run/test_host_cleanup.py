@@ -9,16 +9,17 @@ import json
 import signal
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from jasper.active_speaker.capture import session_volume, wired_stimulus
-from jasper.active_speaker.capture.session_volume import SessionVolumePlan, SessionVolumeRestoreResult
+from jasper.active_speaker.capture.session_volume import SessionVolumePlan
 from jasper.active_speaker.declaration import commission_preset, draft as design_draft
 from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.active_speaker.plan import speaker_inputs
-from jasper.active_speaker.refusals import CrossoverV2Refused
+from jasper.active_speaker.refusals import CrossoverV2Refused, exception_detail
 from jasper.active_speaker.run import host, preflight_facts, runner as run_runner, state as run_state
 from jasper.active_speaker.run.capture_source import CaptureStopped
 from jasper.active_speaker.run.host import bind_walk
@@ -30,16 +31,14 @@ from jasper.audio_measurement.mic.wired_capture import WiredRecorder
 from jasper.audio_measurement.stimulus import playback
 from jasper.output import topology_store
 from jasper.platform.systemd import no_hold
-from tests._async_wait import wait_signalled
-from tests._lock_holder import spawn_lock_holder
-from tests._log_events import event_field_maps
+from tests._log_events import event_fields
 from tests.active_speaker.capture.test_measurement_door import ENTRY_CONFIG, box as box
 from tests.active_speaker.declaration.test_driver_safety import _manual_settings
 from tests.active_speaker.run.test_host import _device, _quiet_probe
 from tests.active_speaker.run.test_preflight import _MIC, ready_facts
 from tests.active_speaker_fixtures import epique_preset, mono_output_topology
 from tests.measurement_session_fixtures import HOUSEHOLD_DB, FakeSeams, _isolated_v2_state as _isolated_v2_state
-from tests.slot_fixtures import slot as slot
+from tests.slot_fixtures import post, slot as slot
 from tests.wired_capture_fixtures import frames_bytes
 
 QUIET, TOO_LOUD = 2 ** 20, 2 ** 30  #: S32 samples
@@ -191,64 +190,25 @@ def test_a_start_during_a_run_leaves_the_live_round_open(speaker, slot):
     assert speaker.bundle_states() == ["closed"]
 
 
-@pytest.mark.parametrize("failure", [None, CaptureStopped, RuntimeError, asyncio.CancelledError, OSError])
-@pytest.mark.parametrize("restore", [None, *SessionVolumeRestoreResult])
-async def test_terminal_restore_replaces_the_previous_run(monkeypatch, tmp_path, failure, restore):
-    state = {"session_id": "run", "execution": {"volume_restore": "stale"}}
-    saved = []
-    door = SimpleNamespace(isolation=None)
-    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(run_state, "load", lambda: state)
-    monkeypatch.setattr(run_state, "save", lambda value, **kw: saved.append(value["execution"].copy()))
-    monkeypatch.setattr(run_state, "persist_terminal_failure", lambda *a, **kw: None)
-    def persist(*args, **kwargs):
-        if failure is OSError:
-            raise OSError(28, "disk full")
-    monkeypatch.setattr(run_state, "persist_failure", persist)
-
-    async def execute(*args, **kwargs):
-        door.isolation = SimpleNamespace(restore_result=restore)
-        if failure is not None and failure is not OSError:
-            raise failure()
-        return SimpleNamespace(reason="", cancelled=False)
-    monkeypatch.setattr(run_runner, "run_plan", execute)
-    runner = bind_walk(
-        SimpleNamespace(session_id="run"), door=door,
-        signals=run_runner.RunSignals(), ceiling_s=30,
-        manifest=None, request=None, captures=None, grade=None, position_gate=PositionGate(),
-    )
-    if failure:
-        with pytest.raises(failure):
-            await runner()
-    else:
-        await runner()
-    assert saved == [{"volume_restore": restore.value if restore else "not_opened"}]
+def test_start_over_during_a_run_leaves_no_record_of_it(speaker, slot):
+    speaker.run(on_placement=lambda _: post("/crossover/reset"))
+    assert slot.snapshot()["run"]["fault"] == "user_stopped"
+    assert run_state.load() is None
+    assert speaker.bundle_states() == ["open"]
 
 
-async def test_a_cancelled_run_stays_cancelled_when_its_terminal_persists_time_out(monkeypatch, tmp_path, caplog):
-    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(run_state, "STATE_LOCK_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(run_state, "POST_COMMIT_STATE_LOCK_TIMEOUT_S", 0.05)
-    started = asyncio.Event()
-
-    async def execute(*args, **kwargs):
-        started.set()
-        await asyncio.Event().wait()
-    monkeypatch.setattr(run_runner, "run_plan", execute)
-    runner = bind_walk(
+@pytest.mark.parametrize("failure", [CaptureStopped, RuntimeError, asyncio.CancelledError])
+async def test_a_state_write_that_fails_does_not_replace_how_the_run_ended(monkeypatch, caplog, failure):
+    monkeypatch.setattr(run_runner, "run_plan", AsyncMock(side_effect=failure()))
+    end = Mock(side_effect=OSError(28, "disk full"))
+    monkeypatch.setattr(run_state, "end", end)
+    walk = bind_walk(
         SimpleNamespace(session_id="run"), door=SimpleNamespace(isolation=None),
         signals=run_runner.RunSignals(), ceiling_s=30,
         manifest=None, request=None, captures=None, grade=None, position_gate=PositionGate(),
     )
-
-    with spawn_lock_holder(tmp_path / "state.json", hold_seconds=60):
-        run = asyncio.ensure_future(runner())
-        await wait_signalled(started, "the run's plan start", producer=run)
-        run.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await run
-
-    failed = event_field_maps(caplog, "correction.crossover_v2_terminal_persist_failed")
-    assert [(fields["persist"], fields["reason"]) for fields in failed] == [
-        ("execution_result", "crossover_v2_state_busy"), ("terminal_failure", "crossover_v2_state_busy"),
-    ]
+    with pytest.raises(failure):
+        await walk()
+    assert end.call_args.kwargs["detail"] == exception_detail(failure())
+    failed = event_fields(caplog, "correction.crossover_v2_terminal_persist_failed")
+    assert (failed["terminal"], failed["reason"]) == (failure.__name__, "OSError")

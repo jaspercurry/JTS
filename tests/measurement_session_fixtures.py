@@ -852,8 +852,8 @@ _MINTED_CAPTURE_SESSION_ID = "wired-minted_by_this_stage"
 def _open_prepared(monkeypatch, prepared: Any, run=None) -> tuple[Any, dict[str, Any]]:
     captured: dict[str, Any] = {}
 
-    def _fake_walk(conductor, **_kwargs):
-        captured["conductor"] = conductor
+    def _fake_walk(conductor, *, door, **_kwargs):
+        captured.update(conductor=conductor, door=door)
         return run
 
     monkeypatch.setattr(host, "bind_walk", _fake_walk)

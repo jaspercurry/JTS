@@ -460,7 +460,7 @@ later record, so check the later records' Status lines too.
 | [0411](0411-a-probe-solves-from-its-highest-step-never-a-step-over-its-loudest-reading.md) | A probe solves from its highest step, never a step over its loudest reading | §2 and Consequences corrected by 0412 |
 | [0412](0412-adr-0411s-bound-is-relative-to-the-reading-it-keeps.md) | ADR-0411's bound is relative to the reading it keeps | accepted; §3's lost-frames clause amended by 0443 |
 | [0413](0413-one-resolver-the-door-resolves-every-run-request.md) | One resolver: the door resolves every run request | accepted; §3's premise restated by 0429 and 0436 |
-| [0414](0414-the-measurement-stepper-reads-the-live-state.md) | The measurement stepper reads the live state | accepted |
+| [0414](0414-the-measurement-stepper-reads-the-live-state.md) | The measurement stepper reads the live state | accepted; §3's lock amended by 0533 |
 | [0415](0415-the-verify-pilot-transfer-gate-is-gone.md) | The VERIFY pilot-transfer gate is gone | accepted |
 | [0416](0416-the-measurement-overlays-go.md) | The measurement overlays go | accepted |
 | [0417](0417-the-courtesy-prelude-announces-each-run-once.md) | The courtesy prelude announces each run once | accepted; §2's ladder clause superseded by 0431; §4's set key amended by 0433; §2's last sentence amended by 0440 |
@@ -495,6 +495,7 @@ later record, so check the later records' Status lines too.
 | [0510](0510-one-owner-holds-the-fader-and-the-graph-during-a-measurement.md) | One owner holds the fader and the graph during a measurement | accepted; amends 0179 and 0198 |
 | [0511](0511-a-take-banks-its-impulse-one-time.md) | A take banks its impulse one time | accepted; amends 0397 |
 | [0530](0530-a-take-verdict-has-no-capabilities-list-and-no-delay-check.md) | A take verdict has no capabilities list and no delay check | accepted; amends 0299 |
+| [0533](0533-the-run-state-has-one-lock-in-one-process.md) | The run state has one lock, in one process | accepted; amends 0414 |
 
 
 ## Superseded, or its subject deleted

@@ -25,10 +25,12 @@ from jasper.active_speaker.run import state as run_state
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from jasper.active_speaker.capture.play_context import CaptureProvenance
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult as Restore
 from jasper.active_speaker.tune import bank as tune_bank
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.run import plan_choices
@@ -66,11 +68,11 @@ def _recorded_write_calls(monkeypatch) -> list[str]:
     return calls
 
 
-def test_an_ordinary_conductor_persist_is_not_fsynced(monkeypatch):
+def test_a_run_state_write_is_not_fsynced(monkeypatch):
     conductor, _state = _stage_1(monkeypatch)
     calls = _recorded_write_calls(monkeypatch)
 
-    run_state.persist_failure(conductor.session_id, None)
+    run_state.end(conductor.session_id, None)
 
     assert calls == ["chmod", "replace"]
 
@@ -78,12 +80,14 @@ def test_an_ordinary_conductor_persist_is_not_fsynced(monkeypatch):
 @pytest.mark.parametrize(
     "restore, failure, write_failed, expected_state",
     [
-        ("exact_restored", None, False, "closed"),
-        ("exact_restored", asyncio.CancelledError, False, "closed"),
-        ("exact_restored", RuntimeError, False, "closed"),
-        ("failed", RuntimeError, False, "open"),
-        ("deferred", None, False, "open"),
-        ("exact_restored", None, True, "open"),
+        (Restore.EXACT_RESTORED, None, False, "closed"),
+        (Restore.EXACT_RESTORED, asyncio.CancelledError, False, "closed"),
+        (Restore.EXACT_RESTORED, RuntimeError, False, "closed"),
+        (Restore.EMERGENCY_ATTENUATED, None, False, "closed"),
+        (Restore.ALREADY_RESOLVED, None, False, "closed"),
+        (Restore.FAILED, RuntimeError, False, "open"),
+        (Restore.DEFERRED, None, False, "open"),
+        (Restore.EXACT_RESTORED, None, True, "open"),
     ],
 )
 async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
@@ -107,7 +111,7 @@ async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
         artifacts.append(store.publish_json_artifact("completed_take.json", {"accepted": True}))
         cleanup_started.set()
         await cleanup_finished.wait()
-        run_state.persist_execution_result(prepared.session_id, volume_restore=restore)
+        opened["door"].isolation = SimpleNamespace(restore_result=restore)
         if error is not None:
             raise error
 

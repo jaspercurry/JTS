@@ -15,21 +15,17 @@ import contextlib
 import hashlib
 import json
 import logging
-import os
-import subprocess
-import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any
 from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
 
 from jasper.active_speaker.takes.bundle import open_bundle
-from jasper.platform.atomic_io import env_lock_path, flock_held
 from jasper.active_speaker.capture.door import IsolationHold, level_window
 from jasper.active_speaker.capture.session_volume import SessionVolumeOpenResult, SessionVolumeRestoreResult
 from jasper.active_speaker.run.capture_source import refusal_envelope
@@ -54,7 +50,6 @@ from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
 from jasper.platform.systemd import no_hold
 from tests._async_wait import wait_until_sync
-from tests._lock_holder import spawn_lock_holder
 from tests._log_events import event_fields, event_records, leaked_lines
 from tests.conftest import owner_door, seat_process_volume_owner
 from tests.slot_fixtures import post, prepared_run, slot as slot, start
@@ -1276,138 +1271,21 @@ def test_a_blocked_apply_moves_no_level(monkeypatch, tmp_path):
     assert plan.measurement_volume_db == -20.0
 
 
-_RESTORE_IN_ANOTHER_PROCESS = """
-import pathlib, sys
-from jasper.active_speaker.run import state as run_state
-run_state.STATE_PATH = pathlib.Path(sys.argv[1])
-print("started", flush=True)
-run_state.persist_execution_result("s1", volume_restore="exact_restored")
-"""
+def test_a_start_over_that_lands_inside_the_last_write_of_a_run_wins(monkeypatch):
+    run_state.begin("s1")
+    read, start_over = run_state.load, threading.Thread(target=run_state.reset)
 
-
-def _start_restore_write(apart: str, state_path: Path) -> Callable[[float], bool]:
-    """Record a restore result in another thread or process; return a function that
-    tells whether it ended."""
-    if apart == "thread":
-        thread = threading.Thread(
-            target=run_state.persist_execution_result, args=("s1",), kwargs={"volume_restore": "exact_restored"})
-        thread.start()
-
-        def thread_ended(timeout: float) -> bool:
-            thread.join(timeout)
-            return not thread.is_alive()
-        return thread_ended
-    root = Path(__file__).resolve().parents[2]
-    child = subprocess.Popen(
-        [sys.executable, "-c", _RESTORE_IN_ANOTHER_PROCESS, str(state_path)],
-        cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, stdout=subprocess.PIPE, text=True,
-    )
-    with child.stdout:
-        assert child.stdout.readline().strip() == "started"
-
-    def child_ended(timeout: float) -> bool:
-        try:
-            return child.wait(timeout) == 0
-        except subprocess.TimeoutExpired:
-            return False
-    return child_ended
-
-
-@pytest.mark.parametrize("apart", ["thread", "process"])
-def test_a_restore_result_landing_inside_a_state_rewrite_is_kept(monkeypatch, tmp_path, apart):
-    """The persist reads the state and writes a successor of that read. A restore
-    result that lands between the two must stay."""
-    run_state.save({"session_id": "s1"})
-    writes: list[Callable[[float], bool]] = []
-    read = run_state.load
-
-    def read_then_start_a_write():
-        monkeypatch.setattr(run_state, "load", read)
+    def read_then_start_over():
         state = read()
-        writes.append(_start_restore_write(apart, tmp_path / "v2_state.json"))
-        writes[0](0.5)  # a write that nothing holds off lands here
+        start_over.start()
+        start_over.join(0.3)  # a reset that nothing holds off lands here
         return state
 
-    monkeypatch.setattr(run_state, "load", read_then_start_a_write)
-    run_state.persist_failure("s1", None)
+    monkeypatch.setattr(run_state, "load", read_then_start_over)
+    run_state.end("s1", "user_stopped")
 
-    [write_ended] = writes
-    assert write_ended(10)
-    assert read()["execution"] == {"volume_restore": "exact_restored"}
-
-
-def test_a_new_session_does_not_inherit_the_execution_of_the_one_before():
-    run_state.save({"session_id": "s1", "execution": {"volume_restore": "exact_restored"}})
-    run_state.persist_failure("s2", None)
-
-    state = run_state.load()
-    assert state["session_id"] == "s2"
-    assert "execution" not in state
-
-
-def test_an_apply_does_not_wait_for_the_run_state(monkeypatch, tmp_path):
-    """The graph is already live, so a held state must not fail the apply."""
-    _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
-    candidate = _run6_measured_candidate(preset)
-    monkeypatch.setattr(run_state, "POST_COMMIT_STATE_LOCK_TIMEOUT_S", 0.05)
-
-    with spawn_lock_holder(tmp_path / "v2_state.json", hold_seconds=60):
-        payload = _apply({"expected_candidate_fingerprint": candidate.fingerprint, "candidate": candidate.to_dict()},
-                         _FakeApplyCam)
-
-    assert payload["status"] == "applied"
-
-
-def test_a_state_rewrite_refuses_by_code_while_another_process_holds_the_state(monkeypatch, tmp_path, caplog):
-    run_state.save({"session_id": "s1"})
-    monkeypatch.setattr(run_state, "STATE_LOCK_TIMEOUT_S", 0.05)
-
-    with spawn_lock_holder(tmp_path / "v2_state.json", hold_seconds=60):
-        with pytest.raises(run_state.V2StateLockTimeout) as refused:
-            run_state.reset()
-
-    assert refused.value.code == "crossover_v2_state_busy"
-    assert run_state.load()["session_id"] == "s1"
-    assert event_fields(caplog, "correction.crossover_v2_state_lock")["result"] == "timeout"
-
-
-def test_two_threads_in_one_process_never_hold_the_state_together(tmp_path):
-    lock = Path(env_lock_path(str(tmp_path / "v2_state.json")))
-    a_in, a_go, b_in, b_go = (threading.Event() for _ in range(4))
-
-    def hold(entered, release):
-        with run_state.locked():
-            entered.set()
-            release.wait(10)
-
-    first = threading.Thread(target=hold, args=(a_in, a_go))
-    first.start()
-    assert a_in.wait(10)
-    second = threading.Thread(target=hold, args=(b_in, b_go))
-    second.start()
-    assert not b_in.wait(0.3)
-    a_go.set()
-    assert b_in.wait(10)
-    assert flock_held(lock, missing=False) is True  # the second holder's own flock, not the first's
-    b_go.set()
-    first.join(10)
-    second.join(10)
-
-
-@pytest.mark.parametrize("write", [
-    pytest.param(lambda: run_state.persist_terminal_failure("s1", "internal_error"),
-                 id="terminal_failure"),
-    pytest.param(lambda: run_state.persist_execution_result("s1", volume_restore="exact_restored"), id="execution_result"),
-])
-def test_a_post_commit_write_outwaits_a_holder_a_request_gives_up_on(monkeypatch, tmp_path, write):
-    run_state.save({"session_id": "s1"})
-    before = run_state.load()
-    monkeypatch.setattr(run_state, "STATE_LOCK_TIMEOUT_S", 0.05)
-
-    with spawn_lock_holder(tmp_path / "v2_state.json", hold_seconds=0.5):
-        write()
-
-    assert run_state.load() != before
+    start_over.join(10)
+    assert read() is None
 
 
 def _prior_measured_candidate(preset):
@@ -2187,7 +2065,6 @@ async def test_refused_door_bundle_closes_only_after_restore(monkeypatch, tmp_pa
     walk = prepared.open()
     with pytest.raises((refusals.CrossoverV2Refused, RuntimeError)):
         await walk()
-    assert run_state.load()["execution"]["volume_restore"] == (restore or "not_opened")
     path = Path(store.bundle_dir) / "info.json"
     assert json.loads(path.read_text())["state"] == ("closed" if closed else "open")
     assert open_bundle(mono_output_topology(), sessions_dir=tmp_path / "sessions") is not None
