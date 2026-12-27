@@ -19,7 +19,7 @@ from jasper.active_speaker.declaration.driver_pad import effective_sensitivity_d
 from jasper.active_speaker.declaration.driver_protection import (
     FULL_RANGE_ROLES, LOW_LIMIT_DECLARED, apply_driver_low_limit, declared_protection_highpass_floor_hz,
     declared_protection_lowpass_ceiling_hz, driver_low_limit_plausibility_band_hz, driver_low_limit_plausible,
-    resolve_driver_low_limit,
+    format_protection_hz, resolve_driver_low_limit, usual_minimum_crossover_hz,
 )
 from jasper.active_speaker.declaration.driver_targets import (
     active_driver_targets, measured_speaker_groups, physical_driver_target,
@@ -612,6 +612,15 @@ def _target_low_limit_warnings(target: Mapping[str, Any]) -> list[dict[str, str]
                   f"{target['target_id']}: " + _ISSUE_MESSAGES["low_limit_implausible_for_style"])]
 
 
+def _usual_minimum(role: str, style: str) -> str:
+    if role != "tweeter":
+        return ""
+    usual_hz = usual_minimum_crossover_hz(style)
+    return " If the maker publishes none, " + (
+        'choose the "High-frequency driver type" first.' if usual_hz is None else
+        f"{format_protection_hz(usual_hz)} is the usual figure for this type.")
+
+
 _ISSUE_MESSAGES = {
     "target_specific_values_missing": "Enter the driver values for this output.",
     "model_missing": "Enter the driver's model.",
@@ -620,7 +629,7 @@ _ISSUE_MESSAGES = {
     "level_duration_limits_missing": "Set the driver's maximum sweep duration.",
     "max_sweep_duration_s_missing": "Set the driver's maximum sweep duration.",
     "measurement_band_outside_hard_band": "Make the measurement range and the hard excitation range overlap.",
-    "required_highpass_missing": f"Type the {{role}}'s {_MINIMUM_CROSSOVER_FIELD}.",
+    "required_highpass_missing": f"Type the {{role}}'s {_MINIMUM_CROSSOVER_FIELD}.{{usual}}",
     "required_lowpass_missing": "Declare the {role}'s protective low-pass frequency.",
     "highpass_cutoff_outside_hard_band": "Keep the high-pass frequency inside the hard excitation range.",
     "lowpass_cutoff_outside_hard_band": "Keep the low-pass frequency inside the hard excitation range.",
@@ -701,7 +710,7 @@ def compute_driver_safety_profile(
             if value not in (None, {}, []) or key == "required_protection_filters"
         }
         target_issues = [blocker_issue(
-            code, f"{target_id}: " + _ISSUE_MESSAGES[code.rsplit(":", 1)[-1]].format(role=role),
+            code, f"{target_id}: " + _ISSUE_MESSAGES[code.rsplit(":", 1)[-1]].format(role=role, usual=_usual_minimum(role, style)),
         ) for code in _target_issues(entry)]
         target_issues.extend(_target_low_limit_warnings(entry))
         issues.extend({"target_id": target_id, **item} for item in target_issues)
