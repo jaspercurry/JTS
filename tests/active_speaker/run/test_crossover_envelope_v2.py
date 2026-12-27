@@ -393,6 +393,13 @@ def test_volume_recovery_keys_on_needs_recovery_not_unresolved(active, recovery,
     assert (env["screen"], env["next_action"]) == (idle, None)
 
 
+@pytest.mark.parametrize("capture, screen", [
+    ("starting", "measure"), ("awaiting_capture", "measure"), ("stopping", "measure"),
+    ("awaiting_join", "volume_recovery"), ("failed", "volume_recovery")])
+def test_a_run_that_opens_its_level_offers_no_volume_recovery(capture, screen):
+    assert build_crossover_envelope_v2(_status({**LIVE, "status": capture}, needs_recovery=True))["screen"] == screen
+
+
 def test_no_registry_sentence_names_undo():
     for code, spec in REASON_REGISTRY.items():
         for text in (

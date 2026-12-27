@@ -276,10 +276,12 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
         return _not_applicable_envelope(status)
 
     v2 = _v2(status)
+    capture = as_mapping(status.get("capture"))
 
     # Keys on needs_recovery, NOT unresolved_volume_safety alone: an active plan hydrated after a crash has no
-    # unresolved payload but still needs draining.
-    if bool(v2.get("needs_recovery")):
+    # unresolved payload but still needs draining. A run that plays holds the volume itself: its plan reads the
+    # same while each level window opens. A run that only waits for its first placement does not.
+    if v2.get("needs_recovery") and capture.get("status") not in ("starting", "awaiting_capture", "stopping"):
         spec = REASON_REGISTRY[REASON_VOLUME_UNRESOLVED]
         return _envelope(
             screen="volume_recovery", active_step="microphone_check",
@@ -301,7 +303,6 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
             status=status,
         )
 
-    capture = as_mapping(status.get("capture"))
     terminal = capture.get("status")
     run = as_mapping(capture.get("run"))
     # A staged capture is a new session; the durable failure is the previous session's.
