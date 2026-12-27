@@ -209,22 +209,26 @@ async def test_due_timers_wait_for_the_speaker_then_sound_in_turn(
     assert cues.played == []
 
 
-@pytest.mark.parametrize(("paused", "played", "event", "field"), [
-    (True, ["cant_connect"], "timer.announced", {"cue": "cant_connect"}),
+@pytest.mark.parametrize(("paused", "cue_tries", "event", "field"), [
+    (True, [("cant_connect",)] * 2, "timer.announced", {"cue": "cant_connect"}),
     (False, [], "timer.dropped", {"reason": "no_words"}),
 ])
 async def test_a_timer_whose_words_cannot_be_made_plays_only_a_true_cue(
-    monkeypatch, caplog, paused: bool, played: list[str], event: str, field: dict,
+    monkeypatch, caplog, paused: bool, cue_tries: list, event: str, field: dict,
 ) -> None:
+    """A cue that did not sound is played again."""
+    monkeypatch.setattr("jasper.voice.wake_loop.TIMER_RETRY_SEC", 0.0)
     cues = SpyCues()
     cues.prerender_text = AsyncMock(return_value=False)
+    cues.play = AsyncMock(side_effect=[False, True])
     wl = wake_loop_for_tests(cues=cues)
     monkeypatch.setattr(wl._connection, "is_paused", lambda: paused)
 
     with caplog.at_level(logging.INFO, logger="jasper.voice"):
         await wl.announce_timer(_timer())
 
-    assert (cues.spoken, cues.played) == ([], played)
+    assert cues.spoken == []
+    assert [tried.args for tried in cues.play.await_args_list] == cue_tries
     assert field.items() <= event_fields(caplog, event).items()
 
 
