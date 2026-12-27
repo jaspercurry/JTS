@@ -18,7 +18,7 @@ import logging
 import re
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -164,15 +164,19 @@ def test_measurement_data_answers_a_round_that_refuses_by_name(monkeypatch):
     assert (body["code"], body["detail"]["field"]) == (TAKE_CURVES_NOT_BANKED, "pose_kind")
 
 
-def test_crossover_status_contains_unexpected_failures(monkeypatch):
+@pytest.mark.parametrize("path", ["/crossover/status", "/crossover/envelope"])
+def test_a_poll_drains_a_volume_past_its_ceiling_and_contains_unexpected_failures(monkeypatch, path):
+    drain = Mock()
+
     def fail():
         raise LookupError("surprise")
 
     monkeypatch.setattr(measurement_page, "speaker_status", fail)
-    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: None)
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", drain)
 
-    resp = _drive("/crossover/status")
+    resp = _drive(path)
 
+    drain.assert_called_once_with()
     assert b"500" in resp.split(b"\r\n", 1)[0]
     body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
     assert body["ok"] is False

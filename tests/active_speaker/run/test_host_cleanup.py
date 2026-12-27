@@ -24,11 +24,12 @@ from jasper.active_speaker.run import host, preflight_facts, runner as run_runne
 from jasper.active_speaker.run.capture_source import CaptureStopped
 from jasper.active_speaker.run.host import bind_walk
 from jasper.active_speaker.run.position_gate import PositionGate
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from jasper.active_speaker.tune import base as tune_base
 from jasper.active_speaker.tune.bank import bank_candidate
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate
 from jasper.audio_measurement.mic.wired_capture import WiredRecorder
-from jasper.audio_measurement.stimulus import playback
+from jasper.audio_measurement.stimulus import playback, program as stimulus_program
 from jasper.output import topology_store
 from jasper.platform.systemd import no_hold
 from tests._log_events import event_fields
@@ -137,10 +138,11 @@ def speaker(monkeypatch, tmp_path, box, slot):
 
 
 @pytest.mark.parametrize("moment, tones", [
-    ("tone", 1), ("tone", 5), ("set_volume_db", 0), ("set_active_config_raw", 0), ("placement", 4), ("finish_round", 5)],
-    ids=["first tone", "last tone", "fader write", "graph load", "placement", "save"])
+    ("tone", 1), ("tone", 5), ("set_volume_db", 0), ("set_active_config_raw", 0), ("write_program_wav", 0),
+    ("placement", 4), ("finish_round", 5)],
+    ids=["first tone", "last tone", "fader write", "graph load", "render", "placement", "save"])
 def test_a_stop_cuts_the_tone_and_gives_the_speaker_back(monkeypatch, speaker, slot, box, moment, tones):
-    stops = []
+    stops, writes = [], []
 
     def stop(*_):
         if not stops:
@@ -149,6 +151,15 @@ def test_a_stop_cuts_the_tone_and_gives_the_speaker_back(monkeypatch, speaker, s
     if moment == "tone":
         speaker.play_s = lambda nth: 3 if nth == tones else 0.08
         speaker.on_play = lambda nth: stop() if nth == tones else None
+    elif moment == "write_program_wav":
+        def slow_write(*args):
+            stop()
+            time.sleep(0.3)  # longer than the end of a run that does not wait for the file
+            writes.append(speaker.bundle_states())
+            return real_write(*args)
+
+        real_write = stimulus_program.write_program_wav
+        monkeypatch.setattr(stimulus_program, moment, slow_write)
     elif moment != "placement":
         owner = host if moment == "finish_round" else box
         real = getattr(owner, moment)
@@ -159,6 +170,9 @@ def test_a_stop_cuts_the_tone_and_gives_the_speaker_back(monkeypatch, speaker, s
     assert stops == ["stopping"] and len(speaker.players) == tones
     assert (ended["status"], ended["run"]["fault"]) == (
         ("complete", None) if moment == "finish_round" else ("stopped", "user_stopped"))
+    manifest, = speaker.sessions.rglob(RUN_MANIFEST_FILENAME)
+    assert json.loads(manifest.read_text())["status"] == ("complete" if moment == "finish_round" else "partial")
+    assert writes == ([["open"]] if moment == "write_program_wav" else [])
     assert [player.returncode for player in speaker.players] == (
         [0] * (tones - 1) + [-signal.SIGKILL] if moment == "tone" else [0] * tones)
     assert all(pcm.closed for pcm in speaker.pcms)
