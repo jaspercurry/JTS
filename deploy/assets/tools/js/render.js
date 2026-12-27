@@ -50,7 +50,8 @@ function packControl(pack) {
   const checked = pack.status !== "off" ? " checked" : "";
   return (
     '<label class="toggle"><input type="checkbox" data-pack="' +
-    escapeHtml(pack.id) + '" aria-label="Enable ' + escapeHtml(pack.title) +
+    escapeHtml(pack.id) + '" data-title="' + escapeHtml(pack.title) +
+    '" aria-label="Enable ' + escapeHtml(pack.title) +
     '"' + checked + ">" +
     '<span class="track"></span></label>'
   );

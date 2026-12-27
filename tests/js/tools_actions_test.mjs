@@ -64,11 +64,12 @@ function harness(overrides = {}) {
 
 {
   const h = harness({ basePath: "/assistant/tools/" });
-  const target = input({ pack: "music" }, false);
+  const target = input({ pack: "music", title: "Playback" }, false);
   await h.onToggle({ target });
   assert(h.requests[0].path === "/assistant/tools/toggle-pack", "pack path drifted");
   assert(JSON.stringify(h.requests[0].body) ===
     JSON.stringify({ id: "music", enabled: false }), "pack body drifted");
+  assert(h.statusEl.textContent.includes("Playback"), "the status must name the pack as the page does");
 }
 
 {

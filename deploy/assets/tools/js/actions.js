@@ -24,18 +24,17 @@ export function createToolActions({
     )) {
       return;
     }
-    const isPack = !!input.dataset.pack;
-    const key = isPack ? input.dataset.pack : input.dataset.tool;
+    const { pack, tool, title = tool } = input.dataset;
     const enabled = input.checked;
-    statusEl.textContent = (enabled ? "Enabling " : "Disabling ") + key + "…";
+    statusEl.textContent = (enabled ? "Enabling " : "Disabling ") + title + "…";
     try {
-      await postJSON(endpoint(basePath, isPack ? "toggle-pack" : "toggle"), isPack
-        ? { id: key, enabled }
-        : { name: key, enabled });
+      await postJSON(endpoint(basePath, pack ? "toggle-pack" : "toggle"), pack
+        ? { id: pack, enabled }
+        : { name: tool, enabled });
       const view = await reload();
       if (!view) return;  // reload() says why
       statusEl.textContent = view.pending
-        ? (enabled ? "Enabled " : "Disabled ") + key +
+        ? (enabled ? "Enabled " : "Disabled ") + title +
           " — Apply to restart the assistant."
         : "Saved.";
     } catch (err) {
