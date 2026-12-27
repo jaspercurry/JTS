@@ -86,8 +86,8 @@ class PreflightFacts:
     #: The declared room's unreadable field, ``None`` when it reads (ADR-0388).
     geometry_unreadable: str | None = None
     declared_target_ids: tuple[str, ...] | None = None
-    #: The drivers this plan's poses may play alone here, by the side a pose names
-    #: (``""`` for none); read only for a plan naming a driver.
+    #: The drivers this plan's poses may play alone here, by side (``""`` for a pose that names none);
+    #: read only for a plan naming a driver.
     near_field_drivers: Mapping[str, tuple[str, ...]] | None = None
     #: The speaker's sides (``mono``, or ``left`` and ``right``).
     sides: tuple[str, ...] = ()
@@ -204,8 +204,9 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
     unoffered = tuple(sorted({stop.pose.driver for stop in plan.stops
                               if stop.pose.driver and stop.pose.driver not in offered.get(stop.pose.side, ())}))
     if valid_shape and facts.near_field_drivers is not None and unoffered:
-        return refused(REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, {
-            "unoffered_drivers": unoffered, "near_field_drivers": dict(offered), "sides": facts.sides})
+        offering = tuple(side for side in facts.sides if {*unoffered} <= {*offered.get(side, ())})
+        return refused(REASON_MEASUREMENT_SIDE_UNKNOWN if offering else REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, {
+            "unoffered_drivers": unoffered, "near_field_drivers": dict(offered), "sides": offering or facts.sides})
 
     scopes: dict[str, str] = {}
     for name in dict.fromkeys(candidate_identity(stop.candidate_id) for stop in plan.stops):

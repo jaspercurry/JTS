@@ -5,6 +5,7 @@
 import json
 import logging
 import math
+import shlex
 from itertools import groupby
 from dataclasses import replace
 from types import SimpleNamespace
@@ -39,8 +40,8 @@ from jasper.cli import tune, tune_run
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.platform import control_client
 from tests.active_speaker_fixtures import (
-    FRONT_AND_BEHIND_POSES, mono_output_topology, _rear_document, _rear_pair, REAR_RECIPE_GEOMETRY,
-    standard_design_draft,
+    FRONT_AND_BEHIND_POSES, _active_topology, _full_range_stereo, mono_output_topology, _rear_document, _rear_pair,
+    REAR_RECIPE_GEOMETRY, standard_design_draft,
 )
 from tests._log_events import event_field_maps
 from tests.active_speaker.capture.test_program_admission import _profile_and_targets
@@ -229,6 +230,24 @@ def test_a_pair_take_opens_with_an_undeclared_cabinet_on_a_side_the_speaker_has(
     report = tune_run.preflight_run(RunRequest(program="rear/pair", side=side))
     assert [(issue.code, issue.evidence.get("unknown_sides")) for issue in report.issues if issue.blocking] == (
         [(REASON_MEASUREMENT_SIDE_UNKNOWN, (side,))] if refused else [])
+
+
+@pytest.mark.parametrize("topology,side", [(_active_topology("stereo", "active_2_way"), "left"), (_full_range_stereo(), "")],
+                         ids=["active_pair", "normal_pair"])
+def test_a_driver_run_that_names_no_side_leads_to_a_call_this_speaker_takes(monkeypatch, capsys, topology, side):
+    context = _live_context(monkeypatch, topology)
+    context.driver_bands = dict.fromkeys(context.role_targets, FrequencyBand(20, 20000))
+    monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
+    monkeypatch.setattr("jasper.active_speaker.run.preflight.preview_schedule", lambda *_: {"estimated_seconds": 0.0})
+    asked = ["plan", "--program", "nearfield/each"]
+
+    assert tune.main(asked) == 1
+    refused = json.loads(capsys.readouterr().out)
+
+    assert refused["code"] == (REASON_MEASUREMENT_SIDE_UNKNOWN if side else REASON_MEASUREMENT_PROGRAM_NOT_OFFERED)
+    [led] = [shlex.split(one["call"])[2:] for one in refused["next"]]
+    assert led == ([*asked, "--side", side] if side else ["plan"])
+    assert not side or tune.main(led) == 0
 
 
 @pytest.mark.parametrize("offered,unoffered", [(("tweeter", "woofer"), ("woofer:rear",)),

@@ -25,7 +25,8 @@ from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_ca
 from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.refusals import (
-    NEXT_CALLS, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused,
+    NEXT_CALLS, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_USER_STOPPED,
+    SETUP_CALLS, CrossoverV2Refused,
 )
 from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME, round_artifact_dir
 from jasper.active_speaker.plan.programs import (
@@ -168,11 +169,14 @@ def _catalog_row(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _plan_refused(issue: PreflightIssue, words: Sequence[str], evidence: Mapping[str, Any]) -> int:
     """The refusal of ``plan`` with ``words`` by the blocker ``issue``. Words this speaker cannot run lead to the list
-    of runs; any other blocker is the person's to remove before the same call. The list itself leads to status."""
+    of runs, a run that must name its side to the same call with one; any other blocker is the person's to remove
+    before the same call. The list itself leads to status."""
     action = issue.next_action["id"]
     next_call: NextCall = (
         ((TUNE, "status"), f"shows where tuning stands: {issue.code} blocks every run here") if not words else
         ((TUNE, "status"), "prints the whole id of each candidate") if action == "select_candidate" else
+        ((TUNE, "plan", *words, "--side", issue.evidence["sides"][0]), "checks this run on one side")
+        if issue.code == REASON_MEASUREMENT_SIDE_UNKNOWN and not {"--side", "--request"} & {*words} else
         _PLAN if action in ("review_plan", "split_walk") else ((TUNE, "plan", *words), "checks this run again"))
     return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code, next_action=issue.next_action,
                   evidence={**issue.evidence, **evidence}, next_call=next_call)
