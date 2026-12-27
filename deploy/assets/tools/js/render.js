@@ -141,7 +141,7 @@ export function toolList(catalog, { query = "" } = {}) {
   if (catalog.unavailable) {
     return (
       '<div class="info-card tool-empty">' +
-      '<p>Tool catalog isn&rsquo;t ready yet. Check <a href="/system/">System</a> if it persists.</p>' +
+      '<p>The tools appear here when the assistant has started. It needs a provider on the <a href="/assistant/voice/">Voice page</a>.</p>' +
       "</div>"
     );
   }

@@ -435,7 +435,10 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
             raise Refused(str(e), render=page) from e
 
         if requested == current and requested_room == state.room:
-            return Flash("Name unchanged.", "info")
+            return Flash(
+                "Nothing to save. If a device still shows an old name, open the "
+                "Status page and press Reboot speaker.", "info",
+            )
 
         # Two speakers can be in one room, so a room has no conflict check. No
         # renderer shows it, so nothing restarts below.
@@ -474,7 +477,7 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         if not _apply_name(saved):
             return Flash(
                 f'Saved the name "{saved}", but some services could '
-                "not restart. Reboot the speaker from the System page.",
+                "not restart. Open the Status page and press Reboot speaker.",
                 "danger",
             )
         return Flash(f'Saved. Speaker renamed to "{saved}". Services restarting.')

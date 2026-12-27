@@ -128,7 +128,7 @@ function harness(overrides = {}) {
   await h.onApply();
   assert(reloadCount === 20, "Apply polling must remain bounded at 20 reads");
   assert(h.statusEl.textContent ===
-    "Still applying — if the assistant doesn't come back, check the System page.",
+    "Still applying. If the assistant does not come back, open the Status page and press Reboot speaker.",
   "Apply timeout copy drifted");
 }
 

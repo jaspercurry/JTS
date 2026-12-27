@@ -203,7 +203,7 @@ async function saveI2sHatProfileId(profileId, input) {
   } catch (e) {
     if (e.body && 'desired_profile_id' in e.body) {
       outputPage.i2sHat = e.body;
-      return status('Setting saved, but the boot change could not be applied. Try again; if it still fails, open System and run diagnostics.', true);
+      return status('Setting saved, but the boot change could not be applied. Try again. If it still fails, open the Status page and press Run diagnostics now.', true);
     }
     status('Could not save I²S HAT setting: ' + e.message, true);
   } finally {
