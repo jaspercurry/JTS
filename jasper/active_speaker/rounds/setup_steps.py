@@ -149,7 +149,9 @@ def load_commissioning_view(topology: OutputTopology | None = None, *, review: b
     program and the offered programs need none.
     """
     from jasper.active_speaker.takes.round_inputs import latest_banked_rounds  # lazy: import cost
-    from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: import cost
+    from jasper.active_speaker.tune.applied import (  # lazy: import cost
+        APPLIED_PROFILE_DISPLACED, load_applied_baseline_profile_state,
+    )
     from jasper.active_speaker.tune.base import declared_layer_fingerprints  # lazy: import cost (graph compilation)
     from jasper.active_speaker.tune.review import compile_commissioning_profile  # lazy: import cost (graph compilation)
 
@@ -158,8 +160,11 @@ def load_commissioning_view(topology: OutputTopology | None = None, *, review: b
     design_draft = load_design_draft(topology=topology)
     preview = build_crossover_preview(design_draft)
     applied = load_applied_baseline_profile_state()
-    baseline = (compile_commissioning_profile(applied_profile=applied, topology=topology, design_draft=design_draft)
-                if review else None)
+    verdict = read_applied_profile_verdict(applied)
+    # The speaker does not play a displaced tune, and a save replaces it: the review is then of what the save plays.
+    baseline = compile_commissioning_profile(
+        applied_profile=None if verdict == APPLIED_PROFILE_DISPLACED else applied,
+        topology=topology, design_draft=design_draft) if review else None
     programs = programs_for_topology(topology)
     return build_commissioning_view(
         topology,
@@ -170,7 +175,7 @@ def load_commissioning_view(topology: OutputTopology | None = None, *, review: b
         recent_rounds=latest_banked_rounds(applied_identity(applied) or {"layer_fingerprints": declared_layer_fingerprints()},
                                            programs=programs, include_stale=True),
         programs=programs,
-        applied_profile_verdict=read_applied_profile_verdict(applied),
+        applied_profile_verdict=verdict,
     )
 
 

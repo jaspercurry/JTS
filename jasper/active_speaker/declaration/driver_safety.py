@@ -12,7 +12,7 @@ from typing import Any, Mapping, Sequence
 
 from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_fields import (
-    CHOOSE_TWEETER_TYPE, MANUAL_CANDIDATE_FIELDS, MANUAL_DRIVER_FIELDS, MINIMUM_CROSSOVER_LABEL, REIMPORT_RESEARCH,
+    CHOOSE_TWEETER_TYPE, DRIVER_FIELD_LABELS, MANUAL_CANDIDATE_FIELDS, MANUAL_DRIVER_FIELDS, MINIMUM_CROSSOVER_LABEL, REIMPORT_RESEARCH,
     DriverFields, blocker_issue,
 )
 from jasper.active_speaker.declaration.driver_pad import effective_sensitivity_db
@@ -180,6 +180,9 @@ def _normalise_level_duration_limits(
         return None
     if not isinstance(value, Mapping):
         raise DriverSafetyProfileError(f"{field_name} must be an object")
+    # Stored drafts hold the last two keys; a read accepts them and drops them.
+    _reject_unknown_keys(value, field_name, {"max_effective_peak_dbfs", "max_sweep_duration_s", "max_repeat_count",
+                                             "minimum_cooldown_s"}, "; JTS reads max_effective_peak_dbfs and max_sweep_duration_s")
     peak = _finite_float(
         value.get("max_effective_peak_dbfs"),
         f"{field_name}.max_effective_peak_dbfs",
@@ -422,21 +425,16 @@ _LISTED_ROW_FIELDS = tuple(key for key in MANUAL_DRIVER_FIELDS
                            if key not in ("target_id", "role", "source", "gain_offset_db_provenance"))
 
 
-def _unplaced_row(
-    index: int, row: Mapping[str, Any], role: str, outputs: Sequence[str], problem: str, code: str,
-) -> DriverSafetyProfileError:
+def _unplaced_row(row: Mapping[str, Any], role: str, problem: str, code: str) -> DriverSafetyProfileError:
     """A row the page cannot place; its refusal carries the row's values so none is lost unseen (#2902)."""
     declared = {key: row[key] for key in _LISTED_ROW_FIELDS if row.get(key) is not None}
-    listed = ", ".join(f"{key} {value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool)
-                       else f"{key} {json.dumps(value)}" for key, value in declared.items())
-    card = (f"the {role} output's driver card" if len(outputs) == 1 else f"each {role} output's driver card"
-            if outputs else "the driver card they belong to")
+    listed = ", ".join(
+        f"{DRIVER_FIELD_LABELS.get(key, key.replace('_', ' '))} "
+        + (f"{value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool) else json.dumps(value))
+        for key, value in declared.items())
     error = DriverSafetyProfileError(
-        f"manual_settings.drivers[{index}] ({role}{'; ' + listed if listed else ''}) {problem}: "
-        + (f"enter these values in {card} at /sound/speaker/, then save details" if listed
-           else "save details at /sound/speaker/ to drop it"),
-        code=code,
-    )
+        f"The saved {role} values {problem}{f': {listed}' if listed else ''}. "
+        'Enter the drivers in "2. Driver details", then press "Save details".', code=code)
     error.declared = declared
     return error
 
@@ -449,9 +447,8 @@ def validate_manual_target_bindings(
         return
     targets = driver_research_targets(topology)
     by_id = {str(target["target_id"]): target for target in targets}
-    by_role: dict[str, list[str]] = {}
-    for physical_target in targets:
-        by_role.setdefault(str(physical_target["role"]), []).append(str(physical_target["target_id"]))
+    roles = {str(target["role"]) for target in targets}
+    unknown_output = "belong to an output that this layout does not have"
     resolved_targets: set[str] = set()
     for index, driver in enumerate(manual_settings.get("drivers") or []):
         if not isinstance(driver, Mapping):
@@ -469,24 +466,20 @@ def validate_manual_target_bindings(
             f"manual_settings.drivers[{index}].target_id",
             max_chars=160,
         )
-        outputs = by_role.get(role, [])
         if not target_id:
-            if not outputs:
-                raise _unplaced_row(index, driver, role, outputs, f"names no output, and this layout has no {role} output",
-                                    "manual_role_unknown")
-            raise _unplaced_row(index, driver, role, outputs, "names no output", "manual_target_missing")
+            if role not in roles:
+                raise _unplaced_row(driver, role, unknown_output, "manual_role_unknown")
+            raise _unplaced_row(driver, role, "name no output", "manual_target_missing")
         target = by_id.get(target_id)
         if target is None:
-            raise _unplaced_row(index, driver, role, outputs, f"names output {target_id}, which this layout does not have",
-                                "manual_target_unknown")
+            raise _unplaced_row(driver, role, unknown_output, "manual_target_unknown")
         if role != target.get("role"):
             raise DriverSafetyProfileError(
                 f"manual_settings.drivers[{index}] role does not match target_id",
                 code="manual_target_role_mismatch",
             )
         if target_id in resolved_targets:
-            raise _unplaced_row(index, driver, role, [target_id], f"names output {target_id} a second time",
-                                "manual_target_bound_twice")
+            raise _unplaced_row(driver, role, "name an output that already has values", "manual_target_bound_twice")
         resolved_targets.add(target_id)
 
 
@@ -557,27 +550,14 @@ def _band_subset(inner: Sequence[float], outer: Sequence[float]) -> bool:
 def _target_issues(target: Mapping[str, Any]) -> list[str]:
     reasons: list[str] = []
     role = str(target.get("role") or "driver")
-    target_id = str(target.get("target_id") or role)
     hard = target.get("hard_excitation_band_hz")
     measurement = target.get("measurement_band_hz")
     # A full-range target declares nothing it does not want to (ADR-0485).
     if role not in FULL_RANGE_ROLES:
-        if target.get("target_values_binding") == "missing":
-            reasons.append(f"{target_id}:target_specific_values_missing")
-        if not target.get("model"):
+        if not isinstance(hard, list) or not isinstance(measurement, list):
+            reasons.append(f"{role}:frequency_limits_missing")
+        elif not target.get("model"):
             reasons.append(f"{role}:model_missing")
-        if not isinstance(hard, list):
-            reasons.append(f"{role}:hard_excitation_band_missing")
-        if not isinstance(measurement, list):
-            reasons.append(f"{role}:measurement_band_missing")
-        limits = target.get("level_duration_limits")
-        # ``max_effective_peak_dbfs`` is deliberately NOT required: most makers publish no level limit, and
-        # ``resolve_driver_excitation_ceilings`` reads its ABSENCE as the delegation the sensitivity derivation
-        # answers.
-        if not isinstance(limits, Mapping):
-            reasons.append(f"{role}:level_duration_limits_missing")
-        elif limits.get("max_sweep_duration_s") is None:
-            reasons.append(f"{role}:max_sweep_duration_s_missing")
     if isinstance(hard, list) and isinstance(measurement, list):
         if not _band_subset(measurement, hard):
             reasons.append(f"{role}:measurement_band_outside_hard_band")
@@ -621,16 +601,15 @@ def _usual_minimum(role: str, style: str) -> str:
         f"{format_protection_hz(usual_hz)} is the usual figure for this type.")
 
 
+_LOAD_RESEARCH = ('In "3. Starting configuration", press "Copy prompt" and give the prompt to your research assistant. '
+                  'Then paste its result and press "Load values".')
 _ISSUE_MESSAGES = {
-    "target_specific_values_missing": "Enter the driver values for this output.",
-    "model_missing": "Enter the driver's model.",
-    "hard_excitation_band_missing": "Set the driver's hard excitation frequency range.",
-    "measurement_band_missing": "Set the driver's measurement frequency range.",
-    "level_duration_limits_missing": "Set the driver's maximum sweep duration.",
-    "max_sweep_duration_s_missing": "Set the driver's maximum sweep duration.",
+    "frequency_limits_missing": "Frequency limits are missing, so JTS cannot measure. " + _LOAD_RESEARCH,
+    "model_missing": 'Write the "model" beside the frequency limits in "Details and custom settings", then press '
+                     '"Save custom settings".',
     "measurement_band_outside_hard_band": "Make the measurement range and the hard excitation range overlap.",
     "required_highpass_missing": f"Type the {{role}}'s {_MINIMUM_CROSSOVER_FIELD}.{{usual}}",
-    "required_lowpass_missing": "Declare the {role}'s protective low-pass frequency.",
+    "required_lowpass_missing": "The {role} has no protective low-pass frequency. " + _LOAD_RESEARCH,
     "highpass_cutoff_outside_hard_band": "Keep the high-pass frequency inside the hard excitation range.",
     "lowpass_cutoff_outside_hard_band": "Keep the low-pass frequency inside the hard excitation range.",
     "low_limit_implausible_for_style": "Check the minimum crossover frequency and driver type against the datasheet.",
@@ -676,7 +655,6 @@ def compute_driver_safety_profile(
             "speaker_group_mode": str(physical["speaker_group_mode"]),
             "role": role,
             "driver_style": style,
-            "target_values_binding": "explicit_target" if target_id in manual_by_target else "missing",
             "physical_output_index": physical.get("output_index"),
             "model": visible.get("model"),
             "manufacturer": visible.get("manufacturer"),

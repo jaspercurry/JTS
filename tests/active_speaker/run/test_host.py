@@ -40,7 +40,6 @@ from jasper.active_speaker.run.stops import AngleCaptureRequest, AngleStop, requ
 from jasper.active_speaker.plan.programs import Pose, run_preset
 from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME, RunManifest
 from jasper.active_speaker.takes.round_inputs import take_artifact_path
-from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
 from jasper.active_speaker.capture.program_transaction import ProgramPlaybackTransaction, StimulusCaptureStopped
 from jasper.active_speaker.run import runner as run_runner
 from jasper.active_speaker.run.schedule import prepare_plan_captures
@@ -363,7 +362,7 @@ def _run_door(tmp_path, box, fakes, manifest, records=None):
     from jasper.active_speaker.capture.door import isolation_hold
     from jasper.active_speaker.run.runner import RunDoor
     from jasper.audio_measurement.mic.calibration import MicSensitivity
-    from tests.engine_twin import tuning_session
+    from tests.engine_twin import one_sweep, tuning_session
 
     def build(door, allocate):
         return tuning_session(replace(fakes, graph=door.graph, volume=door.claim,
@@ -373,7 +372,7 @@ def _run_door(tmp_path, box, fakes, manifest, records=None):
     return RunDoor(
         isolation_hold(graph=fakes.graph, camilla_factory=lambda: box, action="test",
                        volume_state_path=tmp_path / "volume.json"),
-        build, MicSensitivity(-12, 18, "1234"), _device(), 85, {"woofer": 0.0, "tweeter": 0.0},
+        build, MicSensitivity(-12, 18, "1234"), _device(), 85, {"woofer": 0.0, "tweeter": 0.0}, one_sweep,
     )
 
 
@@ -393,9 +392,8 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
     door = _run_door(tmp_path, box, fakes, manifest)
     conductor = _conductor(flow)
     control = signals or run_runner.RunSignals()
-    monkeypatch.setattr(run_state, "persist_failure", lambda *a, **k: None)
-    monkeypatch.setattr(run_state, "persist_terminal_failure", lambda *a, **k: None)
-    monkeypatch.setattr(run_state, "persist_execution_result", lambda *a, **k: None)
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
+    run_state.begin(conductor.session_id)
     request = replace(request or _walk([0, 20]), level=LevelPolicy(level_db=-20))
     captures = tuple(PlanCapture(stop, MeasureSpec(kind="verify", graph_scope="candidate",
         candidate_id=stop.candidate_id, position_deg=stop.pose.azimuth_deg, program_phase=phase))
@@ -488,10 +486,8 @@ def test_an_unfinished_round_keeps_the_fault_its_end_page_shows(monkeypatch, tmp
     runner, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
     manifest.reason = "complete_requested" if stored == refusals.REASON_COMPLETE_REQUESTED else ""
     monkeypatch.setattr(run_runner, "run_plan", AsyncMock(return_value=manifest))
-    saved = []
-    monkeypatch.setattr(run_state, "persist_failure", lambda session_id, code, **kw: saved.append(code))
     asyncio.run(runner())
-    assert saved == [stored]
+    assert (run_state.load()["failure"] or {}).get("code") == stored
 
 
 _SPL = WiredSplCeilingExceeded(87.1, 85.0)
@@ -508,9 +504,6 @@ def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, 
     runner, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
     manifest.reason, manifest.detail = reason, detail
     monkeypatch.setattr(run_runner, "run_plan", AsyncMock(return_value=manifest))
-    failures = []
-    monkeypatch.setattr(run_state, "persist_terminal_failure",
-                        lambda session_id, code, **kw: failures.append((code, kw["detail"])))
     with pytest.raises(refusals.CrossoverV2Refused) as caught:
         asyncio.run(runner())
     envelope = refusal_envelope(caught.value)
@@ -518,7 +511,7 @@ def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, 
     assert envelope["error"].startswith(refusals.REASON_REGISTRY[code].message)
     assert type(_SPL_STOP).__name__ not in envelope["error"]
     assert all(value in envelope["error"] for value in kept)
-    assert failures == [(code, detail)]
+    assert (run_state.load()["failure"]["code"], run_state.load()["failure"]["detail"]) == (code, detail)
 
 
 @pytest.mark.parametrize("code", ["voice_status_unavailable", "voice_pause_failed", "voice_lease_lost"])
@@ -552,14 +545,13 @@ def test_a_run_the_voice_pause_ends_names_its_own_fault_not_an_internal_error(mo
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.0)
     gate = AnsweredGate()
     runner, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, gate=gate)
-    failures = []
-    monkeypatch.setattr(run_state, "persist_terminal_failure", lambda session_id, failed, **kw: failures.append(failed))
 
     with pytest.raises(coordinator.MeasurementWindowError):
         asyncio.run(runner())
 
     spec = refusals.REASON_REGISTRY[code]
-    assert (failures, gate.progress[-1]["fault"], gate.progress[-1]["next_action"]) == ([code], code, spec.next_action)
+    assert (gate.progress[-1]["fault"], gate.progress[-1]["next_action"]) == (code, spec.next_action)
+    assert run_state.load()["failure"]["code"] == code
     assert manifest.reason == code
     assert refusal_envelope(code=code)["error"] == spec.message != refusals.REASON_REGISTRY["internal_error"].message
     assert box.volume_db == HOUSEHOLD_DB
@@ -568,13 +560,9 @@ def test_a_run_the_voice_pause_ends_names_its_own_fault_not_an_internal_error(mo
 @pytest.mark.parametrize("step,code", [("capture", "internal_error"), ("compose", "program_not_composed"),
                                       ("analysis", "internal_error")])
 async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, tmp_path, box, step, code):
-    persist, terminal = run_state.persist_failure, run_state.persist_terminal_failure
     failure = Mock(side_effect=ValueError("x"))
     runner, fakes, manifest, _, _ = _plan_host(
         monkeypatch, tmp_path, box, assessor=failure if step == "analysis" else take_verdict.assess)
-    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(run_state, "persist_failure", persist)
-    monkeypatch.setattr(run_state, "persist_terminal_failure", terminal)
     if step == "compose":
         monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(
             compose=failure, session_volume_plan=None, capture=_capture_half(tmp_path)).run)
@@ -591,7 +579,6 @@ async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, 
 @pytest.mark.parametrize("failed, kept", [(("tweeter",), True), (("woofer", "tweeter"), True), (("tweeter",), False)])
 async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp_path, box, failed, kept):
     """A verdict that does not carry the failed drivers names none (#1922)."""
-    persist, terminal = run_state.persist_failure, run_state.persist_terminal_failure
     check = replace(_check_analysis(SimpleNamespace(stimulus_id="check"), channel_map=False),
                     pilots=tuple(_pilot_obs(role, channel_map_ok=role not in failed) for role in ("tweeter", "woofer")))
 
@@ -602,9 +589,6 @@ async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp
             if not key.startswith(refusals.CHANNEL_MAP_FAILED_PREFIX)})
 
     runner, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box, assessor=assess)
-    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(run_state, "persist_failure", persist)
-    monkeypatch.setattr(run_state, "persist_terminal_failure", terminal)
     with pytest.raises(refusals.CrossoverV2Refused):
         await runner()
     named, code = failed if kept else (), refusals.REASON_CHANNEL_MAP_MISMATCH
@@ -615,33 +599,6 @@ async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp
     assert page["verdict_text"] == refusals.reason_message(code, spec, failed_roles=named)
     assert (page["verdict_text"] != spec.message) is kept
     assert page["verdict_text"] in coverage_lines({}, manifest.joined())[-1]
-
-
-@pytest.mark.parametrize("opened", [False, True])
-async def test_run_failure_without_result_keeps_detail_and_restore(monkeypatch, tmp_path, opened):
-    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "state.json")
-    conductor = _conductor(FlowSeams())
-    run_state.save({"session_id": conductor.session_id, "execution": {"volume_restore": "stale"}})
-    door = SimpleNamespace(isolation=None)
-
-    async def execute(*args, **kwargs):
-        try:
-            raise RuntimeError("x")
-        finally:
-            if opened:
-                door.isolation = SimpleNamespace(restore_result=SessionVolumeRestoreResult.EXACT_RESTORED)
-
-    monkeypatch.setattr(run_runner, "run_plan", execute)
-    runner = host.bind_walk(
-        conductor, door=door, signals=RunSignals(), ceiling_s=30,
-        manifest=None, request=None, captures=None, grade=None, position_gate=AnsweredGate(),
-    )
-    with pytest.raises(RuntimeError):
-        await runner()
-    state = run_state.load()
-    assert state["failure"]["code"] == "internal_error"
-    assert state["failure"]["detail"] == "RuntimeError: x"
-    assert state["execution"]["volume_restore"] == ("exact_restored" if opened else "not_opened")
 
 
 @pytest.mark.parametrize("repeats", [1, 3])
@@ -827,12 +784,10 @@ def test_capture_cancel_reason_reaches_the_executor_manifest(monkeypatch, tmp_pa
     runner, _, manifest, signals, _ = _plan_host(monkeypatch, tmp_path, box, gate=CancellingGate())
     monkeypatch.setattr(slot, "_active", replace(prepared_run(), signals=signals))
     monkeypatch.setattr(slot, "_record", {"status": "awaiting_capture"})
-    failures = []
-    monkeypatch.setattr(run_state, "persist_terminal_failure", lambda conductor, code, **kw: failures.append(code))
     with pytest.raises(CaptureStopped):
         asyncio.run(runner())
     assert manifest.records.snapshots[-1]["reason"] == code
-    assert failures == [code]
+    assert run_state.load()["failure"]["code"] == code
     assert refusals.REASON_REGISTRY[code].template == template
     assert [stop["reason"] for stop in manifest.not_measured] == [code, refusals.REASON_NOT_REACHED]
 

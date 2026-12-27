@@ -135,15 +135,12 @@ def _failed(handler: _Handler, exc: Exception) -> JsonAnswer:
 
 
 def _poll(handler: _Handler, *, envelope: bool) -> JsonAnswer:
-    """The page and the CLI poll here, so both reads also enforce the session's wall-clock
+    """The page and the CLI poll here, so both reads also enforce the volume plan's wall-clock
     ceiling. Any failure is a 500 JSON error, not a dead request thread."""
     from . import measurement_page  # lazy: import cost
 
     try:
-        if measurement_volume.drain_past_ceiling() and (run := SLOT.active_run()) is not None:
-            # Told, because the drain cleared what the gate could have read by itself: a hold
-            # that waits on a slow mover then ends by name, not as an anonymous timeout.
-            run.position_gate.note_session_ceiling_expired()
+        measurement_volume.drain_past_ceiling()
         payload = measurement_page.status(SLOT.snapshot(), _daemon_fault())
         return measurement_page.envelope(payload, _query(handler, "program")) if envelope else payload
     except Exception as exc:  # noqa: BLE001 — route-level 500 net

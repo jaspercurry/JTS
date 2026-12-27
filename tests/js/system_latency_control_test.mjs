@@ -69,8 +69,8 @@ const quietConsole = { error() {} };
 // postJSON's failure contract: a non-2xx throws an Error carrying the
 // server's JSON verdict on .body/.status, with .message = body.error.
 const actions = await new AsyncFunction(
-  "postJSON", "console",
-  `${moduleBody(actionsPath)}\nreturn { setLatencyMode };`,
+  "postJSON", "console", "holdInput",
+  `${moduleBody(actionsPath)}\nreturn { postAction, setLatencyMode };`,
 )(
   async () => {
     const err = new Error("fan-in restart failed");
@@ -79,8 +79,15 @@ const actions = await new AsyncFunction(
     throw err;
   },
   quietConsole,
+  (_root, work) => work(),
 );
 
 await actions.setLatencyMode({ latency: refs }, "high");
 assert.match(refs.status.textContent, /Could not apply: fan-in restart failed/);
 assert.ok(refs.buttons.every((item) => item.el.disabled === false));
+
+// The reason of a refused action stays in the status line, not in the button.
+const [restart, statusEl] = [{ textContent: "Restart audio" }, { textContent: "" }];
+await actions.postAction("restart/audio", restart, [], { statusEl });
+assert.equal(restart.textContent, "Restart audio");
+assert.match(statusEl.textContent, /fan-in restart failed/);

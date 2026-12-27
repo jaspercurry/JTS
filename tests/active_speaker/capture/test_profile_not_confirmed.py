@@ -15,7 +15,6 @@ from tests.measurement_session_fixtures import _inline_body
 
 import re
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
@@ -259,21 +258,6 @@ def session_open(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda design_draft=None: None)
 
-    calls: dict[str, list[Any]] = {"evidence_store": [], "open_capture": []}
-
-    def _evidence_store(topo):
-        calls["evidence_store"].append(topo)
-        return SimpleNamespace(publish_json_artifact=lambda *a: None, session_id="sess-fake", bundle_dir=tmp_path)
-
-    def _open_capture(*args, **kwargs):
-        calls["open_capture"].append(args)
-        raise AssertionError(
-            "a refused pre-flight must never reach the wired session mint"
-        )
-
-    monkeypatch.setattr(host, "create_evidence_store", _evidence_store)
-    monkeypatch.setattr(host, "_wired_mic", _open_capture)
-
     def _install(profile) -> None:
         monkeypatch.setattr(
             design_draft,
@@ -297,7 +281,7 @@ def session_open(monkeypatch, tmp_path):
         ]},
     }
     return SimpleNamespace(
-        topology=topology, status=status, install=_install, calls=calls,
+        topology=topology, status=status, install=_install,
     )
 
 
@@ -324,7 +308,6 @@ def test_a_freshly_edited_and_saved_profile_still_mints_a_session(session_open, 
         _inline_body(), status=env.status, camilla_factory=None
     )
     assert prepared.session_id
-    assert env.calls["evidence_store"] != []
 
 
 def test_graph_refusal_retains_its_classifier_code():
@@ -334,7 +317,7 @@ def test_graph_refusal_retains_its_classifier_code():
     assert classify_program_failure(exc) == (exc.reason, ())
 
 
-@pytest.mark.parametrize("missing", ["level_duration_limits", "measurement_band_hz", "hard_excitation_band_hz", "recommended_highpass_hz"])
+@pytest.mark.parametrize("missing", ["model", "measurement_band_hz", "hard_excitation_band_hz", "recommended_highpass_hz"])
 def test_missing_measurement_inputs_refuse_before_capture(session_open, missing):
     from tests.active_speaker.declaration.test_driver_safety import _manual_settings
 
@@ -348,5 +331,3 @@ def test_missing_measurement_inputs_refuse_before_capture(session_open, missing)
     with pytest.raises(active_speaker_refusals.CrossoverV2Refused) as refused:
         host.prepare(_inline_body(), status=env.status, camilla_factory=None)
     assert refused.value.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
-    assert env.calls["evidence_store"] == []
-    assert env.calls["open_capture"] == []

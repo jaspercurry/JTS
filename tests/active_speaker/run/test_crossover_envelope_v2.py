@@ -31,20 +31,21 @@ from jasper.active_speaker.refusals import (
 )
 from jasper.active_speaker.capture.program_transaction import StimulusCaptureStopped
 from jasper.audio_measurement.mic.wired_capture import WiredSplCeilingExceeded
-from jasper.active_speaker.run.words import RUN_ENDED, RUN_UNDER_WAY, round_lines
+from jasper.active_speaker.run.words import ROUND_SAVING, RUN_ENDED, RUN_UNDER_WAY, round_lines
 
 V2_STEP_IDS = ("speaker_setup", "microphone_check", "measure", "done")
 #: A run under way, as the capture slot holds it.
 LIVE = {"status": "awaiting_capture"}
 
 
-@pytest.mark.parametrize("placed, terminal", [(False, False), (True, False), (True, True)])
-def test_round_lines_and_pose_actions_come_from_the_coordinator(placed, terminal):
+@pytest.mark.parametrize("placed, terminal, saving", [
+    (False, False, False), (True, False, False), (True, True, False), (True, False, True)])
+def test_round_lines_and_pose_actions_come_from_the_coordinator(placed, terminal, saving):
     facts = {"pose": 2, "poses": 3, "mover": "human", "sweep": 4, "sweeps_per_pose": [7, 7, 7],
              "role": "tweeter", "repeat": 2, "repeats": 3, "measurement": 2, "measurements": 3,
              "pose_details": [{}, {"azimuth_deg": -20, "elevation_deg": 0}, {}]}
     action = {"id": "position_ready", "label": "", "endpoint": "/placed", "body": {"index": 3, "attempt": 1}}
-    if terminal:
+    if terminal or saving:
         facts["status"] = "complete"
     capture = {"status": "complete" if terminal else "awaiting_capture", "run": facts,
                "position_pending": None if placed else {"mover": "human", "actions": [action]}}
@@ -56,8 +57,11 @@ def test_round_lines_and_pose_actions_come_from_the_coordinator(placed, terminal
         assert env["capture"] is None and env["next_action"]
         return
     actions = env["pending"]["actions"]
-    assert [a["id"] for a in actions] == (["retake", "reset_round"] if placed else ["position_ready", "retake", "reset_round"])
     assert env["capture"] is None and env["busy"]
+    if saving:
+        assert actions == []
+        return
+    assert [a["id"] for a in actions] == (["retake", "reset_round"] if placed else ["position_ready", "retake", "reset_round"])
     if not placed:
         assert actions[0] is action
     assert actions[-2]["endpoint"] == "/sound/speaker/crossover/v2/retake"
@@ -375,6 +379,12 @@ def test_a_walk_no_program_owns_gets_the_neutral_headline(program):
     assert _live_headline(program) == RUN_UNDER_WAY
 
 
+@pytest.mark.parametrize("active", [False, True])
+def test_a_run_that_saves_its_round_does_not_say_that_it_measures(active):
+    env = build_crossover_envelope_v2({**_status({**LIVE, "run": {"status": "complete"}}), "active": active})
+    assert env["verdict_text"] == ROUND_SAVING
+
+
 @pytest.mark.parametrize("active, recovery, idle", [
     (True, "volume_recovery", "awaiting_plan"), (False, "not_applicable", "not_applicable")])
 def test_volume_recovery_keys_on_needs_recovery_not_unresolved(active, recovery, idle):
@@ -385,6 +395,13 @@ def test_volume_recovery_keys_on_needs_recovery_not_unresolved(active, recovery,
     assert (env["screen"], env["next_action"]["endpoint"]) == (recovery, "/sound/speaker/crossover/recover-volume")
     env = build_crossover_envelope_v2({**_status(needs_recovery=False), "active": active})
     assert (env["screen"], env["next_action"]) == (idle, None)
+
+
+@pytest.mark.parametrize("capture, screen", [
+    ("starting", "measure"), ("awaiting_capture", "measure"), ("stopping", "measure"),
+    ("awaiting_join", "volume_recovery"), ("failed", "volume_recovery")])
+def test_a_run_that_opens_its_level_offers_no_volume_recovery(capture, screen):
+    assert build_crossover_envelope_v2(_status({**LIVE, "status": capture}, needs_recovery=True))["screen"] == screen
 
 
 def test_no_registry_sentence_names_undo():

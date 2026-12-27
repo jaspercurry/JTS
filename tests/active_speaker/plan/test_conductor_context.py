@@ -9,8 +9,8 @@ from jasper.active_speaker.run import state as run_state
 from jasper.active_speaker.capture import session_volume
 
 from dataclasses import replace
-from types import SimpleNamespace
 
+import json
 import logging
 from typing import Any
 
@@ -20,6 +20,7 @@ from jasper.active_speaker.declaration import (
     commission_preset, draft as declaration_draft,
 )
 from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_BASELINE_UNAVAILABLE,
     REASON_MEASUREMENT_TARGETS_MISSING,
     REASON_SPEAKER_SHAPE_UNSUPPORTED,
     REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
@@ -36,10 +37,9 @@ from jasper.output.topology import (
 from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.run import host
 from tests._log_events import event_fields
-from tests.measurement_session_fixtures import fake_measurement_mic
 from tests.active_speaker_fixtures import (
     _active_topology, current_research, epique_preset, _full_range_stereo, mono_output_topology,
-    _rear_pair, _three_way_preset,
+    _rear_pair, _three_way_preset, standard_design_draft,
 )
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from tests.active_speaker.declaration.test_protection_floor import _driver_research
@@ -141,38 +141,26 @@ def _passive_status(topology: OutputTopology) -> dict[str, Any]:
 
 @pytest.fixture
 def _passive_topology(monkeypatch) -> OutputTopology:
-    topology = mono_output_topology(mode="full_range_passive")
+    topology = _full_range_stereo()
     _patch_topology(monkeypatch, topology)
     # Not the 2-way preset of the autouse stub.
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     return topology
 
 
-def test_a_subless_passive_speaker_opens_a_session(monkeypatch, _passive_topology):
-    # A passive box has no crossover preview, so asking for one would refuse it.
-    monkeypatch.setattr(
-        speaker_inputs, "ensure_crossover_preview_ready",
-        lambda design_draft=None: pytest.fail("a passive topology must not need a crossover preview"),
-    )
-
-    context = speaker_inputs.resolve_conductor_context(_passive_status(_passive_topology))
-
-    assert context.preset.way_count == 1
-    assert context.preset.crossover_regions == ()
-    assert context.fc_hz is None
-    assert [rb.role for rb in context.roles_bands] == ["full_range"]
-    assert context.role_channels == {"full_range": 0}
-    assert set(context.driver_caps_dbfs) == {"full_range"}
-
-
-@pytest.mark.parametrize("layout", ["stereo", "mono"])
-def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_path, layout):
+def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_path):
     """See ADR-0485 and ADR-0486."""
-    topology = _full_range_stereo() if layout == "stereo" else mono_output_topology(mode="full_range_passive")
+    topology = _full_range_stereo()
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "draft.json"))
+    # A passive box has no crossover preview, so asking for one would refuse it.
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready",
+                        lambda design_draft=None: pytest.fail("a passive topology must not need a crossover preview"))
     context = _open_with_real_readers(monkeypatch, topology, None, _passive_status(topology))
 
+    assert (context.preset.way_count, context.preset.crossover_regions, context.fc_hz) == (1, (), None)
+    assert [rb.role for rb in context.roles_bands] == ["full_range"]
+    assert context.role_channels == {"full_range": 0}
     assert context.driver_caps_dbfs == {"full_range": 0.0}
     assert context.driver_sweep_duration_limits_s == {"full_range": 6.0}
     assert {key: (band.lower_hz, band.upper_hz) for key, band in context.driver_bands.items()} == {
@@ -185,19 +173,31 @@ def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_p
     [
         pytest.param("preset", REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, id="no_walk"),
         pytest.param("unsupported", REASON_SPEAKER_SHAPE_UNSUPPORTED, id="unsupported_way_count"),
+        pytest.param("one_output", REASON_SPEAKER_SHAPE_UNSUPPORTED, id="one_full_range_output"),
         pytest.param(
             "targets", REASON_MEASUREMENT_TARGETS_MISSING, id="nothing_to_measure",
         ),
+        pytest.param("old_row", REASON_MEASUREMENT_BASELINE_UNAVAILABLE, id="a_driver_of_the_last_layout"),
     ],
 )
 def test_the_session_refuses_by_a_registered_code(
-    monkeypatch, _passive_topology, mutate, expected_code,
+    monkeypatch, tmp_path, _passive_topology, mutate, expected_code,
 ):
     status = _passive_status(_passive_topology)
     if mutate in {"preset", "unsupported"}:
         preset = (ActiveSpeakerPreset.from_mapping(_three_way_preset("mono")) if mutate == "preset"
                   else replace(epique_preset(), way_count=4))
         monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
+    elif mutate == "one_output":
+        _patch_topology(monkeypatch, mono_output_topology(mode="full_range_passive"))
+    elif mutate == "old_row":
+        topology = mono_output_topology()
+        _patch_topology(monkeypatch, topology)
+        status = _passive_status(topology)
+        monkeypatch.setattr(declaration_draft, "load_design_draft", _REAL_LOAD_DESIGN_DRAFT)
+        monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "draft.json"))
+        (tmp_path / "draft.json").write_text(json.dumps({**standard_design_draft(topology), "manual_settings": {
+            "drivers": [{"role": "woofer", "target_id": "mono:woofer:rear", "gain_offset_db": -1}]}}))
     else:
         status["targets"] = {"drivers": []}
 
@@ -526,12 +526,6 @@ def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
-    # No machine that runs this suite has a microphone.
-    monkeypatch.setattr(
-        host, "_wired_mic", lambda _session_id: fake_measurement_mic(),
-    )
-    monkeypatch.setattr(host, "create_evidence_store", lambda topology: SimpleNamespace(
-        publish_json_artifact=lambda *a: None, session_id="sess-fake", bundle_dir="/bundle"))
 
     prepared = host.prepare(
         _inline_body(), status=_status(), camilla_factory=None

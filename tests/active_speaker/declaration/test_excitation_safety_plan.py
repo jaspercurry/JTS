@@ -144,18 +144,29 @@ def test_the_shared_duration_limit_refuses_an_unknown_target():
     )
 
 
-def test_the_shared_duration_limit_refuses_an_undeclared_duration():
+@pytest.mark.parametrize("limits, stricter_s", [
+    (None, None), ({}, None), ({"max_effective_peak_dbfs": -40}, None), ({"max_sweep_duration_s": 60}, None),
+    ({"max_sweep_duration_s": 3}, 3.0),
+], ids=["no_limits", "empty", "level_only", "longer", "stricter"])
+def test_a_sweep_lasts_the_protocol_time_of_its_role_unless_a_shorter_one_is_declared(limits, stricter_s):
+    topology, complete, targets = _profile_and_targets(mode="active_3_way")
+    drivers = [{**target, "sensitivity_db_2v83_1m": 90, "level_duration_limits": limits} for target in complete["targets"]]
+    profile = compute_driver_safety_profile(topology, {"drivers": drivers}, None)
+    for role, protocol_s in {"woofer": 12.0, "mid": 8.0, "tweeter": 4.0}.items():
+        fingerprint = targets[role]["target_fingerprint"]
+        assert driver_excitation_limits(topology, profile, fingerprint, target_id=role)[2] == (stricter_s or protocol_s)
+
+
+@pytest.mark.parametrize("limits", [None, "long", {"max_sweep_duration_s": None}, {"max_sweep_duration_s": True},
+                                    {"max_sweep_duration_s": "4"}])
+def test_a_malformed_duration_limit_refuses(limits):
     _topology, profile, targets = _profile_and_targets()
-    fingerprint = targets["woofer"]["target_fingerprint"]
     broken = deepcopy(profile)
     for target in broken["targets"]:
-        if target["target_fingerprint"] == fingerprint:
-            target["level_duration_limits"].pop("max_sweep_duration_s")
+        target["level_duration_limits"] = limits
     with pytest.raises(ExcitationSafetyPlanError) as excinfo:
-        effective_sweep_duration_limit_s(broken, fingerprint)
-    assert str(excinfo.value) == (
-        ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
-    )
+        effective_sweep_duration_limit_s(broken, targets["woofer"]["target_fingerprint"])
+    assert excinfo.value.code == ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
 
 
 def test_the_protection_slope_reader_returns_the_published_number_not_the_derived_one():
@@ -273,7 +284,7 @@ def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
     protection = driver_protection_profile("tweeter", driver_style="dome_tweeter")
     assert protection.max_auto_level_dbfs == -65.0
 
-    def _target(limits: dict) -> dict:
+    def _target(limits: dict | None) -> dict:
         return {
             "role": "tweeter",
             "driver_style": "dome_tweeter",
@@ -294,7 +305,7 @@ def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
         with pytest.raises(ExcitationSafetyPlanError):
             declared_level_ceiling_dbfs(_target({"max_effective_peak_dbfs": junk}))
     with pytest.raises(ExcitationSafetyPlanError):
-        declared_level_ceiling_dbfs({"role": "tweeter"})
+        declared_level_ceiling_dbfs(_target(None))
 
 
 def test_an_undeclared_peak_delegates_the_hf_ceiling() -> None:

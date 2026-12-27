@@ -98,9 +98,13 @@ const { copyText, wireCopyButtons } = await loadEsm(repoPath("deploy/assets/shar
     addEventListener: (type, fn) => listeners.push(fn),
     closest: () => btn,
   };
+  const timers = [];
+  globalThis.setTimeout = (fn) => timers.push(fn);
   wireCopyButtons(btn);
-  for (const fn of listeners) await fn({ target: btn });
+  for (const fn of [...listeners, ...listeners]) await fn({ target: btn });
   assert.equal(btn.textContent, "Copied", "successful copy must swap the button label");
+  for (const fn of timers) fn();
+  assert.equal(btn.textContent, "Copy", "a second tap must not keep the result as the label");
 }
 
 const attached = new Set();
@@ -153,4 +157,41 @@ await nodes.get("copy-voice-prompt-btn").click();
 assert.match(writes[0], /<your HA URL/);
 assert.match(writes[0], /<paste a long-lived access token/);
 assert.equal(nodes.get("copy-voice-prompt-feedback").classList.contains("ha-ok"), true);
+
+// ---- the home page says why a source choice or a Resume did not work -----------
+
+const polls = [];
+const ids = ["source-status", "mic-toggle", "mic-state", "mic-dot", "mic-title", "mic-sub"];
+const home = Object.fromEntries(ids.map((id) => [id, element(id)]));
+home["mic-toggle"].closest = () => null;
+const spotify = Object.assign(element(), { dataset: { source: "spotify" } });
+Object.assign(document, {
+  visibilityState: "visible", getElementById: (id) => home[id], querySelectorAll: () => [spotify],
+});
+Object.assign(globalThis, {
+  __getJSON: async () => ({ mode: "auto" }),
+  __postJSON: async () => { throw new Error("the reason"); },
+  __setStatusText() {},
+  __startPolling: (fn) => { polls.push(fn); fn(); },
+  fetch: async () => ({ ok: true, json: async () => ({ muted: true }) }),
+});
+const landing = await loadEsm(repoPath("deploy/assets/landing/js/main.js"), {
+  stripImports: true, guardNoImports: true,
+  prelude: aliasGlobals(["getJSON", "postJSON", "setStatusText", "startPolling"]),
+  truncateBefore: "\n// Gating before initMic()", exportNames: ["initMic", "initSources"],
+});
+const settled = () => new Promise(setImmediate);
+landing.initSources();
+await settled();
+spotify.click();
+await settled();
+await polls[0]();
+assert.equal(home["source-status"].textContent, "the reason");
+landing.initMic();
+await settled();
+home["mic-toggle"].click();
+await settled();
+assert.equal(home["mic-sub"].textContent, "the reason");
+assert.ok(home["mic-state"].textContent.startsWith(home["mic-toggle"].textContent));
+
 console.log(JSON.stringify({ ok: true }));

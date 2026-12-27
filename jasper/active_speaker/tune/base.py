@@ -13,7 +13,9 @@ from typing import Any, Literal
 from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.declaration.driver_safety import driver_research_targets
 from jasper.active_speaker.declaration.level_trim import declared_driver_gains
 from jasper.active_speaker.declaration.preset import required_driver_roles
 from jasper.active_speaker.graph.emit.filters import ProgramHeadroomExhausted
@@ -30,7 +32,7 @@ from jasper.active_speaker.tune.bank import (
 from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverCandidate, candidate_room_peqs, compile_candidate_config,
 )
-from jasper.active_speaker.tune.compile import load_tuning_declaration
+from jasper.active_speaker.tune.compile import load_tuning_declaration, require_candidate_speaker_identity
 from jasper.active_speaker.tune.rear_recipe import declared_rear
 from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.topology import OutputTopology
@@ -102,12 +104,26 @@ def _declared(topology: OutputTopology) -> tuple[MeasuredCrossoverCandidate, dic
     return candidate_from_design_draft(topology, draft), draft
 
 
+def _require_this_speaker(candidate: MeasuredCrossoverCandidate, topology: OutputTopology) -> None:
+    require_candidate_speaker_identity(candidate, resolve_commission_preset(
+        topology, build_crossover_preview(load_design_draft(topology=topology))))
+
+
+def is_for_this_speaker(candidate: MeasuredCrossoverCandidate) -> bool:
+    """Whether ``candidate`` was made for today's drivers and layout: an apply refuses any other tune."""
+    try:
+        _require_this_speaker(candidate, load_output_topology_strict())
+    except (CandidateBankRefusal, OSError, ValueError):
+        return False
+    return True
+
+
 def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any], BaseSource]:
     """The base of a tuning call that names none: the applied tune, else the declared tune, which ``bank`` banks
     as a run does; with the applied state it was read from, empty for the declared tune. See ADR-0465.
 
-    An applied tune that does not load refuses as :data:`REASON_SAVED_TUNE_UNAVAILABLE`: ``apply --reset all`` plays
-    the declared tune in its place."""
+    An applied tune that does not load, or that was made for other drivers or another layout, refuses as
+    :data:`REASON_SAVED_TUNE_UNAVAILABLE`: ``apply --reset all`` plays the declared tune in its place."""
     code = REASON_MEASUREMENT_BASELINE_UNAVAILABLE
     try:
         topology, state = load_output_topology_strict(), load_applied_baseline_profile_state()
@@ -117,6 +133,7 @@ def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any
         if state is not None:
             code = REASON_SAVED_TUNE_UNAVAILABLE
             applied = candidate_from_applied_profile(topology, state)
+            _require_this_speaker(applied, topology)
             return BankedCandidate(applied, "", "", baseline_profile_state_path()), state, "applied"
         return declared_tune(topology, bank=bank), {}, "declared"
     except (CandidateBankRefusal, OSError, ValueError) as exc:
@@ -149,6 +166,17 @@ def named_base(typed: str, *, root: Path | None = None, bank: bool = True) -> Ba
 
 def baseline_candidate_id() -> str:
     return tuning_base()[0].fingerprint
+
+
+def declared_tune_is_ready() -> bool:
+    """Whether the declared tune can be made and each driver of an active speaker is declared. If not, the person
+    finishes the speaker's page first."""
+    if not declared_layer_fingerprints():
+        return False
+    topology, draft = load_output_topology_strict(), load_design_draft(computed=False)
+    declared = drivers_by_target(resolve_design_inputs(topology, draft.get("manual_settings"), draft.get("driver_research")))
+    return all(target["role"] == "full_range" or target["target_id"] in declared
+               for target in driver_research_targets(topology))
 
 
 def declared_layer_fingerprints() -> dict[str, str]:

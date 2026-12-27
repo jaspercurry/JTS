@@ -39,11 +39,13 @@ from jasper.active_speaker.takes.round_inputs import (
 )
 from jasper.active_speaker.tune.applied import (
     applied_layer_names, applied_layers, applied_previous, load_applied_baseline_profile_state,
-    load_baseline_profile_state,
+    load_baseline_profile_state, playing_profile,
 )
 from jasper.active_speaker.tune.applied_identity import applied_identity
 from jasper.active_speaker.tune.bank import BankedCandidate, banked_candidates
-from jasper.active_speaker.tune.base import declared_layer_fingerprints, tuning_base
+from jasper.active_speaker.tune.base import (
+    declared_layer_fingerprints, declared_tune_is_ready, is_for_this_speaker, tuning_base,
+)
 from jasper.active_speaker.tune.notes import read_notes
 from jasper.active_speaker.tune.rear_recipe import DECLARED_INPUTS, REAR_BASIS_STALE, rear_basis_changes
 from jasper.active_speaker.tuning_calls import FIT_REAR, program_call, tune_call
@@ -253,12 +255,12 @@ def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[Banke
         banked, _, source = tuning_base(bank=False)
         base: dict[str, Any] = {"source": source, **({"id": banked.fingerprint} if source == "declared" else {})}
     except MeasurementGraphRefused as exc:
-        # An applied tune that does not load is left by ``apply --reset all`` when the declared tune can be made, else
-        # on the page.
+        # An applied tune that is no base is left by ``apply --reset all`` when the declared tune is ready, else on the
+        # page.
         stranded = exc.code == REASON_SAVED_TUNE_UNAVAILABLE
         base = {"source": "applied" if stranded or profile is not None else "declared",
                 "reason": exc.code if stranded else getattr(exc.__cause__, "code", None) or exc.code,
-                **({} if stranded and declared_layer_fingerprints()
+                **({} if stranded and declared_tune_is_ready()
                    else {"person_saves_tune_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)})}
     try:
         tunes = banked_candidates()
@@ -311,8 +313,9 @@ class _Speaker:
         self.topology = classify_output_contract(topology).classification
         self.untuned = plays_untuned(topology)
         self.rounds = latest_banked_rounds(_identity(self.profile), programs=self.programs, include_stale=True)
-        self.action = next_program_action(self.profile, self.rounds, programs=self.programs)
-        self.layers = applied_layers(self.profile)
+        self.playing = playing_profile(self.profile)
+        self.action = next_program_action(self.playing, self.rounds, programs=self.programs)
+        self.layers = applied_layers(self.playing)
         self.base, self.tunes, self.bank_error = _base(self.profile)
 
     def stages(self, now: float) -> dict[str, Any]:
@@ -343,13 +346,13 @@ class _Speaker:
         """What was made after the last apply and still waits for a choice: the ``apply`` of the tune ``save`` banked
         last, or, when a round was banked after it, the comparison of that round when it is a trial. A trial can rank
         below an older round of its program, so :meth:`_waiting` does not always hold it."""
-        applied = applied_identity(self.profile) or {}
+        applied = applied_identity(self.playing) or {}
         since = parse_utc_iso(str(applied.get("applied_at"))) or 0.0
         tune = next((one for one in self.tunes if "prescriptions" in (one.candidate.analysis.get("evidence") or {})), None)
         saved_at = tune.path.stat().st_mtime if tune and tune.fingerprint != applied.get("candidate") else 0.0
         newest, packet, banked_at = max(banked_rounds(limit=32), key=lambda row: row[2], default=(Path(), {}, 0.0))
-        if tune and saved_at > max(since, banked_at):
-            return [apply_call(tune.fingerprint, why="the last saved tune, not tried yet: applies it")], []
+        if tune and saved_at > max(since, banked_at) and is_for_this_speaker(tune.candidate):
+            return [apply_call(tune.fingerprint, why="plays the last saved tune")], []
         return [], _comparison(packet, newest.name) if banked_at > max(since, saved_at) else []
 
     def next(self, mic: list[dict[str, str]], geometry: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -360,7 +363,7 @@ class _Speaker:
         that round is bass's and bass is not applied.
         """
         bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
-        calls = [one for name, waiting in self._waiting().items()
+        calls = [one for name, waiting in ({} if self.untuned else self._waiting()).items()
                  for one in _comparison(read_json_mapping(waiting / PACKET_FILENAME) or {}, waiting.name) or [
                      _call("facts", "--round", waiting.name, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
                            why=f"design the {name} layer{' and the bass stage' if name == PURPOSE_ROOM and waiting.name == bass else ''}"
@@ -369,8 +372,8 @@ class _Speaker:
         program = str(action.get("program"))
         setup = [*mic, *geometry]
         if self.untuned:
-            setup, tail = [], [_call("status", "--rounds", why="a three-way speaker plays on its declared crossover; its "
-                                                               "tuning is not built yet: the banked rounds")]
+            setup, tail = [], [_call("status", "--rounds", why="tuning is not built yet for this speaker layout, so it plays "
+                                                               "as declared: the banked rounds")]
         elif action["reason_code"] == "complete":
             done = "every program is applied" if self.layers.get(PURPOSE_BASS) else \
                 "every program is applied but the bass boost, which is optional"
@@ -386,11 +389,13 @@ class _Speaker:
         unsaved = "person_saves_tune_at" in self.base
         if unsaved and (first := calls or tail):
             first[0] = {**first[0], "person": SAVE_STARTING_TUNE}
-        if self.base.get("reason") == REASON_SAVED_TUNE_UNAVAILABLE and not unsaved:
+        # A normal speaker that no program can tune plays flat: no tune is to be left.
+        if self.base.get("reason") == REASON_SAVED_TUNE_UNAVAILABLE and not unsaved and (
+                PURPOSE_SPEAKER in self.programs or not self.untuned):
             words, why = NEXT_CALLS[REASON_SAVED_TUNE_UNAVAILABLE]
             calls.insert(0, {"call": program_call(*words, installed=True), "why": why})
         # A waiting round is the work at hand and is never cut; setup calls are for the next run.
-        saved, trial = self._undecided()
+        saved, trial = ([], []) if self.untuned else self._undecided()
         return [*calls, *([*tail, *setup] if unsaved else [*setup, *saved, *tail]),
                 *(one for one in trial if one["call"] not in {call["call"] for call in calls})][:MAX_NEXT]
 
@@ -406,13 +411,13 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
                                   and speaker.topology != CONTRACT_UNCONFIGURED, rear=PURPOSE_REAR in speaker.programs)
     now = time.time()
     # A run lives in the daemon; a bundle still open on disk is a live run or one a restart cut, until no run could
-    # still be held open.
+    # still be held open. A run that waits for its first placement has no bundle yet, so it is not shown here.
     newest = next(iter(list_bundles(sessions_dir(), limit=1)), {})
     run = ({"open": newest.get("session_id"), "started_at": newest.get("started_at")}
            if newest.get("state") == "open"
            and now - started_at_s(newest) <= MAX_WALL_CLOCK_CEILING_S else None)
     wait = [_call("wait", "--timeout", "0", why="a run is open: tells a live run from one a restart cut")] if run else []
-    rear = rear_basis_stale(((speaker.profile or {}).get("recomposition_snapshot") or {}).get("rear_calibration"))
+    rear = rear_basis_stale(((speaker.playing or {}).get("recomposition_snapshot") or {}).get("rear_calibration"))
     refit = [{"call": rear["call"], "why": "the declared cabinet changed since the rear was fitted; no microphone"}] \
         if rear else []
     answer: dict[str, Any] = {
@@ -422,7 +427,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
         "tune": None if speaker.profile is None else {
             "id": (applied_identity(speaker.profile) or {}).get("candidate"),
             "applied_at": (applied_identity(speaker.profile) or {}).get("applied_at"),
-            "layers": [name for name, on in applied_layer_names(speaker.profile).items() if on],
+            "layers": [name for name, on in applied_layer_names(speaker.playing).items() if on],
             **({"rear_basis_stale": rear} if rear else {}),
             **({"previous": {"tune": str(speaker.previous["tune"])[:12], "at": speaker.previous.get("at")}}
                if speaker.previous else {})},

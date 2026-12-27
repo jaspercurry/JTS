@@ -10,11 +10,13 @@ import { render } from "/assets/sound-profile/js/eq-view.js";
 import { EQ_BLOCKED_MESSAGE, el, eqEditor, status } from "/assets/sound-profile/js/state.js";
 
 var applied = null;          // persisted profile
+var playing = null;          // the {view, selectedId} that the speaker plays
 var dspWriteEpoch = 'none';
 var applying = false;
 var liveSourceSeq = 0, liveSourcePending = false, liveSourceOptions = {};
 var liveTimer = null, liveSeq = 0, liveInFlight = false, livePending = false;
 
+function notePlaying(view, selectedId) { playing = {view: view, selectedId: selectedId}; }
 // Recorded whatever the request's sequence: a refusal describes the loaded graph, not this
 // request.
 function noteCarrierRefusal(payload) {
@@ -43,8 +45,10 @@ async function runLiveDraft() {
         render();
       } else {
         if (payload.dsp_write_epoch) dspWriteEpoch = payload.dsp_write_epoch;
-        if (payload.live_status === 'live') status('Listening to this draft live.');
-        else if (payload.live_status === 'stale') status('The sound changed elsewhere. Move a control again to hear this draft.');
+        if (payload.live_status === 'live') {
+          notePlaying('draft', eqEditor.selectedId);
+          status('Listening to this draft live.');
+        } else if (payload.live_status === 'stale') status('The sound changed elsewhere. Move a control again to hear this draft.');
         else status('This draft cannot play live right now. Save it to hear it.', true);
       }
     }
@@ -78,6 +82,7 @@ async function reconcileLiveSource() {
 }
 async function applyProfile(profile, okMsg, sourceSeq) {
   sourceSeq = sourceSeq || liveSourceSeq;
+  var view = eqEditor.view, selectedId = eqEditor.selectedId;
   applying = true; cancelLiveDrafts();
   if (okMsg && sourceSeq === liveSourceSeq) status('Applying…');
   try {
@@ -88,10 +93,14 @@ async function applyProfile(profile, okMsg, sourceSeq) {
       noteCarrierRefusal(payload);   // the `finally` below renders it
     } else {
       ingestState(payload);
+      notePlaying(view, selectedId);
       if (sourceSeq === liveSourceSeq) status(okMsg || '');
     }
   } catch (e) {
-    if (sourceSeq === liveSourceSeq) status('Could not apply: ' + e.message, true);
+    if (sourceSeq === liveSourceSeq) {
+      Object.assign(eqEditor, playing);
+      status('Could not apply: ' + e.message, true);
+    }
   } finally {
     applying = false; render();
     if (liveSourcePending) reconcileLiveSource();
@@ -136,6 +145,7 @@ function applySavedSelection(okMsg, sourceSeq) {
 export {
   applied,
   ingestState,
+  notePlaying,
   profileMutate,
   requestLiveSource,
   scheduleLiveDraft,

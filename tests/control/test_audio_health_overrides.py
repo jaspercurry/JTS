@@ -8,6 +8,7 @@ import pytest
 
 from jasper.control import audio_signal_path
 from jasper.control.audio_health_sampler import AudioHealthSampler
+from jasper.control.transport_eligibility import SAVED_DAC_NOT_ATTACHED_REMEDY
 from jasper.output.classify import OutputHardwareState
 from jasper.platform.status_socket import OUTPUTD_STALE_MS
 from jasper.output.classify import write_state as write_output_hardware_state
@@ -202,7 +203,7 @@ def test_setup_hint_fires_for_absent_or_non_alsa_output(outputd: dict | None) ->
     )
     detail = health["overall"]["detail"]
     assert "HiFiBerry DAC8x" in detail
-    assert "/sound/speaker/" in detail
+    assert SAVED_DAC_NOT_ATTACHED_REMEDY in detail
 
 
 def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path) -> None:
@@ -240,6 +241,7 @@ def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path)
         == audio_signal_path.SIGNAL_PATH_CODES["undeclared_hardware"].headline
     )
     assert "HiFiBerry DAC8x" in health["overall"]["detail"]
+    assert SAVED_DAC_NOT_ATTACHED_REMEDY not in health["overall"]["detail"]
 
 
 @pytest.mark.parametrize(

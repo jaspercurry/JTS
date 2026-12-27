@@ -11,8 +11,7 @@ import asyncio
 import logging
 import secrets
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -40,7 +39,7 @@ from jasper.active_speaker.run import preflight_facts, runner, state as run_stat
 from jasper.active_speaker.run.analysis_session import CrossoverV2Session
 from jasper.active_speaker.run.arm_walk import mover_present
 from jasper.active_speaker.run.capture_analysis import bind_production_analyze
-from jasper.active_speaker.run.capture_source import CaptureBeginRefused, CaptureStopped, refusal_envelope
+from jasper.active_speaker.run.capture_source import CaptureStopped, refusal_envelope
 from jasper.active_speaker.run.mover_screens import unfinished_fault
 from jasper.active_speaker.run.position_gate import PositionGate
 from jasper.active_speaker.run.preflight import PreflightIssue, preflight
@@ -123,8 +122,6 @@ def prepare(raw: Mapping[str, Any], *, status: Mapping[str, Any], camilla_factor
     except ValueError as exc:
         raise CrossoverV2Refused("The confirmed driver protection cannot be used for this measurement.",
                                  code="driver_protection_invalid") from exc
-    evidence_store = create_evidence_store(context.topology)
-    bundle = Path(evidence_store.bundle_dir)
 
     signals = RunSignals()
     position_gate = PositionGate(mover=request.mover)
@@ -134,8 +131,9 @@ def prepare(raw: Mapping[str, Any], *, status: Mapping[str, Any], camilla_factor
 
     def _open() -> Callable[[], Awaitable[None]]:
         device = _wired_mic(session_id)
+        evidence_store = create_evidence_store(context.topology)
+        bundle = Path(evidence_store.bundle_dir)
         ceiling_s = wall_clock_ceiling_s(len(placements))
-        session_volume_plan().set_wall_clock_ceiling_s(ceiling_s)
         refs: dict[str, Any] = {}
         provenance = CaptureProvenanceRecorder()
         conductor = CrossoverV2Session(
@@ -159,7 +157,7 @@ def prepare(raw: Mapping[str, Any], *, status: Mapping[str, Any], camilla_factor
             context, protection=protection, evidence_store=evidence_store, session_id=session_id,
             provenance=provenance, program_for_spec=conductor.compose_program, camilla_factory=camilla_factory,
         )
-        run_state.persist_failure(session_id, None)
+        run_state.begin(session_id)
         manifest = RunManifest(session_id, BankedRecordStore(evidence=evidence_store, capture_session_id=session_id),
                                incumbent=incumbent_fingerprints(load_applied_baseline_profile_state()))
         door, grade = bind_run_door(
@@ -171,7 +169,7 @@ def prepare(raw: Mapping[str, Any], *, status: Mapping[str, Any], camilla_factor
             conductor, door=door, signals=signals, position_gate=position_gate, ceiling_s=ceiling_s,
             manifest=manifest, grade=grade, request=request, captures=captures,
         )
-        return partial(_walk_and_bank, walk, session_id, bundle, position_gate)
+        return partial(_walk_and_bank, walk, door, session_id, bundle, position_gate)
 
     subject, parameters = run_envelope(request)
     return PreparedRun(
@@ -180,18 +178,19 @@ def prepare(raw: Mapping[str, Any], *, status: Mapping[str, Any], camilla_factor
     )
 
 
-async def _walk_and_bank(walk: Callable[[], Awaitable[None]], session_id: str, bundle: Path, gate: PositionGate) -> None:
-    """Bank the round only once this run's own record says that the volume is settled: Start over
-    removes that record, and an unsettled fader leaves the bundle open."""
+async def _walk_and_bank(
+    walk: Callable[[], Awaitable[None]], door: RunDoor, session_id: str, bundle: Path, gate: PositionGate,
+) -> None:
+    """Bank the round only while the run state still names this run, which Start over removes, and
+    only once the volume is settled."""
     completed = False
     try:
         await walk()
         completed = True
     finally:
-        state = run_state.load() or {}
-        if state.get("session_id") == session_id and (state.get("execution") or {}).get("volume_restore") in {
-            SessionVolumeRestoreResult.EXACT_RESTORED, SessionVolumeRestoreResult.EMERGENCY_ATTENUATED,
-            SessionVolumeRestoreResult.ALREADY_RESOLVED, "not_opened",
+        restore = door.isolation.restore_result if door.isolation else None
+        if (run_state.load() or {}).get("session_id") == session_id and restore not in {
+            SessionVolumeRestoreResult.FAILED, SessionVolumeRestoreResult.DEFERRED,
         }:
             closed = mark_state(bundle, "closed")
             if closed is None and completed:
@@ -297,37 +296,20 @@ def bind_run_door(
     return door, takes.grade
 
 
-@contextmanager
-def _terminal_persist(terminal: BaseException, **fields: Any) -> Iterator[None]:
-    """A persist on a terminal arm: its own failure is logged, never raised in
-    place of ``terminal``, which is the run's answer (a cancellation above all)."""
-    try:
-        yield
-    except Exception as failed:  # noqa: BLE001 - the terminal exception outranks it
-        log_event(
-            logger, "correction.crossover_v2_terminal_persist_failed", level=logging.WARNING,
-            terminal=type(terminal).__name__,
-            reason=getattr(failed, "code", None) or type(failed).__name__, **fields,
-        )
-
-
 def bind_walk(
     conductor: Any, *, signals: RunSignals, ceiling_s: float,
     door: RunDoor, manifest: Any, request: Any, captures: Any, grade: runner.Grade,
     position_gate: PositionGate,
-    monotonic: Callable[[], float] = time.monotonic,
 ) -> Callable[[], Awaitable[None]]:
     """The run through the shared executor, with each way it can end written to the run state."""
     session_id = conductor.session_id
 
     async def walk() -> None:
-        deadline = monotonic() + ceiling_s
+        position_gate.ends_at = time.monotonic() + ceiling_s
 
         def admit(index: int, attempt: int, entry: Any, ledger: Any) -> None:
             if signals.stop.is_set():
                 raise CaptureStopped("capture stopped")
-            if monotonic() > deadline:
-                raise CaptureBeginRefused("session_ceiling_expired", "The run exceeded its time limit")
             index = manifest.planned[index - 1].get("capture_index", index)
             phase = conductor.phase_of_index(index)
             ledger.admit()
@@ -345,40 +327,33 @@ def bind_walk(
             position_gate.publish({"status": "failed", "fault": code, "next_action": refusal_copy_for(code)[1]})
             return str(code)
 
-        def record_restore() -> None:
-            restore = door.isolation.restore_result if door.isolation else None
-            run_state.persist_execution_result(session_id, volume_restore=restore or "not_opened")
-
         result = None
         try:
-            try:
-                result = await runner.run_plan(
-                    request, door=door, manifest=manifest, grade=grade, gate=position_gate, captures=captures,
-                    signals=signals, admit=admit,
-                )
-            except BaseException as exc:  # record the restore on every terminal arm
-                with _terminal_persist(exc, persist="execution_result", session_id=session_id):
-                    record_restore()
-                raise
-            record_restore()
+            result = await runner.run_plan(
+                request, door=door, manifest=manifest, grade=grade, gate=position_gate, captures=captures,
+                signals=signals, admit=admit,
+            )
             if result.reason and result.reason != REASON_COMPLETE_REQUESTED:
                 if result.reason == signals.stop_reason or result.cancelled:
                     raise CaptureStopped("capture stopped")
                 code = result.reason if result.reason in REASON_REGISTRY else "internal_error"
                 detail = result.detail if code == result.reason else ": ".join(filter(None, (result.reason, result.detail)))
                 raise CrossoverV2Refused(failure_message(code, detail=detail, failed_roles=result.failed_roles), code=code)
-        except BaseException as exc:  # persist every terminal arm
+        except BaseException as exc:  # record every way a run ends
             code = publish_failure(exc)
             detail = result.detail if result is not None else ""
-            with _terminal_persist(exc, persist="terminal_failure", session_id=session_id):
-                run_state.persist_terminal_failure(session_id, code, detail=detail or exception_detail(exc),
-                                                   failed_roles=result.failed_roles if result is not None else ())
+            try:
+                run_state.end(session_id, code, detail=detail or exception_detail(exc),
+                              failed_roles=result.failed_roles if result is not None else ())
+            except (OSError, ValueError) as failed:  # ``exc`` is the run's answer
+                log_event(logger, "correction.crossover_v2_terminal_persist_failed", level=logging.WARNING,
+                          session_id=session_id, terminal=type(exc).__name__, reason=type(failed).__name__)
             raise
         else:
             try:
                 fault = unfinished_fault(position_gate.published().get("run") or {})
-                run_state.persist_failure(session_id, fault or None, detail=result.detail if fault else "",
-                                          failed_roles=result.failed_roles if fault else ())
+                run_state.end(session_id, fault or None, detail=result.detail if fault else "",
+                              failed_roles=result.failed_roles if fault else ())
             except BaseException as exc:  # publish persistence faults
                 publish_failure(exc)
                 raise

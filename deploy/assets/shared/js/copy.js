@@ -32,9 +32,9 @@ export function wireCopyButtons(root = document) {
     if (!btn) return;
     const src = document.getElementById(btn.dataset.copy);
     if (!src) return;
-    const original = btn.textContent;
+    btn.dataset.label ||= btn.textContent;
     const ok = await copyText(src);
     btn.textContent = ok ? "Copied" : "Copy failed — select and copy the text";
-    setTimeout(() => { btn.textContent = original; }, 1500);
+    setTimeout(() => { btn.textContent = btn.dataset.label; }, 1500);
   });
 }

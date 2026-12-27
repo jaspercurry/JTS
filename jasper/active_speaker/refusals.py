@@ -838,9 +838,8 @@ _REASONS: tuple[ReasonSpec, ...] = (
         },
     ),
     ReasonSpec(REASON_SPEAKER_SHAPE_UNSUPPORTED, TEMPLATE_HARD_STOP,
-        "JTS can measure a single full-range speaker or a two-way active "
-        "crossover, and this speaker is neither. There is nothing to retry — "
-        "check the drivers declared in speaker setup.",
+        "Tuning is not built yet for this speaker layout. There is nothing to "
+        "retry — check the layout in speaker setup.",
         own_action={
             "id": "speaker_setup",
             "label": "Open speaker setup",
@@ -1048,8 +1047,8 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     "candidates_no_ladder": _PRESETS,
     "crossover_below_declared_protection_floor": ((TUNE, "schema", "topology"), "a corner's bounds, the floor among them"),
     REASON_SAVED_TUNE_UNAVAILABLE: ((TUNE, "apply", "--reset", "all"),
-                                    "the tune that plays cannot be read: this plays the declared starting tune; the "
-                                    "rounds stay"),
+                                    "the saved tune cannot be read, or it was made for other drivers or another "
+                                    "layout: this plays the declared starting tune; the rounds stay"),
 }
 
 

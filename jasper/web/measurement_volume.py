@@ -44,9 +44,9 @@ def _drain_door() -> OwnerVolumeDoor:
     return OwnerVolumeDoor(owner, read_fader=camilla_fader_reader(primary_controller), claim=None)
 
 
-def drain_past_ceiling() -> bool:
+def drain_past_ceiling() -> None:
     """Drain a session that has outlived its wall-clock ceiling, restoring the
-    household volume; True iff one was drained.
+    household volume.
 
     Invoked on the crossover status and envelope reads: ``stale_active`` is an
     in-memory check, so a healthy session pays nothing.
@@ -55,22 +55,20 @@ def drain_past_ceiling() -> bool:
     runs on the request thread while a level window may still hold the fader (a
     slow-but-alive positioner). The owner then RECORDS the household level behind
     that claim and lands it on release, so the drain answers ``DEFERRED``: nothing is
-    latched and no recovery is offered. The caller's gate still hears that the
-    ceiling expired.
+    latched and no recovery is offered.
     """
     plan = session_volume_plan()
     try:
         if not plan.stale_active():
-            return False
+            return
     except (OSError, RuntimeError, ValueError):
-        return False
+        return
     try:
         if run_async(plan.enforce_ceiling(_drain_door()),
                      timeout=_SESSION_VOLUME_DRAIN_TIMEOUT_S) is SessionVolumeRestoreResult.DEFERRED:
             log_event(logger, "correction.crossover_v2_ceiling_enforce_deferred", level=logging.INFO)
     except (concurrent.futures.TimeoutError, OSError, RuntimeError, ValueError):
         log_event(logger, "correction.crossover_v2_ceiling_enforce_failed", level=logging.ERROR)
-    return True
 
 
 def needs_recovery() -> bool:

@@ -127,6 +127,28 @@ class StatefileCamillaController:
         return True
 
 
+async def _leave_stale_park(cam: Any, current_path: str, statefile_path: str | Path | None) -> str:
+    """The config path to reconcile, after a park that nobody wants is replaced by the statefile's graph.
+
+    A layout save that could not load its graph leaves the parked one running, while the hardware pass points the
+    statefile at the graph of the new layout. Only that graph is loaded, as a restart of CamillaDSP loads it, and
+    only when it proves for the saved layout now. Any other parked speaker refuses and stays parked.
+    """
+    from jasper.active_speaker.graph.proof.loaded_graph import camilla_config_is_parked  # lazy: import cost
+    from jasper.active_speaker.tune.apply.select import safe_graph_for_current_topology  # lazy: import cost
+
+    if not camilla_config_is_parked(await cam.get_active_config_raw(best_effort=True)):
+        return current_path
+    decision = safe_graph_for_current_topology(statefile_path=statefile_path)
+    if decision.status != "preserve_current" or decision.selected_config_path is None:
+        graph_carrier.ParkedCarrier(current_path).prepare_eq()
+    await cam.set_config_file_path(decision.selected_config_path, best_effort=False)
+    log_event(
+        logger, "active_speaker.runtime_graph", decision="stale_park_left", config_path=decision.selected_config_path,
+    )
+    return decision.selected_config_path
+
+
 def _render_saved_dsp_on_carrier(
     base_config_path: str | Path,
     *,
@@ -361,6 +383,8 @@ async def reconcile_current_dsp(
             )
 
         try:
+            if transport == "websocket":
+                current_path = await _leave_stale_park(cam, current_path, statefile_path)
             dry = _render_saved_dsp_on_carrier(
                 current_path,
                 profile_path=profile_path,

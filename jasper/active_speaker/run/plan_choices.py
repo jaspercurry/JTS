@@ -39,7 +39,7 @@ def round_capture(capture: Mapping[str, Any], verdict: str, *, advertise_capture
     live = capture.get("status") not in SESSION_ENDED_STATUSES
     actions = [a for a in held.get("actions", ()) if a["id"] != "retake"] + [
         retake_action(), {"id": "reset_round", "label": "Reset the round", "endpoint": CAPTURE_CANCEL_PATH, "body": {}},
-    ] if live and facts.get("mover") == "human" else []
+    ] if live and facts.get("mover") == "human" and not facts.get("status") else []
     return {**result, "capture": None, "pending": {**held, "actions": actions} if live else None, "busy": live}
 
 
@@ -63,21 +63,6 @@ def _choice_id(row: Preset, layout: str) -> str:
     return row.preset if layout == row.layout else f"{row.preset}@{layout}"
 
 
-#: What each plan measures. The closed menu shows about 33 characters on a phone.
-_PLAN_NAMES = {
-    "speaker/mark": "Drivers: each alone",
-    "tournament/express": "Drivers: each alone",
-    "branches/express": "Drivers: each as tuned",
-    "front_rear/express": "Drivers: both woofers",
-    "rear/pair": "Cardioid: each woofer",
-    "rear/express": "Cardioid: whole speaker",
-    "rear/seat": "Cardioid: whole speaker",
-    "room/seat": "Room: whole speaker",
-    "drivers/each": "Reference: each driver",
-    "nearfield/each": "Reference: near woofer",
-}
-
-
 def _choice_label(plan: Preset) -> str:
     """``Cardioid: each woofer, mark twice``: what the plan measures, then where, so no two are equal."""
     if all(pose.kind == POSE_KIND_BEARING and not pose.azimuth_deg and not pose.elevation_deg for pose in plan.poses):
@@ -85,7 +70,7 @@ def _choice_label(plan: Preset) -> str:
         where = f"mark {({1: 'once', 2: 'twice'}).get(times, f'{times} times')}"
     else:
         where = f"{len(plan.poses)} {'angles' if plan.poses[0].kind == POSE_KIND_BEARING else 'spots'}"
-    return f"{_PLAN_NAMES.get(plan.preset, plan.preset)}, {where}"
+    return f"{plan.name}, {where}"
 
 
 def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict[str, Any]]:

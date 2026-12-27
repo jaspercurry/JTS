@@ -453,10 +453,14 @@ function initSources() {
       if (requestId !== requestSeq) return;
       pendingSource = null;
       applyState(state);
-    } catch (_) {
+    } catch (e) {
       if (requestId !== requestSeq) return;
       pendingSource = null;
       await fetchState();
+      if (requestId !== requestSeq) return;
+      statusEl.textContent = e.message;
+      // Hold off the 3 s poll so the failure message stays readable.
+      dirtyUntil = Date.now() + 5000;
     }
   }
 
@@ -465,7 +469,9 @@ function initSources() {
       selectSource(btn.dataset.source);
     });
   });
-  startPolling(fetchState, { intervalMs: POLL_MS });
+  startPolling(function() {
+    if (Date.now() >= dirtyUntil) return fetchState();
+  }, { intervalMs: POLL_MS });
 }
 
 // Voice-assistant pause. It governs wake detection and JTS voice capture only; the USB
@@ -495,7 +501,7 @@ function initMic() {
   function failMute(prevMuted, message) {
     dirty = false;
     renderMic(prevMuted, available);
-    setMicState(message);
+    setMicState((prevMuted ? 'Resume' : 'Pause') + ' failed');
     if (sub) sub.textContent = message;
     // Hold off the 3 s poll so the failure message stays readable; the UI already shows the
     // real mic state.
@@ -574,22 +580,11 @@ function initMic() {
     renderMic(want_muted, available);
     setMicState(want_muted ? 'Pausing' : 'Resuming');
     try {
-      var resp = await fetch('/mic/mute', {
-        method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({muted: want_muted}),
-      });
-      if (resp.ok) {
-        var data = await resp.json();
-        dirty = false;
-        applyMuted(!!data.muted, true);
-      } else if (resp.status === 403) {
-        failMute(!want_muted, 'Pause blocked — reload to refresh access');
-      } else {
-        failMute(!want_muted, 'Pause failed (HTTP ' + resp.status + ')');
-      }
-    } catch (_) {
-      failMute(!want_muted, 'Pause failed — network error');
+      var data = await postJSON('/mic/mute', {muted: want_muted});
+      dirty = false;
+      applyMuted(!!data.muted, true);
+    } catch (e) {
+      failMute(!want_muted, e.message);
     }
   }
 

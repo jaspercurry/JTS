@@ -15,8 +15,8 @@ from jasper.camilla.emit import emit_devices_block, emit_gain_filter, emit_mixer
 
 PARKED_CONFIG_NAME = "active_speaker_parked.yml"
 
+# ``classify_camilla_config_text`` knows a parked graph by this name, also in CamillaDSP's readback.
 PARKED_SILENCE_MIXER = "parked_silence"
-
 
 # A ``File`` sink, never a DAC: with no DAC attached no driver can be over-driven, and a board with no active outputd
 # lane can still park.
@@ -26,12 +26,6 @@ PARKED_SINK_PATH = "/dev/null"
 # s windows by default) warns every second. With stop_on_rate_change off the check only warns, so an hour-long window
 # keeps the journal quiet. See #6148.
 PARKED_RATE_MEASURE_INTERVAL_S = 3600.0
-
-
-# The `# Source:` marker the classifier keys on to recognise a parked graph.
-ACTIVE_PARKED_SOURCE = (
-    "jasper.active_speaker.camilla_yaml.emit_active_speaker_parked_config"
-)
 
 
 def emit_active_speaker_parked_config(
@@ -82,7 +76,7 @@ def emit_active_speaker_parked_config(
     topology_line = f"# topology_id={_yaml_string(topology_id, 'topology_id')}" if topology_id else ""
     yaml = _graph_document(
         f"""# Auto-generated active-speaker PARKED config.
-# Source: {ACTIVE_PARKED_SOURCE}
+# Source: jasper.active_speaker.camilla_yaml.emit_active_speaker_parked_config
 {topology_line}
 # DO NOT HAND-EDIT. The saved output topology declares roleful/protected
 # outputs but has no approved active-speaker graph yet, so this graph parks

@@ -97,7 +97,7 @@ class RunSlot:
                 self._record = {"status": CAPTURE_STOPPED, "kind": KIND, "code": reason}
             elif self._active is None or self._record["status"] == "stopping":
                 # A click can cross the run's own end, or another tab's Stop.
-                raise ValueError("This measurement already stopped — nothing more to do here.")
+                raise CrossoverV2Refused("This measurement already stopped — nothing more to do here.", code="run_not_live")
             else:
                 # Under the lock, so no tab sees ``stopping`` before the run is signaled.
                 self._active.signals.request_stop(reason)
@@ -173,15 +173,13 @@ class RunSlot:
             run.position_gate.abandon_hold()
             run.position_gate.publish({"status": CAPTURE_FAILED, "fault": envelope["code"],
                                        "next_action": envelope["next_action"]})
-            self._end(run, CAPTURE_FAILED, run=None, **envelope)
+            self._end(run, CAPTURE_FAILED, **envelope)
             raise
 
     async def _work(self, run: PreparedRun, walk: Callable[[], Awaitable[None]], held: ExitStack) -> None:
         with held:
             try:
                 await walk()
-                if run.signals.stop.is_set():
-                    raise CaptureStopped("capture stopped")
                 self._end(run, CAPTURE_COMPLETE)
             except (asyncio.CancelledError, CaptureStopped):
                 self._end(run, CAPTURE_STOPPED, error="Measurement stopped safely.")

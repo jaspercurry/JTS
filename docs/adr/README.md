@@ -282,7 +282,7 @@ later record, so check the later records' Status lines too.
 | [0367](0367-a-drivers-declared-band-bounds-a-boost-and-discloses-a-cut.md) | A driver's declared band bounds a boost; a cut outside it is admitted and disclosed | partly superseded by 0374, 0385, 0461 |
 | [0374](0374-every-prescribed-filter-sits-inside-the-evaluators-domain.md) | Every prescribed filter, in band or not, sits inside the evaluator's domain | accepted |
 | [0377](0377-a-retired-preset-id-refuses-as-an-unknown-preset.md) | A retired preset id is not kept; it refuses as an unknown preset | accepted |
-| [0379](0379-a-stored-driver-declaration-in-a-retired-shape-refuses-by-its-field.md) | A stored driver declaration in a retired shape refuses by its field | amended by 0519 for keys with no reader |
+| [0379](0379-a-stored-driver-declaration-in-a-retired-shape-refuses-by-its-field.md) | A stored driver declaration in a retired shape refuses by its field | amended by 0519 for keys with no reader; on a normal speaker, which has no driver cards, the rows of another layout wait for that layout |
 | [0382](0382-a-tweeters-cap-is-declared-or-derived-else-the-plan-refuses-by-name.md) | A tweeter's cap is declared or derived, else the plan refuses by name | accepted; the full-range figure superseded by 0486 |
 | [0384](0384-the-speaker-is-its-declared-components.md) | The speaker is its declared components | accepted; §4's sealed-cabinet check superseded by 0519 |
 | [0388](0388-a-declared-geometry-that-carries-front-wall-m-refuses-by-that-field.md) | A declared rig geometry that carries `front_wall_m` refuses by that field | accepted |
@@ -294,7 +294,7 @@ later record, so check the later records' Status lines too.
 | [0449](0449-a-speaker-change-applies-without-a-preview-by-default.md) | A speaker change applies without a preview by default | accepted |
 | [0462](0462-the-protection-floor-is-judged-on-what-the-boosts-do-below-it.md) | The protection floor is judged on what the boosts do below it | accepted; rule 1 amended by 0472; rule 7 amended by 0476 |
 | [0464](0464-driver-timing-has-one-estimator.md) | Driver timing has one estimator: the fit of the measured sum | accepted |
-| [0465](0465-a-tuning-calls-base-is-the-applied-tune-else-the-declared-tune.md) | A tuning call's base is the applied tune, else the declared tune | accepted |
+| [0465](0465-a-tuning-calls-base-is-the-applied-tune-else-the-declared-tune.md) | A tuning call's base is the applied tune, else the declared tune | accepted; an applied tune that does not load, or that was made for other drivers or another layout, is no base: `apply --reset all` leaves it |
 | [0466](0466-driver-level-trims-have-one-solver-and-the-solver-never-writes.md) | Driver level trims have one solver, and the solver never writes | accepted |
 | [0469](0469-the-first-speaker-round-prices-the-crossover-corner.md) | The first speaker round prices the crossover corner | accepted; decision 1 amended by 0475 |
 | [0470](0470-a-roles-minimum-crossover-slope-is-the-steepest-that-any-of-its-targets-declares.md) | A role's minimum crossover slope is the steepest that any of its targets declares | accepted |
@@ -304,7 +304,7 @@ later record, so check the later records' Status lines too.
 | [0474](0474-the-driver-fit-fits-at-the-corner-the-tune-will-have.md) | The driver fit fits at the corner the tune will have | accepted |
 | [0475](0475-the-corner-table-prices-the-tune-that-the-driver-fit-would-make-at-each-corner.md) | The corner table prices the tune that the driver fit would make at each corner | accepted |
 | [0476](0476-the-protection-floor-judges-boosts-with-todays-declared-floor.md) | The protection floor judges a tune's boosts with today's declared floor, at the desk and again before sound | accepted; amended by 0477 |
-| [0485](0485-a-full-range-side-of-a-speaker-needs-no-driver-declaration.md) | A full-range side of a speaker needs no driver declaration | accepted |
+| [0485](0485-a-full-range-side-of-a-speaker-needs-no-driver-declaration.md) | A full-range side of a speaker needs no driver declaration | accepted; a speaker with one full-range output and no subwoofer gets no program yet: its tuned graph would have one channel, and the ring takes two or more |
 | [0502](0502-the-driver-limiters-clip-hard-at-the-same-ceiling.md) | The driver limiters clip hard at the same ceiling | accepted |
 | [0519](0519-a-declaration-key-with-no-reader-is-dropped-on-read.md) | A declaration key with no reader is dropped on read | accepted |
 
@@ -372,7 +372,7 @@ later record, so check the later records' Status lines too.
 | [0003](0003-prediction-gate-frame.md) | A gate's two terms must be the same instrument at the same position — the prediction gate's frame | accepted |
 | [0005](0005-fader-bound-asymmetric-record-point.md) | A fader position tracked across a fallible write is a LOWER BOUND, recorded on an asymmetric point | accepted |
 | [0007](0007-refuse-dont-mislead-when-begins-are-gated.md) | Refuse, don't mislead — a gated session never prompts a pose its mover cannot reach | accepted |
-| [0008](0008-every-begin-is-gated-no-release-order-coupling.md) | Every begin is gated, including the on-axis ones — and a gated shape may not introduce release-order coupling | accepted |
+| [0008](0008-every-begin-is-gated-no-release-order-coupling.md) | Every begin is gated, including the on-axis ones — and a gated shape may not introduce release-order coupling | amended by 0534: the hold also measures the ceiling of the run |
 | [0009](0009-measurement-volume-hold-is-not-gated-on-observation.md) | The measurement-volume hold is the safety ledger's integrity, not forensics — it is never gated on a diagnostics flag | accepted |
 | [0010](0010-candidate-build-commits-nothing.md) | A candidate build commits nothing — and the accountability gate lives outside the builder | accepted |
 | [0011](0011-prescription-is-never-inherited.md) | A prescription is one round's explicit instruction — never inherited, and validated against its own round's corner | accepted |
@@ -460,7 +460,7 @@ later record, so check the later records' Status lines too.
 | [0411](0411-a-probe-solves-from-its-highest-step-never-a-step-over-its-loudest-reading.md) | A probe solves from its highest step, never a step over its loudest reading | §2 and Consequences corrected by 0412 |
 | [0412](0412-adr-0411s-bound-is-relative-to-the-reading-it-keeps.md) | ADR-0411's bound is relative to the reading it keeps | accepted; §3's lost-frames clause amended by 0443 |
 | [0413](0413-one-resolver-the-door-resolves-every-run-request.md) | One resolver: the door resolves every run request | accepted; §3's premise restated by 0429 and 0436 |
-| [0414](0414-the-measurement-stepper-reads-the-live-state.md) | The measurement stepper reads the live state | accepted |
+| [0414](0414-the-measurement-stepper-reads-the-live-state.md) | The measurement stepper reads the live state | accepted; §3's lock amended by 0533 |
 | [0415](0415-the-verify-pilot-transfer-gate-is-gone.md) | The VERIFY pilot-transfer gate is gone | accepted |
 | [0416](0416-the-measurement-overlays-go.md) | The measurement overlays go | accepted |
 | [0417](0417-the-courtesy-prelude-announces-each-run-once.md) | The courtesy prelude announces each run once | accepted; §2's ladder clause superseded by 0431; §4's set key amended by 0433; §2's last sentence amended by 0440 |
@@ -495,6 +495,8 @@ later record, so check the later records' Status lines too.
 | [0510](0510-one-owner-holds-the-fader-and-the-graph-during-a-measurement.md) | One owner holds the fader and the graph during a measurement | accepted; amends 0179 and 0198 |
 | [0511](0511-a-take-banks-its-impulse-one-time.md) | A take banks its impulse one time | accepted; amends 0397 |
 | [0530](0530-a-take-verdict-has-no-capabilities-list-and-no-delay-check.md) | A take verdict has no capabilities list and no delay check | accepted; amends 0299 |
+| [0533](0533-the-run-state-has-one-lock-in-one-process.md) | The run state has one lock, in one process | accepted; amends 0414 |
+| [0534](0534-the-placement-gate-holds-the-time-limit-of-a-run.md) | The placement gate holds the time limit of a run | accepted; amends 0008 |
 
 
 ## Superseded, or its subject deleted

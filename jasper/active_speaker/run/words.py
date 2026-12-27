@@ -21,6 +21,7 @@ from jasper.output.speaker_layout import measurement_target_name
 CHOOSE_PROGRAM = "Start a measurement round when you are ready."
 #: The headline of a walk that no tuning program's row words (``TuningProgram.run_headline``).
 RUN_UNDER_WAY = "JTS is measuring. Follow the step below."
+ROUND_SAVING = "The measurements are done. JTS is saving the round."
 RUN_ENDED = ("The round is complete. No more sound plays until a new round starts. "
              "Tell your AI assistant that the round is done.")
 PLACE_MICROPHONE = "Place the microphone. Confirm it is placed to play this pose's measurements."

@@ -295,9 +295,7 @@ class ActiveChannelMap:
             raise ActiveSpeakerConfigError(f"unexpected output channels: {extra}")
         expected_indexes = set(range(len(self.outputs)))
         if seen_indexes != expected_indexes:
-            raise ActiveSpeakerConfigError(
-                "output indexes must be contiguous CamillaDSP channel indexes from 0"
-            )
+            raise ActiveSpeakerConfigError(f"its drivers need outputs 1 to {len(self.outputs)}, without a gap")
 
     def to_dict(self) -> dict[str, Any]:
         return {

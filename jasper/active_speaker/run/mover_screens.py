@@ -18,7 +18,7 @@ from jasper.active_speaker.run.capture_source import CAPTURE_COMPLETE, CAPTURE_F
 from jasper.active_speaker.run.plan_choices import round_capture, run_door
 from jasper.active_speaker.run.position_gate import RETAKE_ENDPOINT
 from jasper.active_speaker.run.wizard_client import APPLY_PATH
-from jasper.active_speaker.run.words import CHOOSE_PROGRAM, RUN_ENDED, RUN_UNDER_WAY
+from jasper.active_speaker.run.words import CHOOSE_PROGRAM, ROUND_SAVING, RUN_ENDED, RUN_UNDER_WAY
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
 from jasper.platform.json_fields import as_mapping
 
@@ -238,10 +238,10 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
     capture = as_mapping(status.get("capture"))
     live = _capture_live(status)
     stored = str(as_mapping(_v2(status).get("failure")).get("code") or "")
-    code, verdict, shown = "", NOT_APPLICABLE_LIVE if live else NOT_APPLICABLE_IDLE, capture or None
+    code, verdict, shown = "", NOT_APPLICABLE_IDLE, capture or None
     action = None
     if live:
-        pass
+        verdict = ROUND_SAVING if as_mapping(capture.get("run")).get("status") else NOT_APPLICABLE_LIVE
     elif _v2(status).get("needs_recovery"):
         verdict, shown, action = REASON_REGISTRY[REASON_VOLUME_UNRESOLVED].message, None, _recover_volume_action()
     elif code := _daemon_failure(status) or ("" if capture else stored):
@@ -276,10 +276,12 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
         return _not_applicable_envelope(status)
 
     v2 = _v2(status)
+    capture = as_mapping(status.get("capture"))
 
     # Keys on needs_recovery, NOT unresolved_volume_safety alone: an active plan hydrated after a crash has no
-    # unresolved payload but still needs draining.
-    if bool(v2.get("needs_recovery")):
+    # unresolved payload but still needs draining. A run that plays holds the volume itself: its plan reads the
+    # same while each level window opens. A run that only waits for its first placement does not.
+    if v2.get("needs_recovery") and capture.get("status") not in ("starting", "awaiting_capture", "stopping"):
         spec = REASON_REGISTRY[REASON_VOLUME_UNRESOLVED]
         return _envelope(
             screen="volume_recovery", active_step="microphone_check",
@@ -301,7 +303,6 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
             status=status,
         )
 
-    capture = as_mapping(status.get("capture"))
     terminal = capture.get("status")
     run = as_mapping(capture.get("run"))
     # A staged capture is a new session; the durable failure is the previous session's.
@@ -325,7 +326,7 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
         return _awaiting_plan_envelope(status)
     return _envelope(
         screen="measure", active_step="measure",
-        verdict=_RUN_HEADLINES.get(run_purpose(run.get("program")), RUN_UNDER_WAY),
+        verdict=ROUND_SAVING if run.get("status") else _RUN_HEADLINES.get(run_purpose(run.get("program")), RUN_UNDER_WAY),
         next_action=None,
         status=status,
     )
