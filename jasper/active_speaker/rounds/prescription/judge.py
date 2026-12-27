@@ -431,11 +431,11 @@ def saved_document(sections: Mapping[str, Any], rationale: str) -> dict[str, Any
 
 
 def reset_prescription_document(
-    *, keep_timing: bool, trims_db: Mapping[str, float] | None, program: str | None = None,
+    *, keep_timing: bool, trims_db: Mapping[str, float] | None, programs: Collection[str],
 ) -> dict[str, Any]:
     sections: dict[str, Any] = {
         name: None if name == "rear_calibration" else {}
-        for name in prescription_sections(program) if not (keep_timing and name == "alignment")
+        for name in prescription_sections() if SECTION_PROGRAMS[name] in programs and not (keep_timing and name == "alignment")
     }
     if "driver" in sections:
         sections["driver"] = {"filters": [], **({"pinned_trim_db": dict(trims_db)} if trims_db else {})}

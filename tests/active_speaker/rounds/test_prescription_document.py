@@ -76,7 +76,7 @@ from jasper.active_speaker.run.capture_source import refusal_envelope
 from tests.active_speaker.declaration.test_crossover_declaration import _preset as _floor_preset, _region as _floor_region
 from tests.active_speaker_fixtures import (
     bank_applied_fixture, _candidate, empty_protection, mono_output_topology, _rear_document,
-    _rear_pair, _room_basis, _room_correction,
+    _rear_pair, _room_basis, _room_correction, standard_design_draft,
 )
 from tests.active_speaker.declaration.test_local_subwoofer import _stereo_topology
 from tests.active_speaker.tune.test_candidate_republish import _publish
@@ -921,11 +921,13 @@ def test_cli_refusal_banks_nothing(base, bank, tmp_path, capsys, verb):
                                                   installed=True)
     assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 @pytest.fixture
-def saved_tune(bank):
-
+def saved_tune(bank, monkeypatch):
     topology = mono_output_topology()
+    draft = standard_design_draft(topology)
+    monkeypatch.setattr(tune_base, "load_design_draft", lambda **_kwargs: draft)
     applied = deepcopy(_applied_profile(topology))
     snapshot = applied["recomposition_snapshot"]
+    snapshot["preset"] = tune_base.candidate_from_design_draft(topology, draft).source_preset.to_dict()
     snapshot["corrections"] = {
         "woofer": {"gain_db": 0.0, "delay_ms": 0.11, "inverted": False},
         "tweeter": {"gain_db": -10.8, "delay_ms": 0.0, "inverted": True},

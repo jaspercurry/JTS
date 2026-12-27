@@ -158,7 +158,7 @@ costs the person far more than a take.
 - To compare: make one change, they listen, `apply --undo`, they listen
   again, and they say which they like more. An undo goes back one step and
   toggles: a second undo brings the newer tune back. To hear one stage off and
-  on: `apply --reset <stage>` (`speaker`, `rear`, `bass`, `room` or `all`), then
+  on: `apply --reset <stage>` (a program that `status` lists, or `all`), then
   `apply --undo`. Each apply needs their yes.
 - Their ears judge the final sound. A good number with a bad sound is not done.
 

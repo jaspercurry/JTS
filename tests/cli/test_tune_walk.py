@@ -489,6 +489,30 @@ def test_an_applied_tune_that_no_longer_loads_is_left_by_the_first_next_call(fir
     assert [shlex.split(one["call"])[2:] for one in undo["next"]] == [["status"]]
 
 
+@pytest.mark.parametrize(("topology", "tweeter"), [
+    (mono_output_topology, "DE250"), (_rear_topology, "F110M-8"), (_full_range_stereo, ""),
+], ids=["other_tweeter", "rear_woofer_added", "normal_speaker"])
+def test_a_tune_made_for_another_speaker_is_no_base_and_its_reset_leads_on(topology, tweeter, tmp_path, monkeypatch, capsys):
+    """Its drivers or its layout changed after the apply. The first call plays the declared tune, and each call that
+    answer names is one that this speaker offers."""
+    walk, _ = _applied(tmp_path, monkeypatch, capsys)
+    save_output_topology(topology(), tmp_path / "output_topology.json")
+    if tweeter:
+        (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(topology())).replace("F110M-8", tweeter))
+
+    status = walk.call(["status"])
+    assert (status["base"]["source"], status["base"]["reason"]) == ("applied", REASON_SAVED_TUNE_UNAVAILABLE)
+    assert shlex.split(status["next"][0]["call"])[2:] == RESET_ALL
+    refused = _refused(["apply", "--reset", "room"], capsys)
+    assert (refused["code"], shlex.split(refused["next"][0]["call"])[2:]) == (REASON_SAVED_TUNE_UNAVAILABLE, RESET_ALL)
+
+    reset = walk.next("apply")
+    plans = [preset(shlex.split(one["call"])[4]).purpose for one in reset["next"] if shlex.split(one["call"])[2] == "plan"]
+    healthy = walk.call(["status"])
+    assert set(plans) <= set(healthy["speaker"]["programs"])
+    assert healthy["base"]["source"] == "applied" and "reason" not in healthy["base"]
+
+
 def test_a_damaged_applied_record_is_no_base_and_the_reset_replaces_it(tmp_path, monkeypatch, capsys):
     """The tune that plays is unknown, so no run or document builds on the declared tune in its place."""
     walk, _ = _stranded(tmp_path, monkeypatch, capsys)

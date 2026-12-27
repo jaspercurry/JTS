@@ -633,7 +633,9 @@ def test_detail_lists_bounded_recent_rounds_without_selecting_one(tmp_path, monk
 
 def _banked_speaker(tmp_path: Path, monkeypatch) -> None:
     """An applied tune that is banked, and its speaker round banked on it."""
-    candidate = _candidate()
+    topology = mono_output_topology()
+    draft = _save_starting_tune(monkeypatch, topology)
+    candidate = _candidate(preset=tune_base.candidate_from_design_draft(topology, draft).source_preset)
     published = _publish(tmp_path / "sessions", candidate, capture="capture-0")
     profile = {**_applied_anchor(), "source": {"measured_candidate_fingerprint": candidate.fingerprint},
                "candidate_artifact_path": str(published)}

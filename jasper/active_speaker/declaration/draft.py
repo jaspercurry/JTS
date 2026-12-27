@@ -31,7 +31,7 @@ from jasper.active_speaker.declaration.vocabulary import (
     supported_declaration_slopes_db_per_octave,
 )
 from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
-from jasper.output.topology import OutputTopology
+from jasper.output.topology import OutputTopology, topology_is_subless_passive_mains
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.json_fields import CodedFieldError, issue as _issue, utc_now_iso as _utc_now
 from jasper.platform.paths import resolve_state_path
@@ -687,10 +687,14 @@ def design_draft_view(
         except ValueError:
             return out
     if topology is not None:
+        manual = draft.get("manual_settings")
+        if isinstance(manual, Mapping) and topology_is_subless_passive_mains(topology):
+            # A normal speaker has no driver cards. The rows of another layout count again when it returns.
+            outputs = [None, "", *(target["target_id"] for target in driver_research_targets(topology))]
+            manual = {**manual, "drivers": [row for row in manual.get("drivers") or ()
+                                            if not isinstance(row, Mapping) or row.get("target_id") in outputs]}
         research = normalise_driver_research(draft.get("driver_research"))
-        out["driver_safety_profile"] = compute_driver_safety_profile(
-            topology, draft.get("manual_settings"), research,
-        )
+        out["driver_safety_profile"] = compute_driver_safety_profile(topology, manual, research)
     return out
 
 

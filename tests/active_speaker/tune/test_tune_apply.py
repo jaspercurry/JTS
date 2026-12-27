@@ -43,8 +43,8 @@ from jasper.web import measurement_page, measurement_setup
 from tests.slot_fixtures import post
 from jasper.active_speaker.run.capture_source import refusal_envelope
 from tests.active_speaker_fixtures import (
-    _candidate, isolated_candidate_bank as isolated_candidate_bank, _rear_document, _rear_pair,
-    _room_correction,
+    _candidate, isolated_candidate_bank as isolated_candidate_bank, mono_output_topology, passive_stereo_output_topology,
+    _rear_document, _rear_pair, _room_correction, standard_design_draft,
 )
 from tests.cli.test_tune_run import _lost, _opener
 from tests.web.test_measurement_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
@@ -144,6 +144,7 @@ def test_each_form_answers_what_it_applied_what_it_replaced_and_what_to_do_next(
 ])
 def test_the_run_an_apply_names_plays_the_stage_it_applied(stage, layer, old, new, monkeypatch, capsys):
     """A plan that plays the applied layer off in every take cannot check the result."""
+    monkeypatch.setattr(tune_apply, "load_output_topology", lambda: _rear_pair("mono")[1])
     _, body, size = _apply_cli([A], _opener(apply=_applied_page(A, snapshot={"preset": {}, layer: new})), monkeypatch, capsys,
                                before=_record(B, snapshot={"preset": {}, layer: old}))
     assert body["changed"] == [stage] and size < _ANSWER_BYTES
@@ -455,23 +456,23 @@ def test_apply_document_timing_reaches_record_and_loaded_graph(monkeypatch, tmp_
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("cardioid", [False, True])
-@pytest.mark.parametrize("stage,keep_timing,sections", [
-    ("all", False, {"driver", "blend", "alignment", "rear_calibration", "bass", "room"}),
-    ("all", True, {"driver", "blend", "rear_calibration", "bass", "room"}),
-    ("speaker", False, {"driver", "blend", "alignment"}),
-    ("speaker", True, {"driver", "blend"}),
-    ("rear", False, {"rear_calibration"}),
-    ("bass", False, {"bass"}),
-    ("room", False, {"room"}),
+@pytest.mark.parametrize("stage,keep_timing,cardioid,sections", [
+    ("all", False, True, {"driver", "blend", "alignment", "rear_calibration", "bass", "room"}),
+    ("all", True, True, {"driver", "blend", "rear_calibration", "bass", "room"}),
+    ("all", False, False, {"driver", "blend", "alignment", "bass", "room"}),
+    ("speaker", False, True, {"driver", "blend", "alignment"}),
+    ("speaker", True, False, {"driver", "blend"}),
+    ("rear", False, True, {"rear_calibration"}),
+    ("bass", False, True, {"bass"}),
+    ("room", False, False, {"room"}),
 ])
 def test_reset_composes_and_applies_the_selected_scope(
     stage, keep_timing, sections, cardioid, monkeypatch, capsys, tmp_path, isolated_candidate_bank,
 ):
-    topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
-    preset = None
-    if cardioid:
-        preset, topology = _rear_pair("mono")
+    topology = _rear_pair("mono")[1] if cardioid else mono_output_topology()
+    draft = standard_design_draft(topology)
+    preset = candidate_from_design_draft(topology, draft).source_preset
+    monkeypatch.setattr(tune_base, "load_design_draft", lambda **_kwargs: draft)
     base = publish_authored_candidate(replace(_candidate(
         preset=preset, alignment=MeasuredCrossoverAlignment(22, "tweeter", "keep"),
         linearization={"tweeter": {"filters": [
@@ -491,7 +492,8 @@ def test_reset_composes_and_applies_the_selected_scope(
     )}
     pre_apply_read = Mock(side_effect=[applied])
     monkeypatch.setattr(tune_base, "load_applied_baseline_profile_state", pre_apply_read)
-    monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
+    for owner in (tune_base, tune_apply):
+        monkeypatch.setattr(owner, "load_output_topology_strict", lambda: topology)
     composed_with: dict = {}
 
     def _spy_compose(document, *, base, evidence=None, base_profile=None):
@@ -534,3 +536,28 @@ def test_reset_composes_and_applies_the_selected_scope(
     assert [json.loads(request.data) for request in opener.posts()] == [
         {"expected_candidate_fingerprint": candidate.fingerprint},
     ]
+
+
+@pytest.mark.parametrize("applied", [True, False])
+@pytest.mark.parametrize("argv,offers", [(["all"], True), (["all", "--keep-timing"], True), (["speaker"], False), (["rear"], False)])
+def test_a_normal_speaker_resets_the_stages_that_it_has(argv, offers, applied, monkeypatch, capsys, isolated_candidate_bank):
+    topology = passive_stereo_output_topology()
+    declared = candidate_from_design_draft(topology, load_design_draft(topology=topology))
+    room = _room_correction()
+    tuned = publish_authored_candidate(replace(
+        declared, room_correction={**room, "sides": {side: room["sides"]["mono"] for side in ("left", "right")}}))
+    for owner in (tune_base, tune_apply):
+        monkeypatch.setattr(owner, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(tune_base, "load_applied_baseline_profile_state", lambda: {
+        "status": "applied", "source": {"measured_candidate_fingerprint": tuned.fingerprint},
+        "corrections": {"full_range": {"gain_db": 0.0}}} if applied else None)
+
+    code, body, _ = _apply_cli(["--reset", *argv], _opener(), monkeypatch, capsys)
+
+    if offers:
+        assert code == EXIT_OK, body
+        reset = tune_bank.find_banked_candidate(body["applied"]["tune"]).candidate
+        assert (reset.room_correction, reset.source_preset) == ({}, declared.source_preset)
+    else:
+        assert (code, body["code"]) == (EXIT_REFUSED, "prescription_section_unavailable")
+        assert body["evidence"] == {"stages": ["bass", "room"]}

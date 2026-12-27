@@ -19,12 +19,14 @@ from jasper.active_speaker.rounds.prescription.judge import (
     unnamed_base,
 )
 from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, TIMING_RESET_NOTE
-from jasper.active_speaker.plan.programs import PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, cleared_layers, preset
+from jasper.active_speaker.plan.programs import (
+    PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, cleared_layers, preset, programs_for_topology,
+)
 from jasper.active_speaker.tuning_calls import TUNE, tune_call
 from jasper.active_speaker.run.wizard_client import (
     CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint, connection_args,
 )
-from jasper.output.topology_store import load_output_topology_strict
+from jasper.output.topology_store import load_output_topology, load_output_topology_strict
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 
@@ -87,15 +89,21 @@ def _reset_tune(args: argparse.Namespace) -> tuple[str, bool] | int:
     ``--keep-timing``) on an applied tune that does not load the declared tune as it is, and which of the two; or
     the refusal's exit code."""
     try:
+        topology = load_output_topology_strict()
+        offered = programs_for_topology(topology)
+        if args.reset not in (ALL, *offered):
+            return failed(EXIT_REFUSED, "prescription_section_unavailable",
+                          f"this speaker offers no {args.reset} stage: --reset takes {', '.join((*offered, ALL))}",
+                          evidence={"stages": list(offered)}, next_call=_STATUS)
         try:
             base, applied = unnamed_base()
         except PrescriptionDocumentRefused as exc:
             if (args.reset, args.keep_timing, exc.code) != (ALL, False, REASON_SAVED_TUNE_UNAVAILABLE):
                 raise
-            return declared_tune(load_output_topology_strict()).fingerprint, True
+            return declared_tune(topology).fingerprint, True
         trims_db = {role: values["gain_db"] for role, values in (applied.get("corrections") or {}).items()}
         document = reset_prescription_document(keep_timing=args.keep_timing, trims_db=trims_db,
-                                               program=None if args.reset == ALL else args.reset)
+                                               programs=offered if args.reset == ALL else (args.reset,))
         return publish_authored_candidate(judge_prescription_document(document, base=base, base_profile=applied)).fingerprint, False
     except PrescriptionDocumentRefused as exc:
         return failed(EXIT_UNREADABLE if exc.code == REASON_UNREADABLE else EXIT_REFUSED, exc.code,
@@ -157,8 +165,8 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
             next_calls.append({"call": tune_call("apply", "--undo", installed=True),
                                "why": f"puts back the previous tune {str(previous['tune'])[:_ID_CHARS]}",
                                "person": "listens first, and says which of the two they like more"})
-        if changed:
-            stage = changed[0]
+        offered = programs_for_topology(load_output_topology())
+        if stage := next((name for name in changed if name in offered), None):
             # The first run of the rear program plays the rear stage off (ADR-0386); its trial plays it.
             run = next(row.trial[0][0] for row in PROGRAM_ROWS if row.purpose == stage)
             round_name = run.partition("/")[0]

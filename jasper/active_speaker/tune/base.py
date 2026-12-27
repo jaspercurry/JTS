@@ -30,7 +30,7 @@ from jasper.active_speaker.tune.bank import (
 from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverCandidate, candidate_room_peqs, compile_candidate_config,
 )
-from jasper.active_speaker.tune.compile import load_tuning_declaration
+from jasper.active_speaker.tune.compile import load_tuning_declaration, require_candidate_speaker_identity
 from jasper.active_speaker.tune.rear_recipe import declared_rear
 from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.topology import OutputTopology
@@ -106,8 +106,8 @@ def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any
     """The base of a tuning call that names none: the applied tune, else the declared tune, which ``bank`` banks
     as a run does; with the applied state it was read from, empty for the declared tune. See ADR-0465.
 
-    An applied tune that does not load refuses as :data:`REASON_SAVED_TUNE_UNAVAILABLE`: ``apply --reset all`` plays
-    the declared tune in its place."""
+    An applied tune that does not load, or that was made for other drivers or another layout, refuses as
+    :data:`REASON_SAVED_TUNE_UNAVAILABLE`: ``apply --reset all`` plays the declared tune in its place."""
     code = REASON_MEASUREMENT_BASELINE_UNAVAILABLE
     try:
         topology, state = load_output_topology_strict(), load_applied_baseline_profile_state()
@@ -117,6 +117,8 @@ def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any
         if state is not None:
             code = REASON_SAVED_TUNE_UNAVAILABLE
             applied = candidate_from_applied_profile(topology, state)
+            require_candidate_speaker_identity(applied, resolve_commission_preset(
+                topology, build_crossover_preview(load_design_draft(topology=topology))))
             return BankedCandidate(applied, "", "", baseline_profile_state_path()), state, "applied"
         return declared_tune(topology, bank=bank), {}, "declared"
     except (CandidateBankRefusal, OSError, ValueError) as exc:
