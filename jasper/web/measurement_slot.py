@@ -97,7 +97,7 @@ class RunSlot:
                 self._record = {"status": CAPTURE_STOPPED, "kind": KIND, "code": reason}
             elif self._active is None or self._record["status"] == "stopping":
                 # A click can cross the run's own end, or another tab's Stop.
-                raise ValueError("This measurement already stopped — nothing more to do here.")
+                raise CrossoverV2Refused("This measurement already stopped — nothing more to do here.", code="run_not_live")
             else:
                 # Under the lock, so no tab sees ``stopping`` before the run is signaled.
                 self._active.signals.request_stop(reason)
