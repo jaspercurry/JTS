@@ -1537,6 +1537,18 @@ def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
     assert reset["output_topology"]["speaker_groups"] == []
 
 
+def test_without_an_output_device_the_page_opens_with_the_words_that_refuse_a_layout():
+    opened = sound_speaker_setup.load_setup_view()
+    assert (opened["stage"], [row["code"] for row in opened["issues"]]) == ("layout", ["output_device_missing"])
+    with pytest.raises(OutputTopologyError) as refused:
+        sound_speaker_setup.preview_layout(opened["layout"]["choices"])
+    assert str(refused.value) == opened["issues"][0]["message"]
+    _record_dac8x()
+    opened = sound_speaker_setup.load_setup_view()
+    assert opened["issues"] == []
+    assert sound_speaker_setup.preview_layout(opened["layout"]["choices"])["topology"]["speaker_groups"]
+
+
 @pytest.mark.parametrize("path", ["/setup/save-layout", "/setup/reset"])
 def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch, tmp_path: Path, path):
     """Audio always stops first: nothing says what the old layout plays."""
@@ -1544,6 +1556,7 @@ def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch
 
     layout = _passive_left_topology_payload()
     (tmp_path / "output_topology.json").write_text("{not json")
+    _record_dac8x()
     monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
     replaced = []
 

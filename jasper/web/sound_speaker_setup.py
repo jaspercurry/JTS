@@ -29,7 +29,7 @@ from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.speaker_layout import physical_target_id
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import load_output_topology, load_output_topology_strict
-from jasper.active_speaker.declaration.layout import build_speaker_layout, layout_choices
+from jasper.active_speaker.declaration.layout import NO_OUTPUT_DEVICE, build_speaker_layout, layout_choices
 from jasper.audio_measurement.geometry import rig
 from jasper.platform.json_fields import CodedFieldError, issue
 from jasper.web.correction_crossover_v2_state import reset_v2_journey_state
@@ -183,14 +183,16 @@ def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, A
                 target["front"] = front.get("same_as") or front["target_id"]
 
 
-def _layout_issues() -> list[dict[str, Any]]:
-    """Why a speaker opens with no layout, when its stored one cannot be read."""
+def _layout_issues(topology) -> list[dict[str, Any]]:
+    """What stops a speaker that opens with no layout: no output device, or a stored layout that cannot be read."""
+    issues = [] if topology.hardware.physical_output_count else [
+        issue("blocker", "output_device_missing", NO_OUTPUT_DEVICE)]
     try:
         load_output_topology_strict()
     except OutputTopologyError:
-        return [issue("blocker", "output_topology_unreadable",
-                      "The saved speaker layout could not be read. Choose the speaker type and the outputs again.")]
-    return []
+        issues.append(issue("blocker", "output_topology_unreadable",
+                            "The saved speaker layout could not be read. Choose the speaker type and the outputs again."))
+    return issues
 
 
 def _run_refusals(topology) -> list[dict[str, Any]]:
@@ -299,7 +301,7 @@ def load_setup_view() -> SpeakerSetupView:
         "programs": [] if untuned else _programs(topology, layers, coordinator.get("next_action", {}).get("program")),
         "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
         # The save and the measurement door name one fact in the same words: a person reads it once.
-        "issues": _layout_issues() if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),
+        "issues": _layout_issues(topology) if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),
     }
 
 
