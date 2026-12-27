@@ -2,8 +2,7 @@
 Description=Jasper smart-speaker web settings host (setup wizards, system dashboard, chat history, Bluetooth)
 # Socket-activated by jasper-web.socket — daemon exits after 10 min idle.
 Requires=jasper-web.socket
-After=jasper-web.socket network-online.target
-Wants=network-online.target
+After=jasper-web.socket
 # Socket-activated but recoverable: if a request arrives during transient
 # memory pressure and the daemon is OOM-killed repeatedly, do not park the
 # wizard surface after systemd's tiny default burst.

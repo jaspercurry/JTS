@@ -50,7 +50,6 @@ _ROLLBACK_WAIT = 20
 _ROLLBACK_TIMEOUT = 30
 _CONNECT_CLEANUP_TIMEOUT = 10
 _SCAN_HEALTH_JOURNAL_LINES = 120
-_SCAN_REPAIR_IFACE = os.environ.get("JASPER_WIFI_SCAN_REPAIR_IFACE", "wlan0")
 _SCAN_REPAIR_UNIT = "jasper-wifi-scan-repair.service"
 _SCAN_REPAIR_RETRY_DELAYS = (2.0, 3.0)
 _NM_AUTOCONNECT_RETRIES_FOREVER = "0"
@@ -459,7 +458,7 @@ def _read_scan_repair_state() -> dict[str, Any]:
     return read_json_mapping(wifi_scan_repair.DEFAULT_STATE_PATH) or {}
 
 
-def _repair_scan_suppression(iface: str) -> dict[str, Any]:
+def _repair_scan_suppression() -> dict[str, Any]:
     """Start the root scan-repair unit (``jasper.net.wifi_scan_repair``) and
     read its verdict from the helper's state file."""
     started_at = time.time()
@@ -471,7 +470,7 @@ def _repair_scan_suppression(iface: str) -> dict[str, Any]:
         timeout=_SCAN_REPAIR_ROOT_TIMEOUT,
     )
     result: dict[str, Any] = {
-        "iface": iface,
+        "iface": wifi_scan_repair.DEFAULT_IFACE,
         "attempted": False,
         "reason": "root_unit_start_failed",
         "unit": _SCAN_REPAIR_UNIT,
@@ -482,9 +481,8 @@ def _repair_scan_suppression(iface: str) -> dict[str, Any]:
 
     result["reason"] = "root_unit_started"
     state = _read_scan_repair_state()
-    state_iface = state.get("iface")
     last_attempt_at = as_float(state.get("lastAttemptAt")) or 0.0
-    if state_iface == iface and last_attempt_at >= started_at - 1.0:
+    if last_attempt_at >= started_at - 1.0:
         result["attempted"] = True
         result["ack"] = bool(state.get("lastAck"))
         if state.get("lastReason"):
@@ -509,7 +507,7 @@ def scan_networks_report(*, allow_repair: bool = True) -> dict[str, Any]:
     if not allow_repair or report["scan"].get("reason") != "driver_scan_suppressed":
         return report
 
-    repair_dict = _repair_scan_suppression(_SCAN_REPAIR_IFACE)
+    repair_dict = _repair_scan_suppression()
     if not (repair_dict.get("attempted") and repair_dict.get("ack")):
         report["scan"]["repair"] = repair_dict
         return report

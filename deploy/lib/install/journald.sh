@@ -8,8 +8,7 @@
 
 install_journald_persistent_storage() {
     # Raspberry Pi OS forces Storage=volatile (40-rpi-volatile-storage.conf). A watchdog
-    # reset of a wedged box would then wipe the evidence. The drop-in caps the size, to
-    # bound the SD-card writes.
+    # reset of a wedged box would then wipe the evidence.
     install -d -m 0755 /etc/systemd/journald.conf.d
     install -m 0644 \
         "${REPO_DIR}/deploy/journald/50-jts-persistent-storage.conf" \

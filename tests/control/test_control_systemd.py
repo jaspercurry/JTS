@@ -30,12 +30,6 @@ def _read_unit() -> str:
     return UNIT_PATH.read_text()
 
 
-def test_unit_file_exists():
-    assert UNIT_PATH.exists(), (
-        f"jasper-control.service missing at {UNIT_PATH}."
-    )
-
-
 def test_grouping_reconcile_kick_joins_then_queues_fresh_pass(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

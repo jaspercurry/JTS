@@ -10,7 +10,7 @@
 #   1. The target answers, and no other device on the LAN has the new name.
 #   2. Pi: hostnamectl and the 127.0.1.1 line of /etc/hosts.
 #   3. Pi: JASPER_HOSTNAME in /etc/jasper/jasper.env.
-#   4. Pi: restart avahi-daemon, run jasper-identity-reconcile.
+#   4. Pi: restart avahi-daemon. The deploy and a 5-minute timer run jasper-identity-reconcile.
 #   5. Laptop: .env.local and CLAUDE.local.md.
 #   6. A full deploy under the new name, whose checks show a rename that broke the web pages.
 #
@@ -99,10 +99,8 @@ else printf \"127.0.1.1\t%s\n\" \"${NEW_BASE}\" >> /etc/hosts; fi'"
 echo "==> [Pi] JASPER_HOSTNAME=${NEW_FQDN} in /etc/jasper/jasper.env"
 remote_sudo "$(remote_env_file_set_cmd /etc/jasper/jasper.env JASPER_HOSTNAME "$NEW_FQDN" 0640 0755)"
 
-echo "==> [Pi] restart avahi-daemon + refresh identity snapshot"
+echo "==> [Pi] restart avahi-daemon"
 remote_sudo "systemctl restart avahi-daemon"
-remote_sudo "systemctl start jasper-identity-reconcile" || \
-    echo "  (identity reconcile not installed yet — deploy will install it)"
 
 echo "==> [laptop] pointing this checkout at ${NEW_FQDN}"
 PEER_ID=""

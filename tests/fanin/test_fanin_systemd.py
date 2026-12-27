@@ -24,13 +24,6 @@ def _read_unit() -> str:
     return UNIT_PATH.read_text()
 
 
-def test_unit_file_exists():
-    assert UNIT_PATH.exists(), (
-        f"jasper-fanin.service missing at {UNIT_PATH}. "
-        f"install.sh's install_systemd_units block needs this file."
-    )
-
-
 @pytest.mark.parametrize(
     ("key", "expected"),
     [

@@ -131,7 +131,7 @@ blockers fixed before merge
   ```sh
   gh api -X PUT repos/<owner>/<repo>/branches/main/protection \
     -H "Accept: application/vnd.github+json" --input - <<'JSON'
-  {"required_status_checks":{"strict":false,"contexts":["pytest (0)","pytest (1)","pytest (2)","python policy","shell","js","rust"]},
+  {"required_status_checks":{"strict":false,"contexts":["pytest (0)","pytest (1)","pytest (2)","pytest (3)","python policy","shell","js","rust"]},
    "enforce_admins":true,"required_pull_request_reviews":null,
    "restrictions":null,"allow_force_pushes":false,"allow_deletions":false,
    "required_conversation_resolution":true}
@@ -160,8 +160,8 @@ measurement tools by question. Read it before you write one.
   gate (pyproject.toml config) as steps before pytest, then the
   hardware-free suite in parallel (paid `tests/voice_eval` is never collected
   by default). A call with arguments runs pytest alone.
-  Full CI's `pytest` job runs this lane in three shards. Each takes one of the
-  three slowest test files, and then every third file in path order.
+  Full CI's `pytest` job runs this lane in four shards. Each takes one of the
+  slowest test files, and then every fourth file in path order.
 - **Static checks** — CI's `python policy` job runs `ruff check .`,
   `lint-imports`, `mypy` and `python3 scripts/docs-linkcheck.py` (a dead local
   Markdown link fails) once. `pre-commit` also runs ruff. Existing type debt is

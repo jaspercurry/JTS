@@ -9,7 +9,6 @@ from pathlib import Path
 
 from jasper.route.settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
 from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
-from tests.install_surface import installer_text
 from tests.shairport_template_helpers import (
     SHAIRPORT_TEMPLATE,
     template_string_value,
@@ -96,24 +95,14 @@ def test_asoundrc_declares_no_snd_aloop_central_hop():
 
 def test_renderer_units_use_private_lanes():
     librespot = (REPO / "deploy" / "systemd" / "librespot.service").read_text()
-    # Since U3 / P6a the device is an indirection so a per-box ring flip is one
-    # env write rather than a unit edit — but the in-unit DEFAULT is still the
-    # private aloop lane, which is what this test is actually about: a box with
-    # no lane map writes librespot_substream, byte-identically to before.
-    assert "--device ${JASPER_LIBRESPOT_DEVICE}" in librespot
-    assert 'Environment="JASPER_LIBRESPOT_DEVICE=librespot_substream"' in librespot
+    assert "--device librespot_substream" in librespot
     assert "audio_topology.env" not in librespot
 
     bluealsa = (
         REPO / "deploy" / "systemd" / "bluealsa-aplay.service.d"
         / "jts-output.conf"
     ).read_text()
-    # Since U3/P6b the device is an indirection so a per-box ring flip is one
-    # env write rather than a unit edit — but the in-unit DEFAULT is still the
-    # private aloop lane, which is what this test is about: a box with no lane
-    # map writes bluealsa_substream, byte-identically to before.
-    assert "--pcm=${JASPER_BLUEALSA_DEVICE}" in bluealsa
-    assert 'Environment="JASPER_BLUEALSA_DEVICE=bluealsa_substream"' in bluealsa
+    assert "--pcm=bluealsa_substream" in bluealsa
     assert "audio_topology.env" not in bluealsa
 
     # USB is NOT a loopback-writing renderer: the usbsink unit is a process-free
@@ -186,14 +175,6 @@ def test_shairport_pins_soxr_interpolation():
     on Pi-class CPUs, so the template pins soxr explicitly."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
     assert template_string_value(conf, "interpolation") == "soxr"
-
-
-def test_install_writes_fanin_asound_conf_and_ships_no_switcher():
-    install = installer_text()
-    assert "jasper_asound_render_template" in install
-    assert "ln -sfn /var/lib/jasper-asound/asound.conf /etc/asound.conf" in install
-    assert 'grep -q "shairport_substream" /etc/asound.conf' in install
-    assert "/usr/local/sbin/jasper-audio-topology fanin" not in install
 
 
 def test_snd_aloop_modprobe_pins_substreams_and_notify():

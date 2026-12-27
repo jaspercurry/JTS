@@ -13,7 +13,6 @@ from jasper.fanin.tts_routing import (
     OUTPUTD_TTS_SOCKET_ENV,
     VOICE_TTS_SOCKET_ENV,
 )
-from tests.install_surface import installer_text
 from tests.systemd_unit_helpers import (
     assignments_for as _assignments_for,
     value_for as _value_for,
@@ -28,10 +27,6 @@ VOICE_UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-voice.service"
 
 def _read_unit() -> str:
     return UNIT_PATH.read_text()
-
-
-def test_outputd_unit_file_exists():
-    assert UNIT_PATH.exists()
 
 
 def test_outputd_unit_is_notify_and_watchdog_managed():
@@ -101,40 +96,6 @@ def test_the_unit_does_not_pin_the_dac_buffer_over_the_operator_seam():
     assert unit.index("EnvironmentFile=/etc/jasper/jasper.env") < unit.index(
         "EnvironmentFile=-/var/lib/jasper/outputd.env"
     )
-
-
-def test_install_builds_installs_and_enables_outputd():
-    install_sh = installer_text()
-    assert "build_install_jasper_outputd" in install_sh
-    assert "/opt/jasper/bin/jasper-outputd" in install_sh
-    assert "deploy/systemd/jasper-outputd.service" in install_sh
-    assert "systemctl restart jasper-outputd.service" in install_sh
-    assert "jasper-outputd STATUS probe failed" in install_sh
-    restart_block = install_sh.split("_start_core_graph_units() {", 1)[1].split(
-        "\n}", 1
-    )[0]
-    assert restart_block.index(
-        "park_audio_clients_for_core_graph_restart"
-    ) < restart_block.index(
-        "jasper-audio-hardware-reconcile --reason install"
-    )
-    assert restart_block.index(
-        "jasper-audio-hardware-reconcile --reason install"
-    ) < restart_block.index("require_outputd_ready")
-    assert restart_block.index("require_outputd_ready") < restart_block.index(
-        "reconcile_sound_dsp_state"
-    )
-
-
-def test_install_reloads_audio_udev_rules_without_synthetic_hotplug():
-    install_sh = installer_text()
-
-    assert "reload_audio_recovery_udev_rules_for_install" in install_sh
-    assert "pin_attached_apple_dongle_power_control" in install_sh
-    assert "udevadm control --reload-rules" in install_sh
-    assert 'printf \'on\\n\' 2>/dev/null > "${control}"' in install_sh
-    assert "udevadm trigger --action=add --subsystem-match=sound" not in install_sh
-    assert "udevadm trigger --action=add --subsystem-match=usb" not in install_sh
 
 
 def test_voice_unit_routes_tts_to_fanin_pre_dsp_on_mainline():

@@ -1,0 +1,26 @@
+# The unit of Debian trixie's nginx package without network-online.target, which holds
+# the pages for up to 60 s when there is no Wi-Fi. A drop-in cannot remove a dependency.
+[Unit]
+Description=A high performance web server and a reverse proxy server
+Documentation=man:nginx(8)
+After=remote-fs.target nss-lookup.target
+ConditionFileIsExecutable=/usr/sbin/nginx
+StartLimitIntervalSec=600
+StartLimitBurst=20
+
+[Service]
+Type=forking
+PIDFile=/run/nginx.pid
+ExecStartPre=/usr/sbin/nginx -t -q -g 'daemon on; master_process on;'
+ExecStart=/usr/sbin/nginx -g 'daemon on; master_process on;'
+ExecReload=/usr/sbin/nginx -g 'daemon on; master_process on;' -s reload
+ExecStop=-/sbin/start-stop-daemon --quiet --stop --retry QUIT/5 --pidfile /run/nginx.pid
+TimeoutStopSec=5
+KillMode=mixed
+Restart=always
+RestartSec=5
+# Below jasper-control, jasper-voice and the audio path in the OOM ladder.
+OOMScoreAdjust=-450
+
+[Install]
+WantedBy=multi-user.target

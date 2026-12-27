@@ -28,14 +28,6 @@ def _seed_unit_states(**by_unit):
     _evidence.evidence.seed("units", states)
 
 
-def _seed_unit_environment(monkeypatch, **by_unit):
-    monkeypatch.setattr(
-        _evidence,
-        "read_unit_property",
-        lambda prop, units, *, timeout: [by_unit.get(u, "") for u in units],
-    )
-
-
 @pytest.mark.parametrize(
     "fact,status,reason",
     [
@@ -503,9 +495,6 @@ def test_probe_verdict_and_check_status(
             ("librespot", "loaded") if unit == "librespot.service" else (None, "not-found")
         ),
     )
-    monkeypatch.setattr(
-        renderers, "_resolve_systemd_env_vars", lambda dev, unit: dev
-    )
 
     argv: list[list[str]] = []
 
@@ -566,9 +555,6 @@ def test_absent_unit_is_not_a_root_probe(monkeypatch, load_state, expect_status)
     monkeypatch.setattr(renderers, "_renderer_device_bluealsa", lambda: None)
     monkeypatch.setattr(
         renderers, "_renderer_device_librespot", lambda: "librespot_substream"
-    )
-    monkeypatch.setattr(
-        renderers, "_resolve_systemd_env_vars", lambda dev, unit: dev
     )
     monkeypatch.setattr(
         renderers, "_systemd_unit_user",
@@ -749,100 +735,6 @@ def test_renderer_resolvable_no_renderers_at_all_is_warn(monkeypatch):
     r = renderers.check_renderer_device_resolvable()
     assert r.status == "warn"
     assert r.reason == renderers.REASON_RENDERER_NONE_CONFIGURED
-
-
-def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
-    monkeypatch.setattr(
-        renderers, "_renderer_device_shairport", lambda: "shairport_substream"
-    )  # already literal
-    monkeypatch.setattr(
-        renderers,
-        "_renderer_device_librespot",
-        lambda: "${JASPER_LIBRESPOT_DEVICE}",
-    )
-    monkeypatch.setattr(
-        renderers,
-        "_renderer_device_bluealsa",
-        lambda: "${JASPER_BLUEALSA_DEVICE}",
-    )
-    monkeypatch.setattr(
-        renderers,
-        "_systemd_unit_user",
-        lambda unit: ({
-            "shairport-sync.service": "shairport-sync",
-            "librespot.service": "librespot",
-            "bluealsa-aplay.service": None,
-        }[unit], "loaded"),
-    )
-
-    def fake_resolve(device, unit):
-        env = {
-            "librespot.service": {
-                "JASPER_LIBRESPOT_DEVICE": "librespot_substream",
-            },
-            "bluealsa-aplay.service": {
-                "JASPER_BLUEALSA_DEVICE": "bluealsa_substream",
-            },
-        }.get(unit, {})
-        import re
-
-        return re.sub(
-            r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}",
-            lambda m: env.get(m.group(1), m.group(0)),
-            device,
-        )
-
-    monkeypatch.setattr(renderers, "_resolve_systemd_env_vars", fake_resolve)
-
-    received: list[str] = []
-
-    def fake_probe(device, user):
-        received.append(device)
-        return (renderers.ProbeOutcome.OPENED, "")
-
-    monkeypatch.setattr(renderers, "_probe_open_as_user", fake_probe)
-
-    r = renderers.check_renderer_device_resolvable()
-    assert r.status == "ok"
-    assert r.reason == ""
-    assert "librespot_substream" in received
-    assert "bluealsa_substream" in received
-    assert "${JASPER_LIBRESPOT_DEVICE}" not in received
-    assert "${JASPER_BLUEALSA_DEVICE}" not in received
-    assert {
-        p.name: (p.declared_device, p.device)
-        for p in renderers.renderer_probes()
-    } == {
-        "shairport-sync": ("shairport_substream", "shairport_substream"),
-        "librespot": ("${JASPER_LIBRESPOT_DEVICE}", "librespot_substream"),
-        "bluealsa-aplay": ("${JASPER_BLUEALSA_DEVICE}", "bluealsa_substream"),
-    }
-
-
-def test_resolve_systemd_env_vars_no_op_when_no_placeholder():
-    assert (
-        renderers._resolve_systemd_env_vars("librespot_substream", "librespot.service")
-        == "librespot_substream"
-    )
-    assert (
-        renderers._resolve_systemd_env_vars("hw:Loopback,0,0", "any.service")
-        == "hw:Loopback,0,0"
-    )
-
-
-def test_resolve_systemd_env_vars_returns_original_on_failure(monkeypatch):
-    import subprocess as sp
-
-    def fake_run(*args, **kwargs):
-        raise FileNotFoundError("systemctl missing")
-
-    monkeypatch.setattr(sp, "run", fake_run)
-    assert (
-        renderers._resolve_systemd_env_vars(
-            "${JASPER_LIBRESPOT_DEVICE}", "librespot.service"
-        )
-        == "${JASPER_LIBRESPOT_DEVICE}"
-    )
 
 
 def test_parse_shairport_device_from_conf(tmp_path, monkeypatch):
@@ -1101,70 +993,6 @@ def test_voice_aec_checks_read_parked_on_bonded_follower(monkeypatch):
         assert r.status == "ok", r
         # Each domain module owns its reason vocabulary; all use this value here.
         assert r.reason == "parked_bonded_follower"
-
-
-def test_resolve_device_falls_back_to_proc_environ(monkeypatch):
-    """The running daemon's own environ beats `systemctl show`."""
-    _seed_unit_environment(
-        monkeypatch,
-        **{"librespot.service": "JASPER_LIBRESPOT_DEVICE=librespot_substream"},
-    )
-    monkeypatch.setattr(
-        renderers,
-        "_unit_runtime_environ",
-        lambda unit: {"JASPER_LIBRESPOT_DEVICE": "operator_override_pcm"},
-    )
-
-    assert (
-        renderers._resolve_systemd_env_vars(
-            "${JASPER_LIBRESPOT_DEVICE}", "librespot.service"
-        )
-        == "operator_override_pcm"
-    )
-
-
-def test_no_override_resolves_to_the_shipped_aloop_device(monkeypatch):
-    _seed_unit_environment(
-        monkeypatch,
-        **{"librespot.service": "JASPER_LIBRESPOT_DEVICE=librespot_substream"},
-    )
-    monkeypatch.setattr(renderers, "_unit_runtime_environ", lambda unit: {})
-
-    assert (
-        renderers._resolve_systemd_env_vars(
-            "${JASPER_LIBRESPOT_DEVICE}", "librespot.service"
-        )
-        == "librespot_substream"
-    )
-
-
-def test_unit_runtime_environ_parses_real_nul_delimited_bytes(monkeypatch, tmp_path):
-    environ = tmp_path / "environ"
-    environ.write_bytes(
-        b"PATH=/usr/bin\x00JASPER_LIBRESPOT_DEVICE=operator_override_pcm\x00"
-        b"EMPTY=\x00NOEQUALS\x00LANG=C.UTF-8\x00"
-    )
-
-    _seed_unit_states(**{"librespot.service": {"main_pid": 4242}})
-    real_path = renderers.Path
-    monkeypatch.setattr(
-        renderers, "Path",
-        lambda p: environ if str(p) == "/proc/4242/environ" else real_path(p),
-    )
-
-    env = renderers._unit_runtime_environ("librespot.service")
-    assert env["JASPER_LIBRESPOT_DEVICE"] == "operator_override_pcm"
-    assert env["PATH"] == "/usr/bin"
-    assert env["EMPTY"] == "", "an empty value is a value, not an absence"
-    assert "NOEQUALS" not in env, "a malformed entry is dropped, not crashed on"
-
-
-def test_unit_runtime_environ_returns_empty_for_a_parked_unit():
-    """MainPID 0 means stopped, parked or failed."""
-    for mainpid in (0, None):
-        _evidence.evidence.reset()
-        _seed_unit_states(**{"librespot.service": {"main_pid": mainpid}})
-        assert renderers._unit_runtime_environ("librespot.service") == {}, mainpid
 
 
 # The runtime mux-mode reader is fail-open: missing or corrupt reads as "auto",

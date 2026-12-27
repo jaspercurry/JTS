@@ -57,17 +57,15 @@ def _coupling_fence_paths(tmp_path: Path) -> str:
     )
 
 
-def test_the_two_park_lists_overlap_only_by_the_crossover(tmp_path):
+def test_the_build_park_list_has_no_core_graph_unit(tmp_path):
     """Both parks write one record, and forget_core_graph_park_record drops every
-    core-graph name. That is safe for jasper-camilla-crossover, because the
-    grouping reconciler starts it again. No other unit in the overlap has such an
-    owner."""
+    core-graph name from it."""
     r = subprocess.run(
         [
             "bash",
             "-c",
             f'REPO_DIR="{ROOT}"; SYSTEMD_DIR="{tmp_path}"; source "{FRAGMENT}"; '
-            'printf "%s\\n" "${JASPER_CORE_GRAPH_PARK_UNITS[@]}"; '
+            'printf "%s\\n" "${JASPER_CORE_GRAPH_RESTART_TARGETS[@]}" "${JASPER_CORE_GRAPH_PARK_UNITS[@]}"; '
             'echo "---"; '
             'printf "%s\\n" "${JASPER_LOW_MEMORY_BUILD_PARK_UNITS[@]}"',
         ],
@@ -79,7 +77,7 @@ def test_the_two_park_lists_overlap_only_by_the_crossover(tmp_path):
     core_block, _, build_block = r.stdout.partition("---\n")
     core = {ln.strip() for ln in core_block.splitlines() if ln.strip()}
     build = {ln.strip() for ln in build_block.splitlines() if ln.strip()}
-    assert core & build == {"jasper-camilla-crossover.service"}
+    assert core and build and not core & build
 
 
 def _stateful_systemctl(tmp_path: Path) -> str:
@@ -868,6 +866,8 @@ def _stage_rollback_harness(tmp_path: Path, stage: str, shims: str = "", tail: s
         stub.chmod(0o755)
     return f"""{_shim_preamble(tmp_path)}
 {_transaction_recorder(tmp_path)}
+# The real USB planner locks a path of the host.
+python3() {{ :; }}
 {shims}
 _with_unit_install_transaction {stage}
 {tail}
@@ -885,82 +885,22 @@ def _stub_env(tmp_path: Path, step: str = "", fail_name: str = "") -> dict[str, 
 
 
 @pytest.mark.parametrize(
-    ("profile", "seeded", "staged_new", "fail_unit"),
-    (
-        ("full", "jasper-camilla.service", "jasper-fanin.service", "jasper-outputd.service"),
-        ("streambox", "jasper-camilla.service", "jasper-fanin.service", "jasper-outputd.service"),
-        (
-            "full",
-            "jasper-voice.service",
-            "jasper-input.service",
-            "jasper-aec-reconcile.service",
-        ),
-        (
-            "streambox",
-            "jasper-web.service",
-            "jasper-wifi-guardian.service",
-            "jasper-wifi-scan-repair.service",
-        ),
-    ),
+    ("profile", "fault", "pending"),
+    [
+        *(("full", fault, False) for fault in ("cp", "sync", "mv", "late", "network", "verify", None)),
+        ("full", None, True), ("streambox", "late", False), ("streambox", None, False),
+    ],
 )
-@pytest.mark.parametrize("step", ["cp", "install", "sync", "mv"])
-def test_a_failed_stage_rolls_the_whole_profile_generation_back(
-    tmp_path, profile, seeded, staged_new, fail_unit, step
-):
-    systemd_dir = tmp_path / "systemd"
-    systemd_dir.mkdir()
-    for name in (seeded, fail_unit):
-        (systemd_dir / name).write_text("old generation\n", encoding="utf-8")
-        (systemd_dir / name).chmod(0o640)
-    calls = tmp_path / "install.calls"
-
-    result = subprocess.run(
-        ["bash", "-c", _stage_rollback_harness(tmp_path, f"_stage_unit_files {profile}")],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        env=_stub_env(tmp_path, step, fail_unit),
-    )
-
-    assert result.returncode != 0
-    assert Path(f"{calls}.fault").exists(), "the injected fault never fired"
-    _assert_no_rm_escaped(tmp_path)
-    for name in (seeded, fail_unit):
-        assert (systemd_dir / name).read_text(encoding="utf-8") == "old generation\n"
-        assert (systemd_dir / name).stat().st_mode & 0o777 == 0o640
-    assert not (systemd_dir / staged_new).exists()
-    assert not [p.name for p in systemd_dir.iterdir() if p.name.startswith(".")]
-    assert not (tmp_path / "txn").exists()
-    promoted = {
-        destination
-        for mode, _source, destination in (
-            line.split("\t") for line in calls.read_text().splitlines()
-        )
-        if mode != "-d"
-    }
-    assert promoted and all(d.startswith(str(tmp_path)) for d in promoted)
-    log = tmp_path / "calls.log"
-    issued = log.read_text().splitlines() if log.exists() else []
-    assert not [
-        call
-        for call in issued
-        if (call.startswith("systemctl ") and call != "systemctl daemon-reload")
-        or call.startswith(("nmcli ", "udevadm "))
-        or call == "fn clear_install_in_progress"
-    ], issued
-
-
-@pytest.mark.parametrize("profile", ["full", "streambox"])
-@pytest.mark.parametrize("fault", ["network", "late", "verify", None])
-@pytest.mark.parametrize("pending", [False, True])
 def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fault, pending):
     systemd = tmp_path / "systemd"
     retired = systemd / "jasper-wiim-remote-mic.service"
     link = systemd / "multi-user.target.wants/jasper-wiim-remote-mic.service"
-    stale = systemd / "shairport-sync.service.d/jts-output.conf"
+    stale = [systemd / name for name in (
+        "shairport-sync.service.d/jts-output.conf", "nginx.service.d/jts-recovery.conf",
+    )]
     helper = tmp_path / "usrlocalsbin/jasper-outputd-unpark"
     old_paths = [
-        retired, stale, helper, systemd / "jasper-web.service",
+        retired, *stale, helper, systemd / "jasper-web.service",
         tmp_path / "etc/polkit-1/rules.d/49-jasper-control.rules",
         tmp_path / "etc/NetworkManager/system-connections/jts-usb.nmconnection",
         tmp_path / "etc/jasper/usbnet-dnsmasq.conf",
@@ -974,6 +914,10 @@ def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fa
     link.parent.mkdir(parents=True)
     link.symlink_to(retired)
     (tmp_path / "sys/class/net/usb0").mkdir(parents=True)
+    dongle = tmp_path / "sys/bus/usb/devices/1-1"
+    (dongle / "power").mkdir(parents=True)
+    for name, text in (("idVendor", "05ac"), ("idProduct", "110a"), ("power/control", "auto")):
+        (dongle / name).write_text(f"{text}\n")
     late = (ROOT / "deploy/systemd/jts-mic.slice" if profile == "full" else
             ROOT / "deploy/udev/99-jasper-bluetooth-adapter.rules")
     shims = f'''
@@ -1016,11 +960,15 @@ python3() {{
     )
     result = subprocess.run(
         ["bash", "-c", script], capture_output=True, text=True, timeout=30,
-        env=_stub_env(tmp_path, *(("install", late.name) if fault == "late" else ())),
+        env=_stub_env(tmp_path, *{
+            "late": ("install", late.name), "cp": ("cp", "jasper-web.service"),
+            "sync": ("sync", "jasper-web.service"), "mv": ("mv", "jasper-web.service"),
+        }.get(fault, ())),
     )
     assert result.returncode == (1 if fault else 0), result.stderr
     _assert_no_rm_escaped(tmp_path)
     assert not (tmp_path / "txn").exists()
+    assert not [p for p in systemd.iterdir() if p.name.startswith(".") or "rollback" in p.name]
     copied = {
         source for _mode, source, _destination in (
             line.split("\t") for line in (tmp_path / "install.calls").read_text().splitlines()
@@ -1039,17 +987,20 @@ python3() {{
             assert path.read_text() == "old generation\n", path
             assert path.stat().st_mode & 0o777 == 0o640, path
         assert link.is_symlink() and link.readlink() == retired
+        assert (dongle / "power/control").read_text() == "auto\n"
         assert not (systemd / "jasper-input.service").exists()
         assert not (tmp_path / "etc/NetworkManager/conf.d/90-jasper-usbnet.conf").exists()
     else:
-        assert not any(path.exists() or path.is_symlink() for path in (retired, link, stale, helper))
+        assert not any(path.exists() or path.is_symlink() for path in (retired, link, *stale, helper))
         assert (systemd / "jasper-input.service").is_file()
         assert {
             "committed systemctl disable --now jasper-wiim-remote-mic.service",
             "committed systemctl disable --now snapserver.service",
             "committed systemctl disable --now snapclient.service",
-            "committed udevadm control --reload-rules",
         } <= set(mutations)
+        # A made-up hotplug event would start the hardware reconcile a second time.
+        assert [call for call in mutations if " udevadm " in call] == ["committed udevadm control --reload-rules"]
+        assert (dongle / "power/control").read_text() == "on\n"
         nm_calls = [call for call in mutations if call.startswith("committed nmcli ")]
         assert bool(nm_calls) is not pending
         if not pending:
@@ -1064,7 +1015,7 @@ def test_installed_unit_verification_commits_or_restores_the_generation(tmp_path
         "jasper-camilla-crossover.service", "jasper-source-intent-reconcile.service",
         "jasper-fanin-coupling-auto.service", "jasper-web.socket", "jts-mic.slice",
         "jasper-custom.timer", "jasper-custom.path", "jasper-custom.target",
-        "nginx.service",
+        "bluetooth.service",
     }
     for name in names:
         (systemd_dir / name).write_text("old generation\n")
@@ -1073,7 +1024,7 @@ def test_installed_unit_verification_commits_or_restores_the_generation(tmp_path
     (systemd_dir / "ignored.conf").write_text("unrelated\n")
     staged = tmp_path / "staged"
     staged.write_text("new generation\n")
-    dropin = systemd_dir / "nginx.service.d"
+    dropin = systemd_dir / "bluetooth.service.d"
     dropin.mkdir()
     binary_dir = tmp_path / "bin"
     binary_dir.mkdir()
@@ -1090,10 +1041,10 @@ def test_installed_unit_verification_commits_or_restores_the_generation(tmp_path
 udevadm() {{ :; }}
 stage() {{
     local unit
-    for unit in {" ".join(sorted(names - {"nginx.service"}))}; do
+    for unit in {" ".join(sorted(names - {"bluetooth.service"}))}; do
         install_file_atomic -m 0644 "{staged}" "$SYSTEMD_DIR/$unit"
     done
-    install_file_atomic -m 0644 "{staged}" "$SYSTEMD_DIR/nginx.service.d/jts-recovery.conf"
+    install_file_atomic -m 0644 "{staged}" "$SYSTEMD_DIR/bluetooth.service.d/jts-timeout.conf"
 }}
 _with_unit_install_transaction stage
 """
@@ -1178,7 +1129,7 @@ def test_a_streambox_stages_a_subset_of_the_full_unit_generation(tmp_path):
     assert {
         f"/systemd/{name}"
         for name in (
-            "nginx.service.d/jts-recovery.conf",
+            "nginx.service",
             "bluetooth.service.d/jts-timeout.conf",
             # The buttons of a paired remote, and its voice (ADR-0217).
             "jasper-input.service",

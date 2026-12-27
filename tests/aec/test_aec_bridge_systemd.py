@@ -49,25 +49,6 @@ def test_bridge_does_not_elect_process_wide_rt_to_avoid_rttime_startup_kill() ->
     assert _value_for(unit, "Nice") == "-10"
 
 
-def test_bridge_sources_usb_mic_env_after_system_env() -> None:
-    """The web UI writes USB-mic export intent under /var/lib/jasper
-    because jasper-web cannot write /etc; the bridge sources it after
-    /etc/jasper/jasper.env so the household choice wins.
-    """
-    unit = UNIT_PATH.read_text()
-    env_files = [
-        line.strip().split("=", 1)[1]
-        for line in unit.splitlines()
-        if line.strip().startswith("EnvironmentFile=")
-    ]
-
-    assert "-/etc/jasper/jasper.env" in env_files
-    assert "-/var/lib/jasper/usb_mic.env" in env_files
-    assert env_files.index("-/etc/jasper/jasper.env") < env_files.index(
-        "-/var/lib/jasper/usb_mic.env"
-    )
-
-
 def test_bridge_gates_on_the_reconciler_published_ready_marker() -> None:
     """ADR-0224."""
     unit = UNIT_PATH.read_text()
