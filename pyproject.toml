@@ -128,8 +128,8 @@ testpaths = ["tests"]
 # Paid suite: collected only when named on the command line (AGENTS.md rule 7).
 norecursedirs = ["voice_eval", "*.egg", ".*", "build", "dist", "node_modules", "venv", ".venv"]
 python_files = ["test_*.py"]
-# The default keeps all files of the last three runs, up to 1.4 GB for each run.
-tmp_path_retention_policy = "failed"
+# A full run writes 2.8 GB of temporary files, and the default keeps three runs.
+# No "failed" policy: it uses folder names twice, and some caches have a path as key.
 tmp_path_retention_count = 1
 # `auto` mode applies @pytest.mark.asyncio implicitly to every async
 # def test, so we don't have to repeat the marker on every test.
