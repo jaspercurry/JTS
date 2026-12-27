@@ -571,17 +571,22 @@ def test_a_damaged_applied_record_is_no_base_and_the_reset_replaces_it(tmp_path,
     assert healthy["base"]["source"] == "applied" and "reason" not in healthy["base"]
 
 
-@pytest.mark.parametrize("change", ["no_declared_tune", "a_driver_is_not_declared"])
+@pytest.mark.parametrize("change", ["no_declared_tune", "a_driver_is_not_declared", "a_driver_of_the_last_layout"])
 def test_an_applied_tune_that_is_no_base_leads_to_the_page_until_the_speaker_is_declared(change, tmp_path, monkeypatch, capsys):
-    """``apply --reset all`` cannot help before that: ``status`` keeps the page, and the reset refuses with it."""
+    """``apply --reset all`` cannot help before that: ``status`` keeps the page, and the reset and ``plan`` refuse with it."""
     _stranded(tmp_path, monkeypatch, capsys)
     if change == "no_declared_tune":
         (tmp_path / "draft.json").unlink()
-    else:
+    elif change == "a_driver_is_not_declared":
         save_output_topology(_rear_topology(), tmp_path / "output_topology.json")
+    else:
+        draft = json.loads((tmp_path / "draft.json").read_text())
+        draft["manual_settings"] = {"drivers": [{"role": "woofer", "target_id": "mono:woofer:rear", "gain_offset_db": -1}]}
+        (tmp_path / "draft.json").write_text(json.dumps(draft))
 
     status = _status(capsys)
-    assert _refused(RESET_ALL, capsys)["next"][0]["person"]
+    for argv in (RESET_ALL, ["plan", "--program", "speaker"]):
+        assert _refused(argv, capsys)["next"][0]["person"]
 
     assert status["base"]["person_saves_tune_at"] and status["next"][0]["person"]
     assert RESET_ALL not in [shlex.split(one["call"])[2:] for one in status["next"]]
