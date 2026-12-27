@@ -406,7 +406,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
                                   and speaker.topology != CONTRACT_UNCONFIGURED, rear=PURPOSE_REAR in speaker.programs)
     now = time.time()
     # A run lives in the daemon; a bundle still open on disk is a live run or one a restart cut, until no run could
-    # still be held open.
+    # still be held open. A run that waits for its first placement has no bundle yet, so it is not shown here.
     newest = next(iter(list_bundles(sessions_dir(), limit=1)), {})
     run = ({"open": newest.get("session_id"), "started_at": newest.get("started_at")}
            if newest.get("state") == "open"
