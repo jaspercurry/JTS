@@ -418,19 +418,22 @@ test('a change on a driver card and a save keep the focus, the place and the ope
   assert.equal(details().open, true);
 });
 
-test('a save takes no input, and a refusal gives the focus back', async () => {
-  let answer;
-  const ui = setup(state('details'), () => new Promise((_resolve, reject) => { answer = reject; }));
-  await flush();
-  const save = ui.button('Save details');
-  save.focus();
-  const saved = save.click();
-  assert.equal(ui.root.inert, true);
-  focused = undefined;
-  answer(new Error('refused'));
-  await saved;
-  assert.deepEqual([ui.root.inert, focused], [false, save]);
-});
+for (const [name, moved] of [['gives the focus back', false], ['leaves the focus that a person moved', true]]) {
+  test(`a save takes no input, and a refusal ${name}`, async () => {
+    let answer;
+    const ui = setup(state('details'), () => new Promise((_resolve, reject) => { answer = reject; }));
+    await flush();
+    const save = ui.button('Save details');
+    save.focus();
+    const saved = save.click();
+    assert.equal(ui.root.inert, true);
+    focused = moved ? make('a') : ui.document.body;
+    const expected = moved ? focused : save;
+    answer(new Error('refused'));
+    await saved;
+    assert.deepEqual([ui.root.inert, focused], [false, expected]);
+  });
+}
 
 test('a value that a person typed stays through a placement save and is stored before the apply', async () => {
   const stored = state('tune');
