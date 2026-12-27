@@ -3788,30 +3788,41 @@ def _store(path, *, rows=None, stale_research=False):
     path.write_text(json.dumps(stored))
 
 
-@pytest.mark.parametrize('model,style,typed_hz,kept_hz', [
-    ('New', '', 2750, [400]), ('New', '', 3600, [400, 3600]), ('Old', 'dome_tweeter', 2750, [400, 2750]),
-], ids=['new_driver', 'new_driver_and_crossover', 'driver_type_only'])
-def test_a_stored_crossover_goes_with_the_driver_it_was_set_for(tmp_path, monkeypatch, model, style, typed_hz, kept_hz):
-    """A measured apply stores its crossover there, and a stored one wins over the research of the new driver."""
-    setup, *_ = _stored_setup(tmp_path, monkeypatch, stereo=False)
-    topology = mono_output_topology(mode='active_3_way')
-    monkeypatch.setattr(setup, 'load_output_topology', lambda: topology)
-    monkeypatch.setattr(setup, 'save_layout', lambda raw: {})
-    group = topology.speaker_groups[0]
-    lower, middle, upper = (channel.role for channel in group.channels)
-    models = {channel.target_id(group.id): 'Old' for channel in group.channels}
-    tweeter = list(models)[-1]
+TWO_WAY, THREE_WAY, CARDIOID, PAIR = ('mono', 2, False), ('mono', 3, False), ('mono', 3, True), ('stereo', 2, False)
 
-    def save(model, style, hz):
+
+@pytest.mark.parametrize('before,after,changes,style,typed_hz,kept_hz', [
+    (THREE_WAY, THREE_WAY, {'tweeter': 'New'}, '', 2750, [400]),
+    (THREE_WAY, THREE_WAY, {'tweeter': 'New'}, '', 3600, [400, 3600]),
+    (THREE_WAY, THREE_WAY, {}, 'dome_tweeter', 2750, [400, 2750]),
+    (TWO_WAY, CARDIOID, {}, '', 2750, [2750]),
+    (CARDIOID, CARDIOID, {'woofer:rear': 'New'}, '', 2750, [2750]),
+    (CARDIOID, CARDIOID, {'woofer': 'New'}, '', 2750, []),
+    (TWO_WAY, PAIR, {}, '', 2750, [2750]),
+    (TWO_WAY, PAIR, {'tweeter': 'New'}, '', 2750, []),
+], ids=['new_driver', 'new_driver_and_crossover', 'driver_type_only', 'rear_added', 'new_rear', 'new_front', 'pair', 'pair_with_a_new_driver'])
+def test_a_stored_crossover_goes_with_the_two_drivers_it_was_set_for(
+        tmp_path, monkeypatch, before, after, changes, style, typed_hz, kept_hz):
+    """A measured apply stores its crossover there, and a stored one wins over the research of the new driver."""
+    setup, topology, *_ = _stored_setup(tmp_path, monkeypatch, stereo=False)
+    monkeypatch.setattr(setup, 'save_layout', lambda raw: {})
+
+    def save(shape, changes, style, hz):
+        built = build_speaker_layout(topology, dict(zip(('layout', 'channels', 'cardioid'), shape), crossover='active'))
+        monkeypatch.setattr(setup, 'load_output_topology', lambda: built)
+        outputs = [channel.target_id(group.id) for group in built.speaker_groups for channel in group.channels]
+        rows = [(['woofer', 'mid'], 400), (['mid', 'tweeter'], hz)] if shape == THREE_WAY else [(['woofer', 'tweeter'], hz)]
         setup.save_details({
-            'operator_inputs': {'target_models': {**models, tweeter: model}}, 'driver_styles': {tweeter: style},
+            'operator_inputs': {'target_models': {output: changes.get(output.split(':', 1)[1], 'Old') for output in outputs}},
+            'driver_styles': {output: style for output in outputs if output.endswith('tweeter')},
             'manual_settings': {'crossover_candidates': [
                 {'between_roles': roles, 'frequency_hz': frequency, 'filter_type': 'Linkwitz-Riley', 'slope_db_per_octave': 24}
-                for roles, frequency in (([lower, middle], 400), ([middle, upper], hz))]}})
-        return [row['frequency_hz'] for row in load_design_draft(topology=topology)['manual_settings']['crossover_candidates']]
+                for roles, frequency in rows]}})
+        stored = load_design_draft(topology=built)['manual_settings'] or {}
+        return [row['frequency_hz'] for row in stored.get('crossover_candidates', [])]
 
-    save('Old', '', 2750)
-    assert save(model, style, typed_hz) == kept_hz
+    save(before, {}, '', 2750)
+    assert save(after, changes, style, typed_hz) == kept_hz
 
 
 @pytest.mark.parametrize('fix,then', [('import', 'apply'), ('save', 'research')])

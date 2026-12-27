@@ -350,13 +350,15 @@ def _save_details(raw: Mapping[str, Any]) -> dict[str, Any]:
         return {(group.id, channel.role, channel.output_variant):
                 (values.get("target_models") or {}).get(channel.target_id(group.id)) or values.get(channel.role)
                 for group in topology.speaker_groups for channel in group.channels}
-    now, before = models(typed["operator_inputs"]), models(prior.get("operator_inputs") or {})
-    replaced = {key[1] for key in now if now[key] != before[key]}
-    same_drivers = not style_changed and not replaced
+    now, inputs = models(typed["operator_inputs"]), prior.get("operator_inputs") or {}
+    same_drivers = not style_changed and now == models(inputs)
     # Refused research is not in effect, and its refusal already asks for a new import (#2902).
     research = prior.get("driver_research") if same_drivers and not _research_refuses(prior.get("driver_research")) else None
     manual = typed["manual_settings"] or {}
-    # A stored crossover belongs to the two drivers that it was measured or typed for.
+    # A stored crossover belongs to the two front drivers that it was measured or typed for. Another layout gives them
+    # other ids, so a model is looked up by its role.
+    known = [(key.split(":", 1)[-1], model) for key, model in (*inputs.items(), *(inputs.get("target_models") or {}).items())]
+    replaced = {role for (_, role, variant), model in now.items() if variant == "primary" and (role, model) not in known}
     stored = (prior.get("manual_settings") or {}).get("crossover_candidates") or []
     crossovers = [row for row in manual.get("crossover_candidates") or []
                   if row not in stored or replaced.isdisjoint(row["between_roles"])]
