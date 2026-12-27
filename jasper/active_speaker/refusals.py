@@ -838,9 +838,8 @@ _REASONS: tuple[ReasonSpec, ...] = (
         },
     ),
     ReasonSpec(REASON_SPEAKER_SHAPE_UNSUPPORTED, TEMPLATE_HARD_STOP,
-        "JTS can measure a single full-range speaker or a two-way active "
-        "crossover, and this speaker is neither. There is nothing to retry — "
-        "check the drivers declared in speaker setup.",
+        "Tuning is not built yet for this speaker layout. There is nothing to "
+        "retry — check the layout in speaker setup.",
         own_action={
             "id": "speaker_setup",
             "label": "Open speaker setup",

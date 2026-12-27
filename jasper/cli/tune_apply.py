@@ -21,10 +21,11 @@ from jasper.active_speaker.rounds.prescription.judge import (
     unnamed_base,
 )
 from jasper.active_speaker.refusals import (
-    REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_SAVED_TUNE_UNAVAILABLE, TIMING_RESET_NOTE,
+    REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_SAVED_TUNE_UNAVAILABLE, REASON_SPEAKER_SHAPE_UNSUPPORTED,
+    TIMING_RESET_NOTE, refusal_copy_for,
 )
 from jasper.active_speaker.plan.programs import (
-    PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, cleared_layers, preset, programs_for_topology,
+    PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, cleared_layers, plays_untuned, preset, programs_for_topology,
 )
 from jasper.active_speaker.tuning_calls import TUNE, tune_call
 from jasper.active_speaker.run.wizard_client import (
@@ -95,6 +96,9 @@ def _reset_tune(args: argparse.Namespace) -> tuple[str, bool] | int:
     try:
         topology = load_output_topology_strict()
         offered = programs_for_topology(topology)
+        if plays_untuned(topology) and PURPOSE_SPEAKER not in offered:
+            raise PrescriptionDocumentRefused(REASON_SPEAKER_SHAPE_UNSUPPORTED, None,
+                                              refusal_copy_for(REASON_SPEAKER_SHAPE_UNSUPPORTED)[0])
         if args.reset not in (ALL, *offered):
             return failed(EXIT_REFUSED, "prescription_section_unavailable",
                           f"this speaker offers no {args.reset} stage: --reset takes {', '.join((*offered, ALL))}",

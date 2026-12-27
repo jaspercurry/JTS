@@ -26,6 +26,7 @@ from jasper.active_speaker.declaration.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.declaration.level_trim import KEPT_TRIM, declared_driver_gains
 from jasper.active_speaker.declaration.replaced_driver import without_replaced_drivers
 from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, plays_untuned, program_entries, programs_for_topology
+from jasper.active_speaker.refusals import REASON_SPEAKER_SHAPE_UNSUPPORTED
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.speaker_layout import physical_target_id
@@ -225,13 +226,17 @@ def _normal_setup_view(topology) -> SpeakerSetupView:
     )
 
     layers = applied_layers(playing_profile(load_applied_baseline_profile_state()))
+    untuned = plays_untuned(topology)
     return {
-        "kind": "normal", "stage": "tune", "layout": layout_view(topology),
+        # With no program the layout card is the one card of the page: open, it shows the issues.
+        "kind": "normal", "stage": "layout" if untuned else "tune", "layout": layout_view(topology),
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
         "base_preview": {},
         "applied": {"layers": layers, "has_previous": applied_previous(load_baseline_profile_state()) is not None},
-        "programs": _programs(topology, layers, None if layers[PURPOSE_ROOM] else PURPOSE_ROOM),
-        "geometry": _geometry_view(topology), "cardioid": None, "issues": [],
+        "programs": [] if untuned else _programs(topology, layers, None if layers[PURPOSE_ROOM] else PURPOSE_ROOM),
+        "geometry": _geometry_view(topology), "cardioid": None,
+        "issues": [issue("warning", REASON_SPEAKER_SHAPE_UNSUPPORTED, "Tuning is not built yet for one mono speaker.")]
+        if untuned else [],
     }
 
 

@@ -304,7 +304,7 @@ later record, so check the later records' Status lines too.
 | [0474](0474-the-driver-fit-fits-at-the-corner-the-tune-will-have.md) | The driver fit fits at the corner the tune will have | accepted |
 | [0475](0475-the-corner-table-prices-the-tune-that-the-driver-fit-would-make-at-each-corner.md) | The corner table prices the tune that the driver fit would make at each corner | accepted |
 | [0476](0476-the-protection-floor-judges-boosts-with-todays-declared-floor.md) | The protection floor judges a tune's boosts with today's declared floor, at the desk and again before sound | accepted; amended by 0477 |
-| [0485](0485-a-full-range-side-of-a-speaker-needs-no-driver-declaration.md) | A full-range side of a speaker needs no driver declaration | accepted |
+| [0485](0485-a-full-range-side-of-a-speaker-needs-no-driver-declaration.md) | A full-range side of a speaker needs no driver declaration | accepted; a speaker with one full-range output and no subwoofer gets no program yet: its tuned graph would have one channel, and the ring takes two or more |
 | [0502](0502-the-driver-limiters-clip-hard-at-the-same-ceiling.md) | The driver limiters clip hard at the same ceiling | accepted |
 | [0519](0519-a-declaration-key-with-no-reader-is-dropped-on-read.md) | A declaration key with no reader is dropped on read | accepted |
 

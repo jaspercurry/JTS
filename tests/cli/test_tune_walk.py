@@ -23,7 +23,9 @@ from jasper.active_speaker.tune.review import compile_commissioning_profile
 from jasper.active_speaker.takes.bundle import mark_state, open_bundle
 from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
-from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
+from jasper.active_speaker.refusals import (
+    REASON_SAVED_TUNE_UNAVAILABLE, REASON_SPEAKER_SHAPE_UNSUPPORTED, CrossoverV2Refused,
+)
 from jasper.active_speaker.plan.programs import first_plan, preset
 from jasper.active_speaker.capture.session_volume import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
@@ -542,6 +544,15 @@ def test_a_tune_that_the_speaker_does_not_play_is_not_applied(plays, applied, tm
 
     assert (status["stages"]["room"]["applied"], "room" in status["tune"]["layers"], shown["room"]) == (applied,) * 3
     assert (["apply", tune_id] in [shlex.split(one["call"])[2:] for one in status["next"]]) is not applied
+
+
+def test_a_mono_speaker_with_the_tune_of_a_stereo_pair_is_told_that_its_tuning_is_not_built(tmp_path, monkeypatch, capsys):
+    """It plays flat, so no call is to leave that tune."""
+    walk, _ = _applied(tmp_path, monkeypatch, capsys, "room")
+    save_output_topology(mono_output_topology(mode="full_range_passive"), tmp_path / "output_topology.json")
+
+    assert [shlex.split(one["call"])[2:] for one in walk.call(["status"])["next"]] == [["status", "--rounds"]]
+    assert _refused(RESET_ALL, capsys)["code"] == REASON_SPEAKER_SHAPE_UNSUPPORTED
 
 
 def test_a_damaged_applied_record_is_no_base_and_the_reset_replaces_it(tmp_path, monkeypatch, capsys):

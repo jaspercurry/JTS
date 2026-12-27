@@ -1575,7 +1575,7 @@ def test_a_layout_file_that_cannot_be_read_is_replaced_from_the_page(monkeypatch
     """Audio always stops first: nothing says what the old layout plays."""
     from jasper.active_speaker.run import state as run_state
 
-    layout = _passive_left_topology_payload()
+    layout = _full_range_stereo().to_dict()
     (tmp_path / "output_topology.json").write_text("{not json")
     _record_dac8x()
     monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
@@ -4046,7 +4046,7 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert (before['kind'], [target['target_id'] for target in before['draft']['targets']]) == (
         'active', ['mono:woofer', 'mono:tweeter'])
 
-    normal = mono_output_topology(mode='full_range_passive')
+    normal = _full_range_stereo()
     monkeypatch.setattr(setup, 'load_output_topology', lambda: normal)
     view = setup.load_setup_view()
     assert (view['kind'], view['stage'], view['issues'], view['draft'], view['base_preview']) == (
@@ -4061,6 +4061,11 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     monkeypatch.setattr(tune_applied, 'load_baseline_profile_state', lambda: {
         'status': 'applied', 'previous': {'tune': 'f' * 64, 'at': '2026-12-01T08:30:00Z'}})
     assert setup.load_setup_view()['applied']['has_previous']
+
+    monkeypatch.setattr(setup, 'load_output_topology', lambda: mono_output_topology(mode='full_range_passive'))
+    untuned = setup.load_setup_view()
+    assert (untuned['kind'], untuned['stage'], untuned['programs'], [issue['code'] for issue in untuned['issues']]) == (
+        'normal', 'layout', [], ['speaker_shape_unsupported'])
 
     monkeypatch.setattr(setup, 'load_output_topology', lambda: active)
     assert setup.load_setup_view() == before

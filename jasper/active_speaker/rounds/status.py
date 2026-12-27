@@ -361,7 +361,7 @@ class _Speaker:
         that round is bass's and bass is not applied.
         """
         bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
-        calls = [one for name, waiting in self._waiting().items()
+        calls = [one for name, waiting in ({} if self.untuned else self._waiting()).items()
                  for one in _comparison(read_json_mapping(waiting / PACKET_FILENAME) or {}, waiting.name) or [
                      _call("facts", "--round", waiting.name, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
                            why=f"design the {name} layer{' and the bass stage' if name == PURPOSE_ROOM and waiting.name == bass else ''}"
@@ -370,8 +370,8 @@ class _Speaker:
         program = str(action.get("program"))
         setup = [*mic, *geometry]
         if self.untuned:
-            setup, tail = [], [_call("status", "--rounds", why="a three-way speaker plays on its declared crossover; its "
-                                                               "tuning is not built yet: the banked rounds")]
+            setup, tail = [], [_call("status", "--rounds", why="tuning is not built yet for this speaker layout, so it plays "
+                                                               "as declared: the banked rounds")]
         elif action["reason_code"] == "complete":
             done = "every program is applied" if self.layers.get(PURPOSE_BASS) else \
                 "every program is applied but the bass boost, which is optional"
@@ -387,11 +387,13 @@ class _Speaker:
         unsaved = "person_saves_tune_at" in self.base
         if unsaved and (first := calls or tail):
             first[0] = {**first[0], "person": SAVE_STARTING_TUNE}
-        if self.base.get("reason") == REASON_SAVED_TUNE_UNAVAILABLE and not unsaved:
+        # A normal speaker that no program can tune plays flat: no tune is to be left.
+        if self.base.get("reason") == REASON_SAVED_TUNE_UNAVAILABLE and not unsaved and (
+                PURPOSE_SPEAKER in self.programs or not self.untuned):
             words, why = NEXT_CALLS[REASON_SAVED_TUNE_UNAVAILABLE]
             calls.insert(0, {"call": program_call(*words, installed=True), "why": why})
         # A waiting round is the work at hand and is never cut; setup calls are for the next run.
-        saved, trial = self._undecided()
+        saved, trial = ([], []) if self.untuned else self._undecided()
         return [*calls, *([*tail, *setup] if unsaved else [*setup, *saved, *tail]),
                 *(one for one in trial if one["call"] not in {call["call"] for call in calls})][:MAX_NEXT]
 

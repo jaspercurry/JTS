@@ -53,7 +53,7 @@ from jasper.output.topology import OutputTopology
 from jasper.platform.json_fields import parse_utc_iso
 from jasper.web import __main__ as web_main
 from tests import nginx_site
-from tests.active_speaker_fixtures import _candidate, mono_output_topology, standard_design_draft
+from tests.active_speaker_fixtures import _candidate, _full_range_stereo, mono_output_topology, standard_design_draft
 from tests.banked_round import store_banked_evidence
 from tests.run_manifest_fixture import write_manifest
 from tests.active_speaker.rounds.test_commissioning_coordinator import _applied_anchor
@@ -739,7 +739,7 @@ def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_pe
 
 
 @pytest.mark.parametrize("topology, program", [
-    (mono_output_topology(mode="full_range_passive"), "room"),
+    (_full_range_stereo(), "room"),
     (replace(mono_output_topology(), speaker_groups=()), "speaker"),
 ], ids=["normal", "unconfigured"])
 def test_only_a_speaker_known_to_be_active_is_asked_for_the_geometry(tmp_path, monkeypatch, capsys, topology, program):
@@ -753,9 +753,9 @@ def test_only_a_speaker_known_to_be_active_is_asked_for_the_geometry(tmp_path, m
     assert [_local(one["call"])[:2] for one in answer["next"]] == [STARTS[program][:2], ["setup", "mic"]]
 
 
-def test_a_three_way_speaker_is_sent_to_no_setup_and_no_run(tmp_path, monkeypatch, capsys):
-    """No program can measure it yet."""
-    monkeypatch.setattr(rounds_status, "load_output_topology", lambda: mono_output_topology(mode="active_3_way"))
+@pytest.mark.parametrize("mode", ["active_3_way", "full_range_passive"])
+def test_a_speaker_that_no_program_can_tune_is_sent_to_no_setup_and_no_run(mode, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(rounds_status, "load_output_topology", lambda: mono_output_topology(mode=mode))
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
 
     _, answer = _tune([], capsys)
