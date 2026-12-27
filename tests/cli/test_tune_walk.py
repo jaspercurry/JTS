@@ -18,6 +18,7 @@ import pytest
 
 from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.run import wizard_client as wc
+from jasper.active_speaker.tune import applied as tune_applied
 from jasper.active_speaker.tune.review import compile_commissioning_profile
 from jasper.active_speaker.takes.bundle import mark_state, open_bundle
 from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME
@@ -26,7 +27,9 @@ from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, Crosso
 from jasper.active_speaker.plan.programs import first_plan, preset
 from jasper.active_speaker.capture.session_volume import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
+from jasper.grouping.config import GroupingConfig
 from jasper.output.topology_store import save_output_topology
+from jasper.web.sound_speaker_setup import load_setup_view
 from jasper.cli import tune, tune_apply, tune_fit
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, speaker_url
 from jasper.active_speaker.run import state as run_state
@@ -419,13 +422,14 @@ def test_a_fit_sets_its_one_section_of_an_existing_document(tmp_path, monkeypatc
 RESET_ALL = ["apply", "--reset", "all"]
 
 
-def _applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[_Walk, str]:
-    """A walk to an applied speaker tune, with the round it was designed on."""
-    _speaker(tmp_path, monkeypatch, mono_output_topology())
-    _first_speaker_round(tmp_path)
+def _applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+             stage: str = "speaker") -> tuple[_Walk, str]:
+    """A walk to an applied tune, with the round it was designed on: a room tune is that of a normal stereo pair."""
+    _speaker(tmp_path, monkeypatch, _full_range_stereo() if stage == "room" else mono_output_topology())
+    _bank_room_round(tmp_path, _FEATURED) if stage == "room" else _first_speaker_round(tmp_path)
     _daemon(tmp_path, monkeypatch)
-    walk = _Walk(capsys, tmp_path / "work" / "speaker.json")
-    round_id = walk.call(["status"])["stages"]["speaker"]["round"]
+    walk = _Walk(capsys, tmp_path / "work" / f"{stage}.json")
+    round_id = walk.call(["status"])["stages"][stage]["round"]
     for verb, having in (("facts", ""), ("fit", ""), ("fit", DOCUMENT), ("check", str(walk.document)), ("save", ""),
                          ("apply", "")):
         walk.next(verb, having=having)
@@ -449,6 +453,12 @@ def _stranded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
     stored = Path(json.loads((tmp_path / "applied.json").read_text())["candidate_artifact_path"])
     stored.write_text(json.dumps({**json.loads(stored.read_text()), "a_field_from_another_version": 1}))
     return walk, round_id
+
+
+def _plays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: object) -> None:
+    """The file that the speaker plays from now on."""
+    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "statefile.yml"))
+    (tmp_path / "statefile.yml").write_text(f"config_path: {config}\n")
 
 
 def _refused(argv: list[str], capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
@@ -499,8 +509,10 @@ def test_a_tune_made_for_another_speaker_is_no_base_and_its_reset_leads_on(topol
     save_output_topology(topology(), tmp_path / "output_topology.json")
     if tweeter:
         (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(topology())).replace("F110M-8", tweeter))
+    _plays(tmp_path, monkeypatch, tmp_path / "parked.yml")
 
     status = walk.call(["status"])
+    assert (status["tune"]["layers"], [name for name, stage in status["stages"].items() if stage["applied"]]) == ([], [])
     assert (status["base"]["source"], status["base"]["reason"]) == ("applied", REASON_SAVED_TUNE_UNAVAILABLE)
     assert shlex.split(status["next"][0]["call"])[2:] == RESET_ALL
     refused = _refused(["apply", "--reset", "room"], capsys)
@@ -511,6 +523,25 @@ def test_a_tune_made_for_another_speaker_is_no_base_and_its_reset_leads_on(topol
     healthy = walk.call(["status"])
     assert set(plans) <= set(healthy["speaker"]["programs"])
     assert healthy["base"]["source"] == "applied" and "reason" not in healthy["base"]
+
+
+@pytest.mark.parametrize(("plays", "applied"), [
+    ("applied", True), ("another", False), ("pair", True), ("unknown", True),
+])
+def test_a_tune_that_the_speaker_does_not_play_is_not_applied(plays, applied, tmp_path, monkeypatch, capsys):
+    """A layout change and back leaves the record of a tune that does not play. The pair's own file keeps its layers."""
+    walk, _ = _applied(tmp_path, monkeypatch, capsys, "room")
+    tune_id = walk.answers[-1]["applied"]["tune"]
+    _plays(tmp_path, monkeypatch, {"applied": json.loads((tmp_path / "applied.json").read_text())["config"]["path"],
+                                   "unknown": ""}.get(plays, tmp_path / "other.yml"))
+    monkeypatch.setattr(tune_applied, "load_config", lambda: GroupingConfig(
+        enabled=plays == "pair", role="leader", channel="left", bond_id="b", leader_addr="", buffer_ms=400, codec="flac", error=None))
+
+    status = walk.call(["status"])
+    shown = {program["id"]: program["applied"] for program in load_setup_view()["programs"]}
+
+    assert (status["stages"]["room"]["applied"], "room" in status["tune"]["layers"], shown["room"]) == (applied,) * 3
+    assert (["apply", tune_id] in [shlex.split(one["call"])[2:] for one in status["next"]]) is not applied
 
 
 def test_a_damaged_applied_record_is_no_base_and_the_reset_replaces_it(tmp_path, monkeypatch, capsys):
@@ -529,12 +560,17 @@ def test_a_damaged_applied_record_is_no_base_and_the_reset_replaces_it(tmp_path,
     assert healthy["base"]["source"] == "applied" and "reason" not in healthy["base"]
 
 
-def test_an_applied_tune_that_no_longer_loads_with_no_declared_tune_leads_to_the_page(tmp_path, monkeypatch, capsys):
-    """``apply --reset all`` cannot help when the declared tune cannot be made either: status keeps the page."""
+@pytest.mark.parametrize("change", ["no_declared_tune", "a_driver_is_not_declared"])
+def test_an_applied_tune_that_is_no_base_leads_to_the_page_until_the_speaker_is_declared(change, tmp_path, monkeypatch, capsys):
+    """``apply --reset all`` cannot help before that: ``status`` keeps the page, and the reset refuses with it."""
     _stranded(tmp_path, monkeypatch, capsys)
-    (tmp_path / "draft.json").unlink()
+    if change == "no_declared_tune":
+        (tmp_path / "draft.json").unlink()
+    else:
+        save_output_topology(_rear_topology(), tmp_path / "output_topology.json")
 
     status = _status(capsys)
+    assert _refused(RESET_ALL, capsys)["next"][0]["person"]
 
     assert status["base"]["person_saves_tune_at"] and status["next"][0]["person"]
     assert RESET_ALL not in [shlex.split(one["call"])[2:] for one in status["next"]]

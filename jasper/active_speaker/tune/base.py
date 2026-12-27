@@ -153,6 +153,14 @@ def baseline_candidate_id() -> str:
     return tuning_base()[0].fingerprint
 
 
+def declared_tune_is_ready() -> bool:
+    """Whether the declared tune can be made and each driver of an active speaker is declared. If not, the person
+    finishes the speaker's page first."""
+    return bool(declared_layer_fingerprints()) and all(
+        target["role"] == "full_range" or target["target_values_binding"] != "missing"
+        for target in load_design_draft(topology=load_output_topology_strict())["driver_safety_profile"]["targets"])
+
+
 def declared_layer_fingerprints() -> dict[str, str]:
     """The layer fingerprints an apply of the declared tune would record, or none when it cannot be made: what a
     round measured with nothing applied played (ADR-0465 §4)."""

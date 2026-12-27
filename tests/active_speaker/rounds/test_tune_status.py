@@ -576,15 +576,18 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     assert _tree(tmp_path) == before
 
 
-@pytest.mark.parametrize("toe_in_degrees", [0.0, 25.0])
+@pytest.mark.parametrize("toe_in_degrees, plays", [(0.0, True), (25.0, True), (25.0, False)])
 def test_status_discloses_a_rear_tune_fitted_to_another_cabinet_and_the_call_that_refits_it(
-        tmp_path, monkeypatch, capsys, toe_in_degrees):
+        tmp_path, monkeypatch, capsys, toe_in_degrees, plays):
     monkeypatch.setattr(rounds_status, "load_output_topology", _rear_topology)
     cabinet = DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0, cabinet_width_m=0.2,
                                cabinet_height_m=0.35, cabinet_depth_m=0.22, toe_in_degrees=0.0)
     rear = rear_recipe_mod.rear_recipe(cabinet, sides=1, sample_rate=48000)
     profile = _applied_anchor(layers=("speaker", "rear"))
-    _write_profile(tmp_path, monkeypatch, {**profile, "recomposition_snapshot": {
+    if not plays:
+        monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "statefile.yml"))
+        (tmp_path / "statefile.yml").write_text("config_path: /parked.yml\n")
+    _write_profile(tmp_path, monkeypatch, {**profile, "config": {"path": "/tune.yml"}, "recomposition_snapshot": {
         **profile.get("recomposition_snapshot", {}), "rear_calibration": rear}})
     replace(cabinet, toe_in_degrees=toe_in_degrees).save(tmp_path / "geometry.json")
 
@@ -592,7 +595,7 @@ def test_status_discloses_a_rear_tune_fitted_to_another_cabinet_and_the_call_tha
 
     stale = answer["tune"].get("rear_basis_stale")
     assert code == 0
-    if not toe_in_degrees:
+    if not toe_in_degrees or not plays:
         assert stale is None and not any(_local(one["call"])[:2] == ["fit", "rear"] for one in answer["next"])
         return
     assert stale["code"] == rear_recipe_mod.REAR_BASIS_STALE
@@ -872,7 +875,7 @@ def test_the_room_row_names_the_bass_stage_designed_on_its_round(tmp_path, bass_
     speaker.rounds = {"room": {**row, "round_id": "r3"}, **({"bass": {**row, "round_id": bass_round}} if bass_round else {})}
     speaker.layers = {"speaker": True, "bass": bass_applied}
     speaker.action, speaker.base = {"program": "room", "reason_code": "layer_not_applied"}, {}
-    speaker.profile, speaker.tunes = None, []
+    speaker.playing, speaker.tunes = None, []
     (tmp_path / "r3").mkdir()
     (tmp_path / "r3" / "packet.json").write_text(json.dumps({"sets": [
         {"candidate_id": tune_id, "takes": [{"selected": True}]} for tune_id in ("a", "b" if trial else "a")]}))

@@ -218,10 +218,13 @@ def _programs(topology, layers, next_program: str | None) -> list[dict[str, Any]
     return [{**entry, "applied": layers[entry["id"]], "next": entry["id"] == next_program} for entry in program_entries(topology)]
 
 
-def _normal_setup_view(topology, layers) -> SpeakerSetupView:
+def _normal_setup_view(topology) -> SpeakerSetupView:
     """A normal speaker gets the whole signal: its page asks for the layout only (ADR-0485)."""
-    from jasper.active_speaker.tune.applied import applied_previous, load_baseline_profile_state  # lazy: import cost
+    from jasper.active_speaker.tune.applied import (  # lazy: import cost
+        applied_layers, applied_previous, load_applied_baseline_profile_state, load_baseline_profile_state, playing_profile,
+    )
 
+    layers = applied_layers(playing_profile(load_applied_baseline_profile_state()))
     return {
         "kind": "normal", "stage": "tune", "layout": layout_view(topology),
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
@@ -239,7 +242,7 @@ def load_setup_view() -> SpeakerSetupView:
     profile = load_applied_baseline_profile_state()
     layers = applied_layers(profile)
     if topology.speaker_groups and PURPOSE_SPEAKER not in programs_for_topology(topology):
-        return _normal_setup_view(topology, layers)
+        return _normal_setup_view(topology)
     untuned = plays_untuned(topology)
     draft = declaration_draft.load_design_draft(computed=False)
     refused: list[dict[str, Any]] = []

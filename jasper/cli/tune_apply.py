@@ -13,12 +13,16 @@ from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.tune.applied_identity import BASE_LAYER, layer_fingerprints
 from jasper.active_speaker.tune.applied import applied_previous, applied_profile_anchor, load_baseline_profile_state
 from jasper.active_speaker.tune.bank import CandidateBankRefusal, named_candidate_fingerprint, publish_authored_candidate
-from jasper.active_speaker.tune.base import BaseSource, declared_layer_fingerprints, declared_tune
+from jasper.active_speaker.tune.base import (
+    BaseSource, declared_layer_fingerprints, declared_tune, declared_tune_is_ready,
+)
 from jasper.active_speaker.rounds.prescription.judge import (
     PrescriptionDocumentRefused, judge_prescription_document, reset_prescription_document,
     unnamed_base,
 )
-from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, TIMING_RESET_NOTE
+from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_SAVED_TUNE_UNAVAILABLE, TIMING_RESET_NOTE,
+)
 from jasper.active_speaker.plan.programs import (
     PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, cleared_layers, preset, programs_for_topology,
 )
@@ -100,6 +104,8 @@ def _reset_tune(args: argparse.Namespace) -> tuple[str, bool] | int:
         except PrescriptionDocumentRefused as exc:
             if (args.reset, args.keep_timing, exc.code) != (ALL, False, REASON_SAVED_TUNE_UNAVAILABLE):
                 raise
+            if not declared_tune_is_ready():
+                raise PrescriptionDocumentRefused(REASON_MEASUREMENT_BASELINE_UNAVAILABLE, None, str(exc)) from exc
             return declared_tune(topology).fingerprint, True
         trims_db = {role: values["gain_db"] for role, values in (applied.get("corrections") or {}).items()}
         document = reset_prescription_document(keep_timing=args.keep_timing, trims_db=trims_db,
