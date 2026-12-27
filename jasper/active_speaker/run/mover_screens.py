@@ -174,6 +174,11 @@ def _reset_action() -> dict[str, Any]:
             "endpoint": "/sound/speaker/crossover/reset", "body": {}}
 
 
+def _recover_volume_action() -> dict[str, Any]:
+    own = REASON_REGISTRY[REASON_VOLUME_UNRESOLVED].own_action or {}
+    return {"id": own["id"], "label": own["label"], "endpoint": "/sound/speaker/crossover/recover-volume", "body": {}}
+
+
 def _failure_verdict(code: str, status: Mapping[str, Any]) -> str:
     """The code's line; a stored failure of the same code adds what its run recorded."""
     if code not in REASON_REGISTRY:
@@ -240,8 +245,11 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
     live = _capture_live(status)
     stored = str(as_mapping(_v2(status).get("failure")).get("code") or "")
     code, verdict, shown = "", NOT_APPLICABLE_LIVE if live else NOT_APPLICABLE_IDLE, capture or None
+    action = None
     if live:
         pass
+    elif _v2(status).get("needs_recovery"):
+        verdict, shown, action = REASON_REGISTRY[REASON_VOLUME_UNRESOLVED].message, None, _recover_volume_action()
     elif code := _daemon_failure(status) or ("" if capture else stored):
         verdict, shown = _failure_verdict(code, status), None
     elif capture.get("status") == CAPTURE_FAILED:
@@ -251,6 +259,9 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
         verdict, shown = f"{ROUND_UNFINISHED} {_failure_verdict(code, status)}", None
     elif capture.get("status") == CAPTURE_COMPLETE:
         verdict = RUN_ENDED
+    if code:
+        # A normal speaker has no driver limit to change in speaker setup: its level stop clears here.
+        action = _reset_action() if code == REASON_SPL_CEILING_EXCEEDED else _failure_action(code, False)
     return {
         "schema_version": CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
         "flow": "v2",
@@ -260,9 +271,7 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
         "verdict_text": verdict,
         "nudges": [],
         "capture": dict(shown) if shown else None,
-        # A normal speaker has no driver limit to change in speaker setup: its level stop clears here.
-        "next_action": None if not code else _reset_action() if code == REASON_SPL_CEILING_EXCEEDED
-        else _failure_action(code, False),
+        "next_action": action,
         "alternate_actions": _undo_actions(status),
         "action_note": None,
         "timing": dict(as_mapping(status.get("timing"))),
@@ -288,12 +297,7 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
                 "severity": "warn",
                 "text": spec.message,
             }],
-            next_action={
-                "id": "recover_volume",
-                "label": "Recover safe listening volume",
-                "endpoint": "/sound/speaker/crossover/recover-volume",
-                "body": {},
-            },
+            next_action=_recover_volume_action(),
             status=status,
         )
 

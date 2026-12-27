@@ -410,11 +410,11 @@ def check_measurement_hold() -> CheckResult:
 def check_session_volume_unresolved() -> CheckResult:
     """An unresolved measurement volume must not be silent.
 
-    Two shapes refuse a new session: a latched ``unresolved`` state, and a durably
-    ``active`` state with no live owner. The second self-heals past its ceiling, where
-    a status read or session open drains it
-    (``enforce_session_volume_ceiling_if_stale``, ``recover_session_volume``), so it is
-    reported as a crash remnant rather than as something to act on.
+    Two shapes need a recovery: a latched ``unresolved`` state, and a durably ``active``
+    state with no live owner. A new measurement recovers either one first
+    (``recover_session_volume``) and refuses only when that fails. Past its ceiling the
+    second is drained by a status read too (``enforce_session_volume_ceiling_if_stale``),
+    so it is reported as a crash remnant rather than as something to act on.
     """
     label = "session measurement volume"
     plan = SessionVolumePlan(state_path=DEFAULT_SESSION_VOLUME_STATE_PATH)
@@ -428,7 +428,7 @@ def check_session_volume_unresolved() -> CheckResult:
         return CheckResult(
             label, "warn",
             f"a previous measurement left the volume unresolved ({safety}); "
-            "the next session will refuse to start. Recover it at "
+            "the next measurement recovers it first. To recover it now, open "
             f"{speaker_url(CROSSOVER_PAGE_PATH)}",
             reason=REASON_SESSION_VOLUME_UNRESOLVED,
         )

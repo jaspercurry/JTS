@@ -26,6 +26,7 @@ from jasper.active_speaker.refusals import (
     REASON_LOCATE_FAILED,
     REASON_MEASUREMENT_BASELINE_UNAVAILABLE,
     REASON_REGISTRY,
+    REASON_VOLUME_UNRESOLVED,
     exception_detail,
     reason_message,
 )
@@ -389,14 +390,16 @@ def test_a_walk_no_program_owns_gets_the_neutral_headline(program):
     assert _live_headline(program) == RUN_UNDER_WAY
 
 
-def test_volume_recovery_keys_on_needs_recovery_not_unresolved():
+@pytest.mark.parametrize("active, recovery, idle", [
+    (True, "volume_recovery", "awaiting_plan"), (False, "not_applicable", "not_applicable")])
+def test_volume_recovery_keys_on_needs_recovery_not_unresolved(active, recovery, idle):
     """A crash-hydrated active plan surfaces NO unresolved payload but still
-    needs draining — the screen must key on needs_recovery alone."""
-    env = build_crossover_envelope_v2(_status(needs_recovery=True))
-    assert env["screen"] == "volume_recovery"
-    assert env["next_action"]["endpoint"] == "/sound/speaker/crossover/recover-volume"
-    env = build_crossover_envelope_v2(_status(needs_recovery=False))
-    assert env["screen"] == "awaiting_plan"
+    needs draining — the page must key on needs_recovery alone, before a stored failure."""
+    env = build_crossover_envelope_v2(
+        {**_status(needs_recovery=True, failure={"code": REASON_VOLUME_UNRESOLVED}), "active": active})
+    assert (env["screen"], env["next_action"]["endpoint"]) == (recovery, "/sound/speaker/crossover/recover-volume")
+    env = build_crossover_envelope_v2({**_status(needs_recovery=False), "active": active})
+    assert (env["screen"], env["next_action"]) == (idle, None)
 
 
 def test_no_registry_sentence_names_undo():
