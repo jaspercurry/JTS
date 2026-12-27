@@ -15,7 +15,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from jasper.active_speaker.declaration.driver_safety import DriverSafetyProfileError
 from jasper.active_speaker.run import arm_walk
 from jasper.active_speaker.rounds import (
     setup_steps, bank as rounds_bank, packet as rounds_packet, status as rounds_status,
@@ -26,8 +25,8 @@ from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_ca
 from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.refusals import (
-    NEXT_CALLS, REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED,
-    REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused,
+    NEXT_CALLS, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_USER_STOPPED,
+    SETUP_CALLS, CrossoverV2Refused,
 )
 from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME, round_artifact_dir
 from jasper.active_speaker.plan.programs import (
@@ -140,8 +139,6 @@ _SHAPE_ERRORS = (LayoutNotOfferedError, PosesNameALayoutError, DriverNotOfferedE
 def _shape_refused(args: argparse.Namespace, exc: Exception) -> int:
     if isinstance(exc, (LayoutNotOfferedError, PosesNameALayoutError, DriverNotOfferedError)):
         return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason, next_call=_PLAN)
-    if isinstance(exc, DriverSafetyProfileError):  # a stored driver row, which no option states
-        return failed(EXIT_REFUSED, REASON_MEASUREMENT_BASELINE_UNAVAILABLE, str(exc))
     usage: NextCall = ((TUNE, args.verb, "--help"), "shows the options that state a run")
     # A program with no preset of its own is measured by its row's start run (ADR-0429, ADR-0431 §3).
     if isinstance(exc, UnknownPresetError) and exc.preset in RUNNABLE_PROGRAMS:
@@ -192,8 +189,6 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
     except CrossoverV2Refused as exc:
         return _plan_refused(PreflightIssue.from_code(exc.code or "measure_box_not_ready", str(exc)), (),
                              context_refusal_evidence(exc))
-    except DriverSafetyProfileError as exc:
-        return _shape_refused(args, exc)
     presets = preset_catalog(context)
     short = [_catalog_row(row) for row in presets]
     rows = presets if args.detail else [row for row in short if row.get("reason") != REASON_MEASUREMENT_PROGRAM_NOT_OFFERED]

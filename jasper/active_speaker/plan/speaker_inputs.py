@@ -15,6 +15,7 @@ from jasper.active_speaker.declaration.crossover_preview import build_crossover_
 from jasper.active_speaker.declaration.draft import declared_driver_spacing_m
 from jasper.active_speaker.declaration.draft_inputs import declared_by_target
 from jasper.active_speaker.declaration.driver_fields import BASELINE_TOPOLOGY_CHANGED
+from jasper.active_speaker.declaration.driver_safety import DriverSafetyProfileError
 from jasper.active_speaker.declaration.excitation_limits import (
     ExcitationSafetyPlanError, ExcitationSafetyPlanRefusal, driver_cap_dbfs, require_driver_measurement_inputs,
 )
@@ -22,9 +23,9 @@ from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY, requir
 from jasper.active_speaker.graph.output_route import resolve_active_playback_device
 from jasper.active_speaker.plan.programs import plays_untuned
 from jasper.active_speaker.refusals import (
-    REASON_DRIVER_SENSITIVITY_UNDECLARED, REASON_MEASUREMENT_TARGETS_MISSING, REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
-    REASON_REGISTRY, REASON_SPEAKER_SHAPE_UNSUPPORTED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
-    CrossoverV2Refused, driver_sensitivity_undeclared_message,
+    REASON_DRIVER_SENSITIVITY_UNDECLARED, REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_MEASUREMENT_TARGETS_MISSING,
+    REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, REASON_REGISTRY, REASON_SPEAKER_SHAPE_UNSUPPORTED,
+    REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, CrossoverV2Refused, driver_sensitivity_undeclared_message,
 )
 from jasper.audio_measurement.stimulus.program import RoleBand
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
@@ -171,6 +172,13 @@ def _require_one_set_of_numbers(
                                      evidence={"role": target_id, "number": number, "unit": unit, "outputs": values})
 
 
+def _design_draft(topology: Any) -> dict[str, Any]:
+    try:
+        return declaration_draft.load_design_draft(topology=topology)
+    except DriverSafetyProfileError as exc:  # a saved driver row that fits no output of this layout
+        raise CrossoverV2Refused(str(exc), code=REASON_MEASUREMENT_BASELINE_UNAVAILABLE) from exc
+
+
 def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None) -> V2ConductorContext:
     """Resolve confirmed limits before capture starts, not at play time."""
     topology = topology if topology is not None else topology_store.load_output_topology()
@@ -196,7 +204,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
                 level=logging.WARNING,
                 code=BASELINE_TOPOLOGY_CHANGED,
             )
-        draft = declaration_draft.load_design_draft(topology=topology)
+        draft = _design_draft(topology)
         preview = ensure_crossover_preview_ready(draft)
     preset = commission_preset.resolve_commission_preset(topology, preview)
     if preset.way_count not in (1, 2) or plays_untuned(topology):
@@ -205,7 +213,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         raise CrossoverV2Refused(REASON_REGISTRY[code].message, code=code)
     roles = required_driver_roles(preset.way_count)
     if draft is None:
-        draft = declaration_draft.load_design_draft(topology=topology)
+        draft = _design_draft(topology)
     safety_profile = draft.get("driver_safety_profile")
     try:
         require_driver_measurement_inputs(safety_profile or {})

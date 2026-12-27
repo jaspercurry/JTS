@@ -372,7 +372,7 @@ later record, so check the later records' Status lines too.
 | [0003](0003-prediction-gate-frame.md) | A gate's two terms must be the same instrument at the same position — the prediction gate's frame | accepted |
 | [0005](0005-fader-bound-asymmetric-record-point.md) | A fader position tracked across a fallible write is a LOWER BOUND, recorded on an asymmetric point | accepted |
 | [0007](0007-refuse-dont-mislead-when-begins-are-gated.md) | Refuse, don't mislead — a gated session never prompts a pose its mover cannot reach | accepted |
-| [0008](0008-every-begin-is-gated-no-release-order-coupling.md) | Every begin is gated, including the on-axis ones — and a gated shape may not introduce release-order coupling | amended by 0533: the hold also measures the ceiling of the run |
+| [0008](0008-every-begin-is-gated-no-release-order-coupling.md) | Every begin is gated, including the on-axis ones — and a gated shape may not introduce release-order coupling | amended by 0534: the hold also measures the ceiling of the run |
 | [0009](0009-measurement-volume-hold-is-not-gated-on-observation.md) | The measurement-volume hold is the safety ledger's integrity, not forensics — it is never gated on a diagnostics flag | accepted |
 | [0010](0010-candidate-build-commits-nothing.md) | A candidate build commits nothing — and the accountability gate lives outside the builder | accepted |
 | [0011](0011-prescription-is-never-inherited.md) | A prescription is one round's explicit instruction — never inherited, and validated against its own round's corner | accepted |
@@ -495,7 +495,8 @@ later record, so check the later records' Status lines too.
 | [0510](0510-one-owner-holds-the-fader-and-the-graph-during-a-measurement.md) | One owner holds the fader and the graph during a measurement | accepted; amends 0179 and 0198 |
 | [0511](0511-a-take-banks-its-impulse-one-time.md) | A take banks its impulse one time | accepted; amends 0397 |
 | [0530](0530-a-take-verdict-has-no-capabilities-list-and-no-delay-check.md) | A take verdict has no capabilities list and no delay check | accepted; amends 0299 |
-| [0533](0533-the-run-state-has-one-lock-in-one-process.md) | The run state has one lock, in one process; also: the placement gate holds the time limit of the run | accepted; amends 0008, 0414 |
+| [0533](0533-the-run-state-has-one-lock-in-one-process.md) | The run state has one lock, in one process | accepted; amends 0414 |
+| [0534](0534-the-placement-gate-holds-the-time-limit-of-a-run.md) | The placement gate holds the time limit of a run | accepted; amends 0008 |
 
 
 ## Superseded, or its subject deleted

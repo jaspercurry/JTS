@@ -10,6 +10,7 @@ from jasper.active_speaker.capture import session_volume
 
 from dataclasses import replace
 
+import json
 import logging
 from typing import Any
 
@@ -19,6 +20,7 @@ from jasper.active_speaker.declaration import (
     commission_preset, draft as declaration_draft,
 )
 from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_BASELINE_UNAVAILABLE,
     REASON_MEASUREMENT_TARGETS_MISSING,
     REASON_SPEAKER_SHAPE_UNSUPPORTED,
     REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
@@ -37,7 +39,7 @@ from jasper.active_speaker.run import host
 from tests._log_events import event_fields
 from tests.active_speaker_fixtures import (
     _active_topology, current_research, epique_preset, _full_range_stereo, mono_output_topology,
-    _rear_pair, _three_way_preset,
+    _rear_pair, _three_way_preset, standard_design_draft,
 )
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from tests.active_speaker.declaration.test_protection_floor import _driver_research
@@ -175,10 +177,11 @@ def test_a_normal_speaker_with_no_saved_draft_opens_a_session(monkeypatch, tmp_p
         pytest.param(
             "targets", REASON_MEASUREMENT_TARGETS_MISSING, id="nothing_to_measure",
         ),
+        pytest.param("old_row", REASON_MEASUREMENT_BASELINE_UNAVAILABLE, id="a_driver_of_the_last_layout"),
     ],
 )
 def test_the_session_refuses_by_a_registered_code(
-    monkeypatch, _passive_topology, mutate, expected_code,
+    monkeypatch, tmp_path, _passive_topology, mutate, expected_code,
 ):
     status = _passive_status(_passive_topology)
     if mutate in {"preset", "unsupported"}:
@@ -187,6 +190,14 @@ def test_the_session_refuses_by_a_registered_code(
         monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
     elif mutate == "one_output":
         _patch_topology(monkeypatch, mono_output_topology(mode="full_range_passive"))
+    elif mutate == "old_row":
+        topology = mono_output_topology()
+        _patch_topology(monkeypatch, topology)
+        status = _passive_status(topology)
+        monkeypatch.setattr(declaration_draft, "load_design_draft", _REAL_LOAD_DESIGN_DRAFT)
+        monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "draft.json"))
+        (tmp_path / "draft.json").write_text(json.dumps({**standard_design_draft(topology), "manual_settings": {
+            "drivers": [{"role": "woofer", "target_id": "mono:woofer:rear", "gain_offset_db": -1}]}}))
     else:
         status["targets"] = {"drivers": []}
 
