@@ -179,7 +179,7 @@ def read_active_speaker_setup_status(
 
 def conductor_status() -> dict[str, Any]:
     """The live status :func:`~jasper.active_speaker.plan.speaker_inputs.resolve_conductor_context` reads.
-    The wizard's page payload (``jasper.web.correction_crossover_backend.status_payload``) extends it and a CLI
+    The wizard's page payload (``jasper.web.measurement_page.speaker_status``) extends it and a CLI
     door reads it, so the two cannot disagree about whether a box may be measured.
 
     ``active`` counts the crossover groups, never the driver targets: a subless ``full_range_passive`` speaker carries

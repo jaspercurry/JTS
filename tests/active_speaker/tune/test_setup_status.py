@@ -114,7 +114,7 @@ def test_setup_binding_uses_the_banked_candidate_and_live_declaration(tmp_path, 
     from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
     from tests.apply_fixtures import prepare_candidate
     from jasper.sound.settings import saved_sound_layers
-    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment, _run6_measured_candidate
+    from tests.web.test_measurement_endpoints import _seed_baseline_apply_environment, _run6_measured_candidate
 
     topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     candidate = _run6_measured_candidate(preset)

@@ -57,7 +57,7 @@ DEFERRED_EXIT_LOG_PERIOD_SEC = 300.0
 # no legitimate work runs this long, so the process is stuck and cannot idle-exit. Twice
 # `capture.session_volume.MAX_WALL_CLOCK_CEILING_S` (3600 s, the cap on correction-web's
 # capture session), because a hold may stand a little past that cap through its terminal
-# drain. Nothing reaps the process: `correction_runtime.run_async` fails closed, so a
+# drain. Nothing reaps the process: `web.background_loop.run_async` fails closed, so a
 # terminal response never releases measurement ownership while the graph/volume finalizer
 # can still mutate the speaker.
 HOLD_LEAK_WARN_AFTER_SEC = 7200.0

@@ -2,18 +2,30 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-crossover microphone measurement flow."""
+"""What the measurement page shows: its HTML, and the status and the screen it polls."""
 
 from __future__ import annotations
 
 import logging
-from http import HTTPStatus
-from typing import Any, Mapping
+from typing import Any
 
-from jasper.platform.log_event import log_event
+from jasper.active_speaker.crossover.applied_verdict import crossover_snapshot_state
+from jasper.active_speaker.crossover.timing_status import timing_status_lines
+from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.refusals import FAILURE_SCOPE_DAEMON
+from jasper.active_speaker.run import state as run_state
 from jasper.active_speaker.run.capture_source import SESSION_ENDED_STATUSES
-from jasper.active_speaker.refusals import FAILURE_SCOPE_DAEMON, REASON_GRAPH_RESTORE_FAILED
-from . import correction_capture, correction_crossover_v2_state, correction_runtime
+from jasper.active_speaker.takes.round_inputs import latest_banked_rounds
+from jasper.active_speaker.tune.applied import (
+    applied_previous, load_applied_baseline_profile_state, load_baseline_profile_state,
+)
+from jasper.active_speaker.tune.applied_identity import applied_identity
+from jasper.active_speaker.tune.apply.status import conductor_status
+from jasper.output.topology import topology_config_fingerprint
+from jasper.output.topology_store import load_output_topology
+from jasper.platform.log_event import log_event
+
+from . import measurement_volume
 from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
@@ -88,23 +100,45 @@ def render_page(csrf_token: str = "") -> bytes:
     )
 
 
-def handle_status(
-    *, capture: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], HTTPStatus]:
-    from . import correction_crossover_backend as backend  # lazy: import cost
+def speaker_status() -> dict[str, Any]:
+    """The crossover targets, the applied tune and the stored run failure."""
+    applied = load_applied_baseline_profile_state()
+    identity = applied_identity(applied)
+    payload = conductor_status()
+    if payload["active"]:
+        topology = load_output_topology()
+        payload["setup"]["applied_crossover"] = crossover_snapshot_state(
+            applied, expected_topology_id=topology.topology_id,
+            expected_topology_fingerprint=topology_config_fingerprint(topology),
+        )
+        try:
+            payload["driver_safety_profile"] = load_design_draft(topology=topology).get("driver_safety_profile")
+        except (OSError, RuntimeError, TypeError, ValueError):
+            payload["driver_safety_profile"] = None
+    payload["applied_profile"] = applied
+    payload["previous_tune"] = applied_previous(load_baseline_profile_state())
+    recent = latest_banked_rounds(identity, programs=("speaker",)) if identity is not None else {}
+    payload["timing"] = timing_status_lines(applied, recent.get("speaker"))
+    payload["crossover_v2"] = {
+        "failure": (run_state.load() or {}).get("failure"),
+        "needs_recovery": measurement_volume.needs_recovery(),
+    }
+    return payload
 
-    payload = backend.status_payload()
-    payload["capture"] = dict(capture) if capture else None
-    if correction_runtime.graph_restore_failed and correction_capture.live_run_id() is None:
-        payload["crossover_v2"] = {**(payload.get("crossover_v2") or {}),
-                                   "failure": {"code": REASON_GRAPH_RESTORE_FAILED, "scope": FAILURE_SCOPE_DAEMON}}
-    return payload, HTTPStatus.OK
+
+def status(capture: dict[str, Any] | None, daemon_fault: str | None = None) -> dict[str, Any]:
+    """GET /crossover/status. ``daemon_fault`` outranks the stored run failure."""
+    payload = speaker_status()
+    payload["capture"] = capture
+    if daemon_fault:
+        payload["crossover_v2"]["failure"] = {"code": daemon_fault, "scope": FAILURE_SCOPE_DAEMON}
+    return payload
 
 
-def _build_envelope_logged(status: Mapping[str, Any]) -> dict[str, Any]:
+def screen(payload: dict[str, Any]) -> dict[str, Any]:
     from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2  # lazy: import cost
 
-    envelope = build_crossover_envelope_v2(status)
+    envelope = build_crossover_envelope_v2(payload)
     log_event(
         logger,
         "correction.crossover_envelope_serve",
@@ -120,30 +154,12 @@ def _build_envelope_logged(status: Mapping[str, Any]) -> dict[str, Any]:
     return envelope
 
 
-def handle_envelope(
-    *, capture: dict[str, Any] | None = None, selected_program: str = "",
-) -> tuple[dict[str, Any], HTTPStatus]:
-    """GET /crossover/envelope: the server-computed screen the page renders each step
-    from. Passive speakers get ``active=False``."""
-    status, _ = handle_status(capture=capture)
-    envelope = _build_envelope_logged(status)
-    live = status.get("capture") or {}
-    if envelope["screen"] in {"awaiting_plan", "finished"} and (not live or live.get("status") in SESSION_ENDED_STATUSES):
+def envelope(payload: dict[str, Any], selected_program: str) -> dict[str, Any]:
+    """GET /crossover/envelope: the screen, and the rounds a person can start from it."""
+    answer = screen(payload)
+    live = payload["capture"] or {}
+    if answer["screen"] in {"awaiting_plan", "finished"} and (not live or live.get("status") in SESSION_ENDED_STATUSES):
         from jasper.active_speaker.run.plan_choices import round_choices  # lazy: import cost
 
-        envelope["round_choices"] = round_choices(status, selected_program)
-    return envelope, HTTPStatus.OK
-
-
-def handle_reset(
-    *, capture: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], HTTPStatus]:
-    """POST /crossover/reset: forget the measurement run and answer with a clean start
-    screen. Driver research and the applied crossover are untouched. The caller has
-    already asked a running capture to stop; ``capture`` is only the snapshot for the
-    response."""
-    correction_crossover_v2_state.reset_v2_journey_state()
-
-    status, _ = handle_status(capture=capture)
-    envelope = _build_envelope_logged(status)
-    return envelope, HTTPStatus.OK
+        answer["round_choices"] = round_choices(payload, selected_program)
+    return answer

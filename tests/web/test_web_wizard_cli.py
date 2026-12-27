@@ -12,10 +12,10 @@ from typing import Any
 import pytest
 
 from jasper.platform import systemd as _systemd
-from jasper.web import correction_setup
+from jasper.web import measurement_setup
 
 # module, console-script prog, ExecStart default port.
-WIZARDS = [(correction_setup, "jasper-correction-web", 8770)]
+WIZARDS = [(measurement_setup, "jasper-correction-web", 8770)]
 
 _COLUMNS = "module, prog, default_port"
 
@@ -62,7 +62,7 @@ def wizard_harness_fixture(monkeypatch):
 
     # Startup recovery talks to CamillaDSP.
     monkeypatch.setattr(
-        correction_setup, "_recover_crossover_state", lambda: None
+        measurement_setup, "_recover_crossover_state", lambda: None
     )
     from jasper.volume import volume_process
 

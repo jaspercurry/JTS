@@ -9,7 +9,7 @@ from __future__ import annotations
 from jasper.output import topology_store as output_topology_mod
 from jasper.active_speaker import refusals as active_speaker_refusals
 from jasper.active_speaker.capture.failures import classify_program_failure
-from jasper.web import correction_crossover_v2_state as v2state
+from jasper.active_speaker.run import state as run_state
 
 from tests.measurement_session_fixtures import _inline_body
 
@@ -38,9 +38,9 @@ from jasper.active_speaker.capture.admission import (
 )
 from jasper.active_speaker.capture.playback import ProgramPlaybackError, ProgramPlaybackRefused
 from jasper.audio_measurement.stimulus.playback import PlaybackObservation
-from jasper.active_speaker.plan import speaker_inputs as v2ctx
-from jasper.web import correction_crossover_v2 as v2host
-from jasper.web.correction_runtime import refusal_envelope
+from jasper.active_speaker.plan import speaker_inputs
+from jasper.active_speaker.run import host
+from jasper.active_speaker.run.capture_source import refusal_envelope
 
 def _admission(*refusals: ProgramAdmissionRefusal) -> ProgramAdmission:
     return ProgramAdmission(
@@ -242,7 +242,7 @@ def session_open(monkeypatch, tmp_path):
     """Drive the REAL session-open path with real driver-safety evaluation."""
     from jasper.active_speaker.run import preflight_facts
     from tests.active_speaker.run.test_preflight import ready_facts
-    monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "v2_state.json")
+    monkeypatch.setattr(run_state, "STATE_PATH", tmp_path / "v2_state.json")
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))
     from jasper.active_speaker.declaration import (
         commission_preset, draft as design_draft,
@@ -257,13 +257,13 @@ def session_open(monkeypatch, tmp_path):
     monkeypatch.setattr(
         commission_preset, "resolve_commission_preset", lambda topo, preview: preset
     )
-    monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", lambda design_draft=None: None)
+    monkeypatch.setattr(speaker_inputs, "ensure_crossover_preview_ready", lambda design_draft=None: None)
 
     calls: dict[str, list[Any]] = {"evidence_store": [], "open_capture": []}
 
     def _evidence_store(topo):
         calls["evidence_store"].append(topo)
-        return SimpleNamespace(publish_json_artifact=lambda *a: None, session_id="sess-fake")
+        return SimpleNamespace(publish_json_artifact=lambda *a: None, session_id="sess-fake", bundle_dir=tmp_path)
 
     def _open_capture(*args, **kwargs):
         calls["open_capture"].append(args)
@@ -271,8 +271,8 @@ def session_open(monkeypatch, tmp_path):
             "a refused pre-flight must never reach the wired session mint"
         )
 
-    monkeypatch.setattr(v2host, "create_evidence_store", _evidence_store)
-    monkeypatch.setattr(v2host, "_mint_wired_session", _open_capture)
+    monkeypatch.setattr(host, "create_evidence_store", _evidence_store)
+    monkeypatch.setattr(host, "_wired_mic", _open_capture)
 
     def _install(profile) -> None:
         monkeypatch.setattr(
@@ -320,10 +320,10 @@ def test_a_freshly_edited_and_saved_profile_still_mints_a_session(session_open, 
     assert profile["issues"] == []
     env.install(profile)
 
-    prepared = v2host.prepare_v2_session(
+    prepared = host.prepare(
         _inline_body(), status=env.status, camilla_factory=None
     )
-    assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION
+    assert prepared.session_id
     assert env.calls["evidence_store"] != []
 
 
@@ -346,7 +346,7 @@ def test_missing_measurement_inputs_refuse_before_capture(session_open, missing)
     profile = compute_driver_safety_profile(env.topology, manual, None)
     env.install(profile)
     with pytest.raises(active_speaker_refusals.CrossoverV2Refused) as refused:
-        v2host.prepare_v2_session(_inline_body(), status=env.status, camilla_factory=None)
+        host.prepare(_inline_body(), status=env.status, camilla_factory=None)
     assert refused.value.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
     assert env.calls["evidence_store"] == []
     assert env.calls["open_capture"] == []

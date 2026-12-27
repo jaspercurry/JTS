@@ -30,7 +30,7 @@ from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS
 from jasper.cli import _refusal, mic_calibration
 from jasper.cli import tune_run
 from jasper.cli.round_views._common import refused_by_name
-from jasper.web.correction_runtime import refusal_envelope
+from jasper.active_speaker.run.capture_source import refusal_envelope
 
 
 @pytest.mark.parametrize("code", [

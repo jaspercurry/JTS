@@ -56,7 +56,8 @@ from .chrome import (
     follower_delegation_page,
 )
 from .volume_floor_tone import VOLUME_FLOOR_TONE_SESSION
-from . import correction_runtime, sound_speaker_setup
+from . import sound_speaker_setup
+from .background_loop import run_async
 from .sound_active_speaker import (
     _active_speaker_baseline_profile_payload,
     _active_speaker_tuning_handoff_payload,
@@ -262,7 +263,7 @@ def _write_profile(path: str, write: Coroutine[Any, Any, dict[str, Any]]) -> Jso
 
 def _play_volume_floor(tone: Coroutine[Any, Any, dict[str, Any]]) -> JsonAnswer:
     try:
-        return correction_runtime.run_async(tone)
+        return run_async(tone)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
         logger.exception("volume floor tone failed")
         return _error_body(e), 502

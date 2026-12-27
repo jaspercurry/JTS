@@ -235,7 +235,6 @@ def test_type_ladder_guard_actually_catches_a_new_off_ladder_value():
 _PAGE_SHELL_MODULES = tuple(
     p for p in (
         sorted((ROOT / "jasper" / "web").glob("*_setup.py"))
-        + sorted((ROOT / "jasper" / "web").glob("*_flow.py"))
         + sorted((ROOT / "jasper" / "web").glob("*_page.py"))
     )
     if "canonical_page(" in p.read_text()

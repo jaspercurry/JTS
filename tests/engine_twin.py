@@ -266,12 +266,12 @@ async def run_twin(request: Any, *, grade: Grade, gate: PositionGate | None = No
 
 
 def retained_take_writer(store, capture_session_id, run_async):
-    from jasper.web.correction_crossover_v2_evidence import _record_store
+    from jasper.active_speaker.takes.store import BankedRecordStore
     from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, place_wired_answer
     from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
     from pathlib import Path
 
-    records = CapturedRecordStore(_record_store(store, capture_session_id), None)
+    records = CapturedRecordStore(BankedRecordStore(evidence=store, capture_session_id=capture_session_id), None)
     def bank(result, metadata):
         answer = place_wired_answer(
             Path(store.bundle_dir), WiredCaptureAnswer(wav=result.wav), group=metadata.get("take_id", ""),

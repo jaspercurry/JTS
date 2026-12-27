@@ -146,7 +146,7 @@ def check_correction_idle_exit_holds() -> CheckResult:
     WARNING past ``HOLD_LEAK_WARN_AFTER_SEC``; this reads that escalation back, for
     ``jasper-correction-web.service`` only. Read-only: nothing may release a hold out
     from under a possibly-still-mutating measurement
-    (``correction_runtime.run_async``'s fail-closed invariant).
+    (``web.background_loop.run_async``'s fail-closed invariant).
     """
     label = "correction idle-exit holds"
     active = evidence.unit_active(_CORRECTION_WEB_UNIT)
@@ -412,8 +412,8 @@ def check_session_volume_unresolved() -> CheckResult:
 
     Two shapes need a recovery: a latched ``unresolved`` state, and a durably ``active``
     state with no live owner. A new measurement recovers either one first
-    (``recover_session_volume``) and refuses only when that fails. Past its ceiling the
-    second is drained by a status read too (``enforce_session_volume_ceiling_if_stale``),
+    (``web.measurement_volume.recover``) and refuses only when that fails. Past its ceiling the
+    second is drained by a status read too (``web.measurement_volume.drain_past_ceiling``),
     so it is reported as a crash remnant rather than as something to act on.
     """
     label = "session measurement volume"
