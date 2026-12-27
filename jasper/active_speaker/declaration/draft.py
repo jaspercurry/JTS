@@ -24,6 +24,7 @@ from jasper.active_speaker.declaration.driver_safety import (
     validate_manual_target_bindings,
 )
 from jasper.active_speaker.declaration.installation import normalise_installation
+from jasper.active_speaker.declaration.level_trim import KEPT_TRIM
 from jasper.active_speaker.declaration.preset import SUPPORTED_POLARITY
 from jasper.active_speaker.declaration.vocabulary import (
     declared_filter_type_compiles, declared_slope_db_per_octave_compiles, supported_declaration_filter_types,
@@ -51,6 +52,7 @@ _SUPPORTED_GAIN_OFFSET_PROVENANCE = {
     "research_estimate",
     "sensitivity_estimate",
     "operator_pinned",
+    KEPT_TRIM,
 }
 _MAX_DRIVERS = 16
 _MAX_CANDIDATES = 16
