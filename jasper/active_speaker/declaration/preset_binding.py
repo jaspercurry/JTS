@@ -201,7 +201,7 @@ def compile_preset_from_crossover_preview(
             issues.append(_issue(
                 "blocker",
                 "crossover_preview_group_missing",
-                f"preview group {group_id} is not in saved topology",
+                'The driver values are for another speaker layout. Check the drivers in "2. Driver details", then press "Save details".',
             ))
             continue
         for channel in group.channels:
@@ -277,7 +277,7 @@ def compile_preset_from_crossover_preview(
         issues.append(_issue(
             "blocker",
             "crossover_preview_preset_invalid",
-            f"could not turn crossover preview into an active preset: {exc}",
+            f"JTS cannot build this speaker: {exc}",
         ))
         return None, issues
 

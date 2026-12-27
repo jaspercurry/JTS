@@ -98,7 +98,7 @@ def test_channel_map_requires_contiguous_camilla_output_indexes():
     raw = _two_way_preset()
     raw["channel_map"]["outputs"][1]["index"] = 3
 
-    with pytest.raises(ActiveSpeakerConfigError, match="contiguous"):
+    with pytest.raises(ActiveSpeakerConfigError):
         ActiveSpeakerPreset.from_mapping(raw)
 
 

@@ -12,7 +12,7 @@ from typing import Any, Mapping, Sequence
 
 from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_fields import (
-    CHOOSE_TWEETER_TYPE, MANUAL_CANDIDATE_FIELDS, MANUAL_DRIVER_FIELDS, MINIMUM_CROSSOVER_LABEL, REIMPORT_RESEARCH,
+    CHOOSE_TWEETER_TYPE, DRIVER_FIELD_LABELS, MANUAL_CANDIDATE_FIELDS, MANUAL_DRIVER_FIELDS, MINIMUM_CROSSOVER_LABEL, REIMPORT_RESEARCH,
     DriverFields, blocker_issue,
 )
 from jasper.active_speaker.declaration.driver_pad import effective_sensitivity_db
@@ -425,21 +425,16 @@ _LISTED_ROW_FIELDS = tuple(key for key in MANUAL_DRIVER_FIELDS
                            if key not in ("target_id", "role", "source", "gain_offset_db_provenance"))
 
 
-def _unplaced_row(
-    row: Mapping[str, Any], role: str, outputs: Sequence[str], problem: str, code: str,
-) -> DriverSafetyProfileError:
+def _unplaced_row(row: Mapping[str, Any], role: str, problem: str, code: str) -> DriverSafetyProfileError:
     """A row the page cannot place; its refusal carries the row's values so none is lost unseen (#2902)."""
     declared = {key: row[key] for key in _LISTED_ROW_FIELDS if row.get(key) is not None}
-    listed = ", ".join(f"{key.replace('_', ' ')} {value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool)
-                       else f"{key.replace('_', ' ')} {json.dumps(value)}" for key, value in declared.items())
-    card = (f"the {role} output's driver card" if len(outputs) == 1 else f"each {role} output's driver card"
-            if outputs else "the driver card they belong to")
+    listed = ", ".join(
+        f"{DRIVER_FIELD_LABELS.get(key, key.replace('_', ' '))} "
+        + (f"{value:g}" if isinstance(value, (int, float)) and not isinstance(value, bool) else json.dumps(value))
+        for key, value in declared.items())
     error = DriverSafetyProfileError(
-        f"The saved {role} values{f' ({listed})' if listed else ''} {problem}. "
-        + (f'On /sound/speaker/, enter them in {card} and press "Save details".' if listed
-           else 'On /sound/speaker/, press "Save details" to drop them.'),
-        code=code,
-    )
+        f"The saved {role} values {problem}{f': {listed}' if listed else ''}. "
+        'Enter the drivers in "2. Driver details", then press "Save details".', code=code)
     error.declared = declared
     return error
 
@@ -452,9 +447,8 @@ def validate_manual_target_bindings(
         return
     targets = driver_research_targets(topology)
     by_id = {str(target["target_id"]): target for target in targets}
-    by_role: dict[str, list[str]] = {}
-    for physical_target in targets:
-        by_role.setdefault(str(physical_target["role"]), []).append(str(physical_target["target_id"]))
+    roles = {str(target["role"]) for target in targets}
+    unknown_output = "belong to an output that this layout does not have"
     resolved_targets: set[str] = set()
     for index, driver in enumerate(manual_settings.get("drivers") or []):
         if not isinstance(driver, Mapping):
@@ -472,24 +466,20 @@ def validate_manual_target_bindings(
             f"manual_settings.drivers[{index}].target_id",
             max_chars=160,
         )
-        outputs = by_role.get(role, [])
         if not target_id:
-            if not outputs:
-                raise _unplaced_row(driver, role, outputs, f"name no output, and this layout has no {role} output",
-                                    "manual_role_unknown")
-            raise _unplaced_row(driver, role, outputs, "name no output", "manual_target_missing")
+            if role not in roles:
+                raise _unplaced_row(driver, role, unknown_output, "manual_role_unknown")
+            raise _unplaced_row(driver, role, "name no output", "manual_target_missing")
         target = by_id.get(target_id)
         if target is None:
-            raise _unplaced_row(driver, role, outputs, f"name output {target_id}, which this layout does not have",
-                                "manual_target_unknown")
+            raise _unplaced_row(driver, role, unknown_output, "manual_target_unknown")
         if role != target.get("role"):
             raise DriverSafetyProfileError(
                 f"manual_settings.drivers[{index}] role does not match target_id",
                 code="manual_target_role_mismatch",
             )
         if target_id in resolved_targets:
-            raise _unplaced_row(driver, role, [target_id], f"name output {target_id} a second time",
-                                "manual_target_bound_twice")
+            raise _unplaced_row(driver, role, "name an output that already has values", "manual_target_bound_twice")
         resolved_targets.add(target_id)
 
 

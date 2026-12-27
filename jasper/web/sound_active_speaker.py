@@ -279,7 +279,8 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
         reconcile_converging=reconcile.get("converging"),
     )
     if reconcile.get("converging"):
-        # The reconciler outlived trigger_reconcile's wait (#3094). The coupling pass after it loads the graph.
+        # The reconciler outlived trigger_reconcile's wait (#3094). The coupling pass after it loads the graph, but
+        # not when a measurement run put the graph of the old layout back before that: then a second save does it.
         save = {
             "status": "converging",
             "message": (

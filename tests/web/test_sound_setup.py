@@ -41,6 +41,7 @@ from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.active_speaker.declaration.draft import declared_driver_spacing_m, load_design_draft, save_design_draft
 from jasper.active_speaker.declaration.draft_inputs import resolve_design_inputs
+from jasper.active_speaker.declaration.commission_preset import CommissionPresetResolutionError
 from jasper.active_speaker.declaration.layout import build_speaker_layout, layout_choices
 from jasper.audio_measurement.geometry import rig as geometry_rig
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
@@ -3732,18 +3733,22 @@ async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):
     assert sound_active_speaker._cardioid_compare_payload()["state"] == "normal"
 
 
+@pytest.mark.parametrize('before', [None, 'stereo'], ids=['first_setup', 'after_a_three_way_pair'])
 @pytest.mark.parametrize('layout,crossover,channels,cardioid,count', [
     ('mono', 'passive', 2, False, 1), ('stereo', 'passive', 2, False, 2),
     ('mono', 'active', 2, False, 2), ('stereo', 'active', 2, False, 4),
     ('mono', 'active', 3, False, 3), ('stereo', 'active', 3, False, 6),
     ('mono', 'active', 3, True, 3), ('stereo', 'active', 3, True, 6),
 ])
-def test_setup_layout_choices_build_distinct_driver_outputs(layout, crossover, channels, cardioid, count):
+def test_setup_layout_choices_number_the_driver_outputs_without_a_gap(before, layout, crossover, channels, cardioid, count):
     choices = dict(layout=layout, crossover=crossover, channels=channels, cardioid=cardioid)
-    topology = build_speaker_layout(mono_output_topology(), choices)
+    stored = mono_output_topology()
+    if before:
+        stored = build_speaker_layout(stored, dict(layout=before, crossover='active', channels=3, cardioid=False))
+    topology = build_speaker_layout(stored, choices)
     targets = [channel.target_id(group.id) for group in topology.speaker_groups for channel in group.channels]
     outputs = [channel.physical_output_index for group in topology.speaker_groups for channel in group.channels]
-    assert len(set(targets)) == len(set(outputs)) == count
+    assert (len(set(targets)), sorted(outputs)) == (count, list(range(count)))
     assert topology.evaluation()['status'] == 'valid'
     assert layout_choices(topology) == choices
     assert ('rear' in programs_for_topology(topology)) is cardioid
@@ -4314,6 +4319,19 @@ def test_a_speaker_that_plays_its_earlier_setup_asks_for_a_save(monkeypatch, rea
     ) == ('tune', [('earlier_setup_plays', 'starting')] * asks)
 
 
+def _typed_details(outputs, tweeter, minimum_hz, hz):
+    values = {'mid': {'recommended_highpass_hz': 300, 'required_protection_filters': [
+        {'kind': 'lowpass', 'cutoff_hz': 5000, 'minimum_slope_db_per_octave': 24}]}, 'tweeter': {'recommended_highpass_hz': minimum_hz}}
+    roles = [role for role in ('woofer', 'mid', 'tweeter') if role in outputs.values()]
+    return {
+        'operator_inputs': {'target_models': {output: tweeter if role == 'tweeter' else 'Old' for output, role in outputs.items()}},
+        'manual_settings': {
+            'drivers': [{'target_id': output, 'role': role, **values.get(role, {})} for output, role in outputs.items()],
+            'crossover_candidates': [
+                {'between_roles': list(pair), 'frequency_hz': fc, 'filter_type': 'Linkwitz-Riley', 'slope_db_per_octave': 24}
+                for pair in zip(roles, roles[1:]) if (fc := 500 if pair[1] == 'mid' else hz)]}}
+
+
 @pytest.mark.parametrize('shape,research', [(TWO_WAY, ['woofer:frequency_limits_missing']), (THREE_WAY, [])], ids=['two_way', 'three_way'])
 def test_the_typed_values_of_a_new_driver_ask_for_the_save_before_the_research(tmp_path, monkeypatch, shape, research):
     """The speaker plays the old crossover until the save, also below the minimum of the new driver."""
@@ -4321,22 +4339,13 @@ def test_the_typed_values_of_a_new_driver_ask_for_the_save_before_the_research(t
 
     monkeypatch.setattr(sound_active_speaker, 'trigger_reconcile', lambda **_: {'ok': True})
     _topology, outputs = _active_setup(tmp_path, monkeypatch, shape)
-    roles = list(outputs.values())
 
     def steps(tweeter, minimum_hz=None, hz=None):
-        values = {'mid': {'recommended_highpass_hz': 300, 'required_protection_filters': [
-            {'kind': 'lowpass', 'cutoff_hz': 5000, 'minimum_slope_db_per_octave': 24}]}, 'tweeter': {'recommended_highpass_hz': minimum_hz}}
-        sound_speaker_setup.save_details({
-            'operator_inputs': {'target_models': {output: tweeter if role == 'tweeter' else 'Old' for output, role in outputs.items()}},
-            'manual_settings': {
-                'drivers': [{'target_id': output, 'role': role, **values.get(role, {})} for output, role in outputs.items()],
-                'crossover_candidates': [
-                    {'between_roles': list(pair), 'frequency_hz': fc, 'filter_type': 'Linkwitz-Riley', 'slope_db_per_octave': 24}
-                    for pair in zip(roles, roles[1:]) if (fc := 500 if pair[1] == 'mid' else hz)]}})
+        sound_speaker_setup.save_details(_typed_details(outputs, tweeter, minimum_hz, hz))
         view = sound_speaker_setup.load_setup_view()
         return view['stage'], [issue['code'] for issue in view['issues']]
 
-    assert steps('Old', 2000, 2500) == ('apply', research)
+    assert steps('Old', 2000, 2500) == ('apply', [])
     assert sound_speaker_setup.apply_draft(_FakeApplyCam)['status'] == 'applied'
     assert steps('Old', 2000, 2500) == ('tune', research)
     assert steps('Old', 2000, 2600) == ('tune', ['earlier_setup_plays', *research])
@@ -4347,11 +4356,60 @@ def test_the_typed_values_of_a_new_driver_ask_for_the_save_before_the_research(t
     assert steps('New', 3500, 4000) == ('tune', ['earlier_setup_plays', *research])
 
 
-@pytest.mark.parametrize('on_record', [True, False])
-def test_the_apply_stage_does_not_judge_a_tune_that_the_save_replaces(monkeypatch, on_record):
-    refusal = {'severity': 'blocker', 'code': 'measurement_candidate_speaker_mismatch', 'message': 'x'}
-    assert _open_with_review(monkeypatch, {'stands': False, 'exists': on_record}, {'ready': False, 'issues': [refusal]}) == (
-        'apply', [] if on_record else [(refusal['code'], 'details')])
+@pytest.mark.parametrize('typed', [True, False], ids=['typed', 'researched'])
+@pytest.mark.parametrize('before,after', [
+    (THREE_WAY, TWO_WAY), (('stereo', 3, False), PAIR), (('stereo', 3, True), PAIR), (TWO_WAY, PAIR), (PAIR, TWO_WAY)])
+def test_after_a_layout_change_the_page_names_what_the_save_refuses(tmp_path, monkeypatch, before, after, typed):
+    from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
+    from tests.web.test_measurement_endpoints import _FakeApplyCam
+
+    def type_values(topology):
+        outputs = {channel.target_id(group.id): channel.role for group in topology.speaker_groups for channel in group.channels}
+        sound_speaker_setup.save_details(_typed_details(outputs, 'Old' if typed else 'F110M-8', 2000, 2500))
+
+    def load_research(topology):
+        research = standard_driver_research()
+        if any(group.mode == 'active_3_way' for group in topology.speaker_groups):
+            research['drivers'].insert(1, {'role': 'mid', 'model': 'M', 'recommended_highpass_hz': 300, 'required_protection_filters': [
+                {'kind': 'lowpass', 'cutoff_hz': 5000, 'minimum_slope_db_per_octave': 24}]})
+            research['crossover_candidates'] = [{**research['crossover_candidates'][0], 'between_roles': roles, 'frequency_hz': hz}
+                                                for roles, hz in ((['woofer', 'mid'], 500), (['mid', 'tweeter'], 2500))]
+        (tmp_path / 'design_draft.json').write_text(json.dumps(research_design_draft(topology, research)))
+
+    def view_and_save():
+        view = sound_speaker_setup.load_setup_view()
+        try:
+            saved = sound_speaker_setup.apply_draft(_FakeApplyCam)['status'] == 'applied'
+        except (CodedFieldError, CommissionPresetResolutionError):
+            saved = False
+        return view['stage'], [issue['code'] for issue in view['issues']], saved
+
+    monkeypatch.setattr(sound_active_speaker, 'trigger_reconcile', lambda **_: {'ok': True})
+    topology, _outputs = _active_setup(tmp_path, monkeypatch, before)
+    (type_values if typed else load_research)(topology)
+    assert sound_speaker_setup.apply_draft(_FakeApplyCam)['status'] == 'applied'
+    monkeypatch.setenv('JASPER_CAMILLA_STATEFILE', str(tmp_path / 'statefile.yml'))
+    (tmp_path / 'statefile.yml').write_text(f"config_path: {tmp_path / 'active_speaker_parked.yml'}\n")
+    topology = build_speaker_layout(topology, dict(zip(('layout', 'channels', 'cardioid'), after), crossover='active'))
+    save_output_topology(topology)
+    stage, codes, saved = view_and_save()
+    assert saved == (stage == 'apply' and not codes)
+    if not saved:
+        type_values(topology)
+        assert view_and_save() == ('apply', [], True)
+
+
+@pytest.mark.parametrize('stored', ['{', '[]'])
+def test_an_unreadable_draft_asks_for_the_driver_details(tmp_path, monkeypatch, stored):
+    from tests.web.test_measurement_endpoints import _FakeApplyCam
+
+    monkeypatch.setattr(sound_active_speaker, 'trigger_reconcile', lambda **_: {'ok': True})
+    _topology, outputs = _active_setup(tmp_path, monkeypatch, THREE_WAY)
+    sound_speaker_setup.save_details(_typed_details(outputs, 'Old', 2000, 2500))
+    assert sound_speaker_setup.apply_draft(_FakeApplyCam)['status'] == 'applied'
+    (tmp_path / 'design_draft.json').write_text(stored)
+    view = sound_speaker_setup.load_setup_view()
+    assert (view['stage'], [issue['card'] for issue in view['issues']]) == ('details', ['details'])
 
 
 @pytest.mark.parametrize('lacks,blocker', [

@@ -206,7 +206,10 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             )
         draft = _design_draft(topology)
         preview = ensure_crossover_preview_ready(draft)
-    preset = commission_preset.resolve_commission_preset(topology, preview)
+    try:
+        preset = commission_preset.resolve_commission_preset(topology, preview)
+    except commission_preset.CommissionPresetResolutionError as exc:  # researched values of another layout
+        raise CrossoverV2Refused(str(exc), code=REASON_MEASUREMENT_BASELINE_UNAVAILABLE) from exc
     if preset.way_count not in (1, 2) or plays_untuned(topology):
         code = (REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS
                 if set(preset.drivers) == set(DRIVER_ROLES_BY_WAY[3]) else REASON_SPEAKER_SHAPE_UNSUPPORTED)

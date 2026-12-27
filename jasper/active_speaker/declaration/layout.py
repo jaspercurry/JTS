@@ -72,7 +72,8 @@ def build_speaker_layout(topology: OutputTopology, choices: Mapping[str, Any]) -
             channel = dict(previous.get(target_id) or {"role": role, "output_variant": variant,
                            "startup_muted": True, "protection_required": role == "tweeter"})
             index = channel.get("physical_output_index")
-            if index is None or index in used:
+            # CamillaDSP drives outputs 0 to N-1, so a number above that is of no use to a smaller layout.
+            if index is None or index in used or index >= required:
                 pending.append(channel)
             else:
                 used.add(index)

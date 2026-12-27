@@ -50,6 +50,15 @@ DRIVER_RESEARCH_FIELDS = frozenset(MANUAL_DRIVER_FIELDS) | {
 }
 REIMPORT_RESEARCH = "; import the research again at /sound/speaker/ with the current prompt"
 MINIMUM_CROSSOVER_LABEL = "Minimum crossover (Hz)"
+#: What the page and a refusal call each typed value of a driver.
+DRIVER_FIELD_LABELS = {
+    "nominal_impedance_ohm": "Nominal impedance (ohms)",
+    "sensitivity_db_2v83_1m": "Sensitivity (dB at 2.83 V / 1 m)",
+    "recommended_highpass_hz": MINIMUM_CROSSOVER_LABEL,
+    "recommended_highpass_slope_db_per_octave": "Minimum slope (dB/octave)",
+    "recommended_lowpass_hz": "Maximum crossover (Hz)",
+    "gain_offset_db": "Custom level trim (dB)",
+}
 CHOOSE_TWEETER_TYPE = 'Choose the "High-frequency driver type" in "2. Driver details"'
 MANUAL_CANDIDATE_FIELDS = {
     "between_roles", "frequency_hz", "filter_type", "slope_db_per_octave",

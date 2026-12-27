@@ -15,7 +15,7 @@ from jasper.active_speaker.run import state as run_state
 from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.declaration.crossover import CROSSOVER_BELOW_DECLARED_FLOOR
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
-from jasper.active_speaker.declaration.driver_fields import MINIMUM_CROSSOVER_LABEL
+from jasper.active_speaker.declaration.driver_fields import DRIVER_FIELD_LABELS
 from jasper.active_speaker.declaration.draft_inputs import declared_crossovers, drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_pad import PAD_KINDS
 from jasper.active_speaker.declaration.driver_safety import (
@@ -53,17 +53,9 @@ class SpeakerSetupView(TypedDict):
     issues: list[dict[str, Any]]
 
 
-DRIVER_FIELDS = {
-    "nominal_impedance_ohm": "Nominal impedance (ohms)",
-    "sensitivity_db_2v83_1m": "Sensitivity (dB at 2.83 V / 1 m)",
-    "recommended_highpass_hz": MINIMUM_CROSSOVER_LABEL,
-    "recommended_highpass_slope_db_per_octave": "Minimum slope (dB/octave)",
-    "recommended_lowpass_hz": "Maximum crossover (Hz)",
-    "gain_offset_db": "Custom level trim (dB)",
-}
 #: What the page calls each typed value; a refused one is named with the same words.
 FIELD_LABELS = {
-    **DRIVER_FIELDS, **{key: spec["label"] for key, spec in INSTALLATION_FIELDS.items()},
+    **DRIVER_FIELD_LABELS, **{key: spec["label"] for key, spec in INSTALLATION_FIELDS.items()},
     "model": "Manufacturer and model", "frequency_hz": "Crossover (Hz)",
     "series_ohm": "Series resistor (ohms)", "shunt_ohm": "Shunt resistor (ohms)", "attenuation_db": "Attenuation (dB)",
     "driver_spacing_mm": "Distance between woofer and tweeter centres (mm)",
@@ -296,15 +288,19 @@ def _normal_setup_view(topology, profile: Mapping[str, Any] | None) -> SpeakerSe
 
 
 def load_setup_view() -> SpeakerSetupView:
-    from jasper.active_speaker.tune.applied import applied_layers, load_applied_baseline_profile_state  # lazy: import cost
+    from jasper.active_speaker.tune.applied import (  # lazy: import cost
+        applied_layers, load_applied_baseline_profile_state, playing_profile,
+    )
 
     topology = load_output_topology()
-    profile = load_applied_baseline_profile_state()
+    profile: Mapping[str, Any] | None = load_applied_baseline_profile_state()
     if topology.speaker_groups and PURPOSE_SPEAKER not in programs_for_topology(topology):
         return _normal_setup_view(topology, profile)
+    profile = playing_profile(profile)
     layers, untuned = applied_layers(profile), plays_untuned(topology)
     draft = declaration_draft.load_design_draft(computed=False)
-    refused: list[dict[str, Any]] = []
+    refused = [issue("blocker", entry["code"], "The saved driver details could not be read. Type them again.")
+               for entry in draft["issues"]] if draft.get("status") == "unreadable" else []
     try:
         coordinator = setup_steps.load_commissioning_view(topology)
     except CodedFieldError as exc:
@@ -357,16 +353,17 @@ def load_setup_view() -> SpeakerSetupView:
     issues = _unreadable_layout() if stage == "layout" else refused
     if stage in ("apply", "tune"):
         # A save refuses each of these. The crossover's own issue says what is missing or too low, so it replaces the
-        # general one. With a tune on record the review judges that tune, which the save replaces.
+        # general one.
         own = [{**entry, "severity": "blocker"} for crossover in crossovers for entry in crossover["issues"]
                if entry["severity"] == "blocker" or entry["code"] == CROSSOVER_BELOW_DECLARED_FLOOR]
         lacks = _driver_refusals(topology, untuned=untuned)
+        # A save that works comes before what a measurement lacks.
+        works = coordinator["driver_values"]["complete"] and not own
         issues = [*lacks, *own] if stage == "tune" else [
-            *(entry for entry in coordinator["review"]["issues"] if not applied["exists"]
-              and (not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused"))), *own, *lacks]
+            *(entry for entry in coordinator["review"]["issues"]
+              if not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused")),
+            *own, *([] if works and not untuned else lacks)]
         if stage == "tune" and _asks_for_save(coordinator, layers, cardioid, _holds_another_crossover(crossovers, profile)):
-            # A save that works comes before what a measurement lacks.
-            works = coordinator["driver_values"]["complete"] and not own
             issues.insert(0 if works else len(issues), {**EARLIER_SETUP, "card": "starting"})
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),
@@ -374,7 +371,7 @@ def load_setup_view() -> SpeakerSetupView:
                   "manual_settings": manual,
                   "targets": targets, "resolved": resolved, "prompt": prompt,
                   "researched_crossovers": declared_crossovers({}, draft.get("driver_research") or {}),
-                  "labels": FIELD_LABELS, "driver_fields": DRIVER_FIELDS, "installation_fields": INSTALLATION_FIELDS,
+                  "labels": FIELD_LABELS, "driver_fields": DRIVER_FIELD_LABELS, "installation_fields": INSTALLATION_FIELDS,
                   "enclosures": [{"value": kind, "label": _label(kind)} for kind in sorted(SUPPORTED_ENCLOSURE_KINDS)],
                   "pads": [{"value": kind, "label": PAD_LABELS[kind]} for kind in PAD_KINDS]},
         "base_preview": {"crossovers": crossovers,
