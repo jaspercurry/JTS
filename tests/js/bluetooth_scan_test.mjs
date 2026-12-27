@@ -4,6 +4,7 @@
 
 import { aliasGlobals, flatten, h, loadEsm } from "./_loader.mjs";
 import { installFixedDocument } from "./_dom.mjs";
+import { isLostAnswer } from "../../deploy/assets/shared/js/http.js";
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -20,6 +21,7 @@ async function openPage() {
     __h: h,
     __appendChildren() {},
     __cssIdSafe: String,
+    __isLostAnswer: isLostAnswer,
     __postJSON: async (path, body) => {
       page.posts.push([path, body]);
       if (page.refusal) throw page.refusal;
@@ -42,8 +44,8 @@ async function openPage() {
     stripImports: true,
     guardNoImports: true,
     prelude: aliasGlobals([
-      "h", "appendChildren", "cssIdSafe", "postJSON", "jtsAlert", "jtsConfirm", "startPolling",
-      "getJSON", "setTimeout", "EventSource", "renderSection",
+      "h", "appendChildren", "cssIdSafe", "isLostAnswer", "postJSON", "jtsAlert", "jtsConfirm",
+      "startPolling", "getJSON", "setTimeout", "EventSource", "renderSection",
     // Node caches a module by its text, and each page needs a fresh one.
     ]) + `// page ${pagesOpened += 1}\n`,
     truncateBefore: "// -------- bootstrap --------",
@@ -301,6 +303,26 @@ for (const lost of [new TypeError("lost"), Object.assign(new Error("HTTP 502"), 
   await page.togglePower();
   assert(page.asked.includes("Knob") && power.checked && page.posts.length === 0,
     "Bluetooth went off under a paired remote without a question");
+}
+
+{
+  // The change can be done although its answer got lost, so only a read that begins after it
+  // moves the switch.
+  const page = await openPage();
+  await page.fetchState();
+  const power = page.elements.get("sw-power");
+  let answerOldRead;
+  page.state = new Promise((resolve) => { answerOldRead = resolve; });
+  page.fetchState();
+  power.checked = false;
+  page.refusal = Object.assign(new Error("lost"), { status: 504, body: null });
+  page.state = new Promise(() => {});
+  page.togglePower();
+  await settle();
+  assert(page.alerts.length === 1 && !power.checked, "a lost answer put the switch back");
+  answerOldRead({powered: true, desired: true});
+  await settle();
+  assert(!power.checked, "a read from before the change put the switch back");
 }
 
 console.log(JSON.stringify({ ok: true }));

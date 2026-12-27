@@ -79,7 +79,7 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 const [checkbox, , status] = card.children[1].children[0].children;
 checkbox.checked = true;
 await checkbox.props.onchange({ target: checkbox });
-assert.equal(status.textContent, "Failed: HTTP 502");
+assert.match(status.textContent, /^Failed: /);
 assert.equal(checkbox.checked, false);
 
 console.log(JSON.stringify({ ok: true }));

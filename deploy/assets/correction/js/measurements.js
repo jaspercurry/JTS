@@ -248,11 +248,15 @@ function refusalName(body) {
   return ` (${field ? `${body.code}: ${field}` : body.code})`;
 }
 
+let loadSeq = 0;
 async function load(runA = '', runB = null) {
+  const seq = ++loadSeq;
   els.status.textContent = 'Loading measurements…';
   try {
-    render(await getJSON(dataUrl(runA, runB)));
+    const view = await getJSON(dataUrl(runA, runB));
+    if (seq === loadSeq) render(view);
   } catch (error) {
+    if (seq !== loadSeq) return;
     clearView(error && error.message
       ? `${error.message}${refusalName(error.body)}` : 'The saved measurements could not be loaded.');
   }

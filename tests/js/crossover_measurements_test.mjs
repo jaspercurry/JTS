@@ -114,8 +114,14 @@ const catalog = [
 ];
 let mode = "normal";
 const requests = [];
+let lateAnswer = null;
 async function getJSON(url) {
   requests.push(url);
+  if (lateAnswer) {
+    const answer = lateAnswer;
+    lateAnswer = null;
+    return answer;
+  }
   if (mode === "error") throw new Error("load failed");
   if (mode === "refused") {
     const refusal = new Error("A take in the measurement did not bank a field this view reads.");
@@ -323,5 +329,23 @@ check(
   elements.get("measurement-chart-status").textContent.includes("pose_kind"),
   "a named refusal shows its code and the field it names",
 );
+
+mode = "normal";
+for (const end of [
+  (resolve) => resolve({ catalog: [], selected: { a: null, b: null }, view: null }),
+  (_resolve, reject) => reject(new Error("load failed")),
+]) {
+  let settle;
+  lateAnswer = new Promise((...ends) => { settle = ends; });
+  const older = elements.get("measurement-run-a").dispatch("change");
+  await elements.get("measurement-run-a").dispatch("change");
+  const shown = chartPayloads.length;
+  end(...settle);
+  await older;
+  check(
+    chartPayloads.length === shown && elements.get("measurement-plot").hidden === false,
+    "a late answer of an older pick does not replace the newer one",
+  );
+}
 
 console.log(JSON.stringify({ ok: true, passed }));

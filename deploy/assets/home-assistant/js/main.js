@@ -151,7 +151,10 @@ function wireConnected() {
           }
         }
       } catch (e) {
-        if (testStatus) testStatus.textContent = "Test failed: " + e.message;
+        if (testStatus) {
+          testStatus.className = "form-hint ha-err";
+          testStatus.textContent = "Test failed: " + e.message;
+        }
       }
       testBtn.disabled = false;
     });

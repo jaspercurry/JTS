@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// A refused network scan shows its reason; it is not an empty network.
+// A refused network scan or connection test shows its reason; it does not look like a good one.
 //
 //   node tests/js/home_assistant_discover_test.mjs [path/to/main.js]
 
@@ -12,7 +12,7 @@ import { installFixedDocument } from "./_dom.mjs";
 import { loadEsm, repoPath } from "./_loader.mjs";
 
 const elements = installFixedDocument(
-  ["discover-btn", "discover-status", "discover-results", "url"],
+  ["discover-btn", "discover-status", "discover-results", "url", "test-btn", "test-status"],
   { createTextNode: String, querySelector: () => null },
 );
 const http = pathToFileURL(repoPath("deploy/assets/shared/js/http.js")).href;
@@ -33,5 +33,9 @@ for (const [status, body, rows, text] of [
   assert.ok(elements.get("discover-status").textContent.includes(text));
   assert.equal(elements.get("discover-btn").disabled, false);
 }
+
+globalThis.fetch = async () => ({ ok: false, status: 502, json: async () => ({ error: "bad gateway" }) });
+await elements.get("test-btn").click();
+assert.match(elements.get("test-status").className, /ha-err/);
 
 console.log(JSON.stringify({ ok: true }));

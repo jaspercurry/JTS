@@ -122,7 +122,7 @@ async function poll() {
   try {
     snap = await getJSON("/system/data.json");
   } catch (e) {
-    disconnectMessage = "Disconnected (" + e.message + "). Retrying…";
+    disconnectMessage = "Disconnected, retrying… (" + e.message + ")";
     applyCurrentState();
     return;
   }

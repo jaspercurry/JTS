@@ -6,7 +6,7 @@ import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm } from "/assets/shared/js/dialog.js";
 import { localWebHost } from "/assets/shared/js/local-web-host.js";
 import { h, svg, appendChildren } from "/assets/shared/js/dom.js";
-import { badge, titledCard } from "/assets/shared/js/ui.js";
+import { badge, renderSection, titledCard } from "/assets/shared/js/ui.js";
 import { createPairBalanceController } from "./pair-balance-controller.js";
 import {
   BALANCE_MAX_DB,
@@ -617,22 +617,11 @@ function buildPage(mount) {
   );
   mount.appendChild(wrap);
 
-  return { staleness, selfCard: self.body, wakeCard, bondCard, peersCard: peers.body };
-}
-
-// A throw in one section must not blank the whole page.
-function renderInto(container, label, builder) {
-  try {
-    const node = builder();
-    container.textContent = "";
-    if (node) container.appendChild(node);
-  } catch (e) {
-    console.error("rooms: failed to render " + label, e);
-  }
+  return { staleness, selfCard: self.body, wakeCard, bondCard, peersCard: peers.body, _memo: {} };
 }
 
 function update(refs, snap) {
-  renderInto(refs.selfCard, "self", () => selfBody(snap.self));
+  renderSection(refs, "self", refs.selfCard, snap.self, () => selfBody(snap.self));
   // Reconciled, not rebuilt; guarded so a malformed `peering` block can't blank the page.
   try {
     refs.wakeCard.sync((snap.self || {}).peering);
@@ -644,7 +633,7 @@ function update(refs, snap) {
   } catch (e) {
     console.error("rooms: failed to sync bond card", e);
   }
-  renderInto(refs.peersCard, "peers", () => peersBody(snap.peers));
+  renderSection(refs, "peers", refs.peersCard, snap.peers, () => peersBody(snap.peers));
   const count = Array.isArray(snap.peers) ? snap.peers.length : 0;
   refs.staleness.textContent =
     "Live · " + count + (count === 1 ? " other speaker" : " other speakers");
@@ -665,7 +654,7 @@ async function refreshOnce() {
     snap = await getJSON("rooms.json");
   } catch (e) {
     document.body.classList.add("stale");
-    refs.staleness.textContent = "Disconnected (" + e.message + "). Retrying…";
+    refs.staleness.textContent = "Disconnected, retrying… (" + e.message + ")";
     return;
   }
   document.body.classList.remove("stale");

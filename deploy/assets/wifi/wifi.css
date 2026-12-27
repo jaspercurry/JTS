@@ -145,7 +145,7 @@
   align-items: center;
   color: var(--muted);
   font-size: 13px;
-  margin-top: 8px;
+  min-height: 40px;
 }
 .manual-check input { margin: 0; }
 #manual-result:empty { display: none; }
