@@ -52,48 +52,20 @@ def ring_writer_lock_path(ring_path: str) -> str:
     return f"{ring_path}{RING_WRITER_LOCK_SUFFIX}"
 
 
-def ring_ioplug_so_path(*, plugin_dir: str | None = None) -> str:
-    """Absolute path of the installed ioplug ``.so``.
-
-    ``plugin_dir=None`` resolves :data:`RING_ALSA_PLUGIN_DIR` at CALL time, not
-    as a bound default, so a caller that repoints the module constant is honored.
-    Every ``None`` default in this module follows that rule.
-    """
-    return os.path.join(
-        RING_ALSA_PLUGIN_DIR if plugin_dir is None else plugin_dir, RING_IOPLUG_SO
-    )
+def ring_ioplug_so_path() -> str:
+    return os.path.join(RING_ALSA_PLUGIN_DIR, RING_IOPLUG_SO)
 
 
-@dataclass(frozen=True)
-class RingAssetPresence:
-    """Which ring-platform assets are present on disk. Presence, not health."""
-
-    so_present: bool
-    conf_present: bool
-    shm_dir_present: bool
-
-    def missing(self) -> tuple[str, ...]:
-        out: list[str] = []
-        if not self.so_present:
-            out.append(f"ioplug .so absent ({ring_ioplug_so_path()})")
-        if not self.conf_present:
-            out.append(f"conf.d absent ({RING_CONF_D})")
-        if not self.shm_dir_present:
-            out.append(f"{RING_SHM_DIR} absent")
-        return tuple(out)
-
-
-def ring_asset_presence(
-    *,
-    plugin_dir: str | None = None,
-    conf_d: str | None = None,
-    shm_dir: str | None = None,
-) -> RingAssetPresence:
-    return RingAssetPresence(
-        so_present=os.path.exists(ring_ioplug_so_path(plugin_dir=plugin_dir)),
-        conf_present=os.path.exists(RING_CONF_D if conf_d is None else conf_d),
-        shm_dir_present=os.path.isdir(RING_SHM_DIR if shm_dir is None else shm_dir),
-    )
+def missing_ring_assets() -> tuple[str, ...]:
+    """One line for each ring-platform asset that is not on disk. Presence, not health."""
+    out: list[str] = []
+    if not os.path.exists(ring_ioplug_so_path()):
+        out.append(f"ioplug .so absent ({ring_ioplug_so_path()})")
+    if not os.path.exists(RING_CONF_D):
+        out.append(f"conf.d absent ({RING_CONF_D})")
+    if not os.path.isdir(RING_SHM_DIR):
+        out.append(f"{RING_SHM_DIR} absent")
+    return tuple(out)
 
 
 # The sha256 of the plugin that the last good build installed (ring-platform.sh). A failed
@@ -109,9 +81,9 @@ def recorded_ring_ioplug_sha256() -> str | None:
     return read_value(text or "", RING_PROVENANCE_SHA_KEY) or None
 
 
-def ring_ioplug_so_sha256(*, plugin_dir: str | None = None) -> str | None:
+def ring_ioplug_so_sha256() -> str | None:
     try:
-        return sha256_file(ring_ioplug_so_path(plugin_dir=plugin_dir))
+        return sha256_file(ring_ioplug_so_path())
     except OSError:
         return None
 
@@ -167,7 +139,6 @@ def ring_header_matches_conf(
     path: str,
     pcm_name: str,
     *,
-    conf_d: str | None = None,
     expected_n_slots: int | None = None,
 ) -> RingHeaderCoherence:
     """Compare an on-disk ring header against its conf.d block, ALL FOUR axes.
@@ -186,15 +157,14 @@ def ring_header_matches_conf(
     if not header.valid:
         return RingHeaderCoherence(present=False)
 
-    conf_d = RING_CONF_D if conf_d is None else conf_d
     expected_slots = (
         expected_n_slots
         if expected_n_slots is not None
-        else ring_conf.ring_conf_n_slots(pcm_name, conf_d)
+        else ring_conf.ring_conf_n_slots(pcm_name, RING_CONF_D)
     )
-    expected_period = ring_conf.ring_conf_period_frames(conf_d)
-    expected_format = ring_conf.ring_conf_format(pcm_name, conf_d)
-    expected_channels = ring_conf.ring_conf_channels(pcm_name, conf_d)
+    expected_period = ring_conf.ring_conf_period_frames(RING_CONF_D)
+    expected_format = ring_conf.ring_conf_format(pcm_name, RING_CONF_D)
+    expected_channels = ring_conf.ring_conf_channels(pcm_name, RING_CONF_D)
 
     for axis, on_disk, expected in (
         ("n_slots", header.n_slots, expected_slots),
