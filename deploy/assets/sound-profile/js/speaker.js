@@ -10,7 +10,7 @@ import { badge } from '/assets/shared/js/ui.js';
 
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
-let view, layout, inputs, manual, driverStyles, geometry, layoutEditor, customEditor, customFrom, unedited, busy = false;
+let view, layout, inputs, manual, driverStyles, geometry, layoutEditor, customEditor, customFrom, loaded, busy = false;
 const LAYOUT = 'Save custom layout', OUTPUTS = 'Save layout', RESEARCH = 'Load values', SETTINGS = 'Save custom settings';
 // What a person typed into an editor or chose on the layout card, by the button that stores it. It stays until
 // that button did.
@@ -33,10 +33,11 @@ function adopt(next) {
   manual = structuredClone(view.draft.manual_settings);
   manual.drivers ||= [];
   manual.crossover_candidates ||= [];
+  view.draft.targets.forEach(driverEdits);
+  loaded = cardDetails();
   typed.delete(SETTINGS);
   geometry = { ...shownGeometry(), ...placement };
   render(keepOpen);
-  unedited = JSON.stringify(driverDetails());
 }
 
 function message(text, error = false) {
@@ -88,10 +89,12 @@ function edit(object, path, value) {
 }
 
 const SAME_AS_FRONT = 'Same as the front woofer';
+// The parts of a driver's row that belong to the cabinet and not to the driver in it.
+const CABINET = ['target_id', 'role', 'cabinet', 'installation'];
 
-// What is stored: one entry for each output. A card holds both sides of a pair, and a rear woofer
-// without a model or an enclosure gets those of the front woofer.
-function driverDetails() {
+// One entry for each output. A card holds both sides of a pair, and a rear woofer without a model or an
+// enclosure gets those of the front woofer.
+function cardDetails() {
   const models = { ...inputs.target_models }, styles = { ...driverStyles };
   const rows = Object.fromEntries(structuredClone(manual.drivers).map(row => [row.target_id, row]));
   for (const { target_id: id, same_as: card, front } of view.draft.targets) {
@@ -106,6 +109,41 @@ function driverDetails() {
     }
   }
   return { operator_inputs: { ...inputs, target_models: models }, manual_settings: { ...manual, drivers: Object.values(rows) }, driver_styles: styles };
+}
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const modelKey = model => (model || '').trim().split(/\s+/).join(' ').toLowerCase();
+const place = id => id.slice(id.indexOf(':') + 1);
+
+// The outputs that get another driver than the loaded one. Another layout gives an output another id, so a driver
+// without a loaded name is looked up by its role.
+function newDrivers() {
+  const before = loaded.operator_inputs.target_models, stored = Object.entries(view.draft.operator_inputs.target_models || {});
+  return Object.entries(cardDetails().operator_inputs.target_models).filter(([id, now]) => before[id] ? modelKey(now) !== modelKey(before[id]) :
+    !stored.some(([other, model]) => place(other) === place(id) && modelKey(model) === modelKey(now))).map(([id]) => id);
+}
+
+// What a save posts. A new driver takes no value that this page loaded for the old one. The save drops them too
+// (`replaced_driver.py`), but after a lost answer it gets them again, together with a model that it knows by then.
+function driverDetails(custom) {
+  const details = cardDetails(), fresh = newDrivers(), old = loaded.manual_settings;
+  const settings = custom || details.manual_settings;
+  if (!fresh.length) return { ...details, manual_settings: settings };
+  const drivers = (settings.drivers || []).map(row => {
+    if (!fresh.includes(row.target_id)) return row;
+    const was = old.drivers.find(other => other.target_id === row.target_id);
+    const kept = Object.fromEntries(Object.entries(row).filter(([key, value]) => CABINET.includes(key) || !same(value, was[key])));
+    // A resistor pad is refused without the impedance, and a slope or a protective high-pass without the minimum.
+    if (kept.pad?.series_ohm) kept.nominal_impedance_ohm = row.nominal_impedance_ohm;
+    if ('recommended_highpass_hz' in row && !('recommended_highpass_hz' in kept)) {
+      delete kept.recommended_highpass_slope_db_per_octave;
+      delete kept.required_protection_filters;
+    }
+    return kept;
+  });
+  const crossover_candidates = (settings.crossover_candidates || []).filter(row =>
+    !(row.between_roles || []).some(role => fresh.some(id => place(id) === role)) || !old.crossover_candidates.some(other => same(other, row)));
+  return { ...details, manual_settings: { ...settings, drivers, crossover_candidates } };
 }
 
 function driverEdits(target) {
@@ -151,7 +189,7 @@ function customSettingsWait() {
   return typed.has(SETTINGS);
 }
 
-const detailsChanged = () => JSON.stringify(driverDetails()) !== unedited || edited(view.geometry.cabinet_fields).length > 0;
+const detailsChanged = () => !same(cardDetails(), loaded) || edited(view.geometry.cabinet_fields).length > 0;
 
 // An import and an apply use the stored details, so what a person typed is stored first. A page without an edit
 // posts nothing: a tune can store a measured crossover while the page is open.
@@ -293,10 +331,10 @@ const issueLines = () => view.issues.map(issue => h('p.form-hint', {}, issue.mes
 // In use, the issues are what a measurement run refuses; its refusal links to this card.
 const detailsIssues = () => ['details', 'tune'].includes(view.stage);
 
-async function postDetails(manual_settings = driverDetails().manual_settings) {
+async function postDetails(custom) {
   const sizes = geometryEdits(view.geometry.cabinet_fields);
   if (Object.keys(sizes).length) await postJSON('./setup/geometry', sizes);
-  return postJSON('./setup/details', { ...driverDetails(), manual_settings });
+  return postJSON('./setup/details', driverDetails(custom));
 }
 
 function detailsCard() {
@@ -310,7 +348,8 @@ function detailsCard() {
     crossoverFields(),
     cabinet.length > 0 && cabinetCard(),
     field(view.draft.labels.notes, inputs.notes, value => { inputs.notes = value; }),
-    button('Save details', () => customSettingsWait() || run(postDetails, 'Details saved.'), true));
+    button('Save details', () => customSettingsWait() || run(postDetails, same(driverDetails(), cardDetails()) ? 'Details saved.' :
+      'Details saved. The values of the old driver were removed.'), true));
   card.id = 'driver-safety-issues';
   card.addEventListener('input', () => { if (!typed.has(SETTINGS)) customEditor.value = customFrom = manualText(); });
   return card;
@@ -349,26 +388,25 @@ function researchForm() {
     promptCopy(() => ({ prompt: view.draft.prompt })), input,
     button(RESEARCH, async () => {
       if (customSettingsWait()) return;
-      const crossovers = manual.crossover_candidates.length;
-      await run(async () => {
-        const saved = await storeEdits();
+      const replaced = newDrivers().length > 0;
+      let saved;
+      const answer = await run(async () => {
+        saved = await storeEdits();
         if (needsAttention(saved)) return saved;
-        if (saved) {
+        if (saved && !replaced) {
           // Without a new render: a refused import leaves the pasted text where it is.
-          const { prompt, resolved, researched_crossovers, manual_settings } = saved.setup.draft;
+          const { prompt, resolved, researched_crossovers } = saved.setup.draft;
           Object.assign(view.draft, { prompt, resolved, researched_crossovers });
           view.geometry = saved.setup.geometry;
           view.base_preview = saved.setup.base_preview;
-          manual.crossover_candidates = structuredClone(manual_settings.crossover_candidates || []);
-          const details = driverDetails();
-          unedited = JSON.stringify(details);
-          layoutDriverTypes(details.driver_styles);
+          loaded = cardDetails();
+          layoutDriverTypes(loaded.driver_styles);
           if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
         }
         return storeText(RESEARCH, './setup/research', { text: input.value });
       }, 'Starting values loaded.');
-      // The save dropped the stored crossover of a new driver: its field must not show or post the old one.
-      if (manual.crossover_candidates.length < crossovers) render();
+      // The fields must not show the values of a driver that is gone.
+      if (saved && replaced && !answer) adopt(saved.setup);
     }, true));
 }
 
@@ -427,9 +465,8 @@ function startingCard() {
     !detailsIssues() && issueLines(),
     advancedSettings(),
     ['apply', 'tune'].includes(view.stage) && button('Save to speaker', () =>
-      // The save drops the stored crossover of a new driver. A rear woofer has no part in one.
-      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.' + (manual.crossover_candidates.length &&
-        view.draft.targets.every(target => target.front || inputs.target_models[target.target_id] === target.model)
+      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.' + (
+        driverDetails().manual_settings.crossover_candidates.some(row => view.base_preview.crossovers.some(shown => sameRoles(row, shown.between_roles)))
         ? ` The crossover in “${view.draft.labels.frequency_hz}” stays. To use a researched one, first clear that field in “2. Driver details”.` : ''),
       'Base setup is active.'), true));
 }

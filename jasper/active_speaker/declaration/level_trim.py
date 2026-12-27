@@ -14,6 +14,9 @@ from jasper.active_speaker.declaration.driver_pad import effective_sensitivity_d
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.platform.json_fields import issue
 
+#: The provenance of a trim that no person typed: a save kept it when the values that gave it went (``replaced_driver.py``).
+KEPT_TRIM = "kept"
+
 
 def declared_driver_gains(
     roles: Sequence[str], drivers: Mapping[str, Any],
@@ -41,13 +44,16 @@ def declared_driver_gains(
             gain = DRIVER_TRIM_MIN_DB
         source = str(driver.get("gain_offset_db_provenance") or "").strip()
         # Missing provenance preserves an operator's deliberate attenuation.
-        provenance[role] = source if source in {"research_estimate", "sensitivity_estimate"} else "operator_pinned"
+        provenance[role] = source if source in {"research_estimate", "sensitivity_estimate", KEPT_TRIM} else "operator_pinned"
         gains[role] = gain
     datasheet: dict[str, float] = {}
     if len(sensitivities) >= 2:
         reference_db = min(sensitivities.values())
         for role, sensitivity in sensitivities.items():
             trim = reference_db - sensitivity
+            # The driver without a sensitivity can be the least sensitive one.
+            if provenance.get(role) == KEPT_TRIM and len(sensitivities) < len(roles) and gains[role] < trim:
+                continue
             if provenance.get(role) != "operator_pinned":
                 gains.pop(role, None)
                 provenance[role] = "sensitivity_estimate"

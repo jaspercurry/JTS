@@ -471,6 +471,7 @@ async function runAction(action, button) {
     }
   } finally {
     busy = false;
+    lastActionRowKey = null;
     // render() ran inside the refresh above while `busy` was still true, so the
     // controls it built carry a baked-in `disabled` that nothing else clears
     // before the next poll. Rebuild them from the latest envelope, unless it

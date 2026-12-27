@@ -173,7 +173,7 @@ def _build_crossover(
     ):
         issues.append(_issue("warning", "low_limit_below_style_default",
             f"JTS cannot check the {upper_role}'s minimum crossover of "
-            f"{format_protection_hz(upper_limit.frequency_hz)} without its type. {CHOOSE_TWEETER_TYPE}"
+            f"{format_protection_hz(upper_limit.frequency_hz)} without its type. {CHOOSE_TWEETER_TYPE}, then save."
             if upper_style is None else
             f"The {upper_role}'s minimum crossover of {format_protection_hz(upper_limit.frequency_hz)} is below "
             f"the {format_protection_hz(style_default_hz)} default for its type. "

@@ -130,7 +130,7 @@ export function redraw(root, draw, { keepOpen = true } = {}) {
   if (now && now === document.activeElement) window.scrollBy(0, now.getBoundingClientRect().top - top);
 }
 
-// Runs `work` while `root` takes no input. The focus comes back when the answer is there.
+// Runs `work` while `root` takes no input. The focus comes back when the answer is there, unless a person moved it.
 export async function holdInput(root, work) {
   const held = document.activeElement;
   root.inert = true;
@@ -138,6 +138,6 @@ export async function holdInput(root, work) {
     return await work();
   } finally {
     root.inert = false;
-    held?.focus?.({ preventScroll: true });
+    if (document.activeElement === document.body) held?.focus?.({ preventScroll: true });
   }
 }

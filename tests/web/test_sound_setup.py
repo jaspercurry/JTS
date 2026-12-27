@@ -3825,6 +3825,130 @@ def test_a_stored_crossover_goes_with_the_two_drivers_it_was_set_for(
     assert save(after, changes, style, typed_hz) == kept_hz
 
 
+def _active_setup(tmp_path, monkeypatch, shape):
+    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    (tmp_path / 'design_draft.json').unlink()
+    topology = build_speaker_layout(mono_output_topology(), dict(zip(('layout', 'channels', 'cardioid'), shape), crossover='active'))
+    save_output_topology(topology)
+    return topology, {channel.target_id(group.id): channel.role for group in topology.speaker_groups for channel in group.channels}
+
+
+_OF_THE_CABINET = {'cabinet': {'enclosure_kind': 'sealed'}, 'installation': {'horn_model': 'H1'}}
+_OLD_VALUES = {
+    'recommended_highpass_hz': 2000, 'recommended_highpass_slope_db_per_octave': 24, 'sensitivity_db_2v83_1m': 95,
+    'nominal_impedance_ohm': 8, 'pad': {'kind': 'l_pad', 'series_ohm': 5, 'shunt_ohm': 6}, 'usable_frequency_range_hz': [1000, 20000],
+}
+
+
+@pytest.mark.parametrize('shape,target,model,typed,left', [
+    (TWO_WAY, 'main:tweeter', ' old  DRIVER', {}, set(_OLD_VALUES)),
+    (PAIR, 'right:tweeter', 'New', {}, set()),
+    (CARDIOID, 'main:woofer:rear', 'New', {}, set()),
+    (TWO_WAY, 'main:tweeter', 'New', {'recommended_highpass_hz': 3500}, {'recommended_highpass_hz'}),
+    (TWO_WAY, 'main:tweeter', 'New', {'recommended_highpass_slope_db_per_octave': 48}, set()),
+    (TWO_WAY, 'main:tweeter', 'New', {'pad': {'kind': 'series_resistor', 'series_ohm': 4}}, {'pad', 'nominal_impedance_ohm'}),
+], ids=['same_driver', 'one_side_of_a_pair', 'rear', 'typed_minimum', 'typed_slope', 'typed_pad'])
+def test_a_new_driver_takes_no_value_that_was_typed_for_the_old_one(tmp_path, monkeypatch, shape, target, model, typed, left):
+    """A typed value wins over the research, so an old minimum would play the new driver too low."""
+    topology, outputs = _active_setup(tmp_path, monkeypatch, shape)
+
+    def save(models, changes):
+        sound_speaker_setup.save_details({
+            'operator_inputs': {'target_models': {output: models.get(output, 'Old driver') for output in outputs}},
+            'manual_settings': {'drivers': [{'target_id': output, 'role': role, **_OF_THE_CABINET, **_OLD_VALUES, **changes.get(output, {})}
+                                            for output, role in outputs.items()]}})
+        return {row['target_id']: row for row in load_design_draft(topology=topology)['manual_settings']['drivers']}
+
+    before, after = save({}, {}), save({target: model}, {target: typed})
+    assert {output for output in outputs if before[output] != after[output]} == ({target} if left != set(_OLD_VALUES) else set())
+    assert set(after[target]) & set(_OLD_VALUES) == left
+    assert {key: after[target][key] for key in _OF_THE_CABINET} == _OF_THE_CABINET
+    assert all(after[target][key] == value for key, value in typed.items() if key in left and key != 'pad')
+
+
+_SENSITIVITY = 'sensitivity_db_2v83_1m'
+
+
+def _tweeter_trim():
+    return next(trim for trim in sound_speaker_setup.load_setup_view()['base_preview']['trims'] if trim['role'] == 'tweeter')
+
+
+@pytest.mark.parametrize('shape,values,new,changes,trim_db', [
+    (TWO_WAY, {'tweeter': {'gain_offset_db': -18}}, 'tweeter', {}, -18),
+    (TWO_WAY, {'woofer': {_SENSITIVITY: 90}, 'tweeter': {_SENSITIVITY: 108}}, 'woofer', {}, -18),
+    (TWO_WAY, {'woofer': {_SENSITIVITY: 90}, 'tweeter': {_SENSITIVITY: 108}}, 'woofer', {_SENSITIVITY: 111}, -21),
+    (TWO_WAY, {'woofer': {_SENSITIVITY: 90}, 'tweeter': {_SENSITIVITY: 108, 'pad': {'kind': 'direct_db', 'attenuation_db': -10}}}, 'tweeter', {}, -18),
+    (THREE_WAY, {'woofer': {_SENSITIVITY: 90}, 'mid': {_SENSITIVITY: 85}, 'tweeter': {_SENSITIVITY: 95}}, 'mid', {}, -10),
+], ids=['typed_trim', 'new_woofer', 'typed_sensitivity', 'pad', 'one_unknown_sensitivity'])
+def test_a_new_driver_does_not_make_the_tweeter_louder(tmp_path, monkeypatch, shape, values, new, changes, trim_db):
+    """A trim needs the sensitivity of each driver, and a tweeter without a trim plays at full level."""
+    _topology, outputs = _active_setup(tmp_path, monkeypatch, shape)
+    sources = []
+
+    def save(models, rows, **tweeter):
+        sound_speaker_setup.save_details({'operator_inputs': {'target_models': models}, 'manual_settings': {
+            'drivers': [{**row, **(tweeter if row['role'] == 'tweeter' else {})} for row in rows]}})
+        trim = _tweeter_trim()
+        sources.append(trim['source'])
+        return trim['gain_db']
+
+    old, rows = {output: 'Old driver' for output in outputs}, [{'target_id': output, 'role': role} for output, role in outputs.items()]
+    changed, typed = {**old, f'main:{new}': 'New'}, [{**row, **values.get(row['role'], {})} for row in rows]
+    assert save(old, rows) == 0
+    save(old, typed)
+    assert save(changed, typed, gain_offset_db=-3) == -3
+    save(old, typed)
+    assert save(changed, typed, **changes) == trim_db
+    shown = sound_speaker_setup.load_setup_view()['draft']['manual_settings']['drivers']
+    assert not any('gain_offset_db' in row for row in shown)
+    assert save(changed, shown) == trim_db
+    assert save(changed, [{**row, _SENSITIVITY: 90} for row in shown], **{_SENSITIVITY: 95}) == -5
+    not_set, _, custom, _, *kept, estimated = sources
+    assert len({not_set, custom, *kept, estimated}) == 4
+
+
+@pytest.mark.parametrize('before,after,minimum_hz,kept', [
+    ('', 'compression_driver', 2500, True),
+    ('', 'supertweeter', 1300, False),
+    ('dome_tweeter', 'compression_driver', 2500, False),
+], ids=['first_choice', 'first_choice_that_the_research_contradicts', 'another_type'])
+def test_the_loaded_research_stays_through_the_first_choice_of_the_driver_type(tmp_path, monkeypatch, before, after, minimum_hz, kept):
+    from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
+
+    topology, _outputs = _active_setup(tmp_path, monkeypatch, TWO_WAY)
+    research = standard_driver_research()
+    research['drivers'][1]['recommended_highpass_hz'] = minimum_hz
+    draft = research_design_draft(topology, research)
+
+    def save(style):
+        sound_speaker_setup.save_details({'operator_inputs': draft['operator_inputs'], 'driver_styles': {'main:tweeter': style}})
+        targets = sound_speaker_setup.load_setup_view()['draft']['targets']
+        return next(target['driver_style'] or '' for target in targets if target['role'] == 'tweeter')
+
+    assert save(before) == before
+    (tmp_path / 'design_draft.json').write_text(json.dumps(draft))
+    trim_db = _tweeter_trim()['gain_db']
+    assert save(after) == after
+    assert (load_design_draft(topology=load_output_topology())['driver_research'] is not None) == kept
+    assert _tweeter_trim()['gain_db'] == trim_db < 0
+
+
+def test_details_can_be_saved_after_a_change_to_a_layout_with_fewer_drivers(tmp_path, monkeypatch):
+    from tests.active_speaker_fixtures import standard_design_draft
+
+    topology, _outputs = _active_setup(tmp_path, monkeypatch, CARDIOID)
+    draft = standard_design_draft(topology)
+    (tmp_path / 'design_draft.json').write_text(json.dumps(draft))
+    two_way = build_speaker_layout(topology, dict(zip(('layout', 'channels', 'cardioid'), TWO_WAY), crossover='active'))
+    save_output_topology(two_way)
+    models = {target: model for target, model in draft['operator_inputs']['target_models'].items() if target != 'main:woofer:rear'}
+    sound_speaker_setup.save_details({'operator_inputs': {'target_models': models}})
+    saved = load_design_draft(topology=two_way)
+    assert (saved['driver_research'], saved['operator_inputs']['target_models']) == (None, models)
+
+
 @pytest.mark.parametrize('fix,then', [('import', 'apply'), ('save', 'research')])
 def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, fix, then):
     setup, _topology, inputs, research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)

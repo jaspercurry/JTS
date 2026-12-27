@@ -376,9 +376,10 @@ for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', t
     assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/apply'] : []);
   });
 
-test('the question before “Save to speaker” says that the crossover stays only while its two drivers stay', async () => {
+for (const [upper, stays] of [['tweeter', [true, false, true]], ['mid', [false, false, false]]]) test(
+  `the question before “Save to speaker” says that a woofer / ${upper} crossover stays only while a two-way speaker keeps its two drivers`, async () => {
   const initial = state('tune'), asked = [];
-  initial.draft.manual_settings.crossover_candidates = [{between_roles: ['woofer', 'tweeter'], frequency_hz: 2750}];
+  initial.draft.manual_settings.crossover_candidates = [{between_roles: ['woofer', upper], frequency_hz: 2750}];
   initial.draft.targets.push({target_id: 'main:woofer:rear', role: 'woofer', label: 'Rear woofer', front: 'main:woofer', model: 'W6', values: {}});
   const ui = setup(initial, undefined, undefined, async message => {
     asked.push(message.includes(initial.draft.labels.frequency_hz));
@@ -390,7 +391,7 @@ test('the question before “Save to speaker” says that the crossover stays on
     enter(model, name);
     await ui.button('Save to speaker').click();
   }
-  assert.deepEqual(asked, [true, false, true]);
+  assert.deepEqual(asked, stays);
 });
 
 test('a change on a driver card and a save keep the focus, the place and the open sections, and a note opens its card', async () => {
@@ -418,19 +419,22 @@ test('a change on a driver card and a save keep the focus, the place and the ope
   assert.equal(details().open, true);
 });
 
-test('a save takes no input, and a refusal gives the focus back', async () => {
-  let answer;
-  const ui = setup(state('details'), () => new Promise((_resolve, reject) => { answer = reject; }));
-  await flush();
-  const save = ui.button('Save details');
-  save.focus();
-  const saved = save.click();
-  assert.equal(ui.root.inert, true);
-  focused = undefined;
-  answer(new Error('refused'));
-  await saved;
-  assert.deepEqual([ui.root.inert, focused], [false, save]);
-});
+for (const [name, moved] of [['gives the focus back', false], ['leaves the focus that a person moved', true]]) {
+  test(`a save takes no input, and a refusal ${name}`, async () => {
+    let answer;
+    const ui = setup(state('details'), () => new Promise((_resolve, reject) => { answer = reject; }));
+    await flush();
+    const save = ui.button('Save details');
+    save.focus();
+    const saved = save.click();
+    assert.equal(ui.root.inert, true);
+    focused = moved ? make('a') : ui.document.body;
+    const expected = moved ? focused : save;
+    answer(new Error('refused'));
+    await saved;
+    assert.deepEqual([ui.root.inert, focused], [false, expected]);
+  });
+}
 
 test('a value that a person typed stays through a placement save and is stored before the apply', async () => {
   const stored = state('tune');
@@ -526,7 +530,77 @@ test('after a refused import the page neither shows nor posts the crossover that
     assert.doesNotMatch(text(ui.root), /2200/);
   }
   assert.deepEqual(JSON.parse(editor(ui, 'Custom driver and crossover settings').value).crossover_candidates, []);
-  assert.deepEqual(ui.requests.flatMap(request => request.body.manual_settings?.crossover_candidates.length ?? []), [1, 0]);
+  assert.deepEqual(ui.requests.flatMap(request => request.body.manual_settings?.crossover_candidates.length ?? []), [0, 0]);
+});
+
+const OLD_VALUES = {recommended_highpass_hz: 2000, recommended_highpass_slope_db_per_octave: 24, sensitivity_db_2v83_1m: 95, nominal_impedance_ohm: 8,
+  pad: {kind: 'series_resistor', series_ohm: 4}, required_protection_filters: [{kind: 'highpass', cutoff_hz: 2000}]};
+const OF_THE_CABINET = {cabinet: {enclosure_kind: 'sealed'}, installation: {horn_model: 'H1'}};
+const FIELDS = {recommended_highpass_hz: 'Minimum crossover (Hz)', recommended_highpass_slope_db_per_octave: 'Minimum slope'};
+function storedTwoWay() {
+  const initial = state('apply'), row = role => structuredClone({target_id: `main:${role}`, role, ...OF_THE_CABINET, ...OLD_VALUES});
+  initial.draft.targets.push({target_id: 'main:tweeter', role: 'tweeter', label: 'Tweeter', model: 'T1', values: {}});
+  initial.draft.driver_fields = FIELDS;
+  initial.draft.labels.series_ohm = 'Series resistor (ohms)';
+  initial.draft.manual_settings = {drivers: [row('woofer'), row('tweeter')], crossover_candidates: [{between_roles: ['woofer', 'tweeter'], frequency_hz: 2200}]};
+  return initial;
+}
+const onTweeterCard = (ui, label) => nodes(ui.root).filter(n => n.tag === 'label' && text(n).startsWith(label)).at(-1).children[1];
+// The values of the woofer that stay, those of the tweeter, and how many crossovers.
+const postedValues = ui => {
+  const {drivers, crossover_candidates} = ui.requests.pop().body.manual_settings;
+  for (const row of drivers) assert.deepEqual({cabinet: row.cabinet, installation: row.installation}, OF_THE_CABINET);
+  return [...drivers.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => key in OLD_VALUES))), crossover_candidates.length];
+};
+
+test('a save that is sent again after a lost answer posts no loaded value of the driver that it replaced', async () => {
+  const ui = setup(storedTwoWay(), async () => { throw new Error('The speaker did not answer. Try again.'); });
+  await flush();
+  const posted = async () => { await ui.button('Save details').click(); return postedValues(ui); };
+  type(ui, 'Build notes', 'a sealed box');
+  assert.deepEqual(await posted(), [OLD_VALUES, OLD_VALUES, 1]);
+  enter(onTweeterCard(ui, 'Manufacturer and model'), 'T2');
+  for (let sent = 0; sent < 2; sent += 1) assert.deepEqual(await posted(), [OLD_VALUES, {}, 0]);
+  enter(onTweeterCard(ui, FIELDS.recommended_highpass_hz), 3500);
+  assert.deepEqual(await posted(), [OLD_VALUES, {recommended_highpass_hz: 3500}, 0]);
+});
+
+for (const [name, model, change, kept] of [
+  ['another spelling keeps all', '  t1 ', () => {}, OLD_VALUES],
+  ['a typed slope goes with the old minimum', 'T2', ui => enter(onTweeterCard(ui, FIELDS.recommended_highpass_slope_db_per_octave), 48), {}],
+  ['a typed resistor keeps the impedance that it needs', 'T2', ui => enter(onTweeterCard(ui, 'Series resistor'), 5),
+    {pad: {kind: 'series_resistor', series_ohm: 5}, nominal_impedance_ohm: 8}],
+]) test(`what a save posts for a new driver: ${name}`, async () => {
+  const initial = storedTwoWay(), ui = setup(initial, async () => ({setup: initial}));
+  await flush();
+  enter(onTweeterCard(ui, 'Manufacturer and model'), model);
+  change(ui);
+  await ui.button('Save details').click();
+  assert.deepEqual(postedValues(ui), [OLD_VALUES, kept, kept === OLD_VALUES ? 1 : 0]);
+  assert.equal(ui.status.textContent === 'Details saved.', kept === OLD_VALUES);
+});
+
+test('the custom settings post no loaded value of a replaced driver', async () => {
+  const initial = storedTwoWay(), ui = setup(initial, async () => ({setup: initial}));
+  await flush();
+  enter(onTweeterCard(ui, 'Manufacturer and model'), 'T2');
+  const settings = structuredClone(initial.draft.manual_settings);
+  settings.drivers[1].required_protection_filters[0].cutoff_hz = 1800;
+  typeText(ui, 'Custom driver and crossover settings', JSON.stringify(settings));
+  await ui.button('Save custom settings').click();
+  assert.deepEqual(postedValues(ui), [OLD_VALUES, {}, 0]);
+});
+
+for (const [model, crossovers] of [['T1', 1], ['T2', 0]]) test(`the crossover of another layout stays with its drivers: ${model}`, async () => {
+  const initial = storedTwoWay(), ui = setup(initial);
+  initial.draft.operator_inputs.target_models = {'main:woofer': 'W6', 'main:tweeter': 'T1'};
+  initial.draft.targets = ['woofer', 'tweeter'].map(role => ({target_id: `left:${role}`, role, label: role, model: '', values: {}}));
+  initial.draft.manual_settings.drivers = [];
+  await flush();
+  enter(control(ui, 'Manufacturer and model'), 'W6');
+  enter(onTweeterCard(ui, 'Manufacturer and model'), model);
+  await ui.button('Save details').click();
+  assert.equal(ui.requests.pop().body.manual_settings.crossover_candidates.length, crossovers);
 });
 
 test('a failed layout choice shows the stored choice, and the next one posts it', async () => {
