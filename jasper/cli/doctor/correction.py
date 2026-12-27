@@ -412,8 +412,8 @@ def check_session_volume_unresolved() -> CheckResult:
 
     Two shapes need a recovery: a latched ``unresolved`` state, and a durably ``active``
     state with no live owner. A new measurement recovers either one first
-    (``recover_session_volume``) and refuses only when that fails. Past its ceiling the
-    second is drained by a status read too (``enforce_session_volume_ceiling_if_stale``),
+    (``web.measurement_volume.recover``) and refuses only when that fails. Past its ceiling the
+    second is drained by a status read too (``web.measurement_volume.drain_past_ceiling``),
     so it is reported as a crash remnant rather than as something to act on.
     """
     label = "session measurement volume"
