@@ -160,10 +160,11 @@
   .band-row[data-open="true"] .band-row__chev { transform: rotate(90deg); }
   .band-row__body { margin-top: 16px; padding-left: 36px; display: flex; flex-direction: column; gap: 16px; }
   .band-row__delete {
-    display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    position: relative; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
     font-family: var(--font-display); font-size: 11px; font-weight: 600;
     text-transform: uppercase; letter-spacing: 0; color: var(--muted-foreground);
   }
+  .band-row__delete::after { content: ""; position: absolute; inset: -12px; }
   .band-row__delete:hover { color: var(--danger); }
   .band-row__delete svg { width: 12px; height: 12px; }
 
