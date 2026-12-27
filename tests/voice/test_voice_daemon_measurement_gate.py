@@ -25,8 +25,8 @@ from jasper.mics.mute_persistence import read_mic_muted, write_mic_muted
 from jasper.tools.timers import Timer, TimerScheduler, TimerStore
 from jasper.voice import daemon_main
 from jasper.measurement_window.voice_lease import MEASUREMENT_AUTOCLEAR_SEC
-from jasper.voice.turn_lifecycle import InputAdmissionClosed
-from tests._async_wait import wait_signalled
+from jasper.voice.turn_lifecycle import InputAdmissionClosed, State
+from tests._async_wait import settle, wait_signalled
 from tests._cue_spy import SpyCues
 from tests._log_events import event_fields
 from tests._wake_loop import wake_loop_for_tests
@@ -146,72 +146,152 @@ async def test_play_supervisor_cue_plays_normally_when_not_measuring() -> None:
     assert played == ["cant_connect"]
 
 
-async def test_announce_timer_suppressed_during_measurement(caplog) -> None:
+def _skip_sleeps(monkeypatch) -> None:
+    """Each `asyncio.sleep` ends at once, and the loop clock moves by it."""
+    loop = asyncio.get_running_loop()
+    real_time, real_sleep = loop.time, asyncio.sleep
+    skipped = 0.0
 
-    class _Cues:
-        async def prerender_text(self, _text: str) -> bool:
-            return True
+    async def sleep(seconds: float) -> None:
+        nonlocal skipped
+        skipped += seconds
+        await real_sleep(0)
 
-        async def speak_text(self, _text: str, _should_play=None) -> None:
-            raise AssertionError(
-                "timer must not speak during a measurement window"
-            )
-
-    wl = wake_loop_for_tests(cues=_Cues())
-    assert (await wl.measurement_hold.pause_response())["result"] == "ok"
-
-    with caplog.at_level(logging.INFO, logger="jasper.voice"):
-        await wl.announce_timer(_timer())
-
-    assert event_fields(caplog, "dynamic_text.skipped") == {
-        "reason": "measurement_active",
-    }
-    await wl.measurement_hold.resume()
+    monkeypatch.setattr(loop, "time", lambda: real_time() + skipped)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
 
 
-async def test_announce_timer_speaks_normally_when_not_measuring() -> None:
+@contextlib.asynccontextmanager
+async def _speaker_taken(wl, by: str):
+    if by == "conversation":
+        wl._turns.state = State.SESSION
+    elif by == "wake-word":
+        wl._acquiring = True
+    elif by == "assistant-output":
+        await wl._output_gate.begin_turn()
+    elif by == "measurement":
+        await wl._output_gate.pause_admission()
+    elif by == "shutdown":
+        wl._stop_event.set()
+    yield
+    wl._turns.state = State.WAKE
+    wl._acquiring = False
+    await wl._output_gate.end_turn()
+    await wl._output_gate.resume_admission()
+    wl._stop_event.clear()
 
-    spoken: list[str] = []
 
-    async def _play(text: str) -> bool:
-        spoken.append(text)
-        return True
+@pytest.mark.parametrize("by", [
+    "conversation", "wake-word", "assistant-output", "measurement", "shutdown",
+])
+async def test_due_timers_wait_for_the_speaker_then_sound_in_turn(
+    monkeypatch, by: str,
+) -> None:
+    """However long the wait, and with a muted microphone."""
+    _skip_sleeps(monkeypatch)
+    cues = SpyCues()
+    wl = wake_loop_for_tests(cues=cues)
+    wl._mic_muted = True
 
-    wl = wake_loop_for_tests()
-    wl._play_dynamic_text = _play
+    async with _speaker_taken(wl, by):
+        announcing = [
+            asyncio.create_task(wl.announce_timer(_timer(id=label, label=label)))
+            for label in ("pasta", "eggs")
+        ]
+        await settle(200)
+        assert cues.spoken == []
+
+    await asyncio.gather(*announcing)
+    assert cues.spoken == ["Your pasta timer is up.", "Your eggs timer is up."]
+    assert cues.played == []
+
+
+@pytest.mark.parametrize(("paused", "slug"), [
+    (True, "cant_connect"), (False, "internal_error"),
+])
+async def test_a_timer_whose_words_cannot_be_made_plays_a_baked_cue(
+    monkeypatch, paused: bool, slug: str,
+) -> None:
+    cues = SpyCues()
+    cues.prerender_text = AsyncMock(return_value=False)
+    wl = wake_loop_for_tests(cues=cues)
+    monkeypatch.setattr(wl._connection, "is_paused", lambda: paused)
 
     await wl.announce_timer(_timer())
 
-    assert spoken == ["Your pasta timer is up."]
+    assert (cues.spoken, cues.played) == ([], [slug])
 
 
-async def test_prerender_race_cannot_admit_timer_after_pause() -> None:
-    """A timer past its early check is still stopped at atomic admission."""
+async def test_a_timer_that_nobody_could_hear_is_tried_again(monkeypatch) -> None:
+    """Fan-in restarts on a layout save, and takes no audio meanwhile."""
+    _skip_sleeps(monkeypatch)
+    cues = SpyCues()
+    speak = cues.speak_text
+    cues.speak_text = AsyncMock(return_value=False)
+    cues.play = AsyncMock(return_value=False)
+    wl = wake_loop_for_tests(cues=cues)
 
+    announcing = asyncio.create_task(wl.announce_timer(_timer()))
+    await settle(200)
+    assert not announcing.done()
+
+    cues.speak_text = speak
+    await announcing
+    assert cues.spoken == ["Your pasta timer is up."]
+
+
+async def test_a_turn_that_takes_the_output_from_a_timer_goes_first(monkeypatch) -> None:
+    _skip_sleeps(monkeypatch)
+    cues = SpyCues()
+    turns: list[asyncio.Task] = []
+
+    async def wake_word_as_the_timer_starts() -> None:
+        if not turns:
+            turns.append(asyncio.create_task(wl._turns.begin_output_episode()))
+            await settle(5)
+
+    ducker = SimpleNamespace(
+        is_ducked=False, duck=wake_word_as_the_timer_starts, restore=AsyncMock(),
+    )
+    wl = wake_loop_for_tests(cues=cues, ducker=ducker)
+
+    announcing = asyncio.create_task(wl.announce_timer(_timer()))
+    await settle(200)
+    await turns[0]
+    assert (cues.spoken, cues.played) == ([], [])
+
+    await wl._output_gate.end_turn(wl._turns.output_episode)
+    await announcing
+    assert (cues.spoken, cues.played) == (["Your pasta timer is up."], [])
+
+
+async def test_prerender_race_cannot_admit_timer_after_pause(monkeypatch) -> None:
+    """A timer past its wait is still stopped at atomic admission."""
+
+    monkeypatch.setattr("jasper.voice.wake_loop.TIMER_RETRY_SEC", 0.0)
     prerender_started = asyncio.Event()
     finish_prerender = asyncio.Event()
-    spoke: list[str] = []
 
-    class _Cues:
+    class _Cues(SpyCues):
         async def prerender_text(self, _text: str) -> bool:
             prerender_started.set()
             await finish_prerender.wait()
             return True
 
-        async def speak_text(self, text: str, _should_play=None) -> None:
-            spoke.append(text)
-
-    wl = wake_loop_for_tests(cues=_Cues())
+    cues = _Cues()
+    wl = wake_loop_for_tests(cues=cues)
     announce = asyncio.create_task(wl.announce_timer(_timer()))
     await asyncio.wait_for(prerender_started.wait(), timeout=1.0)
 
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
     finish_prerender.set()
-    await asyncio.wait_for(announce, timeout=1.0)
-
-    assert spoke == []
+    await settle(20)
+    assert cues.spoken == []
     assert wl._output_gate.admission_paused
+
     await wl.measurement_hold.resume()
+    await asyncio.wait_for(announce, timeout=2.0)
+    assert cues.spoken == ["Your pasta timer is up."]
 
 
 async def test_measurement_pause_blocks_mute_click_admission() -> None:
@@ -443,7 +523,8 @@ async def test_a_restart_inside_a_hold_adopts_it_before_anything_can_speak(
 ):
     """A restarted daemon must not speak through the fader a live run holds
     (ADR-0305): not a restored timer that comes due while jasper-control
-    answers, and not a CUE_PLAY that lands as the control socket opens."""
+    answers, and not a CUE_PLAY that lands as the control socket opens. The
+    stop cancels the timer that waits and keeps it for the next start."""
     cues = SpyCues()
     wl = wake_loop_for_tests(cues=cues)
     store = TimerStore(str(tmp_path / "timers.db"))
@@ -467,7 +548,13 @@ async def test_a_restart_inside_a_hold_adopts_it_before_anything_can_speak(
         return SimpleNamespace(close=lambda: None, wait_closed=AsyncMock())
 
     monkeypatch.setattr(daemon_main.control_socket_mod, "serve", _serve_socket)
-    monkeypatch.setattr(daemon_main, "_serve_while_connecting", AsyncMock())
+
+    async def _serve_until_the_timer_waits(*_args) -> None:
+        await asyncio.sleep(0.1)
+
+    monkeypatch.setattr(
+        daemon_main, "_serve_while_connecting", _serve_until_the_timer_waits,
+    )
 
     async with contextlib.AsyncExitStack() as stack:
         await daemon_main._serve_until_stopped(
@@ -480,6 +567,8 @@ async def test_a_restart_inside_a_hold_adopts_it_before_anything_can_speak(
     assert cues.spoken == []
     assert cues.played == []
     assert socket_cues == ["measurement_active"]
+    assert [t.id for t in store.all()] == ["t1"]
+    assert not [t for t in asyncio.all_tasks() if t.get_name() == "timer-t1"]
     assert wl.session_status()["measurement_active"] is True
     await wl.measurement_hold.resume()
     store.close()

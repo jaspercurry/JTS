@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -224,6 +225,18 @@ async def test_dynamic_text_prepares_loudness_context_before_duck_and_speak() ->
     assert prepare["tts_envelope_lufs"] == pytest.approx(
         tts_envelope_lufs_for_level(64)
     )
+
+
+@pytest.mark.parametrize("play", ["_play_cue", "_play_dynamic_text"])
+async def test_a_failed_duck_silences_nothing(play: str) -> None:
+    cues = SpyCues()
+    ducker = AsyncMock(duck=AsyncMock(side_effect=RuntimeError))
+    wl = wake_loop_for_tests(cues=cues, ducker=ducker)
+
+    assert await getattr(wl, play)("cant_connect") is True
+
+    assert cues.played + cues.spoken == ["cant_connect"]
+    ducker.restore.assert_awaited_once()
 
 
 async def test_dynamic_text_prerender_does_not_block_turn_claim() -> None:

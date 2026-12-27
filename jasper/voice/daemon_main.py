@@ -821,8 +821,7 @@ async def _serve_until_stopped(
     # a run must not speak through the fader the run holds, nor listen until
     # the coordinator's next renewal. See ADR-0305.
     await wake_loop.measurement_hold.adopt_live_window()
-    # set_on_fire BEFORE start(): start() restores persisted timers and one
-    # whose fire_at is < 1 s away could fire mid-restore.
+    # set_on_fire BEFORE start(): a restored timer can be due already.
     timer_scheduler.set_on_fire(wake_loop.announce_timer)
     await timer_scheduler.start()
     # Registered after the TtsPlayout so the unwind cancels in-flight

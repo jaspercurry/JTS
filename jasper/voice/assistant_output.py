@@ -245,27 +245,20 @@ class AssistantOutput:
             )
             cues.note_skipped(REASON_BUSY, slug)
             return REASON_BUSY
-        played = await self._play_cue_owned(slug, episode)
+        played = await self._play_owned(
+            episode, lambda: cues.play(slug), kind="cue", slug=slug,
+        )
         return "ok" if played else "play_failed"
 
-    async def play_dynamic_text(self, text: str) -> bool:
-        if self._cues is None:
+    async def play_dynamic_text(self, text: str, *, fallback_cue: str) -> bool:
+        """Speak `text`, or play `fallback_cue` when the words cannot be made
+        or read. False when nothing sounded: the caller can ask again."""
+        cues = self._cues
+        if cues is None:
             logger.warning("dynamic text play skipped: cues unavailable")
             return False
-        cues = self._cues
-        # Ahead of prerender, which is a paid synthesis plus a disk write:
-        # a closed window cannot admit the episode that would speak it.
-        refusal = self.admission_refusal()
-        if refusal is not None:
-            log_event(logger, "dynamic_text.skipped", reason=refusal)
-            return False
-        try:
-            if not await self._cues.prerender_text(text):
-                logger.warning("dynamic text play failed: prerender failed")
-                return False
-        except Exception as e:  # noqa: BLE001
-            logger.warning("dynamic text play failed: prerender failed: %s", e)
-            return False
+        # Before the episode, so a slow synthesis cannot hold up a turn.
+        rendered = await cues.prerender_text(text)
         episode = await self._output_gate.begin_if_idle("proactive")
         if episode is None:
             log_event(
@@ -280,39 +273,13 @@ class AssistantOutput:
             return self._output_gate.is_current(episode)
 
         async def _speak() -> bool:
-            return bool(await cues.speak_text(text, _episode_current))
+            if rendered and await cues.speak_text(text, _episode_current):
+                return True
+            return _episode_current() and await cues.play(fallback_cue)
 
-        restore: Callable[[], Awaitable[None]] | None = None
-        try:
-            await self._prepare_feedback_loudness_context(kind="dynamic_text")
-            restore = self.ducker.restore
-            played = False
-            try:
-                await self.ducker.duck()
-                played = await _speak()
-            except Exception as e:  # noqa: BLE001
-                logger.warning("dynamic text play failed: %s", e)
-            return played
-        finally:
-            try:
-                if restore is None:
-                    await self._finish_output_episode_after_drain(episode)
-                else:
-                    await self.finish_ducked_episode_after_drain(
-                        episode,
-                        restore,
-                        cleanup_label="dynamic text",
-                    )
-            except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as e:
-                logger.warning("dynamic text drain cleanup failed: %s", e)
+        return await self._play_owned(episode, _speak, kind="dynamic_text")
 
     async def play_cue(self, slug: str) -> bool:
-        """Best-effort cue playback over ducked music: TTS-side level alone
-        cannot make a cue audible over a loud stream.
-
-        The cue plays even if ducking fails: unducked but audible beats
-        silence on a wake-blocking condition. The restore is unconditional,
-        because a duck that reported failure may still have been delivered."""
         cues = self._cues
         if cues is None:
             # Without a cue manager the speaker is silent on every failure, so
@@ -344,41 +311,43 @@ class AssistantOutput:
             )
             cues.note_skipped(reason, slug)
             return False
-        return await self._play_cue_owned(slug, episode)
+        return await self._play_owned(
+            episode, lambda: cues.play(slug), kind="cue", slug=slug,
+        )
 
-    async def _play_cue_owned(
+    async def _play_owned(
         self,
-        slug: str,
         episode: AssistantOutputEpisode,
+        play: Callable[[], Awaitable[bool]],
+        *,
+        kind: str,
+        slug: str | None = None,
     ) -> bool:
-        # Callers already refuse this; the guard is for mypy.
-        cues = self._cues
-        if cues is None:
-            return False
-        ducker = self.ducker
+        """Best-effort playback over ducked music: TTS-side level alone cannot
+        make a cue audible over a loud stream.
+
+        It plays even if ducking fails: unducked but audible beats silence.
+        The restore is unconditional, because a duck that reported failure may
+        still have been delivered."""
+        label = f"{kind} {slug}" if slug else kind
         played = False
         try:
-            await self._prepare_feedback_loudness_context(kind="cue", slug=slug)
+            await self._prepare_feedback_loudness_context(kind=kind, slug=slug)
             try:
-                await ducker.duck()
+                await self.ducker.duck()
             except Exception as e:  # noqa: BLE001
-                logger.warning(
-                    "cue %s: duck failed (cue will play unducked): %s",
-                    slug, e,
-                )
+                logger.warning("%s: duck failed (plays unducked): %s", label, e)
             try:
-                played = await cues.play(slug)
+                played = await play()
             except Exception as e:  # noqa: BLE001
-                logger.warning("cue %s play failed: %s", slug, e)
+                logger.warning("%s play failed: %s", label, e)
         finally:
             try:
                 await self.finish_ducked_episode_after_drain(
-                    episode,
-                    ducker.restore,
-                    cleanup_label=f"cue {slug}",
+                    episode, self.ducker.restore, cleanup_label=label,
                 )
             except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as e:
-                logger.warning("cue %s drain cleanup failed: %s", slug, e)
+                logger.warning("%s drain cleanup failed: %s", label, e)
         return played
 
     async def finish_ducked_episode_after_drain(
