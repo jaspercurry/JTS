@@ -4210,8 +4210,8 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
     monkeypatch.setattr(sound_speaker_setup, 'load_output_topology', lambda: topology)
     monkeypatch.setattr('jasper.active_speaker.tune.applied.load_applied_baseline_profile_state', lambda: None)
     monkeypatch.setattr(sound_speaker_setup.setup_steps, 'load_commissioning_view', lambda topology: {
-        'programs': programs_for_topology(topology), 'applied_profile': {'stands': True},
-        'driver_values': {'complete': True}, 'review': {'issues': []}, 'next_action': {'program': 'rear'}})
+        'programs': programs_for_topology(topology), 'applied_profile': {'stands': True, 'disclosures': []},
+        'driver_values': {'complete': True}, 'review': {'ready': True, 'issues': []}, 'next_action': {'program': 'rear'}})
     view = sound_speaker_setup.load_setup_view()
     assert [program['id'] for program in view['programs'] if program['next']] == ['rear']
     assert (view['stage'], [(issue['code'], issue['card']) for issue in view['issues']]) == ('tune', steps)
@@ -4220,6 +4220,28 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
         assert not [entry for entry in view['issues'] for target in profile['targets'] if target['target_id'] in entry['message']]
     else:
         assert view['issues'][0]['message'] == str(refused.value)
+
+
+@pytest.mark.parametrize('ready,changed,layers,rear_source,asks', [
+    (True, False, [], None, False), (False, True, ['speaker', 'room'], None, True), (True, True, [], None, True),
+    # A save removes a measured layer, so a small change does not ask for one.
+    (True, True, ['room'], None, False), (True, True, ['rear'], 'measured', False), (True, True, ['rear'], 'geometry', True),
+])
+def test_a_speaker_that_plays_its_earlier_setup_asks_for_a_save(monkeypatch, ready, changed, layers, rear_source, asks):
+    topology, profile, _targets = _profile_and_targets(rear=True)
+    monkeypatch.setattr('jasper.active_speaker.declaration.draft.load_design_draft',
+                        lambda path=None, *, topology=None, computed=True: {'driver_safety_profile': profile} if computed else {})
+    monkeypatch.setattr(sound_speaker_setup, 'load_output_topology', lambda: topology)
+    monkeypatch.setattr('jasper.active_speaker.tune.applied.load_applied_baseline_profile_state', lambda: None)
+    monkeypatch.setattr('jasper.active_speaker.tune.applied.applied_layers',
+                        lambda profile: {name: name in layers for name in ('speaker', 'rear', 'bass', 'room')})
+    monkeypatch.setattr(sound_speaker_setup, '_cardioid_view', lambda topology, profile: {'applied': {'source': rear_source}})
+    monkeypatch.setattr(sound_speaker_setup.setup_steps, 'load_commissioning_view', lambda topology: {
+        'applied_profile': {'stands': True, 'disclosures': [{'code': 'changed'}] * changed},
+        'driver_values': {'complete': True}, 'review': {'ready': ready, 'issues': []}})
+    view = sound_speaker_setup.load_setup_view()
+    assert (view['stage'], [(issue['code'], issue['card']) for issue in view['issues']]) == (
+        'tune', [('earlier_setup_plays', 'starting')] * asks)
 
 
 @pytest.mark.parametrize('lacks,blocker', [

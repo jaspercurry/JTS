@@ -96,6 +96,8 @@ GEOMETRY_FIELDS = {
 }
 #: The card that a driver issue opens, for each one that no field of the driver details solves.
 ISSUE_CARDS = {"frequency_limits_missing": "research", "required_lowpass_missing": "research", "model_missing": "starting"}
+EARLIER_SETUP = issue("blocker", "earlier_setup_plays", "The speaker still plays its earlier setup. Press \"Save to speaker\" in "
+                      "\"3. Starting configuration\" to play the values on this page.")
 MILLIMETRE_FIELDS = ("cabinet_back_wall_m", "cabinet_depth_m", "cabinet_width_m", "cabinet_height_m")
 
 
@@ -212,6 +214,14 @@ def _layout_issues(topology) -> list[dict[str, Any]]:
     return issues
 
 
+def _plays_earlier_setup(coordinator: Mapping[str, Any], layers: Mapping[str, bool], cardioid: Mapping[str, Any] | None) -> bool:
+    """Whether a save would bring the values of the page: the applied tune does not fit them, or they changed and no
+    measured layer is applied. A save removes the measured layers, so a small change never asks for one."""
+    computed = {"rear"} if cardioid and cardioid["applied"]["source"] == "geometry" else set()
+    return not coordinator["review"]["ready"] or bool(
+        coordinator["applied_profile"]["disclosures"] and not any(on for name, on in layers.items() if name not in computed))
+
+
 def _run_refusals(topology) -> list[dict[str, Any]]:
     """What the run door refuses in this declaration: the driver issues that a refusal lists, else its own words."""
     from jasper.active_speaker.plan.speaker_inputs import declaration_refusals  # lazy: import cost
@@ -312,6 +322,7 @@ def load_setup_view() -> SpeakerSetupView:
     drivers = preview.get("drivers") or {}
     gains, provenance, _, _ = declared_driver_gains(tuple(drivers), drivers)
     crossovers = [crossover for group in preview.get("groups", []) for crossover in group["crossovers"]]
+    cardioid = _cardioid_view(topology, profile)
     issues = _layout_issues(topology) if stage == "layout" else refused
     if stage in ("apply", "tune"):
         # A save refuses each of these. The crossover's own issue says what is missing or too low, so it replaces the
@@ -322,6 +333,8 @@ def load_setup_view() -> SpeakerSetupView:
         issues = [*runs, *own] if stage == "tune" else [
             *(entry for entry in coordinator["review"]["issues"]
               if not own or entry["code"] not in ("crossover_preview_not_ready", "compose_refused")), *own, *runs]
+        if stage == "tune" and _plays_earlier_setup(coordinator, layers, cardioid):
+            issues.append({**EARLIER_SETUP, "card": "starting"})
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
@@ -336,7 +349,7 @@ def load_setup_view() -> SpeakerSetupView:
                                    for role, gain in gains.items()]},
         "applied": {**applied, "layers": layers},
         "programs": [] if untuned else _programs(topology, layers, coordinator.get("next_action", {}).get("program")),
-        "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
+        "geometry": _geometry_view(topology), "cardioid": cardioid,
         "issues": _page_issues(issues, {target["target_id"]: target for target in targets},
                                "details" if stage in ("apply", "tune") else stage),
     }

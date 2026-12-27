@@ -17,8 +17,8 @@ const CROSSOVER = 'crossover';
 // that button did.
 const typed = new Map();
 
-// The issues and the notes of an answer show in a card that can be closed.
-function adopt(next, keepOpen = view?.stage === next.stage && !next.issues.length && !next.draft.targets.some(target => target.note)) {
+// A step that comes or goes, and a note, open their own card.
+function adopt(next, keepOpen = view?.stage === next.stage && ![...view.issues, ...next.issues].length && !next.draft.targets.some(target => target.note)) {
   const placement = view ? openEdits(placementKeys()) : {};
   const chosen = typed.has(OUTPUTS) && layout;
   view = next;

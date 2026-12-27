@@ -308,6 +308,7 @@ for (const [stage, issue, ...open] of [
   ['details', {code: 'manual_target_unknown', card: 'details'}, 'details'],
   ['tune', {code: 'driver_sensitivity_undeclared', card: 'details'}, 'details'],
   ['tune', {code: 'tweeter:frequency_limits_missing', card: 'research'}, 'starting', 'research'],
+  ['tune', {code: 'earlier_setup_plays', card: 'starting'}, 'starting'],
   ['apply', {code: 'crossover_candidate_missing', card: 'details'}, 'details', 'starting'],
 ]) test(`the ${stage} stage says the first step once, at the top, and opens its card: ${issue.code}`, async () => {
   const initial = state(stage);
