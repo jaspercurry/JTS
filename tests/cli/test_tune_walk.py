@@ -251,8 +251,7 @@ def test_a_reset_with_nothing_applied_changes_no_stage_of_the_declared_tune(tmp_
     answer = json.loads(capsys.readouterr().out)
 
     assert (answer["changed"], answer["base"]) == ([], {"source": "declared"})
-    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [
-        ["status"], ["plan", "--program", first_plan("room").preset]]
+    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [["status"]]
 
 
 def _status(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
@@ -373,16 +372,7 @@ def test_a_speaker_with_no_driver_profile_is_led_to_the_page_that_sets_it(tmp_pa
 
 def test_a_forecast_on_an_applied_tune_that_no_longer_loads_is_refused(tmp_path, monkeypatch, capsys):
     """The applied tune's file holds a field this code does not know: a forecast grid refuses by that, not exit 0."""
-    _speaker(tmp_path, monkeypatch, mono_output_topology())
-    _first_speaker_round(tmp_path)
-    _daemon(tmp_path, monkeypatch)
-    walk = _Walk(capsys, tmp_path / "work" / "speaker.json")
-    round_id = walk.call(["status"])["stages"]["speaker"]["round"]
-    for verb, having in (("facts", ""), ("fit", ""), ("fit", DOCUMENT), ("check", str(walk.document)), ("save", ""),
-                         ("apply", "")):
-        walk.next(verb, having=having)
-    stored = Path(json.loads((tmp_path / "applied.json").read_text())["candidate_artifact_path"])
-    stored.write_text(json.dumps({**json.loads(stored.read_text()), "a_field_from_another_version": 1}))
+    _, round_id = _stranded(tmp_path, monkeypatch, capsys)
     corner = tmp_path / "corner.json"
     corner.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "rationale": "the corner",
                                   "sections": {"topology": {"fc_hz": 3000, "order": 4}}}))
@@ -428,9 +418,8 @@ def test_a_fit_sets_its_one_section_of_an_existing_document(tmp_path, monkeypatc
 RESET_ALL = ["apply", "--reset", "all"]
 
 
-def _stranded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[_Walk, str]:
-    """A speaker whose applied tune was saved in a shape this code no longer reads (no backward support), and the
-    walk that applied it; with the round it was designed on."""
+def _applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[_Walk, str]:
+    """A walk to an applied speaker tune, with the round it was designed on."""
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
     _daemon(tmp_path, monkeypatch)
@@ -439,6 +428,23 @@ def _stranded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
     for verb, having in (("facts", ""), ("fit", ""), ("fit", DOCUMENT), ("check", str(walk.document)), ("save", ""),
                          ("apply", "")):
         walk.next(verb, having=having)
+    return walk, round_id
+
+
+def test_undo_brings_back_the_last_other_tune_after_a_reset_that_changes_nothing(tmp_path, monkeypatch, capsys):
+    walk, _ = _applied(tmp_path, monkeypatch, capsys)
+    applied = walk.answers[-1]["applied"]["tune"]
+
+    assert walk.call(["apply", "--reset", "speaker"])["changed"] == ["speaker"]
+    assert walk.call(RESET_ALL)["changed"] == []
+
+    assert walk.next("apply")["applied"]["tune"] == applied
+
+
+def _stranded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[_Walk, str]:
+    """A speaker whose applied tune was saved in a shape this code no longer reads (no backward support), and the
+    walk that applied it; with the round it was designed on."""
+    walk, round_id = _applied(tmp_path, monkeypatch, capsys)
     stored = Path(json.loads((tmp_path / "applied.json").read_text())["candidate_artifact_path"])
     stored.write_text(json.dumps({**json.loads(stored.read_text()), "a_field_from_another_version": 1}))
     return walk, round_id
