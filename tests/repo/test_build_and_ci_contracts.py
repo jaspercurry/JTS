@@ -287,7 +287,7 @@ def test_ci_pytest_gate_is_parallel_and_hardware_free(tmp_path: Path) -> None:
 
 
 def test_ci_lints_and_tests_the_whole_rust_workspace(tmp_path: Path) -> None:
-    """A weaker lint or a crate that is left out would keep the `rust` job green."""
+    """A weaker lint, a crate that is left out or a lost exit status would keep the `rust` job green."""
 
     job = yaml.safe_load(TESTS_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["rust"]
     [cache] = [step for step in job["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@")]
@@ -314,6 +314,10 @@ def test_ci_lints_and_tests_the_whole_rust_workspace(tmp_path: Path) -> None:
         f"{pin} test --workspace --release --locked",
         f"{pin} test -p jasper-pcm -p jasper-ring -p jasper-tts-protocol --release --locked",
     ]
+
+    for command in ("fmt", "clippy"):
+        (tmp_path / "cargo").write_text(f'#!/bin/sh\n[ "$2" != {command} ] || exit 42\n', encoding="utf-8")
+        assert subprocess.run(["scripts/check-rust.sh"], cwd=ROOT, env=env).returncode == 42
 
 
 def test_test_lane_scripts_are_agent_facing_and_executable() -> None:
