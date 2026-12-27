@@ -74,7 +74,7 @@ class PeeringConfig:
     validation."""
 
     peer_id: str          # stable UUID, persists across reboots
-    primary: bool         # wins ties inside the confidence band (rank.py tier 3)
+    primary: bool         # wins ties inside a confidence step (rank.py)
     arb_window_ms: int    # arbitration collection window
     break_threshold: float  # local-wake confidence required to break a foreign session
 

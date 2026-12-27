@@ -26,21 +26,17 @@ NOW = 12.5
 
 
 def test_wake_roundtrip():
+    """ADR-0531: a sibling must rank the numbers that the sender ranks."""
     report = WakeReport(
-        peer_id="alice", score=0.87, snr_db=18.5, rms_dbfs=-22.3,
-        primary=True, can_serve=True,
+        peer_id="alice", score=0.7750049999999999, snr_db=18.500001,
+        rms_dbfs=-20.004000000000001, primary=True, can_serve=True,
     )
     raw = encode_wake(epoch="ep-1", report=report, ts_ns=99999)
     msg = decode(raw, NOW)
     assert isinstance(msg, PeerWake)
     assert msg.epoch == "ep-1"
     assert msg.now == NOW
-    assert msg.report.peer_id == "alice"
-    assert msg.report.score == pytest.approx(0.87)
-    assert msg.report.snr_db == pytest.approx(18.5)
-    assert msg.report.rms_dbfs == pytest.approx(-22.3)
-    assert msg.report.primary is True
-    assert msg.report.can_serve is True
+    assert msg.report == report
 
 
 def test_wake_with_null_snr_rms():

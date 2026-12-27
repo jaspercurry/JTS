@@ -202,7 +202,7 @@ later records' Status lines too.
 |---|---|---|
 | [0102](0102-mic-transport-is-udp-localhost.md) | The bridge→voice microphone transport is UDP localhost, not a second snd-aloop card | accepted; the address is the constant `127.0.0.1:9876`, not a setting |
 | [0106](0106-a-verification-artifact-is-never-migrated-in-place.md) | A verification artifact's identity is never migrated in place — a changed edge re-measures | amended by 0190, 0448 |
-| [0127](0127-wake-arbitration-is-hubless-and-costs-a-solo-speaker-nothing.md) | Wake arbitration is hubless, and costs a solo speaker nothing | its transport split narrowed by 0246 |
+| [0127](0127-wake-arbitration-is-hubless-and-costs-a-solo-speaker-nothing.md) | Wake arbitration is hubless, and costs a solo speaker nothing | its transport split narrowed by 0246; its concede rule amended by 0531 |
 | [0128](0128-peering-fails-open-so-arbitration-can-never-silence-a-speaker.md) | Peering fails open, so arbitration can never silence a speaker | accepted |
 | [0129](0129-wake-models-are-trained-per-leg-against-the-chain-they-run-on.md) | Wake models are trained per leg, against the chain that leg runs on | accepted |
 | [0130](0130-nothing-gets-veto-power-upstream-of-the-wake-or-gate.md) | Nothing gets veto power upstream of the wake OR-gate | accepted |
@@ -231,6 +231,7 @@ later records' Status lines too.
 | [0340](0340-microphone-absence-is-silent.md) | Microphone absence is silent | accepted |
 | [0450](0450-the-xvf3800-chip-is-the-only-echo-canceller.md) | The XVF3800 chip is the only echo canceller | accepted |
 | [0458](0458-there-is-one-audio-input-path.md) | There is one audio input path | accepted |
+| [0531](0531-every-speaker-that-hears-the-wake-enters-the-ranking.md) | Every speaker that hears the wake enters the ranking | accepted; amends 0127 |
 
 ### Control plane, state & observability
 
