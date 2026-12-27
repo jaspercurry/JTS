@@ -219,8 +219,7 @@ def test_only_voice_on_a_streambox_gives_skipped_rows_not_an_empty_run(monkeypat
     results = asyncio.run(doctor.run_async(_cli._doctor_config_from_env("streambox"), only="voice"))
 
     assert {(r.status, r.reason) for r in results} == {("skipped", reason) for reason in (
-        _harness.REASON_NOT_INSTALLED, doctor_voice.REASON_VOICE_UNIT_NOT_FULL_PROFILE,
-        doctor_voice.REASON_MANIFEST_NOT_RENDERED)}
+        _harness.REASON_NOT_INSTALLED, doctor_voice.REASON_VOICE_UNIT_NOT_FULL_PROFILE)}
 
 
 # --- one row -------------------------------------------------------------------------------

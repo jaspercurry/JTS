@@ -7,28 +7,27 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import stat
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from jasper.cli.doctor.secret_compartments import COMPARTMENTS
+from jasper.net.wifi_guardian_persistence import DEFAULT_PATH as WIFI_STASH
 from jasper.platform.env_file import read_env_file
 from tests._lock_holder import spawn_lock_holder
 
 ROOT = Path(__file__).resolve().parents[2]
-# The compartment moves, the dirs they land in and the mode re-asserts over
-# them all live in state-and-secrets.sh.
 LIBS = [
+    ROOT / "deploy" / "lib" / "jasper-env-file.sh",
     ROOT / "deploy" / "lib" / "install" / "state-and-secrets.sh",
 ]
-ENV_LIB = ROOT / "deploy" / "lib" / "jasper-env-file.sh"
 
-# `getent` stubbed to succeed so the `getent group jasper-secrets` guard passes;
-# the chgrp/chown/systemd-tmpfiles become no-ops; `install` emulates just enough
+# chgrp/chown/systemd-tmpfiles become no-ops; `install` emulates just enough
 # of `install -d ... DIR` (mkdir -p) and skips the file-copy form.
 _STUBS = r"""
-getent() { return 0; }
 chgrp() { :; }
 chown() { :; }
 systemd-tmpfiles() { :; }
@@ -66,7 +65,7 @@ def _run(tmp_path: Path, fn: str) -> subprocess.CompletedProcess[str]:
         "SECRETS_DIR": str(tmp_path / "secrets"),
         "INTSECRETS_DIR": str(tmp_path / "intsecrets"),
     }
-    sourced = "".join(f". {shlex.quote(str(lib))}\n" for lib in [ENV_LIB, *LIBS])
+    sourced = "".join(f". {shlex.quote(str(lib))}\n" for lib in LIBS)
     return subprocess.run(
         ["/bin/bash", "-euc", f"{sourced}{_STUBS}\n{fn}"],
         env=env,
@@ -142,96 +141,53 @@ def test_secret_move_leaves_source_when_publish_fails(
     assert "operator-seed" not in proc.stdout + proc.stderr
 
 
-# --- reassert_secrets_compartment_perms (Phase 4a mode re-narrow) ------------
+@pytest.mark.parametrize("compartment", COMPARTMENTS, ids=lambda comp: comp.group)
+def test_the_tmpfiles_spec_repairs_each_secret_that_the_doctor_checks(compartment):
+    rows = {}
+    for spec in ("jts-secrets.conf", "jts-intsecrets.conf"):
+        for line in (ROOT / "deploy/tmpfiles" / spec).read_text().splitlines():
+            if line and not line.startswith("#"):
+                kind, path, *row, _age = line.split()
+                rows[path] = [kind, *row]
+    for path, _may_glob in compartment.resolved_files():
+        assert rows[path] == ["z", "0640", "-", compartment.group]
+        assert rows[str(Path(path).parent)] == ["d", "2770", "root", compartment.group]
+    assert rows[WIFI_STASH] == ["z", "0600", "jasper-web", "jasper-secrets"]
 
-def test_phase4a_retightens_over_exposed_voice_keys_mode(tmp_path: Path):
-    """A pre-existing voice_keys.env manually widened to o+r (0644) must be
-    re-narrowed to 0640 on the next deploy. migrate_voice_keys_split only chmods
-    when it WRITES the file; the key here is already split, so without the
-    re-assert re-tighten the 0644 would survive — a silent confidentiality
-    regression."""
+
+@pytest.mark.skipif(
+    shutil.which("systemd-tmpfiles") is None, reason="requires systemd-tmpfiles"
+)
+def test_a_reassert_narrows_each_secret_and_follows_no_link(tmp_path: Path):
+    """The real tool on the shipped specs, with the test folders for the real ones and
+    the owner and group of the test user."""
     _etc, _state, secrets = _prep(tmp_path)
-    keys = secrets / "voice_keys.env"
-    keys.write_text("GEMINI_API_KEY=AIza-x\n")
-    os.chmod(keys, 0o644)
-
-    proc = _run(tmp_path, "reassert_secrets_compartment_perms")
-    assert proc.returncode == 0, proc.stderr
-
-    assert stat.S_IMODE(keys.stat().st_mode) == 0o640, "voice_keys.env must re-narrow to 0640"
-    assert read_env_file(keys) == {"GEMINI_API_KEY": "AIza-x"}, "the key value must be preserved"
-
-
-def test_phase4a_retighten_is_idempotent_for_correct_voice_keys(tmp_path: Path):
-    """An already-0640 voice_keys.env stays 0640 (the re-tighten is a no-op when
-    the mode is already correct)."""
-    _etc, _state, secrets = _prep(tmp_path)
-    keys = secrets / "voice_keys.env"
-    keys.write_text("OPENAI_API_KEY=sk-x\n")
-    os.chmod(keys, 0o640)
-
-    proc = _run(tmp_path, "reassert_secrets_compartment_perms")
-    assert proc.returncode == 0, proc.stderr
-
-    assert stat.S_IMODE(keys.stat().st_mode) == 0o640
-
-
-def test_secrets_compartment_reassert_is_idempotent(tmp_path: Path):
-    """The Google tree's registry + per-account tokens re-narrow to 0640 and
-    their contents survive, and a second run changes nothing further."""
-    _etc, _state, secrets = _prep(tmp_path)
-    google = secrets / "google"
-    (google / "tokens").mkdir(parents=True)
-    accounts = google / "accounts.json"
-    accounts.write_text(f'{{"accounts": [{{"token_path": "{google}/tokens/J.json"}}]}}\n')
-    token = google / "tokens" / "J.json"
-    token.write_text('{"refresh_token": "rt"}\n')
-    os.chmod(accounts, 0o644)
-    os.chmod(token, 0o644)
-
-    first = _run(tmp_path, "reassert_secrets_compartment_perms")
-    assert first.returncode == 0, first.stderr
-    assert stat.S_IMODE(accounts.stat().st_mode) == 0o640
-    assert stat.S_IMODE(token.stat().st_mode) == 0o640
-    settled = accounts.read_text()
-
-    second = _run(tmp_path, "reassert_secrets_compartment_perms")
-    assert second.returncode == 0, second.stderr
-    assert stat.S_IMODE(accounts.stat().st_mode) == 0o640
-    assert stat.S_IMODE(token.stat().st_mode) == 0o640
-    assert accounts.read_text() == settled
-    assert token.read_text() == '{"refresh_token": "rt"}\n'
-
-
-# --- reassert_intsecrets_compartment_perms (Phase 4b mode re-narrow) ---------
-
-def test_intsecrets_compartment_reassert_is_idempotent(tmp_path: Path):
-    """Same contract for the integration-secret compartment: the HA token, the
-    Spotify registry, and each per-account cache re-narrow to 0640 and keep
-    their contents across repeated deploys."""
-    _etc, _state, _secrets = _prep(tmp_path)
     intsecrets = tmp_path / "intsecrets"
-    spotify = intsecrets / "spotify"
-    (spotify / "caches").mkdir(parents=True)
-    accounts = spotify / "accounts.json"
-    accounts.write_text(f'{{"accounts": [{{"cache_path": "{spotify}/caches/j.json"}}]}}\n')
-    cache = spotify / "caches" / "j.json"
-    cache.write_text('{"refresh_token": "rt"}\n')
-    ha = intsecrets / "home_assistant.env"
-    ha.write_text("JASPER_HA_TOKEN=ha-token\n")
-    for path in (accounts, cache, ha):
-        os.chmod(path, 0o644)
+    files = [
+        secrets / "google_credentials.env", secrets / "google/accounts.json",
+        secrets / "google/tokens/J.json",
+        intsecrets / "home_assistant.env", intsecrets / "spotify/caches/j.json",
+    ]
+    stash = secrets / "wifi_guardian.env"
+    for path in (*files, stash):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("KEY=value\n")
+        path.chmod(0o644)
+    (secrets / "voice_keys.env").symlink_to(stash)
 
-    first = _run(tmp_path, "reassert_intsecrets_compartment_perms")
-    assert first.returncode == 0, first.stderr
-    for path in (accounts, cache, ha):
-        assert stat.S_IMODE(path.stat().st_mode) == 0o640, path
-    settled = accounts.read_text()
+    proc = _run(tmp_path, """
+systemd-tmpfiles() {
+    sed -E -e "s|/var/lib/jasper-secrets|$SECRETS_DIR|" \\
+        -e "s|/var/lib/jasper-intsecrets|$INTSECRETS_DIR|" \\
+        -e 's/ (root|jasper-web|-) jasper-(int)?secrets -$/ - - -/' \\
+        "$REPO_DIR/deploy/tmpfiles/${2##*/}" | command systemd-tmpfiles --create -
+}
+reassert_secrets_compartment_perms
+reassert_intsecrets_compartment_perms
+""")
 
-    second = _run(tmp_path, "reassert_intsecrets_compartment_perms")
-    assert second.returncode == 0, second.stderr
-    for path in (accounts, cache, ha):
+    assert proc.returncode == 0, proc.stderr
+    assert stat.S_IMODE(stash.stat().st_mode) == 0o600
+    for path in files:
         assert stat.S_IMODE(path.stat().st_mode) == 0o640, path
-    assert accounts.read_text() == settled
-    assert cache.read_text() == '{"refresh_token": "rt"}\n'
-    assert read_env_file(ha) == {"JASPER_HA_TOKEN": "ha-token"}
+        assert path.read_text() == "KEY=value\n"

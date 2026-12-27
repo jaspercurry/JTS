@@ -22,6 +22,7 @@ REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 INSTALL_DIR="/opt/jasper"
 CAMILLA_DIR="/opt/camilladsp"
 CAMILLA_CONF="/etc/camilladsp"
+CAMILLA_CONFIGS_DIR="/var/lib/camilladsp/configs"
 ENV_DIR="/etc/jasper"
 STATE_DIR="/var/lib/jasper"
 # Siblings of STATE_DIR: that is jasper-voice's StateDirectory, and its recursive
@@ -29,8 +30,6 @@ STATE_DIR="/var/lib/jasper"
 SECRETS_DIR="/var/lib/jasper-secrets"
 INTSECRETS_DIR="/var/lib/jasper-intsecrets"
 SYSTEMD_DIR="/etc/systemd/system"
-# A variable, so that a test can confine the `rm` there to a temporary root.
-LOCAL_SBIN_DIR="/usr/local/sbin"
 INSTALL_PROFILE_DEFAULT="full"
 INSTALL_PROFILE_MARKER="${STATE_DIR}/install_profile"
 
@@ -186,20 +185,19 @@ INSTALL_STEPS=(
     "fanin|both|build_install_jasper_fanin|build and install the jasper-fanin Rust daemon"
     "outputd|both|build_install_jasper_outputd|build and install the jasper-outputd Rust daemon"
     "ring_platform|both|install_jts_ring_platform|install the jts_ring ioplug, its conf.d drop-ins and the shm dirs"
-    # jasper-control renders its advert from the template and reads peer_id at
-    # startup, so both land before the unit install restarts it.
-    "avahi_control|both|install_avahi_jasper_control|install the Avahi service template for jasper-control"
+    # The advert of jasper-control carries the peer_id. At startup jasper-control reads
+    # the peer_id and the peering template, and writes into the Avahi folder.
     "peering_template|both|install_peering_template|seed peer_id and the peering advert template"
+    "avahi_control|both|install_avahi_jasper_control|render the Avahi advert of jasper-control"
     # After every step that creates state, before the unit install restarts the
     # daemons that read /var/lib/jasper as group `jasper`.
-    "state_modes|both|heal_shared_state_modes|heal the group modes on shared state files an upgrade left behind"
+    "state_modes|both|heal_shared_state_modes|heal the group and the mode of the files that several daemons share"
     "retired|both|retire_leftovers|retire the files earlier releases left behind"
     "systemd_units|both|install_systemd_units|install, enable and start the systemd units of the profile"
     "memory_resilience|both|migrate_memory_resilience|apply the sysctl, MGLRU and zram memory resilience"
     "cgroup_memory|both|migrate_cgroup_memory_enabled|add the memory cgroup/PSI kernel args"
     "journald|both|install_journald_persistent_storage|enable persistent journald storage"
-    "web_writable_dirs|both|widen_jasper_web_writable_dirs|widen /etc/bluetooth and the camilladsp configs for jasper-web"
-    "control_env_modes|both|widen_control_secret_env_modes|widen the config/state files jasper-control reads"
+    "web_writable_dirs|both|widen_jasper_web_writable_dirs|let jasper-web replace files in /etc/bluetooth"
     # The LAST mutation: when it runs, every row above succeeded under `set -e`. See
     # ADR-0172. The doctor row only reads.
     "build_manifest|both|write_build_manifest|stamp the verified-install build manifest"

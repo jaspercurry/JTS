@@ -79,6 +79,9 @@ install_deps() {
     local -a profile_packages=(dfu-util)
     [[ "$1" == full ]] || profile_packages=(snapclient snapserver)
     apt-get update
+    # A cut dpkg run makes apt refuse each install. The second command finishes a
+    # cut unpack, whose dependencies are not there yet.
+    dpkg --configure -a --force-confold || apt-get install -y --fix-broken
     apt-get install -y --no-install-recommends \
         python3 python3-venv python3-dev \
         build-essential libasound2-dev libasound2 portaudio19-dev \

@@ -14,13 +14,10 @@ from ...transit.bus import parse_bus_stops
 from ...voice.config import Config
 from jasper.identity.reader import speaker_url
 from jasper.platform.env_load import bounded_env_int, parse_bool_value
-from jasper.platform.paths import VOICE_PROVIDER_IDS_FILE, WAKE_EVENTS_DIR
+from jasper.platform.paths import WAKE_EVENTS_DIR
 from jasper.voice.wake_events import DEFAULT_MAX_AUDIO_BYTES
 from ...transit._mta_stations import stations_by_id
-from ...voice.catalog import (
-    provider_by_id,
-    provider_ids_manifest_text,
-)
+from ...voice.catalog import provider_by_id
 from ...voice.provider_state import (
     read_active_model_from_env_files,
     read_active_provider_state,
@@ -47,11 +44,6 @@ REASON_PROVIDER_IMPORTS_NOT_CONFIGURED = "provider_imports_not_configured"
 REASON_PROVIDER_IMPORTS_TIMEOUT = "provider_imports_timed_out"
 REASON_PROVIDER_IMPORTS_FAILED = "provider_imports_failed"
 
-REASON_MANIFEST_MISSING = "manifest_missing"
-REASON_MANIFEST_CURRENT = "manifest_current"
-REASON_MANIFEST_NONCANONICAL = "manifest_noncanonical_order"
-REASON_MANIFEST_STALE = "manifest_stale"
-REASON_MANIFEST_NOT_RENDERED = "manifest_not_rendered_for_profile"
 
 REASON_TOOL_PACKS_RUNTIME_UNAVAILABLE = "tool_packs_runtime_unavailable"
 REASON_TOOL_PACKS_BUILD_FAILED = "tool_packs_build_failed"
@@ -308,64 +300,6 @@ def check_provider_importable() -> CheckResult:
         f"rebuild the venv, or select a provider that loads in the "
         f"/assistant/voice/ wizard.",
         reason=REASON_PROVIDER_IMPORTS_FAILED,
-    )
-
-
-def _voice_provider_ids_manifest_path() -> Path:
-    return Path(
-        os.environ.get(
-            "JASPER_VOICE_PROVIDER_IDS_FILE",
-            VOICE_PROVIDER_IDS_FILE,
-        ),
-    )
-
-@doctor_check()
-def check_voice_provider_ids_manifest() -> CheckResult:
-    """The shell-readable provider-id projection is in sync.
-
-    `jasper-aec-reconcile` restarts jasper-voice only when the active provider is an
-    exact line here, so missing and stale both `fail` (non-negotiable 6). Line
-    order does not matter to that reader.
-
-    On a streambox `install_jasper` (`deploy/lib/install/python-runtime.sh`) never renders
-    this file, so its absence there is not a fault."""
-    if evidence.install_profile_is_streambox():
-        return CheckResult(
-            "voice provider ids", "skipped",
-            "not rendered on the streambox profile — only the full "
-            "profile's installer writes this projection",
-            reason=REASON_MANIFEST_NOT_RENDERED,
-        )
-    path = _voice_provider_ids_manifest_path()
-    expected = provider_ids_manifest_text().splitlines()
-    if not path.exists():
-        return CheckResult(
-            "voice provider ids",
-            "fail",
-            f"{path} missing — re-run install.sh to regenerate the catalog projection",
-            reason=REASON_MANIFEST_MISSING,
-        )
-    actual = path.read_text().splitlines()
-    if actual == expected:
-        return CheckResult(
-            "voice provider ids",
-            "ok",
-            f"{path} matches catalog ({', '.join(expected)})",
-            reason=REASON_MANIFEST_CURRENT,
-        )
-    if sorted(actual) == expected and len(actual) == len(expected):
-        return CheckResult(
-            "voice provider ids",
-            "ok",
-            f"{path} has the right ids but non-canonical order/format; re-run install.sh",
-            reason=REASON_MANIFEST_NONCANONICAL,
-        )
-    return CheckResult(
-        "voice provider ids",
-        "fail",
-        f"{path} stale; expected {', '.join(expected)}, "
-        f"got {', '.join(actual) or '<empty>'}",
-        reason=REASON_MANIFEST_STALE,
     )
 
 

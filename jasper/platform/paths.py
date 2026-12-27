@@ -22,7 +22,6 @@ MIC_PROFILE_STATE_PATH = "/run/jasper-mic-profile/xvf3800.json"
 OUTPUT_HARDWARE_STATE_PATH = "/run/jasper-output-hardware/output_hardware.json"
 OUTPUT_TOPOLOGY_PATH = "/var/lib/jasper/output_topology.json"
 SOUNDS_DIR = "/var/lib/jasper/sounds"
-VOICE_PROVIDER_IDS_FILE = "/var/lib/jasper/voice_provider_ids"
 WAKE_EVENTS_DIR = "/var/lib/jasper/wake-events"
 XVF_FIRMWARE_UPDATE_STATE_PATH = "/var/lib/jasper/xvf-firmware-update.json"
 

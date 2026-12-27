@@ -35,7 +35,6 @@ from jasper.platform.service_units import (
 from jasper.mics.input_presence import voice_input_absent_marker_path
 from jasper.platform.paths import (
     AEC_ALIGNMENT_RECORD_PATH, AEC_COMMISSION_MARKER_PATH, MIC_PROFILE_STATE_PATH,
-    VOICE_PROVIDER_IDS_FILE,
 )
 
 
@@ -190,11 +189,10 @@ class Reconcile:
             self.log(f"event=aec_reconcile.voice_restart_skipped reason=no_voice_relevant_change mic={self.current_mic or '<unset>'}")
             return
         self.clear_absent()
-        providers = _text(_path("JASPER_VOICE_PROVIDER_IDS_FILE", VOICE_PROVIDER_IDS_FILE)).splitlines()
-        provider_file = read_env_file(_path("JASPER_VOICE_PROVIDER_FILE", VOICE_PROVIDER_ENV_PATH))
-        provider = provider_file.get("JASPER_VOICE_PROVIDER", "")
-        configured = (provider and provider in providers) or self.values.get("JASPER_VOICE_PROVIDER", "") in providers
-        if not configured:
+        # In jasper-voice.service, voice_provider.env wins over jasper.env, also when it is empty.
+        # The daemon judges the value. See ADR-0532.
+        provider_env = self.values | read_env_file(_path("JASPER_VOICE_PROVIDER_FILE", VOICE_PROVIDER_ENV_PATH))
+        if not provider_env.get("JASPER_VOICE_PROVIDER"):
             # Reset only: the daemon's next start plays voice_not_set_up (non-negotiable 6).
             self.system("reset-failed", "jasper-voice.service")
             self.log("event=aec_reconcile.voice_provider_unset action=none owner=jasper-voice.service")

@@ -156,8 +156,7 @@ REPO_DIR="{ROOT}"
 SYSTEMD_DIR="{tmp_path}/systemd"
 STATE_DIR="{tmp_path}/state"
 INSTALL_DIR="{tmp_path}/opt/jasper"
-LOCAL_SBIN_DIR="{tmp_path}/usrlocalsbin"
-mkdir -p "$SYSTEMD_DIR" "$STATE_DIR" "$LOCAL_SBIN_DIR"
+mkdir -p "$SYSTEMD_DIR" "$STATE_DIR"
 {_RM_ESCAPE_GUARD_SHIM.format(tmp_path=tmp_path, rm_log=tmp_path / "rm.log")}
 source "{FRAGMENT}"
 """
@@ -893,14 +892,11 @@ def _stub_env(tmp_path: Path, step: str = "", fail_name: str = "") -> dict[str, 
 )
 def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fault, pending):
     systemd = tmp_path / "systemd"
-    retired = systemd / "jasper-wiim-remote-mic.service"
-    link = systemd / "multi-user.target.wants/jasper-wiim-remote-mic.service"
     stale = [systemd / name for name in (
         "shairport-sync.service.d/jts-output.conf", "nginx.service.d/jts-recovery.conf",
     )]
-    helper = tmp_path / "usrlocalsbin/jasper-outputd-unpark"
     old_paths = [
-        retired, *stale, helper, systemd / "jasper-web.service",
+        *stale, systemd / "jasper-web.service",
         tmp_path / "etc/polkit-1/rules.d/49-jasper-control.rules",
         tmp_path / "etc/NetworkManager/system-connections/jts-usb.nmconnection",
         tmp_path / "etc/jasper/usbnet-dnsmasq.conf",
@@ -911,8 +907,6 @@ def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fa
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("old generation\n")
         path.chmod(0o640)
-    link.parent.mkdir(parents=True)
-    link.symlink_to(retired)
     (tmp_path / "sys/class/net/usb0").mkdir(parents=True)
     dongle = tmp_path / "sys/bus/usb/devices/1-1"
     (dongle / "power").mkdir(parents=True)
@@ -986,15 +980,13 @@ python3() {{
         for path in old_paths:
             assert path.read_text() == "old generation\n", path
             assert path.stat().st_mode & 0o777 == 0o640, path
-        assert link.is_symlink() and link.readlink() == retired
         assert (dongle / "power/control").read_text() == "auto\n"
         assert not (systemd / "jasper-input.service").exists()
         assert not (tmp_path / "etc/NetworkManager/conf.d/90-jasper-usbnet.conf").exists()
     else:
-        assert not any(path.exists() or path.is_symlink() for path in (retired, link, *stale, helper))
+        assert not any(path.exists() for path in stale)
         assert (systemd / "jasper-input.service").is_file()
         assert {
-            "committed systemctl disable --now jasper-wiim-remote-mic.service",
             "committed systemctl disable --now snapserver.service",
             "committed systemctl disable --now snapclient.service",
         } <= set(mutations)

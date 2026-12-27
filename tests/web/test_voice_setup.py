@@ -73,14 +73,6 @@ def test_catalog_defaults_are_listed_with_their_validation_status():
         assert voice.id == voice_default
 
 
-def test_provider_ids_manifest_is_shell_readable_catalog_projection():
-    lines = catalog.provider_ids_manifest_text().splitlines()
-
-    assert lines == sorted(catalog.VALID_PROVIDER_IDS)
-    assert "" not in lines
-    assert all("=" not in line and line.strip() == line for line in lines)
-
-
 @pytest.mark.parametrize("provider", catalog.PROVIDERS, ids=lambda p: p.id)
 def test_index_offers_selected_provider_catalog_and_defaults(provider):
     page = voice_setup.index_html({}, "tok", selected=provider.id).decode()
