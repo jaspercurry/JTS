@@ -53,6 +53,8 @@ from jasper.sound.settings import (  # aliased so local `output_trim_db` vars do
     save_sound_settings,
 )
 
+from ._common import SOUND_NO_ANSWER
+
 logger = logging.getLogger(__name__)
 
 
@@ -425,7 +427,7 @@ async def _live_draft_profile(
 
         current_path = await cam.get_config_file_path(best_effort=False)
         if not current_path:
-            raise RuntimeError("CamillaDSP did not report a loaded config path")
+            raise RuntimeError(SOUND_NO_ANSWER)
 
         carrier = carrier_for_loaded_config(current_path, config_dir=config_path)
         result = carrier.reemit(

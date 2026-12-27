@@ -23,19 +23,18 @@ from ._common import value_for_env as _value_for
 logger = logging.getLogger(__name__)
 
 
-def _float_from_state(
-    state: dict[str, str],
-    env_var: str,
-    default: float,
+def _saved_number(
+    state: dict[str, str], env_var: str, label: str, *, default: float, lowest: float,
 ) -> tuple[float, str | None]:
     raw = _value_for(state, env_var, f"{default:g}").strip()
     try:
         value = float(raw)
     except (TypeError, ValueError):
-        return default, f"{env_var} is not numeric; showing default {default:g}."
-    if not math.isfinite(value):
-        return default, f"{env_var} is not finite; showing default {default:g}."
-    return value, None
+        value = math.nan
+    if math.isfinite(value) and value >= lowest:
+        return value, None
+    shown = lowest if value < lowest else default
+    return shown, f"The saved {label} cannot be used. Save it again. This page shows {shown:g}."
 
 
 def fmt_env_money(value: float) -> str:
@@ -49,25 +48,15 @@ def fmt_env_float(value: float) -> str:
 
 
 def read_spend_cap_status(state: dict[str, str]) -> dict[str, Any]:
-    cap_usd, cap_error = _float_from_state(
-        state,
-        "JASPER_DAILY_SPEND_CAP_USD",
-        DEFAULT_DAILY_SPEND_CAP_USD,
+    cap_usd, cap_error = _saved_number(
+        state, "JASPER_DAILY_SPEND_CAP_USD", "24h cap",
+        default=DEFAULT_DAILY_SPEND_CAP_USD, lowest=0.0,
     )
-    safety_multiplier, multiplier_error = _float_from_state(
-        state,
-        "JASPER_DAILY_SPEND_CAP_SAFETY_MULTIPLIER",
-        DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER,
+    safety_multiplier, multiplier_error = _saved_number(
+        state, "JASPER_DAILY_SPEND_CAP_SAFETY_MULTIPLIER", "safety multiplier",
+        default=DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER, lowest=1.0,
     )
     errors = [e for e in (cap_error, multiplier_error) if e]
-    if cap_usd < 0:
-        errors.append("JASPER_DAILY_SPEND_CAP_USD is below 0; showing 0.")
-    if safety_multiplier < 1:
-        errors.append(
-            "JASPER_DAILY_SPEND_CAP_SAFETY_MULTIPLIER is below 1; showing 1.",
-        )
-    cap_usd = max(0.0, cap_usd)
-    safety_multiplier = max(1.0, safety_multiplier)
     usage_db = _value_for(state, "JASPER_USAGE_DB", DEFAULT_USAGE_DB)
     usage_available = os.path.exists(usage_db)
     usage_error = ""

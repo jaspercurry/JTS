@@ -180,6 +180,14 @@ RESTART_CLAUSE = {
 }
 
 
+# What the sound pages say for a failed or a busy DSP. The log names the cause.
+SOUND_NO_ANSWER = (
+    "The sound processor did not answer. Try again in a moment. If that does not "
+    "help, press Restart audio on the Status page."
+)
+SOUND_BUSY = "Another change to the sound is in progress. Try again when it is finished."
+
+
 def close_awaitable(awaitable: Any) -> None:
     """Release a coroutine no runner took ownership of, so the interpreter
     does not warn about one that was never awaited."""

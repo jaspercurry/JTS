@@ -119,11 +119,10 @@ def _i2s_hat_payload(
         except (OSError, ValueError):
             collision = None
         if collision is not None:
-            remedy = "deploy or reboot" if detected is not None else "save again"
             warnings = [
-                f"A hand-written dtoverlay={overlay} line blocks the "
-                f"{collision.managed_overlay} boot line. "
-                f"Remove the hand-written line from config.txt, then {remedy}."
+                f"A line for another sound card ({overlay}) was added by hand to "
+                "the speaker's boot settings, and it blocks this HAT. Remove that "
+                "line from a computer. Then restart the speaker."
                 for overlay in collision.colliding_overlays
             ]
     return {

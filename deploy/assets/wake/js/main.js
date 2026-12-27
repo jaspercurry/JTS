@@ -214,7 +214,7 @@ async function pollDetection() {
     applyState(await getJSON("/aec"));
   } catch (e) {
     setText("echo-status-title", "Disconnected");
-    setText("echo-status-detail", "Could not reach jasper-control.");
+    setText("echo-status-detail", "The speaker did not answer. This page tries again by itself.");
     const echoAction = el("echo-status-action");
     if (echoAction) {
       echoAction.hidden = true;
@@ -247,7 +247,7 @@ async function pollDetection() {
     const warning = el("mic-status-warning");
     if (warning) {
       warning.hidden = false;
-      warning.textContent = "Could not reach jasper-control.";
+      warning.textContent = "The speaker did not answer. This page tries again by itself.";
     }
   }
 }
@@ -312,9 +312,9 @@ if (firmwareButton) {
   firmwareButton.addEventListener("click", async () => {
     if (!(await jtsConfirm(
       "Update microphone firmware?\n\n" +
-        "JTS will download the hash-pinned firmware from Seeed's GitHub, " +
-        "stop voice briefly, flash the microphone over DFU, then reconcile AEC. " +
-        "Keep the microphone plugged in until the update finishes.",
+        "The speaker downloads the update from the maker of the microphone. " +
+        "The assistant does not answer until it is finished. " +
+        "Keep the microphone plugged in.",
       { danger: true },
     ))) {
       return;

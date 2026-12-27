@@ -26,6 +26,8 @@ from typing import Any, Callable
 from jasper.active_speaker.rear.audition import (
     AuditionRefused, REFUSE_LOAD, REFUSE_RESTORE, set_compare_state, start_web_audition_holder,
 )
+from jasper.camilla.apply import DspWriterLockTimeout
+from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable
 from jasper.platform.systemd import no_hold
 from jasper.platform.http_json import JsonAnswer
 from jasper.platform.log_event import log_event
@@ -43,6 +45,8 @@ from jasper.sound.settings import load_sound_settings
 
 from ..control.service_restart import bonded_follower_active
 from ._common import (
+    SOUND_BUSY,
+    SOUND_NO_ANSWER,
     Refused,
     RouteFn,
     WizardHandler,
@@ -173,7 +177,12 @@ def _page_mode(handler: WizardHandler) -> str:
 
 
 def _error_body(exc: BaseException) -> dict[str, Any]:
-    body: dict[str, Any] = {"error": str(exc)}
+    text = str(exc)
+    if isinstance(exc, DspWriterLockTimeout):
+        text = SOUND_BUSY
+    elif isinstance(exc, CamillaUnavailable) and not isinstance(exc, CamillaConfigRejected):
+        text = SOUND_NO_ANSWER
+    body: dict[str, Any] = {"error": text}
     if (code := getattr(exc, "code", None)) is not None:
         body["code"] = code
     return body

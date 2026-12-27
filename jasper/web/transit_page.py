@@ -19,7 +19,7 @@ from ..transit._mta_stations import stations_by_id
 from ..transit.base import Stop, TransitError, TransitProvider
 from ..transit.registry import covering
 from ..transit.bus import parse_bus_stops
-from jasper.platform.env_load import BASE_ENV_PATH, TRANSIT_ENV_PATH, parse_bool_value, GOOGLE_ROUTES_ENV_PATH
+from jasper.platform.env_load import parse_bool_value
 from jasper.platform.secret_redaction import redact_secrets
 from ._common import csrf_field_html, mask_secret, typed_back, value_for_env as _value_for
 from .chrome import canonical_page
@@ -53,12 +53,6 @@ def _bus_key_source(state: dict[str, str]) -> str:
         return "state"
     if os.environ.get("JASPER_MTA_BUSTIME_KEY", "").strip():
         return "env"
-    return "none"
-
-
-def _routes_key_source(routes_state: dict[str, str]) -> str:
-    if routes_state.get(GOOGLE_ROUTES_API_KEY_ENV, "").strip():
-        return "state"
     return "none"
 
 
@@ -293,21 +287,15 @@ def _bus_card_html(
     if key_source == "env":
         external_notice_html = (
             '<div class="banner banner--info" role="status">'
-            'Detected an MTA BusTime API key in '
-            f'<code>{html.escape(BASE_ENV_PATH)}</code> (set outside the wizard). '
-            'The daemon is using it already; a key you save here replaces it.</div>'
+            'The speaker already uses an MTA BusTime API key that was not saved '
+            'on this page. A key you save here replaces it.</div>'
         )
 
     saved_key = _value_for(state, "JASPER_MTA_BUSTIME_KEY")
     masked = mask_secret(saved_key.strip())
-    key_source_label = {
-        "state": TRANSIT_ENV_PATH,
-        "env": f"{BASE_ENV_PATH} (external)",
-    }.get(key_source, "")
     masked_key_html = (
         f'<p class="saved-key">Saved key: '
-        f'<code>{html.escape(masked)}</code> '
-        f'({html.escape(key_source_label)})</p>'
+        f'<code>{html.escape(masked)}</code></p>'
         if masked else ""
     )
 
@@ -508,16 +496,10 @@ def _travel_routes_card_html(
         + f'>{html.escape(label)}</option>'
         for value, label in options
     )
-    key_source = _routes_key_source(routes_state)
-    saved_key = _routes_key_value(routes_state)
-    masked = mask_secret(saved_key)
-    source_label = {
-        "state": GOOGLE_ROUTES_ENV_PATH,
-    }.get(key_source, "")
+    masked = mask_secret(_routes_key_value(routes_state))
     saved_key_html = (
         f'<p class="saved-key">Saved key: '
-        f'<code>{html.escape(masked)}</code> '
-        f'({html.escape(source_label)})</p>'
+        f'<code>{html.escape(masked)}</code></p>'
         if masked else ""
     )
     key_input_html = """
@@ -530,7 +512,7 @@ def _travel_routes_card_html(
          placeholder="AIzaSy…">
   <p class="form-hint">Restrict this key to the Google Routes API. Saving does not call Google; the voice tool validates it on use.</p>
 </div>"""
-    if saved_key:
+    if masked:
         clear = bool(typed_back(submitted, "google_routes_clear_key"))
         key_input_html = f"""
 <details class="replace-key"{" open" * clear}>
