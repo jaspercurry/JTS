@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import html
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,8 @@ from jasper.active_speaker.takes.round_inputs import (
     read_run_manifest,
     round_inputs,
 )
-from jasper.audio_measurement.charts.frequency_view import build_frequency_view
+from jasper.audio_measurement.charts.frequency_view import FrequencyRun, build_frequency_view
+from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.active_speaker.rounds.measurement_archive import (
     ArchivedMeasurement,
     list_measurements,
@@ -59,10 +61,12 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
   </section>
 
   <section class="info-card">
-    <div class="measurement-chart-wrap">
-      <canvas id="measurement-chart" aria-label="Saved frequency response measurements"></canvas>
+    <div id="measurement-plot">
+      <div class="measurement-chart-wrap">
+        <canvas id="measurement-chart" aria-label="Saved frequency response measurements"></canvas>
+      </div>
+      <div id="measurement-frequency-window"></div>
     </div>
-    <div id="measurement-frequency-window"></div>
     <p id="measurement-chart-status" class="info-card__note" role="status" aria-live="polite">Loading measurements…</p>
     <div id="measurement-series" class="measurement-series"></div>
   </section>
@@ -129,6 +133,19 @@ def _comparand_id(run: ArchivedMeasurement) -> str | None:
     return None if newest is None else f"{BANKED_ID_PREFIX}{newest.name}"
 
 
+def _newest_with_curves(runs: Sequence[ArchivedMeasurement]) -> tuple[str, FrequencyRun | None]:
+    """The first of ``runs`` that has curves to draw, by its id and loaded; else the first, by its id alone."""
+
+    for run in runs:
+        try:
+            loaded = load_measurement(run)
+        except (EvidenceUnavailable, *ROUND_INPUT_ERRORS):
+            continue
+        if loaded.series:
+            return run.id, loaded
+    return runs[0].id, None
+
+
 def _newest_first(run: ArchivedMeasurement) -> float:
     """An unreadable time sorts last."""
 
@@ -155,8 +172,9 @@ def build_data(
 ) -> dict[str, Any]:
     """Return the archive catalog and neutral A/B frequency view.
 
-    A live bundle that a bank holds lists once, as its round. With no ``run_b_id``,
-    run B is run A's comparand round, and ``selected.b_source`` says ``"comparand"``.
+    A live bundle that a bank holds lists once, as its round. With no ``run_a_id``, run A is the
+    newest measurement that has curves. With no ``run_b_id``, run B is run A's comparand round,
+    and ``selected.b_source`` says ``"comparand"``.
     """
 
     banked = _banked_rounds(campaign_root)
@@ -174,7 +192,7 @@ def build_data(
     catalog = [_catalog_entry(run) for run in runs]
 
     by_id = {run.id: run for run in runs}
-    selected_a = run_a_id or runs[0].id
+    selected_a, run_a = (run_a_id, None) if run_a_id else _newest_with_curves(runs)
     selected_b = None if run_b_id == NO_RUN_B else (run_b_id or None)
     for run_id in (selected_a, selected_b):
         if run_id and run_id not in by_id:
@@ -182,7 +200,7 @@ def build_data(
     b_source: str | None = None
     if not run_b_id and (comparand_id := _comparand_id(by_id[selected_a])) in by_id:
         selected_b, b_source = comparand_id, "comparand"
-    run_a = load_measurement(by_id[selected_a])
+    run_a = run_a or load_measurement(by_id[selected_a])
     run_b = load_measurement(by_id[selected_b]) if selected_b is not None else None
 
     return {

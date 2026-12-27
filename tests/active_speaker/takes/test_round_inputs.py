@@ -238,7 +238,7 @@ def test_a_bank_is_parsed_again_only_when_it_changed(tmp_path, monkeypatch):
     monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     identity = applied_identity(_applied_anchor(layers=RUNNABLE_PROGRAMS))
     directory = tmp_path / "campaigns" / "speaker"
-    _bank_packet(directory, identity, "speaker")
+    _bank_packet(directory, identity, "speaker", bass={"readings": [{}]})
     # A file system may count a directory's time in steps of a few milliseconds.
     os.utime(directory, (1.0, 1.0))
     reads, read = [], round_inputs._read_json_mapping
@@ -246,6 +246,8 @@ def test_a_bank_is_parsed_again_only_when_it_changed(tmp_path, monkeypatch):
 
     assert latest_banked_rounds(identity) == latest_banked_rounds(identity)
     assert reads == ["packet.json", "provenance.json"]
+    assert set(latest_banked_rounds(identity)) == {"speaker", "bass"}
+    assert round_inputs.read_banked_round(directory, 1.0)[0]["bass"] is True
 
     packet = directory / "packet.json"
     atomic_write_json(packet, {**json.loads(packet.read_text()), "result": "rewritten"})

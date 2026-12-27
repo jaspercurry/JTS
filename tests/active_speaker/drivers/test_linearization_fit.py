@@ -27,7 +27,6 @@ from jasper.active_speaker.drivers.fit import (
     MAX_FILTERS_PER_DRIVER,
     MAX_NORMALIZATION_SPEND_DB,
     PER_FILTER_CUT_CAP_DB,
-    _CUT_REDUCTION_EPS_DB,
     ENVELOPE_NONZERO_EPS_DB,
     _HF_TAPER_CORNER_RATIO,
     _HF_TAPER_NYQUIST_HZ,
@@ -37,7 +36,6 @@ from jasper.active_speaker.drivers.fit import (
     FitVocabulary,
     LinearizationFilter,
     LinearizationFit,
-    _HF_MIN_OCCURRENCES,
     _hf_confidence_ceiling_and_knee_hz,
     _boost_exclusion_verdicts,
     _core_or_fallback_mask,
@@ -625,13 +623,6 @@ def test_linearization_filters_by_role_on_already_reduced_shape_is_empty():
         "woofer": [{"biquad_type": "Peaking", "freq": 900.0, "q": 3.0, "gain": -1.2}],
     }
     assert linearization_filters_by_role(already_reduced) == {}
-
-
-def test_hf_min_occurrences_matches_flow_paired_gate():
-    """LOCKSTEP pin: the fit engine and the conductor must agree on the N>=3
-    paired gate."""
-    from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
-    assert _HF_MIN_OCCURRENCES == LINEARIZATION_MIN_PAIRED_OCCURRENCES
 
 
 def test_core_falls_back_to_full_envelope_mask_when_core_is_empty():
@@ -1474,7 +1465,7 @@ def test_reduce_cuts_for_lift_shrinks_a_cut_instead_of_stacking_a_boost():
     assert reduced[0].gain > cut.gain
     assert reduced[0].gain < 0.0
     assert float(np.max(delivered)) == pytest.approx(2.0, abs=0.1)
-    assert float(np.max(delivered)) <= 2.0 + _CUT_REDUCTION_EPS_DB
+    assert float(np.max(delivered)) <= 2.0 + ENVELOPE_NONZERO_EPS_DB
 
 
 def test_reduce_cuts_refuses_where_the_headroom_forbids_it():
@@ -1557,14 +1548,6 @@ def test_reduce_cuts_still_refuses_a_material_overshoot():
     )
     assert reduced == (cut,)
     assert float(np.max(delivered)) == 0.0
-
-
-def test_the_cut_reduction_epsilon_is_the_modules_own_materiality_floor():
-    import jasper.active_speaker.drivers.fit as fit_mod
-
-    assert _CUT_REDUCTION_EPS_DB == fit_mod.ENVELOPE_NONZERO_EPS_DB
-    # Above real biquad leakage, below the smallest gain this module emits.
-    assert 0.0034 < _CUT_REDUCTION_EPS_DB < _MIN_FILTER_GAIN_DB
 
 
 def _two_dip_response(depth_db: float = 3.0):

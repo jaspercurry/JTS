@@ -13,8 +13,8 @@ from jasper.platform.status_socket import FANIN_STATUS_SOCKET, OUTPUTD_STATUS_SO
 
 ROUTE_SURFACES = ("fanin", "outputd")
 
-# Numeric leaves that change between any two snapshots by design, not counters.
-_IGNORED_DELTA_LEAF_KEYS = frozenset({"captured_at_monotonic_ns", "uptime_seconds"})
+# Not counters: two clocks, and outputd's rolling window of reference writes, whose rows move between two reads.
+_IGNORED_DELTA_KEYS = frozenset({"captured_at_monotonic_ns", "uptime_seconds", "recent_writes"})
 
 # Counters whose nonzero change means the route glitched during a measurement
 # take. The suffixes match a fan-in lane counter under any lane index, since lanes
@@ -53,14 +53,12 @@ def numeric_deltas(before: Any, after: Any, *, prefix: tuple[str, ...] = ()) -> 
     """
     deltas: dict[str, float] = {}
     if isinstance(before, Mapping) and isinstance(after, Mapping):
-        for key in sorted(set(before) & set(after)):
+        for key in sorted((set(before) & set(after)) - _IGNORED_DELTA_KEYS):
             deltas.update(numeric_deltas(before[key], after[key], prefix=(*prefix, str(key))))
         return deltas
     if isinstance(before, list) and isinstance(after, list):
         for i in range(min(len(before), len(after))):
             deltas.update(numeric_deltas(before[i], after[i], prefix=(*prefix, str(i))))
-        return deltas
-    if prefix and prefix[-1] in _IGNORED_DELTA_LEAF_KEYS:
         return deltas
     numeric = (int, float)
     if (isinstance(before, numeric) and not isinstance(before, bool)

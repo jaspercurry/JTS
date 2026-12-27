@@ -15,10 +15,11 @@ from typing import Any
 
 import numpy as np
 
-from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES, BranchFits, CloudFitTerms
+from jasper.active_speaker.drivers.branch_fit import BranchFits, CloudFitTerms
 from jasper.active_speaker.drivers.envelope import EnvelopeCurve, ReasonCode, spatial_exclusion_limit
 from jasper.active_speaker.drivers.fit import (
-    ENVELOPE_NONZERO_EPS_DB, FitVocabulary, Held, LinearizationFilter, LinearizationFit, response_db,
+    ENVELOPE_NONZERO_EPS_DB, LINEARIZATION_MIN_PAIRED_OCCURRENCES, FitVocabulary, Held, LinearizationFilter,
+    LinearizationFit, response_db,
 )
 from jasper.active_speaker.drivers.prescription import BOOST_ABOVE_PASSBAND, check_driver_bounds, check_shelf_placement
 from jasper.active_speaker.graph.branch_chain import branch_chain_peak_db

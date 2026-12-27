@@ -162,12 +162,12 @@ def test_a_program_becomes_its_own_walk_in_table_order(
 ) -> None:
     request = ac.request_for_preset(program)
 
-    assert len(request.stops) == program.capture_count
+    assert len(request.stops) == sum(pose.repeats for pose in program.poses)
     assert {(s.pose.azimuth_deg, s.pose.elevation_deg) for s in request.stops} == {
         (p.azimuth_deg, p.elevation_deg) for p in program.poses
     }
     assert len({(s.pose.azimuth_deg, s.pose.elevation_deg) for s in request.stops}) == (
-        program.mic_move_count
+        mp.mic_moves(program.poses)
     )
     assert [stop.regime for stop in request.stops] == [program.regime for pose in program.poses for _ in range(pose.repeats)]
     # A pose's repeats are ADJACENT, so the microphone moves once per distinct pose.
@@ -216,7 +216,7 @@ def test_candidates_expand_pose_major_candidate_minor(
         )
     ]
     assert len(runs) == len(program.poses)
-    assert len(set(runs)) == program.mic_move_count
+    assert len(set(runs)) == mp.mic_moves(program.poses)
     assert {stop.regime for stop in request.stops} == {
         ac.REGIME_SUMMED if candidates else ac.REGIME_PER_DRIVER,
     }
@@ -447,11 +447,11 @@ def test_room_candidate_batch_needs_a_new_start_at_each_physical_position(layout
     program = mp.run_preset("room", layout)
     request = ac.request_for_preset(program, mover=program.mover or ac.MOVER_HUMAN, candidates=("base", "room-fp"))
     entries = _candidate_batch_plan(request)
-    assert len(entries) == program.capture_count * 2
+    assert len(entries) == sum(pose.repeats for pose in program.poses) * 2
     for offset, entry in enumerate(entries):
         assert (entry.batch_start, entry.batch_size, entry.ordinal) == (offset - offset % 2 + 1, 2, offset % 2 + 1)
         assert f"{entry.ordinal} of 2" in entry.prompt["progress"]
-    assert len({entry.batch_start for entry in entries}) == program.mic_move_count
+    assert len({entry.batch_start for entry in entries}) == mp.mic_moves(program.poses)
 
 
 def test_each_summed_stop_gets_a_spec_at_its_own_pose_and_a_per_driver_stop_none() -> None:
