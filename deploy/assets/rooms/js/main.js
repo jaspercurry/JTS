@@ -665,7 +665,7 @@ async function refreshOnce() {
     snap = await getJSON("rooms.json");
   } catch (e) {
     document.body.classList.add("stale");
-    refs.staleness.textContent = "Disconnected (" + e.message + "). Retrying…";
+    refs.staleness.textContent = "Disconnected, retrying… (" + e.message + ")";
     return;
   }
   document.body.classList.remove("stale");

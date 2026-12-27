@@ -42,7 +42,7 @@ async function load({ keepStale = false } = {}) {
   } catch (e) {
     if (!keepStale) {
       catalog = EMPTY_CATALOG;
-      statusEl.textContent = "Couldn't load the catalog (" + e.message + ").";
+      statusEl.textContent = "Couldn't load the catalog: " + e.message;
     }
     render();
     return null;

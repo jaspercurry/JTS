@@ -72,13 +72,13 @@ async function load({ keepStale = false } = {}) {
     render();
     return next;
   } catch (err) {
-    const message = "Could not load the tool catalog (" + err.message + ").";
+    const message = "Could not load the tool catalog: " + err.message;
     if (catalog.unavailable) {
       mount.innerHTML = unavailable(message);
     } else if (!keepStale) {
       // This read follows a good save, which can wait for Apply.
       applyBar.hidden = false;
-      statusEl.textContent = "Saved. " + message + " Reload the page.";
+      statusEl.textContent = "Saved. Reload the page. " + message;
     }
     return null;
   } finally {

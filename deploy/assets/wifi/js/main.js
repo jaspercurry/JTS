@@ -13,7 +13,7 @@
 // flows show the rollback warning; the server rolls the previous profile back up on a failed
 // connect.
 
-import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
+import { getJSON, isLostAnswer, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
@@ -266,20 +266,14 @@ function connectRiskWarningEl() {
   return null;
 }
 
-// A 502 or 504 with no JSON comes from the proxy: it had no answer from the Wi-Fi page's server.
-function noAnswer(err) {
-  return !err.status || (!err.body && (err.status === 502 || err.status === 504));
-}
-
 // A refusal carries its reason in `message`, not in `error`.
 function failureText(err) {
-  if (noAnswer(err)) return 'The speaker did not answer.';
   return (err.body && err.body.message) || err.message;
 }
 
 // A join moves the speaker to another network, so its answer can get lost.
 function joinFailure(err, ssid) {
-  if (!noAnswer(err)) return h("div.banner.banner--danger", null, failureText(err));
+  if (!isLostAnswer(err)) return h("div.banner.banner--danger", null, failureText(err));
   return h("div.banner.banner--info", null,
     `The speaker did not answer. It may now be on ${ssid}. Open this page again from that network.`);
 }
