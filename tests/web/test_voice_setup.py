@@ -506,7 +506,7 @@ def test_e2e_a_saver_describes_the_restart_it_actually_got(
     atomic_io.write_env_file(str(state_path), {
         "JASPER_VOICE_PROVIDER": "openai",
         "OPENAI_API_KEY": "sk-keep",
-    })
+    }, owner="a test")
     bodies = {
         "save": lambda: _form_for(active="openai", openai_key="sk-fresh"),
         "spend-cap": lambda: {
@@ -542,7 +542,7 @@ def test_e2e_spend_cap_save_writes_voice_env_and_restarts(
     atomic_io.write_env_file(str(state_path), {
         "JASPER_VOICE_PROVIDER": "openai",
         "OPENAI_API_KEY": "sk-keep",
-    })
+    }, owner="a test")
     server, base, _ = _start_server(tmp_path)
     try:
         status, location, _ = _post(f"{base}/spend-cap", {
@@ -578,7 +578,7 @@ def test_e2e_refresh_models_writes_cache_without_restarting_voice(
     atomic_io.write_env_file(str(state_path), {
         "JASPER_VOICE_PROVIDER": "openai",
         "OPENAI_API_KEY": "sk-existing",
-    })
+    }, owner="a test")
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url == "https://api.openai.com/v1/models"
@@ -818,7 +818,7 @@ def test_e2e_get_index_renders_state(tmp_path: Path, monkeypatch):
         "JASPER_VOICE_PROVIDER": "openai",
         "OPENAI_API_KEY": "sk-existing-12345abc",
         "JASPER_OPENAI_MODEL": "gpt-realtime-2",
-    })
+    }, owner="a test")
     server, base, _ = _start_server(tmp_path)
     try:
         body = urllib.request.urlopen(f"{base}/").read().decode()
@@ -843,7 +843,7 @@ def test_e2e_clear_credentials_removes_provider_keys(
         "GEMINI_API_KEY": "AIza-keep",
         "OPENAI_API_KEY": "sk-clear",
         "JASPER_OPENAI_MODEL": "gpt-realtime-2",
-    })
+    }, owner="a test")
     server, base, _ = _start_server(tmp_path)
     try:
         status, location, _ = _post(

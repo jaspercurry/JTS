@@ -337,17 +337,18 @@ def _units(monkeypatch, answer=lambda unit, verb: {"ok": True}) -> list[tuple]:
     return calls
 
 
-def test_a_deliberate_restart_clears_only_a_crash_budget_daemon(monkeypatch):
+def test_a_deliberate_restart_clears_the_crash_budget_first(monkeypatch):
     calls = _units(monkeypatch)
 
     assert coupling._restart_outputd(reason="t") == (True, "")
 
     assert [call[:2] for call in calls] == [
         (coupling.OUTPUTD_UNIT, "reset-failed"), (coupling.OUTPUTD_UNIT, "restart")]
-    # The broker permits each of these verbs, or the defence degrades to a
-    # warning for every restart.
+    # The broker permits the reset, or the defence degrades to a warning for
+    # every restart.
     assert "reset-failed" in restart_broker.ALLOWED_VERBS
-    assert all(restart_broker._unit_allowed_for_verb(unit, "reset-failed") for unit in coupling._CRASH_BUDGET_UNITS)
+    assert all(restart_broker._unit_allowed_for_verb(unit, "reset-failed")
+               for unit in (coupling.FANIN_UNIT, coupling.OUTPUTD_UNIT))
 
 
 def test_repeated_config_applies_never_reach_fanin_start_limit_reboot(monkeypatch):

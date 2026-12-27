@@ -117,9 +117,8 @@ def render_ring_conf_if_needed(run: Pass) -> None:
     try:
         report = ring_conf_wire_report(
             profile_id=run.output_dac_id,
-            conf_d=run.ring_conf_d,
-            output_topology=run.output_topology_path,
             topology=run.saved_topology(),
+            conf_d=run.ring_conf_d,
         )
     # the conf.d render is best-effort — a failure leaves the
     # shipped wire in place and must not abort a hardware reconcile.

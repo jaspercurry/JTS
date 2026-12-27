@@ -488,15 +488,13 @@ def read_json_mapping(path: str | os.PathLike) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-def format_env_text(values: Mapping[str, str], *, owner: str | None = None) -> str:
-    """Render ``values`` as systemd ``EnvironmentFile`` text, one unquoted
+def format_env_text(values: Mapping[str, str], *, owner: str) -> str:
+    """Render ``values`` as systemd ``EnvironmentFile`` text: a
+    ``# Written by {owner}.`` header, which parsers skip, then one unquoted
     ``KEY=value`` line per key. Raises ``ValueError`` for a value carrying a
-    newline, which would split into a bogus second assignment. ``owner``
-    prepends a ``# Written by {owner}.`` header, which parsers skip.
+    newline, which would split into a bogus second assignment.
     """
-    lines: list[str] = []
-    if owner is not None:
-        lines.append(f"# Written by {owner}.\n")
+    lines = [f"# Written by {owner}.\n"]
     for key, value in values.items():
         if "\n" in value or "\r" in value:
             raise ValueError(f"env value for {key} contains newline")
@@ -508,8 +506,8 @@ def write_env_file(
     path: str | os.PathLike[str],
     values: Mapping[str, str],
     *,
+    owner: str,
     mode: int = 0o600,
-    owner: str | None = None,
 ) -> None:
     """Atomically publish ``values`` as the file's COMPLETE contents.
 
@@ -615,14 +613,14 @@ def locked_update_env_file(
     path: str | os.PathLike,
     updates: Mapping[str, str],
     *,
+    owner: str,
     mode: int = 0o644,
-    owner: str | None = None,
     max_bytes: int | None = None,
     lock_timeout_sec: float | None = None,
 ) -> None:
     """:func:`locked_transform_env_file` for a writer that only sets keys."""
     locked_transform_env_file(
-        path, lambda state: {**state, **updates}, mode=mode, owner=owner,
+        path, lambda state: {**state, **updates}, owner=owner, mode=mode,
         max_bytes=max_bytes, lock_timeout_sec=lock_timeout_sec,
     )
 
@@ -631,8 +629,8 @@ def locked_transform_env_file(
     path: str | os.PathLike,
     transform: Callable[[dict[str, str]], "dict[str, str] | None"],
     *,
+    owner: str,
     mode: int = 0o644,
-    owner: str | None = None,
     max_bytes: int | None = None,
     lock_timeout_sec: float | None = None,
 ) -> dict[str, str] | None:

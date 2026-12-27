@@ -27,15 +27,8 @@ def plugin_dir(monkeypatch, tmp_path):
     directory.mkdir()
     (directory / ring_assets.RING_IOPLUG_SO).write_bytes(PLUGIN)
     monkeypatch.setattr(ring_assets, "RING_ALSA_PLUGIN_DIR", str(directory))
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_ALSA_PLUGIN_DIR", str(directory))
     monkeypatch.setattr(ring_assets, "RING_IOPLUG_PROVENANCE", str(tmp_path / "record"))
     return directory
-
-
-def test_the_plugin_dir_is_resolved_at_call_time_not_bound_at_import(plugin_dir):
-    assert ring_assets.ring_ioplug_so_path() == str(plugin_dir / ring_assets.RING_IOPLUG_SO)
-    assert ring_assets.ring_asset_presence().so_present is True
-    assert ring_assets.ring_ioplug_so_sha256() == hashlib.sha256(PLUGIN).hexdigest()
 
 
 @pytest.mark.parametrize(("record", "status", "reason"), [

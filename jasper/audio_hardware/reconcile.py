@@ -229,8 +229,8 @@ class Pass:
     def saved_topology(self) -> Any | None:
         """The saved output topology, parsed at most once per pass and shared.
 
-        ``None`` when the strict load raised: a consumer then loads the path
-        itself and gives its own fail-closed reason.
+        ``None`` when the strict load raised: each consumer then fails closed in
+        its own way, and not every one loads the path again.
         """
         if not self._topology_read:
             self._topology_read = True

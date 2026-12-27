@@ -25,7 +25,6 @@ import logging
 import os
 import re
 import shutil
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
 
@@ -36,6 +35,7 @@ from jasper.active_speaker.tune.bank import _directories, campaign_root as candi
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, unavailable
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
 from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
+from jasper.platform.json_fields import utc_now_iso
 from jasper.platform.log_event import log_event
 
 # The first-char class excludes ".", so it rejects ".", ".." and any
@@ -241,9 +241,7 @@ def bank_round(
 
         write_round_packet(target, manifest, views)
         provenance: dict[str, Any] = {
-            "banked_at_utc": datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            ),
+            "banked_at_utc": utc_now_iso(),
             "session_id": session_id,
             "views": views,
         }

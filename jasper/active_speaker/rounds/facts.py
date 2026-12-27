@@ -11,7 +11,6 @@ a room's features are read from its stored median by their owner. A fact the pac
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Sequence
@@ -27,6 +26,7 @@ from jasper.active_speaker.room.prescription import RoomPrescriptionRefused, rea
 from jasper.active_speaker.takes.round_inputs import default_take
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, EvidenceUnavailable
+from jasper.platform.json_fields import utc_iso
 
 #: The stages ``facts`` reads, in tuning order.
 STAGES = (PURPOSE_SPEAKER, PURPOSE_REAR, PURPOSE_BASS, PURPOSE_ROOM)
@@ -150,7 +150,7 @@ def _missing(fact: str, why: str, call: dict[str, str]) -> dict[str, str]:
 
 
 def _header(packet: Mapping[str, Any], banked_at: float | None) -> dict[str, Any]:
-    at = datetime.fromtimestamp(banked_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if banked_at else None
+    at = utc_iso(banked_at) if banked_at else None
     return {"id": packet.get("round_id"), "program": packet.get("preset"), "layout": packet.get("layout"),
             "banked_at": at, "result": packet.get("result"),
             **({"reason": packet["reason"]} if packet.get("reason") else {})}

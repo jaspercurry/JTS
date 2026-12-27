@@ -27,10 +27,6 @@ from .audio_runtime_outputd import outputd_reconciled_env
 from jasper.platform.install_remedy import REDEPLOY
 from jasper.platform.service_units import FANIN_SERVICE
 
-# Aliases of the ring_assets SSOT; tests monkeypatch these names.
-_JTS_RING_ALSA_PLUGIN_DIR = ring_assets.RING_ALSA_PLUGIN_DIR
-_JTS_RING_CONF_D = ring_assets.RING_CONF_D
-_JTS_RING_SHM_DIR = ring_assets.RING_SHM_DIR
 # Every PCM the ring conf.d defines, with the tool that probes its direction and the
 # ring file it names.
 _JTS_RING_PCMS = (
@@ -83,7 +79,7 @@ def _jts_ring_path_for(pcm: str) -> str | None:
     that is not one of ours."""
     for name, _tool, ring_basename in _JTS_RING_PCMS:
         if name == pcm:
-            return os.path.join(_JTS_RING_SHM_DIR, ring_basename)
+            return os.path.join(ring_assets.RING_SHM_DIR, ring_basename)
     return None
 
 
@@ -97,8 +93,8 @@ def _jts_ring_probe_wire(pcm: str) -> tuple[int, str] | None:
     what the file on disk declares as its hw_params constraint. An absent
     ``format``/``channels`` key means the ioplug default, which both parsers encode.
     """
-    channels = ring_conf.ring_conf_channels(pcm, _JTS_RING_CONF_D)
-    sample_format = ring_conf.ring_conf_format(pcm, _JTS_RING_CONF_D)
+    channels = ring_conf.ring_conf_channels(pcm, ring_assets.RING_CONF_D)
+    sample_format = ring_conf.ring_conf_format(pcm, ring_assets.RING_CONF_D)
     if channels is None or sample_format is None:
         return None
     return channels, sample_format
@@ -142,7 +138,7 @@ def _jts_ring_pcm_resolves(pcm: str, tool: str) -> tuple[bool, str]:
     wire = _jts_ring_probe_wire(pcm)
     if wire is None:
         return False, (
-            f"ring conf.d ({_JTS_RING_CONF_D}) has no readable pcm.{pcm} "
+            f"ring conf.d ({ring_assets.RING_CONF_D}) has no readable pcm.{pcm} "
             "format/channels to probe with — indeterminate wire (unreadable "
             "or torn); redeploy to reinstall it"
         )
@@ -396,14 +392,7 @@ def check_ring_platform_assets() -> CheckResult:
     passes both; `check_ring_ioplug_provenance` finds it.
     """
     label = "ring platform"
-    # Module-level constants, which tests repoint.
-    presence = ring_assets.ring_asset_presence(
-        plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR,
-        conf_d=_JTS_RING_CONF_D,
-        shm_dir=_JTS_RING_SHM_DIR,
-    )
-    missing = list(presence.missing())
-
+    missing = ring_assets.missing_ring_assets()
     if missing:
         return CheckResult(
             label,
@@ -459,7 +448,7 @@ def check_ring_ioplug_provenance() -> CheckResult:
     cannot open its device, and the speaker is silent.
     """
     label = "ring ioplug provenance"
-    so_path = ring_assets.ring_ioplug_so_path(plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR)
+    so_path = ring_assets.ring_ioplug_so_path()
     if not os.path.exists(so_path):
         return CheckResult(
             label, "skipped", f"{so_path} absent (see 'ring platform')",
@@ -478,7 +467,7 @@ def check_ring_ioplug_provenance() -> CheckResult:
             f"{so_path}: its last build failed, so the plugin is an older one. {redeploy}",
             reason=REASON_RING_IOPLUG_UNVOUCHED,
         )
-    installed = ring_assets.ring_ioplug_so_sha256(plugin_dir=_JTS_RING_ALSA_PLUGIN_DIR)
+    installed = ring_assets.ring_ioplug_so_sha256()
     if installed != recorded:
         return CheckResult(
             label,
@@ -605,13 +594,13 @@ def check_ring_geometry_coherence() -> CheckResult:
     """
     label = "ring geometry"
     conf_slots = ring_conf.ring_conf_n_slots(
-        ring_conf.RING_A_CONF_PCM, _JTS_RING_CONF_D
+        ring_conf.RING_A_CONF_PCM, ring_assets.RING_CONF_D
     )
-    conf_period = ring_conf.ring_conf_period_frames(_JTS_RING_CONF_D)
+    conf_period = ring_conf.ring_conf_period_frames(ring_assets.RING_CONF_D)
     if conf_slots is None or conf_period is None:
         return CheckResult(
             label, "warn",
-            f"conf.d ({_JTS_RING_CONF_D}) has no single n_slots for "
+            f"conf.d ({ring_assets.RING_CONF_D}) has no single n_slots for "
             f"pcm.{ring_conf.RING_A_CONF_PCM} or no single period_frames; the ring "
             "geometry is indeterminate — redeploy to reinstall the ring conf.d.",
             reason=REASON_RING_CONF_INDETERMINATE,
@@ -619,7 +608,7 @@ def check_ring_geometry_coherence() -> CheckResult:
     if (conf_period, conf_slots) != (RING_SLOT_FRAMES, DEFAULT_FANIN_RING_SLOTS):
         return CheckResult(
             label, "fail",
-            f"{_JTS_RING_CONF_D} pins period_frames={conf_period} and "
+            f"{ring_assets.RING_CONF_D} pins period_frames={conf_period} and "
             f"pcm.{ring_conf.RING_A_CONF_PCM} n_slots={conf_slots}, but fan-in builds "
             f"{RING_SLOT_FRAMES} and {DEFAULT_FANIN_RING_SLOTS}, so CamillaDSP cannot "
             f"attach; {REDEPLOY}",
@@ -641,7 +630,6 @@ def check_ring_geometry_coherence() -> CheckResult:
     verdict = ring_assets.ring_header_matches_conf(
         ring_assets.RING_A_PROGRAM_FILE,
         ring_conf.RING_A_CONF_PCM,
-        conf_d=_JTS_RING_CONF_D,
     )
     if not verdict.ok:
         return CheckResult(
