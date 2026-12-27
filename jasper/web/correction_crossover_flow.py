@@ -14,8 +14,9 @@ from jasper.platform.log_event import log_event
 from jasper.active_speaker.run import state as run_state
 from jasper.active_speaker.run.capture_source import SESSION_ENDED_STATUSES
 from jasper.active_speaker.refusals import FAILURE_SCOPE_DAEMON, REASON_GRAPH_RESTORE_FAILED
-from . import correction_capture, correction_runtime
+from . import correction_runtime
 from .chrome import canonical_page
+from .measurement_slot import SLOT
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ def handle_status(
 
     payload = backend.status_payload()
     payload["capture"] = dict(capture) if capture else None
-    if correction_runtime.graph_restore_failed and correction_capture.live_run_id() is None:
+    if correction_runtime.graph_restore_failed and SLOT.active_run() is None:
         payload["crossover_v2"] = {**(payload.get("crossover_v2") or {}),
                                    "failure": {"code": REASON_GRAPH_RESTORE_FAILED, "scope": FAILURE_SCOPE_DAEMON}}
     return payload, HTTPStatus.OK

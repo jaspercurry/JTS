@@ -22,8 +22,7 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from jasper.web import (
-    correction_capture,
-    correction_handlers,
+    correction_crossover_backend,
     correction_runtime,
     correction_setup,
 )
@@ -33,48 +32,39 @@ from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY,
 )
 from jasper.active_speaker.run.capture_source import refusal_envelope
-from jasper.active_speaker.run.runner import RunSignals
+from jasper.active_speaker.run import host
+from jasper.platform import systemd
 from jasper.platform.systemd import no_hold
 
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_until_sync
 from tests._log_events import event_fields, event_records
+from tests.slot_fixtures import post, prepared_run, slot as slot, start
 from tests._web_test_helpers import make_csrf_session, request_with_csrf
 from jasper.active_speaker import state_paths
 
-def test_capture_stop_holds_slot_until_owner_cleanup_is_terminal():
-    stop_event = threading.Event()
-    cleanup_started = threading.Event()
-    release_cleanup = threading.Event()
+def test_a_stop_holds_the_slot_until_the_runs_cleanup_ends(slot):
+    cleanup_started, release_cleanup = threading.Event(), threading.Event()
+    run = None
 
-    async def run_and_consume(_walk):
-        await asyncio.to_thread(stop_event.wait)
+    async def walk():
+        await asyncio.to_thread(run.signals.stop.wait)
         cleanup_started.set()
         await asyncio.to_thread(release_cleanup.wait)
 
-    correction_capture._set_capture_slot(None)
+    run = prepared_run(walk)
     try:
-        correction_capture._run_capture(
-            correction_capture.CaptureKind(
-                label="crossover_sweep:driver",
-                open=lambda: None,
-                run_and_consume=run_and_consume,
-                request_stop=lambda reason: stop_event.set(),
-            ),
-            idle_hold=no_hold,
-        )
-        response = correction_capture._request_capture_stop("crossover_sweep:")
-        assert response["status"] == "stopping"
-        assert stop_event.is_set()
+        start(slot, run)
+        assert slot.stop()["status"] == "stopping"
         assert cleanup_started.wait(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
-        assert correction_capture._get_capture_slot()["status"] == "stopping"
-        assert not correction_capture._begin_capture_slot("crossover_sweep:summed")
-        release_cleanup.set()
-        wait_until_sync(
-            lambda: correction_capture._get_capture_slot()["status"] == "stopped"
-        )
-        assert correction_capture._get_capture_slot()["status"] == "stopped"
+        slot.stage(prepared_run(session_id="run-2"))
+        with pytest.raises(CrossoverV2Refused):
+            slot.place(1, 1, "run-2", idle_hold=no_hold)
+        assert slot.snapshot()["status"] == "stopping"
     finally:
         release_cleanup.set()
+    wait_until_sync(lambda: slot.active_run() is None)
+    slot.stop()
+    assert slot.snapshot()["status"] == "stopped"
 
 class _RecordingIdleHold:
 
@@ -99,248 +89,85 @@ class _RecordingIdleHold:
     def labels(self) -> list[str]:
         return [label for _kind, label in self.events]
 
-def test_the_capture_spawn_seam_has_no_silent_idle_hold_default():
-    param = inspect.signature(correction_capture._run_capture).parameters["idle_hold"]
-    assert param.kind is inspect.Parameter.KEYWORD_ONLY
-    assert param.default is inspect.Parameter.empty, (
-        "idle_hold must stay required — pass _systemd.no_hold to opt out "
-        "explicitly"
-    )
-
-def test_capture_holds_the_idle_exit_for_the_whole_background_session():
+def test_a_run_holds_the_idle_exit_until_it_ends(slot):
     idle_hold = _RecordingIdleHold()
-    release_runner = threading.Event()
-    runner_entered = threading.Event()
+    release_runner, runner_entered = threading.Event(), threading.Event()
 
-    async def run_and_consume(_walk):
+    async def walk():
         runner_entered.set()
         await asyncio.to_thread(release_runner.wait)
 
-    correction_capture._set_capture_slot(None)
     try:
-        correction_capture._run_capture(
-            correction_capture.CaptureKind(
-                label="crossover_v2:session",
-                open=lambda: None,
-                run_and_consume=run_and_consume,
-            ),
-            idle_hold=idle_hold,
-        )
+        start(slot, prepared_run(walk), idle_hold)
         assert idle_hold.events == [("acquire", "capture:crossover_v2:session")]
         assert runner_entered.wait(timeout=DEFAULT_SIGNAL_TIMEOUT_S)
         assert idle_hold.active == 1
-
-        release_runner.set()
-        wait_until_sync(
-            lambda: correction_capture._get_capture_slot()["status"] == "complete"
-        )
-        assert correction_capture._get_capture_slot()["status"] == "complete"
     finally:
         release_runner.set()
-        correction_capture._set_capture_slot(None)
-
     wait_until_sync(lambda: not idle_hold.active)
-    assert idle_hold.active == 0, "the completed session released its hold"
-    assert idle_hold.events == [
-        ("acquire", "capture:crossover_v2:session"),
-        ("release", "capture:crossover_v2:session"),
-    ]
+    assert slot.snapshot()["status"] == "complete"
+    assert idle_hold.events == [("acquire", "capture:crossover_v2:session"), ("release", "capture:crossover_v2:session")]
 
-@pytest.mark.parametrize("exc,code", [
-    (RuntimeError("link timeout"), None),
-    (MeasurementGraphRefused("measurement_candidate_required", {}),
+@pytest.mark.parametrize("exc,code,logged", [
+    (RuntimeError("link timeout"), None, None),
+    (MeasurementGraphRefused("measurement_candidate_required", {}), "measurement_candidate_required",
      "measurement_candidate_required"),
-    (MeasurementGraphRefused("measurement_unregistered", {}), "measurement_unregistered"),
+    (MeasurementGraphRefused("measurement_unregistered", {}), "measurement_unregistered", None),
+    (CrossoverV2Refused("hold expired", code="position_hold_expired"), "position_hold_expired", "position_hold_expired"),
+    (CrossoverV2Refused("unexpected: detail", code=REASON_INTERNAL_ERROR), REASON_INTERNAL_ERROR, None),
 ])
-def test_capture_releases_the_idle_hold_when_the_runner_fails(exc, code):
+def test_a_failed_run_releases_the_idle_hold_and_only_an_unexpected_one_logs_a_traceback(
+    slot, caplog, exc, code, logged,
+):
     idle_hold = _RecordingIdleHold()
 
-    async def run_and_consume(_walk):
-        raise exc
-
-    correction_capture._set_capture_slot(None)
-    try:
-        correction_capture._run_capture(
-            correction_capture.CaptureKind(
-                label="crossover_v2:verify",
-                open=lambda: None,
-                run_and_consume=run_and_consume,
-            ),
-            idle_hold=idle_hold,
-        )
-        wait_until_sync(
-            lambda: correction_capture._get_capture_slot()["status"] == "failed"
-        )
-        failure = correction_capture._get_capture_slot()
-        assert failure["code"] == code
-        assert failure["ok"] is False
-        if code == "measurement_candidate_required":
-            assert failure["next_action"] == REASON_REGISTRY[code].own_action
-        else:
-            assert failure["next_action"] is None
-        if code == "measurement_unregistered":
-            assert failure["error"] is REASON_REGISTRY[REASON_INTERNAL_ERROR].message
-    finally:
-        correction_capture._set_capture_slot(None)
-
-    wait_until_sync(lambda: not idle_hold.active)
-    assert idle_hold.active == 0
-    assert idle_hold.events == [
-        ("acquire", "capture:crossover_v2:verify"),
-        ("release", "capture:crossover_v2:verify"),
-    ]
-
-@pytest.mark.parametrize("exc,code", [
-    (CrossoverV2Refused("hold expired", code="position_hold_expired"), "position_hold_expired"),
-    (CrossoverV2Refused("unexpected: detail", code=REASON_INTERNAL_ERROR), None),
-    (RuntimeError("link timeout"), None),
-])
-def test_a_refused_capture_logs_its_code_and_only_an_unexpected_one_a_traceback(
-    caplog, exc, code,
-):
-    async def run_and_consume(_walk):
+    async def walk():
         raise exc
 
     caplog.set_level(logging.INFO)
-    correction_capture._set_capture_slot(None)
-    try:
-        correction_capture._run_capture(
-            correction_capture.CaptureKind(
-                label="crossover_v2:session",
-                open=lambda: None,
-                run_and_consume=run_and_consume,
-            ),
-            idle_hold=no_hold,
-        )
-        wait_until_sync(
-            lambda: correction_capture._get_capture_slot()["status"] == "failed"
-        )
-    finally:
-        correction_capture._set_capture_slot(None)
+    start(slot, prepared_run(walk), idle_hold)
+    wait_until_sync(lambda: slot.active_run() is None and not idle_hold.active)
 
+    failure = slot.snapshot()
+    assert (failure["status"], failure["ok"], failure["code"]) == ("failed", False, code)
+    if code == "measurement_candidate_required":
+        assert failure["next_action"] == REASON_REGISTRY[code].own_action
+    if code == "measurement_unregistered":
+        assert failure["error"] is REASON_REGISTRY[REASON_INTERNAL_ERROR].message
     (record,) = event_records(caplog, "correction.capture_failed")
-    assert (record.exc_info is None) is (code is not None)
-    assert event_fields(caplog, "correction.capture_failed").get("code") == code
+    assert (record.exc_info is None) is (logged is not None)
+    assert event_fields(caplog, "correction.capture_failed").get("code") == logged
 
-def test_capture_drops_the_idle_hold_when_the_runner_never_spawns(
-    monkeypatch,
-):
-    """A failed spawn must not leave a hold nobody will ever release."""
+def test_a_run_that_never_reaches_the_loop_drops_the_idle_hold(monkeypatch, slot):
     idle_hold = _RecordingIdleHold()
-
-    async def run_and_consume(_walk):
-        raise AssertionError("never scheduled")
 
     def _refuse(coro, _loop):
         coro.close()
         raise RuntimeError("event loop is closed")
 
-    monkeypatch.setattr(
-        asyncio, "run_coroutine_threadsafe", _refuse,
-    )
-    correction_capture._set_capture_slot(None)
-    try:
-        with pytest.raises(RuntimeError, match="event loop is closed"):
-            correction_capture._run_capture(
-                correction_capture.CaptureKind(
-                    label="crossover_v2:session",
-                    open=lambda: None,
-                    run_and_consume=run_and_consume,
-                ),
-                idle_hold=idle_hold,
-            )
-    finally:
-        correction_capture._set_capture_slot(None)
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", _refuse)
+    with pytest.raises(RuntimeError):
+        start(slot, prepared_run(), idle_hold)
+    assert idle_hold.events == [("acquire", "capture:crossover_v2:session"), ("release", "capture:crossover_v2:session")]
+    assert (slot.active_run(), slot.snapshot()["status"]) == (None, "failed")
 
-    assert idle_hold.active == 0
-    assert idle_hold.labels == [
-        "capture:crossover_v2:session", "capture:crossover_v2:session",
-    ]
-
-def test_the_v2_dispatch_threads_the_idle_hold_into_the_capture_runner(
-    monkeypatch,
-):
+def test_the_first_placement_starts_the_run_under_the_servers_own_idle_hold(monkeypatch, slot):
     idle_hold = _RecordingIdleHold()
-    seen: dict[str, object] = {}
-
-    def _fake_prepare(raw, *, status, camilla_factory):
-        seen["prepare_kwargs"] = {
-            "status", "camilla_factory",
-        }
-        return SimpleNamespace(
-            open=lambda: None, signals=RunSignals(), position_gate=None, first=None, session_id="test", staged={})
-
-    def _fake_run_capture(kind, *, idle_hold):
-        seen["orchestrator"] = idle_hold
-        return {"status": "awaiting_capture"}
-
-    from jasper.web import correction_crossover_backend
-    from jasper.active_speaker.run import host
-
-    monkeypatch.setattr(correction_runtime, "read_json_body", lambda _h: {})
-    monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
-    monkeypatch.setattr(host, "prepare", _fake_prepare)
-    monkeypatch.setattr(correction_capture, "_run_capture", _fake_run_capture)
-    monkeypatch.setattr(correction_capture, "_stage_capture", _fake_run_capture)
-
-    correction_handlers._handle_crossover_v2_capture(
-        None, idle_hold=idle_hold,
-    )
-
-    assert "idle_hold" not in seen["prepare_kwargs"]
-    assert "idle_hold" not in inspect.signature(host.prepare).parameters
-    assert seen["orchestrator"] is idle_hold
-
-    from jasper.platform import systemd as _systemd
+    slot.stage(prepared_run())
+    answer, status = post("/crossover/v2/position-ready", {"index": 1, "attempt": 1}, idle_hold=idle_hold)
+    assert (status, answer) == (200, {"ok": True, "capture": {"status": "awaiting_capture"}})
+    wait_until_sync(lambda: idle_hold.events[1:])
 
     built: dict[str, object] = {}
-    monkeypatch.setattr(
-        _systemd,
-        "make_http_server",
-        lambda _target, handler_cls: built.setdefault("cls", handler_cls),
-    )
+    monkeypatch.setattr(systemd, "make_http_server", lambda _target, handler_cls: built.setdefault("cls", handler_cls))
     correction_setup.make_server(("127.0.0.1", 0), idle_hold=idle_hold)
     assert built["cls"].idle_hold is idle_hold
 
-def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
-    monkeypatch,
-):
-    from jasper.web import correction_crossover_backend
-    from jasper.active_speaker.run import host
-
-    seen: dict[str, object] = {}
-
-    def _fake_prepare(raw, *, status, camilla_factory):
-        return SimpleNamespace(
-            open=lambda: None, signals=RunSignals(), position_gate=None, first=None, session_id="test", staged={})
-
-    def _fake_run_capture(kind, *, idle_hold):
-        seen["kind"] = kind
-        return {"status": "awaiting_capture"}
-
-    monkeypatch.setattr(correction_runtime, "read_json_body", lambda _h: {})
-    monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
-    monkeypatch.setattr(host, "prepare", _fake_prepare)
-    monkeypatch.setattr(correction_capture, "_run_capture", _fake_run_capture)
-    monkeypatch.setattr(correction_capture, "_stage_capture", _fake_run_capture)
-
-    correction_handlers._handle_crossover_v2_capture(None)
-
-    expected_label = "crossover_v2:session"
-    assert seen["kind"].label == expected_label
-
-@pytest.mark.parametrize(
-    "recovery", ["exact_restored", "failed", measurement_volume.RECOVERY_DEFERRED]
-)
-def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery):
-    from jasper.active_speaker.refusals import CrossoverV2Refused
-    from jasper.web import correction_crossover_backend
-    from jasper.active_speaker.run import host
-
+@pytest.mark.parametrize("recovery", ["exact_restored", "failed", measurement_volume.RECOVERY_DEFERRED])
+def test_a_session_recovers_a_stranded_volume_before_it_is_prepared(monkeypatch, slot, recovery):
     plan = SimpleNamespace(needs_recovery=True)
     calls = []
     real_prepare = host.prepare
-    body = {"request": {}}
 
     def recover():
         calls.append("recover")
@@ -349,36 +176,21 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
 
     def prepare(raw, **kwargs):
         calls.append("prepare")
-        if plan.needs_recovery:
-            return real_prepare(raw, **kwargs)
-        return SimpleNamespace(
-            open=lambda: None, signals=RunSignals(), position_gate=None, first=None, session_id="test", staged={})
-
-    def stage(kind, **kwargs):
-        calls.append("stage")
-        return {"status": "awaiting_capture", "session_id": kind.session_id}
+        return real_prepare(raw, **kwargs) if plan.needs_recovery else prepared_run()
 
     monkeypatch.setattr(session_volume, "_process_plan", plan)
     monkeypatch.setattr(measurement_volume, "recover", recover)
-    monkeypatch.setattr(correction_runtime, "read_json_body", lambda _: body)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
     monkeypatch.setattr(host, "prepare", prepare)
-    monkeypatch.setattr(correction_capture, "_stage_capture", stage)
 
+    answer, status = post("/crossover/v2/session", {"request": {}})
+
+    assert calls == ["recover", "prepare"]
     if recovery == "exact_restored":
-        assert correction_handlers._handle_crossover_v2_capture(None) == {
-            "capture": {"status": "awaiting_capture", "session_id": "test"}, "staged": {},
-        }
-        assert calls == ["recover", "prepare", "stage"]
-        assert not plan.needs_recovery
+        assert (status, answer["capture"]["status"], answer["staged"]) == (200, "awaiting_join", {})
     else:
-        with pytest.raises(CrossoverV2Refused) as expected:
-            real_prepare(body, status={}, camilla_factory=None)
-        with pytest.raises(CrossoverV2Refused) as actual:
-            correction_handlers._handle_crossover_v2_capture(None)
-        assert refusal_envelope(actual.value) == refusal_envelope(expected.value)
-        assert calls == ["recover", "prepare"]
-        assert plan.needs_recovery
+        assert (status, answer["code"]) == (400, "volume_unresolved")
+        assert slot.snapshot() is None
 
 
 def test_a_status_poll_names_the_applied_tune_and_its_round_and_compiles_no_graph(monkeypatch, tmp_path):
@@ -405,23 +217,11 @@ def test_a_status_poll_names_the_applied_tune_and_its_round_and_compiles_no_grap
 
     assert (envelope["applied"]["state"], envelope["next_action"]["id"], compiled) == ("automatic", "reset_timing", [])
 
-def test_capture_stop_callback_is_atomic_with_starting_state():
-    stopped = threading.Event()
-    kind = "crossover_sweep:driver"
-
-    correction_capture._set_capture_slot(None)
-    try:
-        assert correction_capture._begin_capture_slot(
-            kind,
-            request_stop=lambda reason: stopped.set(),
-        )
-        response = correction_capture._request_capture_stop("crossover_sweep:")
-        assert response["status"] == "stopping"
-        assert stopped.is_set()
-        waiting = correction_capture._publish_capture_waiting(kind)
-        assert waiting["status"] == "stopping"
-    finally:
-        correction_capture._set_capture_slot(None)
+def test_a_stop_while_the_run_opens_is_kept(slot):
+    run = prepared_run(opened=lambda: slot.stop())
+    assert start(slot, run) == {"ok": True, "capture": {"status": "stopping"}}
+    wait_until_sync(lambda: slot.active_run() is None)
+    assert slot.snapshot()["status"] == "stopped"
 
 def _time_out_after_start(monkeypatch, started: threading.Event) -> None:
     """run_async's timeout starts only once ``started`` is set, so it fires

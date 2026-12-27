@@ -14,8 +14,6 @@ from jasper.camilla.client import primary_controller
 from jasper.platform.http_json import JsonBodyError, read_json_object
 
 
-#: Shared with correction_setup and correction_capture, so their event= lines keep the
-#: journal name operators already grep.
 logger = logging.getLogger(__name__)
 
 # nginx's default client_max_body_size (1 MB) stays above this, so the app,

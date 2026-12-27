@@ -42,21 +42,22 @@ from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.output import topology_store as output_topology_store
 from tests.web.test_correction_crossover_conductor_context import stereo_declaration
 from jasper.active_speaker.plan.phases import PHASE_VERIFY
-from jasper.active_speaker.plan.programs import Pose
-from jasper.active_speaker.run.walk import placement
 from jasper.active_speaker.run.request import RunRequest, resolve_plan
 from jasper.active_speaker.run import capture_analysis, mover_screens as v2projection, runner
 from jasper.active_speaker.tune import applied as tune_applied
 
 from jasper.active_speaker.run import host
-from jasper.web import correction_crossover_backend, correction_runtime, correction_setup
+from jasper.web import background_loop, correction_crossover_backend, correction_runtime, correction_setup
 from jasper.active_speaker.tune.apply import candidate as candidate_apply
 from jasper.active_speaker.plan.speaker_inputs import ensure_crossover_preview_ready
 from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
+from jasper.platform.systemd import no_hold
+from tests._async_wait import wait_until_sync
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import event_fields, event_records, leaked_lines
 from tests.conftest import owner_door, seat_process_volume_owner
+from tests.slot_fixtures import post, prepared_run, slot as slot, start
 from tests.measurement_session_fixtures import (
     CAPS,
     FC_HZ,
@@ -1793,26 +1794,18 @@ def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monke
 
 
 @pytest.mark.parametrize("prior_capture", [None, {"status": "complete", "kind": "crossover_v2:session"}])
-def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capture):
-    from jasper.web import correction_capture
-
-    monkeypatch.setattr(correction_capture, "_capture_slot", prior_capture)
-    monkeypatch.setattr(correction_capture, "_pending_capture", None)
-    monkeypatch.setattr(host, "_wired_mic", lambda _session_id: pytest.fail("live mic admission before join"))
+def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, slot, prior_capture):
+    monkeypatch.setattr(slot, "_record", prior_capture)
+    monkeypatch.setattr(host, "_wired_mic", lambda session_id: pytest.fail("live mic admission before join"))
     monkeypatch.setattr("jasper.active_speaker.capture.door._measurement_claim", lambda: pytest.fail("claim before join"))
     before = run_state.load()
     prepared, _ = _inline_prepared(monkeypatch, tmp_path)
-    kind = correction_capture.CaptureKind(
-        label=correction_capture.KIND, open=prepared.open, run_and_consume=lambda walk: walk(),
-        position_gate=prepared.position_gate, session_id=prepared.session_id,
-        join_entry=prepared.first,
-    )
-    result = correction_capture._stage_capture(kind, idle_hold=lambda _: pytest.fail("idle hold before join"))
+    result = slot.stage(prepared)
     assert result["url"] == "/sound/speaker/crossover/"
     assert result["session_id"] == prepared.session_id
-    staged = correction_capture._get_capture_slot_for("crossover_v2:")
+    staged = slot.snapshot()
     assert staged["status"] == "awaiting_join"
-    assert correction_capture._get_capture_slot() is None
+    assert slot.active_run() is None
     published = prepared.position_gate.published()
     assert {key: published[key] for key in ("pending", "current")} == {"pending": None, "current": None}
     assert staged["run"] == published["run"]
@@ -1862,76 +1855,58 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 
 
-def test_pending_plan_keeps_the_active_captures_status_and_signals(monkeypatch):
-    from jasper.web import correction_capture as capture
-    from jasper.active_speaker.run.position_gate import PositionGate
-    from jasper.platform.systemd import no_hold
-
-    monkeypatch.setattr(capture, "_capture_slot", None)
-    monkeypatch.setattr(capture, "_pending_capture", None)
-    stopped = []
-    assert capture._begin_capture_slot("crossover_v2:session", request_stop=lambda reason: stopped.append(True))
-    kind = capture.CaptureKind("crossover_v2:session", lambda: None, lambda _: None,
-        position_gate=PositionGate(), session_id="pending", join_entry=placement(Pose(0, 0)))
-    capture._stage_capture(kind, idle_hold=no_hold)
-    assert capture._get_capture_slot_for("crossover_v2:")["status"] == "starting"
-    assert capture._join_capture(2, 1) is None
-    assert capture._request_capture_stop("crossover_v2:")["status"] == "stopping"
-    assert stopped == [True]
-    capture._set_capture_slot({"kind": kind.label, "status": "complete"})
-    assert capture._get_capture_slot_for("crossover_v2:")["session_id"] == "pending"
-    assert capture._request_capture_stop("crossover_v2:")["status"] == "stopped"
-    assert capture._pending_capture is None
+def test_pending_plan_keeps_the_active_captures_status_and_signals(slot):
+    release = asyncio.Event()
+    active = prepared_run(release.wait, session_id="active")
+    start(slot, active)
+    slot.stage(prepared_run(session_id="pending"))
+    assert slot.snapshot()["session_id"] == "active"
+    assert slot._join(2, 1, None, no_hold) is None
+    assert slot.stop()["status"] == "stopping"
+    assert active.signals.stop.is_set()
+    background_loop.ensure_loop().call_soon_threadsafe(release.set)
+    wait_until_sync(lambda: slot.active_run() is None)
+    assert slot.snapshot()["session_id"] == "pending"
+    assert slot.stop()["status"] == "stopped"
+    assert slot._pending is None
 
 
-def test_staging_a_second_plan_preserves_the_first_and_refuses_by_code(monkeypatch):
-    from dataclasses import replace
-    from jasper.web import correction_capture as capture
-    from jasper.platform.systemd import no_hold
-
-    monkeypatch.setattr(capture, "_capture_slot", None)
-    monkeypatch.setattr(capture, "_pending_capture", None)
-    kind = capture.CaptureKind("crossover_v2:session", lambda: None, lambda _: None,
-                              session_id="first", join_entry=placement(Pose(0, 0)))
-    first = capture._stage_capture(kind, idle_hold=no_hold)
+def test_staging_a_second_plan_preserves_the_first_and_refuses_by_code(slot):
+    first = slot.stage(prepared_run(session_id="first"))
     with pytest.raises(refusals.CrossoverV2Refused) as refused:
-        capture._stage_capture(replace(kind, session_id="second"), idle_hold=no_hold)
+        slot.stage(prepared_run(session_id="second"))
     assert refused.value.code == "capture_slot_busy"
-    assert capture._get_capture_slot_for("crossover_v2:") == first
+    assert slot.snapshot() == first
 
 
 @pytest.mark.parametrize("run_id", [None, "same"])
-def test_concurrent_same_pose_joins_replay_the_accepted_payload(monkeypatch, run_id):
+def test_concurrent_same_pose_joins_replay_the_accepted_payload(slot, run_id):
     from concurrent.futures import ThreadPoolExecutor
-    from jasper.active_speaker.run.position_gate import PositionGate
-    from jasper.web import correction_capture as capture, correction_handlers as handlers
-    from tests.web.test_correction_crossover_wired import _fake_handler
 
-    monkeypatch.setattr(capture, "_capture_slot", None)
-    monkeypatch.setattr(capture, "_pending_capture", None)
     entered, release, second, drained = (threading.Event() for _ in range(4))
     opens = []
+
     def opened():
         opens.append(True)
         entered.set()
         assert release.wait(2)
-    async def run(_):
-        pass
+
     @contextlib.contextmanager
     def idle_hold(_):
         try:
             yield
         finally:
             drained.set()
-    gate = PositionGate()
-    kind = capture.CaptureKind("crossover_v2:session", opened, run, position_gate=gate,
-                              session_id="same", join_entry=placement(Pose(0, 0)))
-    capture._stage_capture(kind, idle_hold=idle_hold)
+
+    run = prepared_run(session_id="same", opened=opened)
+    slot.stage(run)
+
     def join(mark=None):
         if mark:
             mark.set()
-        payload = {"index": 1, "attempt": 1, **({"run_id": run_id} if run_id else {})}
-        return handlers._handle_crossover_v2_position_ready(_fake_handler(json.dumps(payload).encode()))
+        body = {"index": 1, "attempt": 1, **({"run_id": run_id} if run_id else {})}
+        return post("/crossover/v2/position-ready", body, idle_hold=idle_hold)
+
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(join)
@@ -1939,15 +1914,14 @@ def test_concurrent_same_pose_joins_replay_the_accepted_payload(monkeypatch, run
             other = pool.submit(join, second)
             assert second.wait(2)
             release.set()
-            assert first.result(timeout=2) == other.result(timeout=2) == {
-                "ok": True, "capture": {"status": "awaiting_capture"}}
+            assert first.result(timeout=2) == other.result(timeout=2) == (
+                {"ok": True, "capture": {"status": "awaiting_capture"}}, 200)
         assert drained.wait(2)
         assert opens == [True]
-        assert gate.join(kind.join_entry)["index"] == 1
-        for payload in ({"index": 9, "attempt": 1}, {"index": 1, "attempt": 1, "run_id": "old"}):
-            with pytest.raises(refusals.CrossoverV2Refused) as refused:
-                handlers._handle_crossover_v2_position_ready(_fake_handler(json.dumps(payload).encode()))
-            assert refused.value.code == "capture_slot_busy"
+        assert run.position_gate.join(run.first)["index"] == 1
+        for body in ({"index": 9, "attempt": 1}, {"index": 1, "attempt": 1, "run_id": "old"}):
+            answer, status = post("/crossover/v2/position-ready", body)
+            assert (status, answer["code"]) == (409, "capture_slot_busy")
     finally:
         release.set()
 

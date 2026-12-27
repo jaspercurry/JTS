@@ -10,6 +10,7 @@ from jasper.active_speaker.run import state as run_state
 import pytest
 
 from jasper.web import correction_crossover_flow as flow
+from tests.slot_fixtures import slot as slot
 
 
 def _reset_scaffold(monkeypatch):
@@ -43,16 +44,13 @@ def test_handle_reset_clears_stale_v2_state_under_v2_flow(monkeypatch, tmp_path)
 
 
 @pytest.mark.parametrize("terminal", ["complete", "stopped", "failed"])
-def test_reset_clears_the_terminal_capture_from_the_page(monkeypatch, terminal):
+def test_reset_clears_the_terminal_capture_from_the_page(monkeypatch, slot, terminal):
     from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
-    from jasper.web import correction_capture, correction_handlers
+    from jasper.web import correction_handlers
 
     _reset_scaffold(monkeypatch)
     monkeypatch.setattr(run_state, "reset", lambda: None)
-    monkeypatch.setattr(correction_capture, "_pending_capture", None)
-    monkeypatch.setattr(correction_capture, "_capture_slot", {
-        "kind": "crossover_v2:session", "status": terminal,
-    })
+    monkeypatch.setattr(slot, "_record", {"kind": "crossover_v2:session", "status": terminal})
     monkeypatch.setattr(flow, "_build_envelope_logged", build_crossover_envelope_v2)
     monkeypatch.setattr(flow, "handle_status", lambda *, capture=None: ({
         "active": True, "setup": {"active": True, "status": "ready"}, "capture": capture,
@@ -60,4 +58,4 @@ def test_reset_clears_the_terminal_capture_from_the_page(monkeypatch, terminal):
     envelope, status = correction_handlers._handle_crossover_reset()
     assert status == 200
     assert envelope["screen"] == "awaiting_plan"
-    assert correction_capture._get_capture_slot_for("crossover_v2:") is None
+    assert slot.snapshot() is None

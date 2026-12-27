@@ -49,7 +49,7 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, LOCAL_STATE_PATHS
 from jasper.output.speaker_layout import measurement_target_id
-from jasper.web import correction_capture, correction_handlers, correction_runtime
+from jasper.web import correction_handlers
 from jasper.web import correction_crossover_backend
 from jasper.active_speaker.run import host
 from jasper.active_speaker.capture import session_volume
@@ -61,6 +61,7 @@ from tests.active_speaker_fixtures import (
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES, mono_output_topology, standard_design_draft
 from tests.banked_round import bank_measure_round
 from tests.measurement_session_fixtures import _RecordingCheckStore, with_rear_target
+from tests.slot_fixtures import post, prepared_run, slot as slot
 from tests.active_speaker.run.test_arm_walk import (
     FakeMover, FakeSession, FakeWalkClock, LiveThen, _COMPLETE, _STOPPED, _IN_FLIGHT_QUIET, _RecordingTrail, _own_signals,
 )
@@ -223,7 +224,6 @@ def door(monkeypatch):
         (session_volume, "_process_plan", SimpleNamespace(needs_recovery=False)),
         (host, "create_evidence_store", lambda _topology: store),
         (correction_crossover_backend, "status_payload", dict),
-        (correction_runtime, "read_json_body", lambda handler: handler.body),
     ):
         monkeypatch.setattr(target, name, value)
 
@@ -234,13 +234,11 @@ def door(monkeypatch):
             if request.data is None or not request.full_url.endswith(wc.SESSION_PATH):
                 return answer(request, timeout)
             opener.requests.append(request)
-            monkeypatch.setattr(correction_capture, "_pending_capture", None)
-            monkeypatch.setattr(correction_capture, "_capture_slot", None)
-            try:
-                staged = correction_handlers._handle_crossover_v2_capture(SimpleNamespace(body=json.loads(request.data)))
-            except ValueError as refused:
-                raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {},
-                                             io.BytesIO(json.dumps(refusal_envelope(refused)).encode())) from None
+            monkeypatch.setattr(correction_handlers.SLOT, "_pending", None)
+            staged, status = post("/crossover/v2/session", json.loads(request.data))
+            if status != 200:
+                raise urllib.error.HTTPError(request.full_url, status, "Bad Request", {},
+                                             io.BytesIO(json.dumps(staged).encode()))
             opener.staged.append(json.loads(json.dumps(staged)))
             return _FakeResponse(json.dumps(staged))
 
@@ -787,7 +785,7 @@ def test_wizard_client_without_session_keeps_ended_status(status, reason):
     ("user_stopped", "stopped", "user_stopped", False),
     ("capture_clipped", "failed", "capture_clipped", False),
 ], ids=["complete", "stopped_by_the_person", "spl_stop", "capture_fault", "never_joined", "never_joined_fault"])
-def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked, monkeypatch, capsys, tmp_path):
+def test_a_finished_wait_states_how_the_run_ended(slot, capture, state, reason, banked, monkeypatch, capsys, tmp_path):
     """``state`` is ``done`` only for a run that measured all it planned. A run that
     nobody joined banks nothing."""
     if banked:
@@ -796,10 +794,8 @@ def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked
         monkeypatch.setattr(tune_run, "_round_session_dir", lambda run: str(tmp_path))
         opener = _run_opener(capture)
     else:
-        monkeypatch.setattr(correction_capture, "_capture_slot", None)
-        monkeypatch.setattr(correction_capture, "_pending_capture",
-                            (SimpleNamespace(label="crossover_v2:session"), None))
-        opener = _run_opener({**correction_capture._request_capture_stop("crossover_v2:", capture), "session_id": None})
+        slot.stage(prepared_run())
+        opener = _run_opener({**slot.stop(capture), "session_id": None})
         monkeypatch.setattr(tune_run, "_round_session_dir", Mock(side_effect=AssertionError("no capture bundle")))
     code, body = _tune(["wait", "--timeout", "0"], opener, monkeypatch, capsys)
     assert (code, body["state"], body["reason"], body["subject"].get("round_id")) == (
@@ -1156,27 +1152,11 @@ def test_a_run_shape_refusal_is_json(preflight_ready, door, argv, reason, monkey
     assert body["code"] == reason and body["next"]
 
 
-def test_placement_cannot_join_a_replaced_run(monkeypatch):
-    from jasper.web import correction_capture as capture, correction_handlers as handlers
-    pending = (SimpleNamespace(session_id="current"), None)
-    monkeypatch.setattr(capture, "_pending_capture", pending)
-    monkeypatch.setattr(capture, "_capture_slot", None)
-    monkeypatch.setattr(handlers.correction_runtime, "read_json_body",
-                        lambda handler: {"index": 1, "attempt": 1, "run_id": "old"})
-    with pytest.raises(handlers.CrossoverV2Refused) as refused:
-        handlers._handle_crossover_v2_position_ready(None)
-    assert refused.value.code == "capture_slot_busy"
-    assert capture._pending_capture is pending
-
-
-def test_capture_slot_keeps_the_run_id_through_completion(monkeypatch):
-    from jasper.web import correction_capture as capture
-    monkeypatch.setattr(capture, "_capture_slot", None)
-    monkeypatch.setattr(capture, "_capture_position_gate", None)
-    assert capture._begin_capture_slot("crossover_v2:session", session_id="run-1")
-    capture._publish_capture_waiting("crossover_v2:session")
-    capture._set_capture_slot({"status": "complete", "kind": "crossover_v2:session"})
-    assert capture._get_capture_slot()["session_id"] == "run-1"
+def test_placement_cannot_join_a_replaced_run(slot):
+    slot.stage(prepared_run(session_id="current"))
+    answer, status = post("/crossover/v2/position-ready", {"index": 1, "attempt": 1, "run_id": "old"})
+    assert (status, answer["code"]) == (409, "capture_slot_busy")
+    assert slot.snapshot()["session_id"] == "current"
 
 
 def test_measure_posts_the_named_composed_candidate(tuning_profile, isolated_candidate_bank, door, monkeypatch, capsys):

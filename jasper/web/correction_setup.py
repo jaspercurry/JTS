@@ -48,13 +48,14 @@ from ._common import (
     send_html_response,
 )
 from . import (
-    _wizard_cli, correction_capture, correction_crossover_flow, correction_handlers, correction_runtime, measurement_volume,
+    _wizard_cli, correction_crossover_flow, correction_handlers, correction_runtime, measurement_volume,
 )
 from .background_loop import run_async
 from .correction_runtime import (
     BadRequest,
     logger,
 )
+from .measurement_slot import SLOT
 from jasper.active_speaker import state_paths
 from jasper.camilla import apply as dsp_apply
 from jasper.platform import systemd
@@ -112,10 +113,7 @@ def _dispatch_crossover(handler: _Handler) -> None:
         # shared precondition refusals.
         try:
             handler._send_json(
-                correction_handlers._handle_crossover_v2_capture(
-                    handler,
-                    idle_hold=handler.idle_hold,
-                )
+                correction_handlers._handle_crossover_v2_capture(handler)
             )
         except ValueError as e:
             log_event(
@@ -320,13 +318,21 @@ def _get_measurements_data(handler: _Handler) -> None:
         handler._send_json(refusal_envelope(exc), status=500)
 
 
+def _enforce_volume_ceiling() -> None:
+    """The page and the CLI poll here, so both reads also enforce the session's wall-clock ceiling."""
+    if measurement_volume.drain_past_ceiling() and (run := SLOT.active_run()) is not None:
+        # Told, because the drain cleared what the gate could have read by itself: a hold
+        # that waits on a slow mover then ends by name, not as an anonymous timeout.
+        run.position_gate.note_session_ceiling_expired()
+
+
 def _get_crossover_status(handler: _Handler) -> None:
     def _crossover_status(_handler):
         # Status reads enforce the session's wall-clock ceiling (an in-memory
         # check first).
-        correction_capture._enforce_session_volume_ceiling()
+        _enforce_volume_ceiling()
         return correction_crossover_flow.handle_status(
-            capture=correction_capture._get_capture_slot_for("crossover_v2:"),
+            capture=SLOT.snapshot(),
         )
 
     handler._serve_json_route("/crossover/status", _crossover_status)
@@ -335,10 +341,10 @@ def _get_crossover_status(handler: _Handler) -> None:
 def _get_crossover_envelope(handler: _Handler) -> None:
     def _crossover_envelope(_handler):
         # As in `_get_crossover_status`: the wizard and remote driver poll here.
-        correction_capture._enforce_session_volume_ceiling()
+        _enforce_volume_ceiling()
         return correction_crossover_flow.handle_envelope(
             selected_program=parse_qs(urlparse(handler.path).query).get("program", [""])[0],
-            capture=correction_capture._get_capture_slot_for("crossover_v2:"),
+            capture=SLOT.snapshot(),
         )
 
     handler._serve_json_route("/crossover/envelope", _crossover_envelope)
@@ -347,7 +353,7 @@ def _get_crossover_envelope(handler: _Handler) -> None:
 def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
     """The seam's guarded-call hook (`run=`)."""
     if (correction_runtime.graph_restore_failed and path not in _NO_RESTORE_RETRY_ROUTES
-            and correction_capture.live_run_id() is None and not _restore_program_graph()
+            and SLOT.active_run() is None and not _restore_program_graph()
             and path not in _RECOVERY_POST_ROUTES):
         handler._send_json(refusal_envelope(code=REASON_GRAPH_RESTORE_FAILED), status=HTTPStatus.CONFLICT)
         return

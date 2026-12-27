@@ -20,7 +20,6 @@ from jasper.active_speaker.run import state as run_state
 
 import asyncio
 import contextlib
-import io
 import json
 import logging
 import threading
@@ -77,7 +76,7 @@ from jasper.audio_measurement.mic.wired_capture import (
 from jasper.active_speaker.run import host
 from jasper.active_speaker.capture.program_transaction import StimulusCaptureError
 from jasper.active_speaker.capture.wired_stimulus import WiredStimulusCapture
-from jasper.web import correction_capture, correction_setup
+from jasper.web import background_loop
 from jasper.active_speaker.capture import wired_stimulus as core_capture
 from jasper.active_speaker.crossover import summed_alignment
 
@@ -85,6 +84,8 @@ from tests.audio_measurement.test_wired_capture import UMIK2_USB_ID, _Sensitivit
 from tests.active_speaker.run.test_plan_run import _Store, _walk
 from tests.engine_twin import AnsweredGate, FakeSeams as EngineSeams, graded, run_twin
 from jasper.active_speaker.run.capture_source import refusal_envelope
+from tests._async_wait import wait_until_sync
+from tests.slot_fixtures import post, prepared_run, slot as slot, start
 from tests.wired_capture_fixtures import FakePcm
 from tests._log_events import event_field_maps
 from tests.banked_round import bank_executor_take
@@ -148,115 +149,17 @@ def test_a_microphone_that_is_not_ready_is_a_refusal(
     assert caught.value.code == expected_code
 
 
-def _fake_handler(body: bytes = b"{}"):
-    from email.message import Message
-
-    headers = Message()
-    headers["Content-Length"] = str(len(body))
-    return SimpleNamespace(headers=headers, rfile=io.BytesIO(body))
-
-
-def test_complete_endpoint_conflicts_when_nothing_is_waiting():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    correction_capture._set_capture_slot(None)
-    with pytest.raises(ValueError, match="no wired measurement"):
-        correction_handlers._handle_crossover_v2_complete(_fake_handler())
-
-
-def test_complete_endpoint_fires_the_wired_sessions_signal():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    fired = []
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot(
-        "crossover_v2:session",
-        request_complete=lambda: fired.append(True),
-    )
-    try:
-        result = correction_handlers._handle_crossover_v2_complete(_fake_handler())
-    finally:
-        correction_capture._set_capture_slot(None)
-    assert result == {"ok": True}
-    assert fired == [True]
-
-
-def test_the_completion_signal_drops_with_the_slot():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot(
-        "crossover_v2:session", request_complete=lambda: None,
-    )
-    correction_capture._set_capture_slot(
-        {"status": "complete", "kind": "crossover_v2:session"}
-    )
-    try:
-        with pytest.raises(ValueError, match="no wired measurement"):
-            correction_handlers._handle_crossover_v2_complete(_fake_handler())
-    finally:
-        correction_capture._set_capture_slot(None)
-
-
-def test_retake_endpoint_conflicts_when_nothing_is_waiting():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    correction_capture._set_capture_slot(None)
-    with pytest.raises(ValueError, match="no wired measurement"):
-        correction_handlers._handle_crossover_v2_retake(_fake_handler())
-
-
-def test_retake_endpoint_fires_the_wired_sessions_signal():
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    fired = []
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot(
-        "crossover_v2:session",
-        request_retake=lambda: fired.append(True),
-    )
-    try:
-        result = correction_handlers._handle_crossover_v2_retake(_fake_handler())
-    finally:
-        correction_capture._set_capture_slot(None)
-    assert result == {"ok": True}
-    assert fired == [True]
-
-
-def test_the_retake_signal_drops_with_the_slot():
-    """A POST arriving after the walk must not re-open a slot nothing holds."""
-    from jasper.web import (
-        correction_capture,
-        correction_handlers,
-    )
-
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot(
-        "crossover_v2:session", request_retake=lambda: None,
-    )
-    correction_capture._set_capture_slot(
-        {"status": "complete", "kind": "crossover_v2:session"}
-    )
-    try:
-        with pytest.raises(ValueError, match="no wired measurement"):
-            correction_handlers._handle_crossover_v2_retake(_fake_handler())
-    finally:
-        correction_capture._set_capture_slot(None)
+@pytest.mark.parametrize("route,signal", [("complete", "complete"), ("retake", "retake")])
+def test_a_person_signals_the_live_run_and_only_while_it_lives(slot, route, signal):
+    path, release = f"/crossover/v2/{route}", asyncio.Event()
+    assert post(path)[1] == 409
+    run = prepared_run(release.wait)
+    start(slot, run)
+    assert post(path) == ({"ok": True}, 200)
+    assert getattr(run.signals, signal).is_set()
+    background_loop.ensure_loop().call_soon_threadsafe(release.set)
+    wait_until_sync(lambda: slot.active_run() is None)
+    assert post(path)[1] == 409
 
 
 class _StimulusProgram:
@@ -891,13 +794,11 @@ async def test_host_retake_after_budget_exhaustion_keeps_its_code(monkeypatch, t
     (arm_walk.EXIT_INTERRUPTED_PARKED, "user_stopped", "session_restart"),
     ("human", "user_stopped", "session_restart"),
 ])
-def test_capture_cancel_reason_reaches_the_executor_manifest(monkeypatch, tmp_path, box, caller, code, template):
+def test_capture_cancel_reason_reaches_the_executor_manifest(monkeypatch, tmp_path, box, slot, caller, code, template):
     def dispatch(path, *, data=None, headers=None):
         if data is not None:
-            handler = SimpleNamespace(path=path.removeprefix("/sound/speaker"), rfile=io.BytesIO(data),
-                                      headers={"Content-Length": str(len(data))}, _send_json=Mock())
-            correction_setup._dispatch_crossover(handler)
-            assert handler._send_json.call_args.args[0]["capture"]["status"] == "stopping"
+            answer, _status = post(path.removeprefix("/sound/speaker"), json.loads(data))
+            assert answer["capture"]["status"] == "stopping"
         return 200, "{}"
 
     client = LoopbackSession(host_header="jts3.local")
@@ -924,10 +825,8 @@ def test_capture_cancel_reason_reaches_the_executor_manifest(monkeypatch, tmp_pa
             super().gate(index, attempt, entry)
 
     runner, _, manifest, signals, _ = _plan_host(monkeypatch, tmp_path, box, gate=CancellingGate())
-    monkeypatch.setattr(correction_capture, "_capture_slot", {
-        "status": "awaiting_capture", "kind": "crossover_v2:session", "session_id": manifest.run_id,
-    })
-    monkeypatch.setattr(correction_capture, "_capture_stop_request", signals.request_stop)
+    monkeypatch.setattr(slot, "_active", replace(prepared_run(), signals=signals))
+    monkeypatch.setattr(slot, "_record", {"status": "awaiting_capture"})
     failures = []
     monkeypatch.setattr(run_state, "persist_terminal_failure", lambda conductor, code, **kw: failures.append(code))
     with pytest.raises(CaptureStopped):

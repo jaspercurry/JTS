@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 import re
@@ -14,7 +13,6 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
@@ -42,7 +40,8 @@ from tests.measurement_session_fixtures import (
     _isolated_v2_state as _isolated_v2_state,
     _production_host_seams as _production_host_seams,
 )
-from jasper.web import correction_capture, correction_handlers, measurement_volume
+from jasper.web import correction_setup, measurement_volume
+from tests.slot_fixtures import post, prepared_run, slot as slot
 
 
 pytestmark = pytest.mark.usefixtures("a_process_with_a_volume_owner")
@@ -241,91 +240,70 @@ def test_the_gates_refusals_name_neither_mover():
         assert "microphone" in spec.message
 
 
-def _json_handler(payload: str):
-    body = payload.encode()
-    return SimpleNamespace(
-        headers={"Content-Length": str(len(body))}, rfile=io.BytesIO(body),
-    )
+@pytest.fixture
+def live(slot, monkeypatch):
+    """A run that waits at its gate, with nothing pending."""
+    run = prepared_run()
+    monkeypatch.setattr(slot, "_active", run)
+    monkeypatch.setattr(slot, "_record", {"status": "awaiting_capture", "session_id": run.session_id})
+    return run
 
 
-@contextmanager
-def _live_remote_slot(gate):
-    from jasper.web import correction_capture
-
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot(
-        "crossover_v2:session", position_gate=gate,
-    )
-    try:
-        yield
-    finally:
-        correction_capture._set_capture_slot(None)
-
-
-def test_a_live_hold_reaches_the_envelope_on_the_capture_block():
-    gate = PositionGate()
-    entry = replace(_entry(-22), batch_start=2)
-    with _live_remote_slot(gate):
-        with pytest.raises(CaptureBeginDeferred):
-            gate.gate(2, 2, entry)
-        capture = correction_capture._get_capture_slot_for("crossover_v2:")
-        pending = capture["position_pending"]
-        assert pending["degrees"] == -22
-        assert pending["index"] == 2
-        assert pending["actions"][0]["endpoint"] == POSITION_READY_ENDPOINT
-        assert correction_capture._get_capture_slot_for("sync:") is None
-        # Nothing records while the gate waits.
-        assert "position_current" not in capture
-        gate.release(2, 2)
-        capture = correction_capture._get_capture_slot_for("crossover_v2:")
-        assert "position_pending" not in capture
-        assert "position_current" not in capture
+def test_a_live_hold_reaches_the_envelope_on_the_capture_block(slot, live):
+    gate, entry = live.position_gate, replace(_entry(-22), batch_start=2)
+    with pytest.raises(CaptureBeginDeferred):
         gate.gate(2, 2, entry)
-        current = correction_capture._get_capture_slot_for("crossover_v2:")["position_current"]
-        assert (current["index"], current["attempt"]) == (2, 2)
-        assert current["batch"] == {"start": 2, "size": 1, "ordinal": 1}
+    capture = slot.snapshot()
+    pending = capture["position_pending"]
+    assert pending["degrees"] == -22
+    assert pending["index"] == 2
+    assert pending["actions"][0]["endpoint"] == POSITION_READY_ENDPOINT
+    # Nothing records while the gate waits.
+    assert "position_current" not in capture
+    gate.release(2, 2)
+    capture = slot.snapshot()
+    assert "position_pending" not in capture
+    assert "position_current" not in capture
+    gate.gate(2, 2, entry)
+    current = slot.snapshot()["position_current"]
+    assert (current["index"], current["attempt"]) == (2, 2)
+    assert current["batch"] == {"start": 2, "size": 1, "ordinal": 1}
 
 
-def test_a_finished_session_stops_advertising_its_hold():
+@pytest.mark.parametrize("released", [False, True])
+def test_a_finished_session_stops_advertising_its_hold(slot, live, released):
     """The hold rides the capture slot, so the terminal transition must drop it."""
-    gate = PositionGate()
-    with _live_remote_slot(gate):
-        with pytest.raises(CaptureBeginDeferred):
-            gate.gate(1, 1, _entry(0))
-        assert correction_capture._get_capture_slot_for("crossover_v2:")["position_pending"]
-        # The same for a session that ends in the middle of an entry.
+    gate = live.position_gate
+    with pytest.raises(CaptureBeginDeferred):
+        gate.gate(1, 1, _entry(0))
+    if released:  # a session that ends in the middle of an entry
         gate.release(1, 1)
         gate.gate(1, 1, _entry(0))
-        assert correction_capture._get_capture_slot_for("crossover_v2:")["position_current"]
-        correction_capture._set_capture_slot(
-            {"status": "complete", "kind": "crossover_v2:session"}
-        )
-        assert correction_capture._capture_position_gate is None
-        capture = correction_capture._get_capture_slot_for("crossover_v2:")
-        assert "position_pending" not in capture
-        assert "position_current" not in capture
-        with pytest.raises(CrossoverV2Refused) as refused:
-            correction_handlers._handle_crossover_v2_position_ready(_json_handler('{"index": 1, "attempt": 1}'))
-        assert refused.value.code == "capture_slot_busy"
+    assert slot.snapshot()["position_current" if released else "position_pending"]
+    slot._end(live, "complete")
+    capture = slot.snapshot()
+    assert "position_pending" not in capture
+    assert "position_current" not in capture
+    answer, status = post("/crossover/v2/position-ready", {"index": 1, "attempt": 1})
+    assert (status, answer["code"]) == (409, "capture_slot_busy")
 
 
-def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires(monkeypatch):
+def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires(slot, live, monkeypatch):
     """The wiring behind the cumulative bound (#2506)."""
-    gate = PositionGate()
-    drained = iter((False, True, True))
+    gate, drained = live.position_gate, iter([False, True, True])
     monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: next(drained))
-    with _live_remote_slot(gate):
-        with pytest.raises(CaptureBeginDeferred):
-            gate.gate(7, 7, _entry(-22))
-        correction_capture._enforce_session_volume_ceiling()
-        with pytest.raises(CaptureBeginDeferred):
-            gate.gate(7, 7, _entry(-22))
-        correction_capture._enforce_session_volume_ceiling()
-        with pytest.raises(CaptureBeginRefused) as refused:
-            gate.gate(7, 7, _entry(-22))
-        assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
-    # A tap-paced session has no gate; the poll must not raise on that.
-    correction_capture._enforce_session_volume_ceiling()
+    poll = correction_setup._enforce_volume_ceiling
+    with pytest.raises(CaptureBeginDeferred):
+        gate.gate(7, 7, _entry(-22))
+    poll()
+    with pytest.raises(CaptureBeginDeferred):
+        gate.gate(7, 7, _entry(-22))
+    poll()
+    with pytest.raises(CaptureBeginRefused) as refused:
+        gate.gate(7, 7, _entry(-22))
+    assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
+    slot._end(live, "complete")
+    poll()  # nothing is live, and the poll must not raise on that
 
 
 def test_an_abandoned_hold_stops_being_the_advertised_position():
@@ -346,23 +324,8 @@ def test_an_abandoned_hold_stops_being_the_advertised_position():
     gate.gate(1, 3, _entry(0))
 
 
-def test_the_release_route_admits_the_pending_capture():
-    gate = PositionGate()
-    with _live_remote_slot(gate):
-        with pytest.raises(CaptureBeginDeferred):
-            gate.gate(4, 4, _entry(7))
-        body = correction_handlers._handle_crossover_v2_position_ready(_json_handler('{"index": 4, "attempt": 4}'))
-        assert body["ok"] is True
-        assert body["released"]["degrees"] == 7
-        gate.gate(4, 4, _entry(7))  # no raise
-
-
 @contextmanager
 def _serving():
-    from jasper.web import (
-        correction_setup,
-    )
-
     server = correction_setup.make_server(("127.0.0.1", 0))
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -407,71 +370,40 @@ MALFORMED_BODIES = [
 ]
 
 
+POSITION_READY_ROUTE = "/crossover/v2/position-ready"
+
+
 @pytest.mark.parametrize("body", MALFORMED_BODIES)
-def test_the_release_route_answers_400_on_a_malformed_body(body):
-    gate = PositionGate()
-    with _live_remote_slot(gate):
+def test_the_release_route_answers_400_on_a_malformed_body(live, body):
+    gate = live.position_gate
+    with pytest.raises(CaptureBeginDeferred):
+        gate.gate(4, 4, _entry(7))
+    with _serving() as post:
+        status, payload = post(POSITION_READY_ROUTE, body)
+    assert status == 400, payload
+    assert json.loads(payload)  # an error body, not an empty close
+    # The hold survives the refusal.
+    with pytest.raises(CaptureBeginDeferred):
+        gate.gate(4, 4, _entry(7))
+
+
+def test_the_release_route_admits_the_pending_capture_and_answers_409_on_a_stale_index(live):
+    gate = live.position_gate
+    with pytest.raises(CaptureBeginDeferred):
+        gate.gate(4, 4, _entry(7))
+    with _serving() as post:
+        status, payload = post(POSITION_READY_ROUTE, b'{"index": 9, "attempt": 4}')
+        assert status == 409, payload
+        assert json.loads(payload)["code"] == "capture_slot_busy"
         with pytest.raises(CaptureBeginDeferred):
             gate.gate(4, 4, _entry(7))
-        with _serving() as post:
-            status, payload = post("/crossover/v2/position-ready", body)
-        assert status == 400, payload
-        assert json.loads(payload)  # an error body, not an empty close
-        # The hold survives the refusal.
-        with pytest.raises(CaptureBeginDeferred):
-            gate.gate(4, 4, _entry(7))
+        ok_status, ok_payload = post(POSITION_READY_ROUTE, b'{"index": 4, "attempt": 4}')
+    answer = json.loads(ok_payload)
+    assert ok_status == 200, ok_payload
+    assert (answer["ok"], answer["released"]["degrees"]) == (True, 7)
+    gate.gate(4, 4, _entry(7))  # no raise
 
 
-def test_the_release_route_answers_409_on_a_stale_index():
-    gate = PositionGate()
-    with _live_remote_slot(gate):
-        with pytest.raises(CaptureBeginDeferred):
-            gate.gate(4, 4, _entry(7))
-        with _serving() as post:
-            status, payload = post(
-                "/crossover/v2/position-ready", b'{"index": 9, "attempt": 4}',
-            )
-            assert status == 409, payload
-            assert json.loads(payload)["code"] == "capture_slot_busy"
-            ok_status, ok_payload = post(
-                "/crossover/v2/position-ready", b'{"index": 4, "attempt": 4}',
-            )
-        assert ok_status == 200, ok_payload
-        assert json.loads(ok_payload)["ok"] is True
-        gate.gate(4, 4, _entry(7))  # no raise
-
-
-def test_the_release_route_demands_an_index_it_can_check():
-    gate = PositionGate()
-    with _live_remote_slot(gate):
-        with pytest.raises(CaptureBeginDeferred):
-            gate.gate(4, 4, _entry(7))
-        with pytest.raises(CrossoverV2Refused) as refused:
-            correction_handlers._handle_crossover_v2_position_ready(_json_handler('{"index": 9, "attempt": 4}'))
-        assert refused.value.code == "capture_slot_busy"
-        with pytest.raises(CaptureBeginDeferred):
-            gate.gate(4, 4, _entry(7))
-
-
-def test_the_release_route_is_allowlisted_and_matches_the_minted_action():
-    from jasper.web import (
-        correction_setup,
-    )
-
-    assert POSITION_READY_ENDPOINT.endswith("/crossover/v2/position-ready")
-    assert "/crossover/v2/position-ready" in correction_setup._POST_ROUTES
-
-
-def test_a_tap_paced_session_registers_no_gate_at_all():
-    from jasper.web import (
-        correction_capture,
-    )
-
-    correction_capture._set_capture_slot(None)
-    assert correction_capture._begin_capture_slot("crossover_v2:session")
-    try:
-        assert correction_capture._capture_position_gate is None
-        capture = correction_capture._get_capture_slot_for("crossover_v2:")
-        assert "position_pending" not in capture
-    finally:
-        correction_capture._set_capture_slot(None)
+def test_the_release_route_is_the_minted_action():
+    assert POSITION_READY_ENDPOINT.endswith(POSITION_READY_ROUTE)
+    assert POSITION_READY_ROUTE in correction_setup._POST_ROUTES

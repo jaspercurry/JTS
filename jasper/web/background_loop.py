@@ -26,7 +26,7 @@ RUN_ASYNC_CANCEL_DRAIN_TIMEOUT_S = 45.0
 # Lazy, so importing this module is cheap. Every caller must reach the loop through
 # `ensure_loop`: two loops means two capture owners.
 # ORDERING: never enter this bridge (ensure_loop / run_async) while holding
-# correction_capture._session_lock. Loop work takes that lock itself, so holding it across the
+# measurement_slot.RunSlot._lock. Loop work takes that lock itself, so holding it across the
 # bridge stalls the loop and every reader of the slot with it.
 _loop_lock = threading.Lock()
 _loop: asyncio.AbstractEventLoop | None = None

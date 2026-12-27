@@ -230,10 +230,9 @@ def test_page_figures_are_rounded_for_reading():
 def test_a_graph_restore_failure_is_the_daemons_and_leads_once_no_run_is_live(active, monkeypatch):
     """Tagged by the status that injects it; with an ended round in the slot it still leads, with its own
     action and no round nudge."""
-    from jasper.web import correction_capture, correction_crossover_backend, correction_runtime
+    from jasper.web import correction_crossover_backend, correction_runtime
 
     monkeypatch.setattr(correction_runtime, "graph_restore_failed", True)
-    monkeypatch.setattr(correction_capture, "live_run_id", lambda: None)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {
         "active": active, "setup": {"active": True, "status": "ready"}, "crossover_v2": {}})
     env, _ = flow.handle_envelope(capture={"status": "complete", "run": {"status": "complete"}})

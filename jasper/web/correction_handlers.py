@@ -3,113 +3,64 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The measurement daemon's route bodies. :mod:`jasper.web.correction_setup` dispatches
-them; the capture state they act on lives in :mod:`jasper.web.correction_capture`.
+them; the run they act on lives in :mod:`jasper.web.measurement_slot`.
 """
 from __future__ import annotations
 
 import logging
 
-from collections.abc import Callable
-from contextlib import AbstractContextManager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
-from jasper.active_speaker.refusals import ARM_STOP_REASONS, CrossoverV2Refused, REASON_USER_STOPPED
+from jasper.active_speaker.refusals import ARM_STOP_REASONS, REASON_USER_STOPPED
 from jasper.platform.log_event import log_event
-from ..platform.systemd import no_hold
 
-from . import correction_capture, correction_crossover_flow, correction_runtime
-from .correction_capture import (
-    CaptureKind,
-    _session_lock,
-)
+from . import correction_crossover_flow, correction_runtime
 from .background_loop import run_async
 from .correction_runtime import BadRequest
+from .measurement_slot import SLOT
 
 logger = logging.getLogger(__name__)
 
 
-def _handle_crossover_capture_cancel(raw: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Stop Crossover capture work and keep its slot until cleanup completes.
-
-    A click can reach the server after the capture finished on its own (a poll-cycle
-    race, or another tab stopped it), so the diagnostic ``_request_capture_stop`` raises
-    becomes a plain-language sentence here.
-    """
-
-    reason = (raw or {}).get("reason", REASON_USER_STOPPED)
+def _handle_crossover_capture_cancel(raw: dict[str, Any]) -> dict[str, Any]:
+    reason = raw.get("reason", REASON_USER_STOPPED)
     if reason not in (REASON_USER_STOPPED, *ARM_STOP_REASONS):
         raise BadRequest("unknown capture stop reason")
-    try:
-        capture = correction_capture._request_capture_stop("crossover_v2:", reason)
-    except ValueError:
-        raise ValueError(
-            "This measurement already stopped — nothing more to do here."
-        ) from None
-    return {"capture": capture}
+    return {"capture": SLOT.stop(reason)}
 
 
-def _handle_crossover_v2_position_ready(
-    handler: BaseHTTPRequestHandler,
-) -> dict[str, Any]:
+def _handle_crossover_v2_position_ready(handler: Any) -> dict[str, Any]:
     raw = correction_runtime.read_json_body(handler)
     for key in ("index", "attempt"):
         if key not in raw:
             raise BadRequest(f"{key} is required")
-        if isinstance(raw[key], bool) or not isinstance(raw[key], int):
+        if type(raw[key]) is not int:  # a bool is an int
             raise BadRequest(f"{key} must be an integer")
-    joined = correction_capture._join_capture(raw["index"], raw["attempt"], raw.get("run_id"))
-    if joined is not None:
-        return {"ok": True, "capture": joined}
-    with _session_lock:
-        if raw.get("run_id") is not None and raw["run_id"] != (correction_capture._capture_slot or {}).get("session_id"):
-            raise CrossoverV2Refused("The named run is not current", code="capture_slot_busy")
-        gate = correction_capture._capture_position_gate
-    if gate is None:
-        raise CrossoverV2Refused(
-            "no remote measurement is waiting for the microphone right now", code="capture_slot_busy",
-        )
-    released = gate.release(raw["index"], raw["attempt"])
-    return {"ok": True, "released": released}
+    return SLOT.place(raw["index"], raw["attempt"], raw.get("run_id"), idle_hold=handler.idle_hold)
 
 
-def _handle_crossover_v2_complete(
-    handler: BaseHTTPRequestHandler,
-) -> dict[str, Any]:
-    """Tell the executor to finish the run with the captures already banked."""
+def _handle_crossover_v2_complete(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
+    """Finish the run with the captures already banked."""
     correction_runtime.read_json_body(handler)  # no fields consumed; drains the request body
-    with _session_lock:
-        request_complete = correction_capture._capture_complete_request
-    if request_complete is None:
-        raise ValueError(
-            "no wired measurement is waiting for an all-spots-measured "
-            "confirmation right now"
-        )
-    request_complete()
+    if (run := SLOT.active_run()) is None:
+        raise ValueError("no wired measurement is waiting for an all-spots-measured confirmation right now")
+    run.signals.complete.set()
     return {"ok": True}
 
 
-def _handle_crossover_v2_retake(
-    handler: BaseHTTPRequestHandler,
-) -> dict[str, Any]:
+def _handle_crossover_v2_retake(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
     """No index, ever: the executor owns which capture to re-take (ADR-0296)."""
     correction_runtime.read_json_body(handler)  # no fields consumed; drains the request body
-    with _session_lock:
-        request_retake = correction_capture._capture_retake_request
-    if request_retake is None:
-        raise ValueError(
-            "no wired measurement is waiting to re-take a spot right now"
-        )
-    request_retake()
+    if (run := SLOT.active_run()) is None:
+        raise ValueError("no wired measurement is waiting to re-take a spot right now")
+    run.signals.retake.set()
     return {"ok": True}
 
 
-def _handle_crossover_v2_capture(
-    handler: BaseHTTPRequestHandler,
-    *,
-    idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
-) -> dict[str, Any]:
+def _handle_crossover_v2_capture(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
+    """Admit a run. It plays only after the first placement."""
     raw = correction_runtime.read_json_body(handler)
 
     from jasper.active_speaker.run import host  # lazy: import cost
@@ -124,23 +75,8 @@ def _handle_crossover_v2_capture(
             succeeded=succeeded,
             recovery=recovery,
         )
-    prepared = host.prepare(
-        raw,
-        status=status,
-        camilla_factory=correction_runtime.camilla_controller,
-    )
-    kind = CaptureKind(
-        label=correction_capture.KIND,
-        open=prepared.open,
-        run_and_consume=lambda walk: walk(),
-        request_stop=prepared.signals.request_stop,
-        position_gate=prepared.position_gate,
-        request_complete=prepared.signals.complete.set,
-        request_retake=prepared.signals.retake.set,
-        session_id=prepared.session_id,
-        join_entry=prepared.first,
-    )
-    return {"capture": correction_capture._stage_capture(kind, idle_hold=idle_hold), "staged": prepared.staged}
+    run = host.prepare(raw, status=status, camilla_factory=correction_runtime.camilla_controller)
+    return {"capture": SLOT.stage(run), "staged": run.staged}
 
 
 def _handle_crossover_v2_apply(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
@@ -154,15 +90,6 @@ def _handle_crossover_v2_apply(handler: BaseHTTPRequestHandler) -> dict[str, Any
 
 
 def _handle_crossover_reset() -> tuple[dict[str, Any], HTTPStatus]:
-    """Start over. Any running capture is asked to stop first; none running is the
-    common case, so that ``ValueError`` is swallowed."""
-
-    try:
-        correction_capture._request_capture_stop("crossover_v2:")
-    except ValueError:
-        pass
-
-    correction_capture._clear_terminal_capture("crossover_v2:")
-    return correction_crossover_flow.handle_reset(
-        capture=correction_capture._get_capture_slot_for("crossover_v2:"),
-    )
+    """Start over: forget the run, live or ended."""
+    SLOT.forget()
+    return correction_crossover_flow.handle_reset(capture=SLOT.snapshot())

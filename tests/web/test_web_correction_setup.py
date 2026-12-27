@@ -23,7 +23,6 @@ import pytest
 
 from jasper.web import (
     _common,
-    correction_capture,
     correction_crossover_flow,
     correction_handlers,
     correction_runtime,
@@ -35,6 +34,7 @@ from tests.conftest import bare_root_logger, owner_door, seat_process_volume_own
 from tests.web.test_web_wizard_cli import (
     wizard_harness_fixture as _wizard_harness_fixture,
 )
+from tests.slot_fixtures import prepared_run, slot as slot
 from jasper.output.topology_store import save_output_topology
 
 _IMPORTED_FIXTURES = (_wizard_harness_fixture,)
@@ -172,11 +172,7 @@ def test_crossover_status_contains_unexpected_failures(monkeypatch):
         raise LookupError("surprise")
 
     monkeypatch.setattr(correction_crossover_flow, "handle_status", fail)
-    monkeypatch.setattr(
-        correction_capture,
-        "_enforce_session_volume_ceiling",
-        lambda: None,
-    )
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: False)
 
     resp = _drive("/crossover/status")
 
@@ -198,7 +194,7 @@ def test_a_poller_that_hung_up_ends_quietly(monkeypatch, caplog):
     from jasper.web import correction_crossover_flow
 
     monkeypatch.setattr(correction_crossover_flow, "handle_status", lambda **_kw: ({"ok": True}, 200))
-    monkeypatch.setattr(correction_capture, "_enforce_session_volume_ceiling", lambda: None)
+    monkeypatch.setattr(measurement_volume, "drain_past_ceiling", lambda: False)
     with caplog.at_level(logging.INFO, logger=correction_setup.logger.name):
         _drive("/crossover/status?poll=1", wfile=_HungUp())
     assert event_fields(caplog, "correction.client_disconnected") == {
@@ -255,7 +251,7 @@ def test_crossover_v2_refusal_is_logged_not_silent(monkeypatch, caplog):
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
-    caplog.set_level(logging.WARNING, logger=correction_capture.logger.name)
+    caplog.set_level(logging.WARNING, logger=correction_setup.logger.name)
 
     resp = _drive("/crossover/v2/session", method="POST", body=b"{}")
 
@@ -326,7 +322,7 @@ def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
-    caplog.set_level(logging.WARNING, logger=correction_capture.logger.name)
+    caplog.set_level(logging.WARNING, logger=correction_setup.logger.name)
 
     spec = REASON_REGISTRY[REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID]
 
@@ -377,7 +373,7 @@ def test_a_start_time_refusal_is_a_clean_400_not_a_500(monkeypatch, caplog):
         _common, "guard_mutating_request", lambda handler: True
     )
     monkeypatch.setattr(correction_handlers, "_handle_crossover_v2_capture", _refuse)
-    caplog.set_level(logging.WARNING, logger=correction_capture.logger.name)
+    caplog.set_level(logging.WARNING, logger=correction_setup.logger.name)
 
     resp = _drive("/crossover/v2/session", method="POST", body=b"{}")
 
@@ -430,7 +426,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
         ValueError("Out of range float values are not JSON compliant: nan")
     ))
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
+    with caplog.at_level(logging.WARNING, logger=correction_setup.logger.name):
         resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
     assert b"400" in resp.split(b"\r\n", 1)[0]
     fault_fields = event_fields(caplog, "correction.crossover_v2_apply_fault")
@@ -443,7 +439,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(side_effect=
         refusals.CrossoverV2Refused("nothing to apply")
     ))
-    with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
+    with caplog.at_level(logging.WARNING, logger=correction_setup.logger.name):
         resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
     assert b"400" in resp.split(b"\r\n", 1)[0]
     refused_fields = event_fields(caplog, "correction.crossover_v2_refused")
@@ -457,7 +453,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
     monkeypatch.setattr(candidate_apply, "apply_candidate", AsyncMock(side_effect=
         correction_runtime.BadRequest("apply body must be an object")
     ))
-    with caplog.at_level(logging.WARNING, logger=correction_capture.logger.name):
+    with caplog.at_level(logging.WARNING, logger=correction_setup.logger.name):
         resp = _drive("/crossover/v2/apply", method="POST", body=b"{}")
     assert b"400" in resp.split(b"\r\n", 1)[0]
     assert event_records(caplog, "correction.crossover_v2_refused")
@@ -627,7 +623,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
     monkeypatch.setattr(correction_setup, "_restore_protected_neutral_program_graph", restore_graph)
     monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
     monkeypatch.setattr(correction_handlers, "_handle_crossover_v2_capture",
-                        lambda handler, idle_hold: opened.append("session") or {"ok": True})
+                        lambda handler: opened.append("session") or {"ok": True})
     monkeypatch.setattr(correction_handlers, "_handle_crossover_capture_cancel",
                         lambda raw: {"status": "stopping"})
     monkeypatch.setattr(correction_handlers, "_handle_crossover_reset", lambda: ({"status": "cleared"}, 200))
@@ -742,25 +738,17 @@ class _CleanSessionVolumePlan:
         return False
 
 
-def test_crossover_envelope_surfaces_the_v2_capture_slot(monkeypatch):
+def test_crossover_envelope_surfaces_the_v2_capture_slot(monkeypatch, slot):
     """Without the slot, a page reload loses a live session's status and its failure
     copy."""
     import json
 
     monkeypatch.setattr(session_volume, "_process_plan", _CleanSessionVolumePlan())
-    correction_capture._set_capture_slot({
-        "status": "waiting",
-        "kind": correction_capture.KIND,
-    })
-    try:
-        resp = _drive("/crossover/envelope")
-        assert b"200" in resp.split(b"\r\n", 1)[0]
-        body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
-        assert body["capture"] is not None
-        assert body["capture"]["status"] == "waiting"
-        assert body["capture"]["kind"] == "crossover_v2:session"
-    finally:
-        correction_capture._set_capture_slot(None)
+    slot.stage(prepared_run())
+    resp = _drive("/crossover/envelope")
+    assert b"200" in resp.split(b"\r\n", 1)[0]
+    body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
+    assert (body["capture"]["status"], body["capture"]["kind"]) == ("awaiting_join", "crossover_v2:session")
 
 
 def test_recover_volume_routes_to_the_v2_plan(monkeypatch):
