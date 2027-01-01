@@ -22,12 +22,12 @@ streambox = [
     "numpy>=1.26,<3",
     # 1.13 is the first release built against the numpy 2.0 ABI.
     "scipy>=1.13,<2",
-    "spotipy==2.26.0",
-    "httpx==0.28.1",
+    "spotipy==2.26.1",
+    "httpx==0.29.0",
     # The bare GTFS-Realtime schema: nyct-gtfs hard-pins the unsupported
     # protobuf 4.25.3, and ONNX Runtime uses the same protobuf runtime.
     "gtfs-realtime-bindings==3.0.0",
-    "protobuf==7.36.2",
+    "protobuf==7.37.1",
     "rapidfuzz>=3.6,<4",
     "google-auth-oauthlib>=1.2",
     "evdev>=2.0; sys_platform == 'linux'",
