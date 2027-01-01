@@ -28,7 +28,7 @@ streambox = [
     # protobuf 4.25.3, and ONNX Runtime uses the same protobuf runtime.
     "gtfs-realtime-bindings==3.0.0",
     "protobuf==7.36.2",
-    "rapidfuzz>=3.6,<4",
+    "rapidfuzz>=3.6,<5",
     "google-auth-oauthlib>=1.2",
     "evdev>=2.0; sys_platform == 'linux'",
     # The USB-mic relay needs nonblocking period writes and control of the
